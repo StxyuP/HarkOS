@@ -98,22 +98,27 @@ def _parse_seek_delta(seek: str) -> tuple[str, float]:
 
 
 _VISIBLE_TEXT_JS = """() => {
-  const collect = (root) => {
-    let out = '';
-    for (const n of root.childNodes) {
-      if (n.nodeType === 3) { out += n.textContent; continue; }
+  const start = document.body || document.documentElement;
+  let out = '';
+  const stack = [start];
+  while (stack.length) {
+    const cur = stack.pop();
+    if (typeof cur === 'string') { out += cur; continue; }
+    const kids = cur === start ? cur.childNodes : (cur.shadowRoot || cur).childNodes;
+    for (let i = kids.length - 1; i >= 0; i--) {
+      const n = kids[i];
+      if (n.nodeType === 3) { stack.push(n.textContent); continue; }
       if (n.nodeType !== 1) continue;
       const cs = getComputedStyle(n);
       const rect = n.getBoundingClientRect();
       if (cs.display === 'none' || cs.visibility === 'hidden' || (rect.width === 0 && rect.height === 0)) continue;
       if (n.tagName === 'SCRIPT' || n.tagName === 'STYLE') continue;
-      out += collect(n.shadowRoot || n);
       const block = cs.display === 'block' || cs.display === 'flex' || cs.display === 'grid' || cs.display === 'list-item';
-      if (block) out += '\\n';
+      if (block) stack.push(String.fromCharCode(10));
+      stack.push(n.shadowRoot || n);
     }
-    return out;
-  };
-  return collect(document.body || document.documentElement);
+  }
+  return out;
 }"""
 
 
