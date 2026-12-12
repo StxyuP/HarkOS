@@ -216,14 +216,23 @@ def test_browser_snapshot_skips_hidden_nodes_and_renumbers_refs():
     from hark.tools.browser import BrowserSession
 
     class Handle:
-        def __init__(self, label):
+        def __init__(self, label, etype=""):
             self.label = label
+            self.etype = etype
         def is_visible(self):
             return True
+        def evaluate(self, js):
+            if "checked===true" in js:
+                return "file|0||" if self.etype == "file" else "|||"
+            if "el.accept" in js:
+                return ".txt"
+            if "el.multiple" in js:
+                return "1" if self.etype == "file" else ""
+            return "file||||.txt" if self.etype == "file" else "div||||"
 
     class Node:
-        def __init__(self, label, visible):
-            self.label, self.visible = label, visible
+        def __init__(self, label, visible, etype=""):
+            self.label, self.visible, self.etype = label, visible, etype
         def is_visible(self):
             return self.visible
         def get_attribute(self, name):
@@ -231,8 +240,12 @@ def test_browser_snapshot_skips_hidden_nodes_and_renumbers_refs():
         def inner_text(self, timeout=500):
             return self.label
         def element_handle(self, timeout=500):
-            return Handle(self.label)
-        def evaluate(self, _js):
+            return Handle(self.label, self.etype)
+        def evaluate(self, js):
+            if "n => n.type" in js:
+                return self.etype
+            if ".txt" in js or "multiple" in js:
+                return "file||||.txt"
             return "div"
 
     class Locator:
@@ -257,17 +270,19 @@ def test_browser_snapshot_skips_hidden_nodes_and_renumbers_refs():
         Node("Combo", True),
         Node("Hidden Bangkok", False),
         Node("Hidden Chiang Mai", False),
+        Node("Hidden upload", False, etype="file"),
         Node("Confirm", True),
     ])
     result = session.snapshot()
 
-    assert result["count"] == 2
+    assert result["count"] == 3
     assert result["elements"] == [
         {"ref": 0, "tag": "div", "name": "Combo"},
-        {"ref": 1, "tag": "div", "name": "Confirm"},
+        {"ref": 1, "tag": "div", "name": "Hidden upload", "type": "file", "accept": ".txt", "multiple": True},
+        {"ref": 2, "tag": "div", "name": "Confirm"},
     ]
-    assert set(session._snapshot_handles) == {0, 1}
-    assert session._snapshot_labels[1] == "Confirm"
+    assert set(session._snapshot_handles) == {0, 1, 2}
+    assert session._snapshot_labels[2] == "Confirm"
 
 
 
@@ -989,6 +1004,134 @@ def test_browser_fill_rejects_aria_switch_pointing_to_check():
     session, handle = _check_probe_session("span||switch", True)
     with pytest.raises(BrowserActionRejected, match="action='check'"):
         session.fill(0, "true")
+    assert 0 in session._snapshot_handles
+
+
+def _upload_probe_session(kind, files=None):
+    """Round-9 probe session: one file-input handle recording set_input_files."""
+    from hark.tools.browser import BrowserSession
+
+    class Handle:
+        def __init__(self):
+            self.files = list(files or [])
+            self.calls = []
+        def set_input_files(self, paths, timeout=8000):
+            self.calls.append(list(paths))
+            self.files = [str(p).replace("\\", "/").split("/")[-1] for p in paths]
+        def evaluate(self, js):
+            if "el.files" in js:
+                return list(self.files)
+            return kind
+
+    handle = Handle()
+
+    class Node:
+        def get_attribute(self, name): return "Upload" if name == "aria-label" else ""
+        def inner_text(self, timeout=500): return "Upload"
+        def element_handle(self, timeout=500): return handle
+        def is_visible(self): return True
+        def evaluate(self, js):
+            if "n => n.tagName.toLowerCase()" in js:
+                return "input"
+            if "checked===true" in js:
+                return "file|0||"
+            return kind
+
+    class Locator:
+        def count(self): return 1
+        def nth(self, index): return Node()
+
+    class Page:
+        url = "https://example.com/"
+        def title(self): return "Example"
+        def locator(self, _selector): return Locator()
+
+    session = BrowserSession()
+    session.page = Page()
+    session.snapshot()
+    return session, handle
+
+
+def test_browser_upload_attaches_single_and_multiple_files_and_confirms():
+    alpha = __file__.replace("\\", "/")
+    session, handle = _upload_probe_session("input|file|||")
+    result = session.upload(0, alpha)
+    assert handle.calls == [[alpha]]
+    assert result["outcome"] == "effect_confirmed"
+    assert result["verification"]["files"] == [alpha.split("/")[-1]]
+    assert result["verification"]["multiple"] is False
+    assert result["snapshot_consumed"] is True
+
+    session, handle = _upload_probe_session("input|file||multi|.txt,.md")
+    result = session.upload(0, [alpha, alpha])
+    assert handle.calls == [[alpha, alpha]]
+    assert result["verification"]["multiple"] is True
+    assert result["verification"]["accept"] == ".txt,.md"
+
+
+def test_browser_upload_rejects_before_dispatch_for_bad_refs_and_paths(tmp_path):
+    from hark.tools.browser import BrowserActionRejected
+
+    alpha = tmp_path / "a.txt"
+    alpha.write_text("x", encoding="utf-8")
+    beta = tmp_path / "b.txt"
+    beta.write_text("x", encoding="utf-8")
+
+    session, handle = _upload_probe_session("input|file|||")
+    with pytest.raises(BrowserActionRejected, match="single file"):
+        session.upload(0, f"{alpha},{beta}")
+    assert handle.calls == []
+    assert 0 in session._snapshot_handles
+
+    session, handle = _upload_probe_session("input|file|dis||")
+    with pytest.raises(BrowserActionRejected, match="disabled file input"):
+        session.upload(0, str(alpha))
+    assert handle.calls == []
+
+    session, handle = _upload_probe_session("input|file|||")
+    with pytest.raises(BrowserActionRejected, match="must be absolute"):
+        session.upload(0, "a.txt")
+    assert handle.calls == []
+
+    session, handle = _upload_probe_session("input|file|||")
+    with pytest.raises(BrowserActionRejected, match="does not exist"):
+        session.upload(0, str(tmp_path / "missing.txt"))
+    assert handle.calls == []
+    assert 0 in session._snapshot_handles
+
+    session, handle = _upload_probe_session("button|submit|||")
+    with pytest.raises(BrowserActionRejected, match="does not point to a file input"):
+        session.upload(0, str(alpha))
+    assert handle.calls == []
+
+    session, handle = _upload_probe_session("input|file|||")
+    with pytest.raises(BrowserActionRejected, match="text is required"):
+        session.upload(0, "")
+    assert handle.calls == []
+
+
+def test_browser_upload_rejects_too_many_files_before_touching_page(tmp_path):
+    from hark.tools.browser import BrowserActionRejected
+
+    paths = []
+    for i in range(21):
+        p = tmp_path / f"f{i}.txt"
+        p.write_text("x", encoding="utf-8")
+        paths.append(str(p))
+    session, handle = _upload_probe_session("input|file||multi|")
+    with pytest.raises(BrowserActionRejected, match="at most 20"):
+        session.upload(0, paths)
+    assert handle.calls == []
+    assert 0 in session._snapshot_handles
+
+
+def test_browser_fill_rejects_file_pointing_to_upload():
+    from hark.tools.browser import BrowserActionRejected
+
+    session, handle = _fill_probe_session("input|file|||")
+    with pytest.raises(BrowserActionRejected, match="action='upload'"):
+        session.fill(0, r"C:\tmp\a.txt")
+    assert handle.filled is None
     assert 0 in session._snapshot_handles
 
 

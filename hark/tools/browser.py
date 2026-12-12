@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from functools import wraps
 import json
+import os
 import re
 import threading
 import urllib.parse
@@ -19,6 +20,7 @@ from .browser_contract import (
 
 _ELEMENTS = "a, button, input, select, textarea, [role=button], [role=link], [role=tab], [role=menuitem], [role=option], [role=combobox], [role=switch], [role=checkbox], [role=radio], [contenteditable=true]"
 _MAX_ELEMENTS = 80
+_MAX_UPLOAD_FILES = 20
 
 _DOMAIN_LIKE_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9-]+)+(?:[:/?#].*)?$")
 _SCHEME_RE = re.compile(r"^([A-Za-z][A-Za-z0-9+.-]*):")
@@ -63,7 +65,7 @@ _MEDIA_ACTIONS: frozenset[str] = frozenset({
 })
 VALID_BROWSER_ACTIONS: frozenset[str] = frozenset({
     "open", "read", "scroll", "tabs", "switch_tab", "snapshot", "click", "fill",
-    "press", "select", "check", "back", "forward", "reload", "new_tab", "close_tab", "media_tab", "close",
+    "press", "select", "check", "upload", "back", "forward", "reload", "new_tab", "close_tab", "media_tab", "close",
 })
 
 
@@ -296,7 +298,16 @@ class BrowserSession:
                 # refs are the index into visible rows, not DOM order.
                 try:
                     if not node.is_visible():
-                        continue
+                        # File inputs are routinely display:none behind a
+                        # styled button; set_input_files works on them, so
+                        # keep hidden file inputs (round 9) but skip other
+                        # hidden controls/menus.
+                        try:
+                            hidden_type = str(node.evaluate("n => n.type || ''") or "")
+                        except Exception:
+                            hidden_type = ""
+                        if hidden_type != "file":
+                            continue
                 except Exception:
                     pass
                 name = (node.get_attribute("aria-label") or node.inner_text(timeout=500) or "").strip()
@@ -327,6 +338,18 @@ class BrowserSession:
                             row["checked"] = schecked == "1"
                         elif saria in ("true", "false"):
                             row["checked"] = saria == "true"
+                    elif stype == "file":
+                        row["type"] = "file"
+                        # accept/multiple are capabilities the caller needs
+                        # before choosing an upload action (round 9).
+                        try:
+                            accept = str(handle.evaluate("el => el.accept || ''") or "")
+                            if accept:
+                                row["accept"] = accept[:120]
+                            if bool(handle.evaluate("el => !!el.multiple")):
+                                row["multiple"] = True
+                        except Exception:
+                            pass
                 except Exception:
                     pass
                 rows.append(row)
@@ -402,11 +425,15 @@ class BrowserSession:
             raise BrowserActionRejected("fill", "ref points to a disabled element; it cannot be filled.", target=index)
         if ro == "ro":
             raise BrowserActionRejected("fill", "ref points to a readonly element; it cannot be filled.", target=index)
-        if etype in ("checkbox", "radio") or erole in ("switch", "checkbox", "radio"):
-            label = etype if etype in ("checkbox", "radio") else erole
+        if etype in ("checkbox", "radio", "file") or erole in ("switch", "checkbox", "radio"):
+            label = etype if etype in ("checkbox", "radio", "file") else erole
+            if label == "file":
+                hint = "use browser action='upload' with ref and text=<local file path; comma-separate paths for multiple>"
+            else:
+                hint = "use browser action='check' with ref and text='true' or 'false' (or click only to toggle)"
             raise BrowserActionRejected(
                 "fill",
-                f"ref points to a {label}; fill cannot set it — use browser action='check' with ref and text='true' or 'false' (or click only to toggle).",
+                f"ref points to a {label}; fill cannot set it — {hint}.",
                 target=index,
             )
         if etype == "password":
@@ -696,6 +723,109 @@ class BrowserSession:
                 "checked": checked,
                 "type": effective,
                 "requested": wanted,
+                "value_observed": observed_ok,
+            },
+        )
+        return self._consumed(result)
+
+    @_serialized
+    def upload(self, ref: int, text: Any = "", timeout_ms: int = 8000) -> dict[str, Any]:
+        """Attach existing local file(s) to a file input ref from the page snapshot."""
+        if isinstance(text, (list, tuple)):
+            raw_paths = [str(p or "").strip() for p in text]
+        else:
+            # One path, or comma-separated paths for a multiple input.
+            # Commas inside a path are not supported by this text form.
+            raw_paths = [p.strip() for p in str(text or "").split(",")]
+        paths = [p for p in raw_paths if p]
+        if not paths:
+            raise BrowserActionRejected(
+                "upload",
+                "text is required: a local file path (comma-separate paths, or pass a list, for multiple files).",
+                target=ref,
+            )
+        if len(paths) > _MAX_UPLOAD_FILES:
+            raise BrowserActionRejected(
+                "upload",
+                f"too many files ({len(paths)}); upload at most {_MAX_UPLOAD_FILES} at once.",
+                target=ref,
+            )
+        try:
+            self._ensure()
+            handle, index = self._handle_for_ref(ref)
+        except Exception as exc:
+            raise BrowserActionRejected("upload", str(exc), target=ref) from exc
+        try:
+            kind = str(handle.evaluate(
+                "el => [el.tagName.toLowerCase(), el.type || '', el.disabled ? 'dis' : '', el.multiple ? 'multi' : '', el.accept || ''].join('|')"
+            ) or "")
+        except Exception:
+            kind = ""
+        _parts = kind.split("|")
+        tag = _parts[0] if _parts else ""
+        etype = _parts[1] if len(_parts) > 1 else ""
+        dis = _parts[2] if len(_parts) > 2 else ""
+        multi = _parts[3] if len(_parts) > 3 else ""
+        accept = "|".join(_parts[4:]) if len(_parts) > 4 else ""
+        if tag != "input" or etype != "file":
+            raise BrowserActionRejected(
+                "upload",
+                "ref does not point to a file input. Use fill for text inputs, select for native dropdowns, check for checkbox/radio/switch, or click to toggle.",
+                target=index,
+            )
+        if dis == "dis":
+            raise BrowserActionRejected("upload", "ref points to a disabled file input; it cannot receive files.", target=index)
+        if multi != "multi" and len(paths) > 1:
+            raise BrowserActionRejected(
+                "upload",
+                f"this file input accepts a single file, but {len(paths)} paths were given. Pass one path or use a multiple file input.",
+                target=index,
+            )
+        # Validate every local path before dispatch: a partially valid
+        # upload must never become an ambiguous outcome.
+        for path in paths:
+            if not os.path.isabs(path):
+                raise BrowserActionRejected(
+                    "upload",
+                    f"file path must be absolute: {path!r}. Resolve it first (for example with files action='list').",
+                    target=index,
+                )
+            if not os.path.isfile(path):
+                raise BrowserActionRejected(
+                    "upload",
+                    f"file path does not exist or is not a file: {path}.",
+                    target=index,
+                )
+        names = [os.path.basename(p) for p in paths]
+        self._clear_snapshot()
+        try:
+            if hasattr(handle, "set_input_files"):
+                handle.set_input_files(paths, timeout=timeout_ms)
+            else:
+                raise BrowserActionOutcomeUnknown("upload", "driver handle has no set_input_files.", target=index)
+        except BrowserActionOutcomeUnknown:
+            self._clear_snapshot()
+            raise
+        except Exception as exc:
+            self._clear_snapshot()
+            raise BrowserActionOutcomeUnknown("upload", str(exc), target=index) from exc
+        try:
+            observed_raw = handle.evaluate("el => Array.from(el.files || []).map(f => f.name)") or []
+            observed = [str(x or "") for x in observed_raw] if isinstance(observed_raw, (list, tuple)) else []
+            observed_ok = True
+        except Exception:
+            observed, observed_ok = [], False
+        confirmed = observed_ok and observed == names
+        self._clear_snapshot()
+        result = action_completed_result(
+            "upload", index, driver="playwright", reported_ok=confirmed,
+            effect_confirmed=confirmed,
+            verification={
+                "ok": confirmed,
+                "files": observed,
+                "requested": names,
+                "accept": accept,
+                "multiple": multi == "multi",
                 "value_observed": observed_ok,
             },
         )
