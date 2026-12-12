@@ -281,6 +281,37 @@ def _screen_validate(args: dict[str, Any], _ctx: Any) -> Optional[dict[str, Any]
     return None
 
 
+_MISSION_AGENTS = {
+    "generalist", "researcher", "architect", "implementer",
+    "tester", "security", "reviewer", "verifier",
+}
+
+
+def _mission_validate(args: dict[str, Any], _ctx: Any) -> Optional[dict[str, Any]]:
+    action = str((args or {}).get("action") or "").strip().lower()
+    valid = {"start", "status", "steer", "cancel", "rollback"}
+    if action not in valid:
+        return _invalid("mission", f"mission action must be one of: {', '.join(sorted(valid))}.")
+    if action == "start":
+        if not str(args.get("goal") or "").strip():
+            return _invalid("mission", "goal is required to start a mission.")
+        raw = args.get("max_steps")
+        if raw is not None and raw != "":
+            if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+                return _invalid("mission", "max_steps must be a number of steps (1-50), for example 20.")
+            args["max_steps"] = max(1, min(int(raw), 50))
+        agent_id = str(args.get("agent_id") or "").strip()
+        if agent_id and agent_id not in _MISSION_AGENTS:
+            return _invalid("mission", f"agent_id must be one of: {', '.join(sorted(_MISSION_AGENTS))}.")
+    if action == "steer":
+        if not str(args.get("mission_id") or "").strip() or not str(args.get("instruction") or "").strip():
+            return _invalid("mission", "mission_id and instruction are required to steer.")
+    if action in ("cancel", "rollback"):
+        if not str(args.get("mission_id") or "").strip():
+            return _invalid("mission", f"mission_id is required to {action}.")
+    return None
+
+
 def _local_mcp_validate(args: dict[str, Any], _ctx: Any) -> Optional[dict[str, Any]]:
     action = str((args or {}).get("action") or "list").strip().lower()
     valid = {"list", "call", "add", "remove", "enable", "disable"}
@@ -1287,6 +1318,7 @@ def _register_builtin_desktop_tools() -> None:
             "max_steps": {"type": "INTEGER"},
         },
         required=("action",),
+        validate=_mission_validate,
         handler=v3_mission,
     ))
     from hark.tools.self_inspect import run_self_inspect, self_inspect_mutating, self_inspect_validate

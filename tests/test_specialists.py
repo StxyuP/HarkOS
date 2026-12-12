@@ -263,7 +263,7 @@ def test_voice_mission_start_unknown_specialist_is_tool_error(home, core, monkey
         {},
     )
     assert "error" in out
-    assert "does-not-exist" in str(out["error"]) or "Unknown specialist" in str(out["error"])
+    assert "agent_id must be one of" in str(out["error"]) or "Unknown specialist" in str(out["error"])
 
 
 def test_voice_mission_start_without_agent_id_still_auto_routes(home, core, monkeypatch):
@@ -285,6 +285,26 @@ def test_voice_mission_start_without_agent_id_still_auto_routes(home, core, monk
     )
     assert out.get("status") == "started", out
     assert seen["agent_id"] is None
+
+
+def test_mission_validate_is_wired_and_gates_bad_args():
+    """Round 21: mission had no validator; bad numerics reached the handler raw."""
+    import hark_tools
+
+    spec = hark_tools.REGISTRY.get("mission")
+    assert spec is not None and spec.validate is hark_tools._mission_validate
+
+    bad = hark_tools._mission_validate({"action": "start", "goal": "x", "max_steps": "abc"}, {})
+    assert bad and "max_steps must be a number" in bad["error"]
+    bad_agent = hark_tools._mission_validate(
+        {"action": "start", "goal": "x", "agent_id": "nope"}, {}
+    )
+    assert bad_agent and "agent_id must be one of" in bad_agent["error"]
+    args = {"action": "start", "goal": "x", "max_steps": 999}
+    assert hark_tools._mission_validate(args, {}) is None
+    assert args["max_steps"] == 50
+    missing = hark_tools._mission_validate({"action": "steer", "mission_id": "m1"}, {})
+    assert missing and "instruction" in missing["error"]
 
 
 def test_system_policy_tells_voice_model_how_to_pin_specialist(home, core):

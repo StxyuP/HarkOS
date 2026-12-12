@@ -437,7 +437,10 @@ def v3_mission(
         goal = str(args.get("goal") or "").strip()
         if not goal:
             return {"error": "goal is required to start a mission."}
-        max_steps = max(1, min(int(args.get("max_steps") or 20), 50))
+        try:
+            max_steps = max(1, min(int(args.get("max_steps") or 20), 50))
+        except (TypeError, ValueError):
+            return {"error": "max_steps must be a number of steps (1-50), for example 20."}
         agent_id = str(args.get("agent_id") or "").strip() or None
         try:
             new_id = core.start_mission(goal, max_steps=max_steps, agent_id=agent_id)
