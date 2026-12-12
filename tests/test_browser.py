@@ -357,6 +357,66 @@ def test_browser_snapshot_lists_child_frame_rows():
     assert session._snapshot_labels[2] == "Frame note"
 
 
+def test_browser_read_combines_frames_and_caps_head_tail():
+    """Round-12 gate: read spans frames and keeps both ends under the cap."""
+    from hark.tools.browser import BrowserSession
+
+    class Frame:
+        def __init__(self, text):
+            self._text = text
+            self.frames = [self]
+        def evaluate(self, _js):
+            return self._text
+
+    class Page(Frame):
+        url = "https://example.com/"
+        def __init__(self, text, frames):
+            super().__init__(text)
+            self.frames = frames
+        def title(self):
+            return "Example"
+
+    main = Page("HEAD-START " + ("x" * 5000) + " FINAL-TAIL", frames=[])
+    child = Frame("frame body")
+    main.frames = [main, child]
+
+    session = BrowserSession()
+    session.page = main
+    result = session.read(limit=600)
+
+    assert len(result["text"]) <= 600
+    assert result["text"].startswith("HEAD-START")
+    assert result["text"].endswith("frame body")
+    assert "FINAL-TAIL" in result["text"]
+    assert "chars omitted" in result["text"]
+    assert result["chars"] > 600
+    assert result["frames"] == 2
+    assert result["truncated"] is True
+
+
+def test_browser_read_single_frame_uncapped_shape():
+    """Round-12 regression: short single-frame pages keep the old shape."""
+    from hark.tools.browser import BrowserSession
+
+    class Page:
+        url = "https://example.com/"
+        frames = []
+        def __init__(self):
+            self.frames = [self]
+        def title(self):
+            return "Example"
+        def evaluate(self, _js):
+            return "Hello read"
+
+    session = BrowserSession()
+    session.page = Page()
+    result = session.read()
+
+    assert result == {
+        "status": "ok", "url": "https://example.com/", "title": "Example",
+        "text": "Hello read", "chars": 10, "frames": 1,
+    }
+
 def test_playwright_tabs_switch_and_media_without_live_bsk():
     """Playwright BrowserSession now implements tabs/switch_tab/media_tab
     natively (same shapes as the BSK driver), so the YouTube flow works

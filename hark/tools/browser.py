@@ -97,6 +97,26 @@ def _parse_seek_delta(seek: str) -> tuple[str, float]:
         raise ValueError("seek must be a time such as '+30', '-15', '120', or '2:15'.") from exc
 
 
+_VISIBLE_TEXT_JS = """() => {
+  const collect = (root) => {
+    let out = '';
+    for (const n of root.childNodes) {
+      if (n.nodeType === 3) { out += n.textContent; continue; }
+      if (n.nodeType !== 1) continue;
+      const cs = getComputedStyle(n);
+      const rect = n.getBoundingClientRect();
+      if (cs.display === 'none' || cs.visibility === 'hidden' || (rect.width === 0 && rect.height === 0)) continue;
+      if (n.tagName === 'SCRIPT' || n.tagName === 'STYLE') continue;
+      out += collect(n.shadowRoot || n);
+      const block = cs.display === 'block' || cs.display === 'flex' || cs.display === 'grid' || cs.display === 'list-item';
+      if (block) out += '\\n';
+    }
+    return out;
+  };
+  return collect(document.body || document.documentElement);
+}"""
+
+
 def _host_matches(url: str, domains: tuple[str, ...]) -> bool:
     """Return True when the URL host equals or is a subdomain of a known media domain."""
     host = (urllib.parse.urlsplit(str(url or "")).hostname or "").lower().rstrip(".")
@@ -259,11 +279,40 @@ class BrowserSession:
 
     @_serialized
     def read(self, limit: int = 4000) -> dict[str, Any]:
+        """Return visible text from the page and its frames, head and tail capped."""
         page = self._ensure()
-        raw = str(page.evaluate("() => (document.body && document.body.innerText) || ''") or "").strip()
+        frames: list[Any] = [page]
+        try:
+            frames.extend(page.frames[1:])
+        except Exception:
+            pass
+        parts: list[str] = []
+        frames_read = 0
+        for frame in frames:
+            try:
+                text = str(frame.evaluate(_VISIBLE_TEXT_JS) or "").strip()
+            except Exception:
+                continue
+            if text:
+                parts.append(text)
+                frames_read += 1
+        raw = "\n".join(parts).strip()
         cap = max(200, min(int(limit or 4000), 16000))
-        clipped = raw[:cap] + (" …[truncated]" if len(raw) > cap else "")
-        return {"status": "ok", "url": page.url, "title": page.title(), "text": clipped, "chars": len(raw)}
+        truncated = len(raw) > cap
+        if truncated:
+            cut = cap - 28
+            head = max(1, (cut * 2) // 3)
+            tail = max(1, cut - head)
+            clipped = raw[:head] + f"\n…[{len(raw) - head - tail} chars omitted]…\n" + raw[-tail:]
+        else:
+            clipped = raw
+        result: dict[str, Any] = {
+            "status": "ok", "url": page.url, "title": page.title(),
+            "text": clipped, "chars": len(raw), "frames": frames_read,
+        }
+        if truncated:
+            result["truncated"] = True
+        return result
 
     @_serialized
     def scroll(self, direction: str = "down", amount: int = 600) -> dict[str, Any]:
