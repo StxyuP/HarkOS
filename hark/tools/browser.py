@@ -287,75 +287,97 @@ class BrowserSession:
             # no signal — indistinguishable from "empty page". Say it.
             return {"status": "snapshot", "url": page.url, "title": page.title(),
                     "count": 0, "elements": [], "note": "no page is open (about:blank); run browser action='open' with a URL first"}
-        nodes = page.locator(_ELEMENTS)
-        count = min(int(nodes.count()), max(1, min(int(limit), _MAX_ELEMENTS)))
+        frames: list[Any] = [page]
+        try:
+            # Round 11: child frames used to be invisible to snapshot, so
+            # forms embedded in iframes could not be acted on at all. The
+            # main locator already pierces open shadow DOM; frames are
+            # listed explicitly and capped together. Handles from frame
+            # locators dispatch like main-page handles.
+            for fr in page.frames[1:]:
+                frames.append(fr)
+        except Exception:
+            frames = [page]
+        max_rows = max(1, min(int(limit), _MAX_ELEMENTS))
         rows: list[dict[str, Any]] = []
-        for i in range(count):
-            node = nodes.nth(i)
+        for frame_idx, frame in enumerate(frames):
+            if len(rows) >= max_rows:
+                break
             try:
-                # Visibility gate (round 6): hidden options/menus exist in
-                # the DOM, so a closed custom dropdown used to advertise
-                # refs the user cannot see or click. Skip invisible nodes;
-                # refs are the index into visible rows, not DOM order.
-                try:
-                    if not node.is_visible():
-                        # File inputs are routinely display:none behind a
-                        # styled button; set_input_files works on them, so
-                        # keep hidden file inputs (round 9) but skip other
-                        # hidden controls/menus.
-                        try:
-                            hidden_type = str(node.evaluate("n => n.type || ''") or "")
-                        except Exception:
-                            hidden_type = ""
-                        if hidden_type != "file":
-                            continue
-                except Exception:
-                    pass
-                name = (node.get_attribute("aria-label") or node.inner_text(timeout=500) or "").strip()
-                if not name:
-                    name = (node.get_attribute("placeholder") or node.get_attribute("name") or "").strip()
-                handle = node.element_handle(timeout=500)
-                if handle is None:
-                    continue
-                label = name[:120]
-                ref = len(rows)
-                self._snapshot_handles[ref] = handle
-                self._snapshot_labels[ref] = label
-                row: dict[str, Any] = {"ref": ref, "tag": node.evaluate("n => n.tagName.toLowerCase()"), "name": label}
-                # Round 7/8: a bare checkbox/radio row hides its state, so
-                # callers toggled blindly. Surface checked/type when cheap.
-                # Native inputs report via el.type/el.checked; custom ARIA
-                # widgets (role=switch/checkbox/radio) via attributes.
-                try:
-                    state = str(handle.evaluate(
-                        "el => [(el.type||''), (el.checked===true?'1':(el.checked===false?'0':'')), (el.getAttribute('role')||''), (el.getAttribute('aria-checked')||'')].join('|')"
-                    ) or "")
-                    parts = (state.split("|") + ["", "", "", ""])[:4]
-                    stype, schecked, srole, saria = parts
-                    effective = stype if stype in ("checkbox", "radio") else (srole if srole in ("switch", "checkbox", "radio") else "")
-                    if effective:
-                        row["type"] = effective
-                        if schecked in ("0", "1"):
-                            row["checked"] = schecked == "1"
-                        elif saria in ("true", "false"):
-                            row["checked"] = saria == "true"
-                    elif stype == "file":
-                        row["type"] = "file"
-                        # accept/multiple are capabilities the caller needs
-                        # before choosing an upload action (round 9).
-                        try:
-                            accept = str(handle.evaluate("el => el.accept || ''") or "")
-                            if accept:
-                                row["accept"] = accept[:120]
-                            if bool(handle.evaluate("el => !!el.multiple")):
-                                row["multiple"] = True
-                        except Exception:
-                            pass
-                except Exception:
-                    pass
-                rows.append(row)
+                nodes = frame.locator(_ELEMENTS)
+                total = int(nodes.count())
             except Exception:
                 continue
+            for i in range(total):
+                if len(rows) >= max_rows:
+                    break
+                node = nodes.nth(i)
+                try:
+                    # Visibility gate (round 6): hidden options/menus exist in
+                    # the DOM, so a closed custom dropdown used to advertise
+                    # refs the user cannot see or click. Skip invisible nodes;
+                    # refs are the index into visible rows, not DOM order.
+                    try:
+                        if not node.is_visible():
+                            # File inputs are routinely display:none behind a
+                            # styled button; set_input_files works on them, so
+                            # keep hidden file inputs (round 9) but skip other
+                            # hidden controls/menus.
+                            try:
+                                hidden_type = str(node.evaluate("n => n.type || ''") or "")
+                            except Exception:
+                                hidden_type = ""
+                            if hidden_type != "file":
+                                continue
+                    except Exception:
+                        pass
+                    name = (node.get_attribute("aria-label") or node.inner_text(timeout=500) or "").strip()
+                    if not name:
+                        name = (node.get_attribute("placeholder") or node.get_attribute("name") or "").strip()
+                    handle = node.element_handle(timeout=500)
+                    if handle is None:
+                        continue
+                    label = name[:120]
+                    ref = len(rows)
+                    self._snapshot_handles[ref] = handle
+                    self._snapshot_labels[ref] = label
+                    row: dict[str, Any] = {"ref": ref, "tag": node.evaluate("n => n.tagName.toLowerCase()"), "name": label}
+                    if frame_idx:
+                        row["frame"] = frame_idx
+                    # Round 7/8: a bare checkbox/radio row hides its state, so
+                    # callers toggled blindly. Surface checked/type when cheap.
+                    # Native inputs report via el.type/el.checked; custom ARIA
+                    # widgets (role=switch/checkbox/radio) via attributes.
+                    try:
+                        state = str(handle.evaluate(
+                            "el => [(el.type||''), (el.checked===true?'1':(el.checked===false?'0':'')), (el.getAttribute('role')||''), (el.getAttribute('aria-checked')||'')].join('|')"
+                        ) or "")
+                        parts = (state.split("|") + ["", "", "", ""])[:4]
+                        stype, schecked, srole, saria = parts
+                        effective = stype if stype in ("checkbox", "radio") else (srole if srole in ("switch", "checkbox", "radio") else "")
+                        if effective:
+                            row["type"] = effective
+                            if schecked in ("0", "1"):
+                                row["checked"] = schecked == "1"
+                            elif saria in ("true", "false"):
+                                row["checked"] = saria == "true"
+                        elif stype == "file":
+                            row["type"] = "file"
+                            # accept/multiple are capabilities the caller needs
+                            # before choosing an upload action (round 9).
+                            try:
+                                accept = str(handle.evaluate("el => el.accept || ''") or "")
+                                if accept:
+                                    row["accept"] = accept[:120]
+                                if bool(handle.evaluate("el => !!el.multiple")):
+                                    row["multiple"] = True
+                            except Exception:
+                                pass
+                    except Exception:
+                        pass
+                    rows.append(row)
+                except Exception:
+                    continue
         self._snapshot_url = page.url
         return {"status": "snapshot", "url": page.url, "title": page.title(), "count": len(rows), "elements": rows}
 

@@ -285,6 +285,76 @@ def test_browser_snapshot_skips_hidden_nodes_and_renumbers_refs():
     assert session._snapshot_labels[2] == "Confirm"
 
 
+def test_browser_snapshot_lists_child_frame_rows():
+    """Round-11 gate: iframe controls get refs (frame annotated), main rows first."""
+    from hark.tools.browser import BrowserSession
+
+    class Handle:
+        def __init__(self, label):
+            self.label = label
+        def is_visible(self):
+            return True
+        def evaluate(self, _js):
+            return "|||"
+
+    class Node:
+        def __init__(self, label):
+            self.label = label
+        def is_visible(self):
+            return True
+        def get_attribute(self, name):
+            return self.label if name == "aria-label" else ""
+        def inner_text(self, timeout=500):
+            return self.label
+        def element_handle(self, timeout=500):
+            return Handle(self.label)
+        def evaluate(self, _js):
+            return "div"
+
+    class Locator:
+        def __init__(self, nodes):
+            self.nodes = nodes
+        def count(self):
+            return len(self.nodes)
+        def nth(self, i):
+            return self.nodes[i]
+
+    class Frame:
+        url = "https://example.com/frame"
+        def __init__(self, nodes):
+            self._nodes = nodes
+        def title(self):
+            return "Frame"
+        def locator(self, _selector):
+            return Locator(self._nodes)
+
+    class Page:
+        url = "https://example.com/"
+        def __init__(self, nodes, frames):
+            self._nodes = nodes
+            self.frames = frames
+        def title(self):
+            return "Example"
+        def locator(self, _selector):
+            return Locator(self._nodes)
+
+    main = Page([Node("Main Save")], frames=[])
+    child = Frame([Node("Frame Save"), Node("Frame note")])
+    main.frames = [main, child]
+
+    session = BrowserSession()
+    session.page = main
+    result = session.snapshot()
+
+    assert result["count"] == 3
+    assert result["elements"] == [
+        {"ref": 0, "tag": "div", "name": "Main Save"},
+        {"ref": 1, "tag": "div", "name": "Frame Save", "frame": 1},
+        {"ref": 2, "tag": "div", "name": "Frame note", "frame": 1},
+    ]
+    # Handles survive under their refs so later actions dispatch into the frame.
+    assert set(session._snapshot_handles) == {0, 1, 2}
+    assert session._snapshot_labels[2] == "Frame note"
 
 
 def test_playwright_tabs_switch_and_media_without_live_bsk():
