@@ -57,3 +57,29 @@ def test_a_timeout_stops_the_process_tree_instead_of_waiting_for_a_child(tmp_pat
     elapsed = time.monotonic() - started
     assert "timed out" in str(out.get("error")), out
     assert elapsed < 12, f"the deadline must be a wall-clock bound, took {elapsed:.1f}s"
+
+
+def test_build_argv_pwsh_actually_launches_pwsh():
+    """_build_argv must not collapse pwsh onto Windows PowerShell 5.1."""
+    import os
+
+    from hark.tools.shell import _build_argv
+
+    if os.name != "nt":
+        pytest.skip("Windows shell selection only")
+    assert _build_argv("Write-Output hi", "pwsh")[0] == "pwsh.exe"
+    assert _build_argv("Write-Output hi", "powershell")[0] == "powershell.exe"
+    assert _build_argv("Write-Output hi", "ps")[0] == "powershell.exe"
+
+
+def test_pwsh_and_chain_runs(tmp_path):
+    """Round 18: && chains gate as read-only; on pwsh they must actually run."""
+    import shutil
+
+    from hark.tools.shell import win_run
+
+    if not shutil.which("pwsh"):
+        pytest.skip("pwsh not on PATH here")
+    out = win_run("Write-Output a && Write-Output b", cwd=str(tmp_path), shell="pwsh", timeout=15)
+    assert out["ok"] is True, out
+    assert out["stdout"].splitlines() == ["a", "b"]

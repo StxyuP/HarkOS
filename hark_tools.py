@@ -1170,7 +1170,7 @@ def _register_builtin_desktop_tools() -> None:
         properties={
             "command": {**_S},
             "cwd": {**_S},
-            "shell": {**_S, "enum": ["powershell", "cmd", "exec"]},
+            "shell": {**_S, "enum": ["powershell", "pwsh", "cmd", "exec"]},
             "timeout": {"type": "INTEGER"},
         },
         required=("command",),

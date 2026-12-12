@@ -117,7 +117,7 @@ def _build_argv(command: str, shell: str) -> list[str]:
     mode = str(shell or "powershell").strip().lower()
     if os.name == "nt":
         if mode in ("powershell", "ps", "pwsh"):
-            ps_exe = "powershell.exe"
+            ps_exe = "pwsh.exe" if mode == "pwsh" else "powershell.exe"
             utf8_cmd = (
                 "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); "
                 "$OutputEncoding = [System.Text.UTF8Encoding]::new($false); "

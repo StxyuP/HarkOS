@@ -61,7 +61,7 @@ def build_tool_catalog(
         _fn("end_call", "Hang up this voice call. Say a short goodbye first.", where="call"),
         _fn(
             "pause_listening",
-            "Stop listening to the microphone for a while (the user can also unmute any time).",
+            "Stop listening to the microphone for a while.",
             {"seconds": {"type": "INTEGER", "description": "How long, 5 to 600. Default 60."}},
             where="call",
         ),
