@@ -259,10 +259,25 @@ def edit_project_file(args: dict[str, Any]) -> dict[str, Any]:
     """Propose one small change and park it. Nothing is written until the user approves on screen."""
     if not _core().load_settings().get("file_edits", True):
         return {"error": "Project file edits are turned off in the hark settings."}
+    if not str(args.get("path") or "").strip():
+        return {"error": "A file path inside the project is required."}
     try:
         path = project_file(args.get("path"))
     except ValueError as exc:
         return {"error": str(exc)}
+    op = ""
+    if "op" in args and args.get("op") is not None:
+        op = str(args.get("op")).strip().lower()
+    if op == "":
+        op = "replace"
+    if op not in ("replace", "append"):
+        return {"error": "op must be replace or append."}
+    if op == "replace" and not str(args.get("old") or ""):
+        return {"error": "old is required: the exact text to replace."}
+    if op == "append" and not str(args.get("new") or ""):
+        return {"error": "new is required: the line to add."}
+    if not str(args.get("new") or ""):
+        return {"error": "new is required: the replacement text."}
     if not path.is_file():
         return _missing(args.get("path"))
     try:
@@ -272,7 +287,6 @@ def edit_project_file(args: dict[str, Any]) -> dict[str, Any]:
     except (OSError, UnicodeDecodeError) as exc:
         return {"error": f"Could not read it: {exc}"}
 
-    op = str(args.get("op") or "replace").strip().lower()
     if op == "replace":
         old = str(args.get("old") or "")
         new = str(args.get("new") or "")
@@ -415,6 +429,8 @@ def undo_project_file(args: dict[str, Any]) -> dict[str, Any]:
     """Put back the newest backup of one file, keeping what it replaces."""
     if not _core().load_settings().get("file_edits", True):
         return {"error": "Project file edits are turned off in the hark settings."}
+    if not str(args.get("path") or "").strip():
+        return {"error": "A file path inside the project is required."}
     try:
         path = project_file(args.get("path"))
     except ValueError as exc:
@@ -426,10 +442,14 @@ def undo_project_file(args: dict[str, Any]) -> dict[str, Any]:
         return {"error": "There is no backup to undo for that file."}
     newest = backups[-1]
     try:
+        newest_text = newest.read_text(encoding="utf-8")
+    except OSError as exc:
+        return {"error": f"Could not read the backup: {exc}"}
+    try:
         stamp = _dt.datetime.now().strftime("%Y%m%d-%H%M%S")
         (path.parent / f"{path.name}.redo-{stamp}").write_text(path.read_text(encoding="utf-8"),
                                                               encoding="utf-8")
-        path.write_text(newest.read_text(encoding="utf-8"), encoding="utf-8")
+        path.write_text(newest_text, encoding="utf-8")
         newest.rename(newest.with_name(f"{newest.name}.used"))
     except OSError as exc:
         return {"error": f"Could not undo it: {exc}"}

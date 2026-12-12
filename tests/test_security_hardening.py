@@ -89,6 +89,8 @@ def test_legacy_edit_line_and_undo_edit_are_mutating(tmp_path, monkeypatch):
         "load_settings",
         lambda: {**hark_core.DEFAULT_SETTINGS, "project_root": str(tmp_path), "file_tools": True, "file_edits": True},
     )
+    (tmp_path / "a.py").write_text("print(1)\n", encoding="utf-8")
+    (tmp_path / "a.py.bak-20260101-000000").write_text("print(0)\n", encoding="utf-8")
     hark_core.APPROVAL_QUEUE.clear()
     res = hark_core.run_server_tool("undo_edit", {"path": "a.py"}, context={})
     assert res["status"] == "needs_approval"

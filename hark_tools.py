@@ -212,6 +212,13 @@ def _files_validate(args: dict[str, Any], _ctx: Any) -> Optional[dict[str, Any]]
         return _invalid("files", "A search pattern is required.")
     if action == "find" and not str(args.get("pattern") or args.get("glob") or "").strip():
         return _invalid("files", "A search pattern is required (pattern or glob).")
+    for numeric_field in ("offset", "limit", "depth"):
+        raw_num = args.get(numeric_field)
+        if raw_num is None or raw_num == "":
+            continue
+        if isinstance(raw_num, bool) or not isinstance(raw_num, (int, float)):
+            return _invalid("files", f"{numeric_field} must be a number, for example 1.")
+        args[numeric_field] = int(raw_num)
     return None
 
 
@@ -515,6 +522,7 @@ def register_core_tools(core: Any) -> None:
             "limit": {"type": "INTEGER"},
         },
         required=("path",),
+        validate=lambda a, c: _files_validate({**a, "action": "read"}, c),
         # Same scope rules as files(action='read'); the old project_file reader rejected
         # absolute paths and dotfiles, so the "alias" failed where files succeeded.
         handler=lambda a, ctx: v3_files({"action": "read", "path": a.get("path"),
@@ -551,6 +559,7 @@ def register_core_tools(core: Any) -> None:
         },
         required=("path", "new"),
         mutating=True,
+        validate=_edit_line_validate,
         handler=lambda a, _ctx: _core().edit_project_file(a),
     ))
     REGISTRY.register(ToolSpec(
@@ -563,6 +572,7 @@ def register_core_tools(core: Any) -> None:
         properties={"path": {**_S}},
         required=("path",),
         mutating=True,
+        validate=_undo_edit_validate,
         handler=lambda a, _ctx: _core().undo_project_file(a),
     ))
 
@@ -1103,6 +1113,61 @@ def v3_forge(args: dict[str, Any], context: Optional[dict[str, Any]] = None) -> 
     return _forge_dispatch_mod.v3_forge(
         args, context, core_resolver=_core, emit_progress_fn=_emit_progress, registry=REGISTRY,
     )
+
+
+def _edit_line_validate(args: dict[str, Any], _ctx: Any) -> Optional[dict[str, Any]]:
+    """Gate edit_line before parking: shape and target text must check out."""
+    if not str(args.get("path") or "").strip():
+        return _invalid("edit_line", "edit_line requires path.")
+    op = str(args.get("op") or "replace").strip().lower()
+    if op not in ("replace", "append"):
+        return _invalid("edit_line", "op must be replace or append.")
+    if op == "replace" and not str(args.get("old") or ""):
+        return _invalid("edit_line", "old is required: the exact text to replace.")
+    if not str(args.get("new") or ""):
+        return _invalid("edit_line", "new is required: the replacement text.")
+    if len(str(args.get("old") or "")) > 4000 or len(str(args.get("new") or "")) > 4000:
+        return _invalid("edit_line", "That change is too big for a spoken edit. Use files(action='edit') or mission.")
+    try:
+        from hark_files import _FILE_MAX_BYTES, project_file
+
+        target = project_file(args.get("path"))
+    except ValueError as exc:
+        return _invalid("edit_line", str(exc))
+    if not target.is_file():
+        return _invalid("edit_line", f"No file at {args.get('path')}.")
+    try:
+        if target.stat().st_size > _FILE_MAX_BYTES:
+            return _invalid("edit_line", "That file is too big for a spoken edit. Change it with files(action='edit') or mission.")
+        text = target.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        return _invalid("edit_line", f"Could not read it: {exc}")
+    if op == "replace":
+        old = str(args.get("old") or "")
+        count = text.count(old)
+        if count == 0:
+            return _invalid("edit_line", "That exact text is not in the file. read_file first, then copy it exactly.")
+        if count > 1:
+            return _invalid("edit_line", f"That text appears {count} times. Include more of the line so it is unique.")
+    return None
+
+
+def _undo_edit_validate(args: dict[str, Any], _ctx: Any) -> Optional[dict[str, Any]]:
+    """Gate undo_edit before parking: a backup must actually exist."""
+    if not str(args.get("path") or "").strip():
+        return _invalid("undo_edit", "undo_edit requires path.")
+    try:
+        from hark_files import project_file
+
+        target = project_file(args.get("path"))
+    except ValueError as exc:
+        return _invalid("undo_edit", str(exc))
+    if not target.is_file():
+        return _invalid("undo_edit", f"No file at {args.get('path')}.")
+    backups = [b for b in sorted(target.parent.glob(f"{target.name}.bak-*")) if not b.name.endswith(".used")]
+    if not backups:
+        return _invalid("undo_edit", "There is no backup to undo for that file.")
+    return None
 
 
 def _register_builtin_desktop_tools() -> None:
