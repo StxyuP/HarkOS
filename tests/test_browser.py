@@ -839,8 +839,27 @@ def test_browser_select_accepts_label_and_value_and_confirms_value():
 
 
 def _check_probe_session(kind, checked):
-    """Round-7 probe session: Handle.evaluate returns the kind string."""
+    """Round-7/8 probe session: fake Playwright handle/node sharing one kind parser."""
     from hark.tools.browser import BrowserSession
+
+    def _evaluate(js):
+        if "checked===true" in js:
+            # snapshot state: type|checked|role|aria-checked
+            p = (kind.split("|") + ["", "", "", ""])[:4]
+            if p[0] == "input":
+                return f"{p[1]}|{'1' if checked else '0'}||"
+            return f"||{p[2]}|{'true' if checked else 'false'}"
+        if "isContentEditable" in js:
+            # fill() kind: tag|type|ro|dis|ce|role (6 fields)
+            p = (kind.split("|") + ["", "", "", "", "", ""])[:6]
+            role = p[2] if p[0] != "input" else ""
+            return "|".join([p[0], p[1], "", "", "", role])
+        if "getAttribute('role')" in js:
+            # check() kind: tag|type|role|dis
+            return kind
+        if "n => n.tagName.toLowerCase()" in js:
+            return kind.split("|")[0]
+        return kind
 
     class Handle:
         def __init__(self):
@@ -855,7 +874,9 @@ def _check_probe_session(kind, checked):
         def is_checked(self):
             return self.checked
         def evaluate(self, js):
-            return kind
+            return _evaluate(js)
+        def fill(self, text, timeout=8000):
+            raise AssertionError("fill must not dispatch for rejected kinds")
 
     handle = Handle()
 
@@ -865,12 +886,7 @@ def _check_probe_session(kind, checked):
         def element_handle(self, timeout=500): return handle
         def is_visible(self): return True
         def evaluate(self, js):
-            if "tagName.toLowerCase()" in js and "type" not in js:
-                return "input"
-            state = (kind.split("|") + ["", "", ""])[:3]
-            if "checked===true" in js:
-                return f"{state[1]}|{'1' if checked else '0'}"
-            return kind
+            return _evaluate(js)
 
     class Locator:
         def count(self): return 1
@@ -911,7 +927,7 @@ def test_browser_check_rejects_non_checkable_radio_uncheck_and_bad_text():
     from hark.tools.browser import BrowserActionRejected
 
     session, handle = _check_probe_session("button||", False)
-    with pytest.raises(BrowserActionRejected, match="does not point to a checkbox or radio"):
+    with pytest.raises(BrowserActionRejected, match="checkbox, radio, or switch"):
         session.check(0, "true")
     assert handle.calls == []
     assert 0 in session._snapshot_handles
@@ -927,6 +943,35 @@ def test_browser_check_rejects_non_checkable_radio_uncheck_and_bad_text():
     assert handle.calls == []
 
 
+def test_browser_check_covers_aria_switch_checkbox_radio():
+    session, handle = _check_probe_session("span||switch", True)
+    result = session.check(0, "true")
+    assert handle.calls == ["check"]
+    assert result["verification"]["type"] == "switch"
+    assert result["verification"]["checked"] is True
+
+    session, handle = _check_probe_session("span||checkbox", False)
+    result = session.check(0, "true")
+    assert handle.calls == ["check"]
+    assert result["verification"]["type"] == "checkbox"
+
+    session, handle = _check_probe_session("button||switch", False)
+    result = session.check(0, "true")
+    assert handle.calls == ["check"]
+    assert result["verification"]["type"] == "switch"
+
+    session, handle = _check_probe_session("span||radio", False)
+    result = session.check(0, "true")
+    assert handle.calls == ["check"]
+    assert result["verification"]["type"] == "radio"
+
+
+def test_browser_snapshot_surfaces_aria_checked_state():
+    session, _handle = _check_probe_session("span||switch", True)
+    rows = session.snapshot()["elements"]
+    assert rows == [{"ref": 0, "tag": "span", "name": "X", "type": "switch", "checked": True}]
+
+
 def test_browser_fill_rejects_checkbox_and_radio_pointing_to_check():
     from hark.tools.browser import BrowserActionRejected
 
@@ -936,6 +981,15 @@ def test_browser_fill_rejects_checkbox_and_radio_pointing_to_check():
         with pytest.raises(BrowserActionRejected, match="action='check'"):
             session.fill(0, "true")
         assert 0 in session._snapshot_handles
+
+
+def test_browser_fill_rejects_aria_switch_pointing_to_check():
+    from hark.tools.browser import BrowserActionRejected
+
+    session, handle = _check_probe_session("span||switch", True)
+    with pytest.raises(BrowserActionRejected, match="action='check'"):
+        session.fill(0, "true")
+    assert 0 in session._snapshot_handles
 
 
 def test_browser_select_rejects_unknown_disabled_and_non_select_before_dispatch():

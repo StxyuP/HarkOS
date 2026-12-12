@@ -17,7 +17,7 @@ from .browser_contract import (
     action_completed_result, action_rejected_result, action_unknown_result,
 )
 
-_ELEMENTS = "a, button, input, select, textarea, [role=button], [role=link], [role=tab], [role=menuitem], [role=option], [role=combobox], [contenteditable=true]"
+_ELEMENTS = "a, button, input, select, textarea, [role=button], [role=link], [role=tab], [role=menuitem], [role=option], [role=combobox], [role=switch], [role=checkbox], [role=radio], [contenteditable=true]"
 _MAX_ELEMENTS = 80
 
 _DOMAIN_LIKE_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9-]+)+(?:[:/?#].*)?$")
@@ -310,17 +310,23 @@ class BrowserSession:
                 self._snapshot_handles[ref] = handle
                 self._snapshot_labels[ref] = label
                 row: dict[str, Any] = {"ref": ref, "tag": node.evaluate("n => n.tagName.toLowerCase()"), "name": label}
-                # Round 7: a bare checkbox/radio row hides its state, so
+                # Round 7/8: a bare checkbox/radio row hides its state, so
                 # callers toggled blindly. Surface checked/type when cheap.
+                # Native inputs report via el.type/el.checked; custom ARIA
+                # widgets (role=switch/checkbox/radio) via attributes.
                 try:
                     state = str(handle.evaluate(
-                        "el => (el.type||'') + '|' + (el.checked===true?'1':(el.checked===false?'0':''))"
+                        "el => [(el.type||''), (el.checked===true?'1':(el.checked===false?'0':'')), (el.getAttribute('role')||''), (el.getAttribute('aria-checked')||'')].join('|')"
                     ) or "")
-                    stype, schecked = (state.split("|") + ["", ""])[:2]
-                    if stype in ("checkbox", "radio"):
-                        row["type"] = stype
+                    parts = (state.split("|") + ["", "", "", ""])[:4]
+                    stype, schecked, srole, saria = parts
+                    effective = stype if stype in ("checkbox", "radio") else (srole if srole in ("switch", "checkbox", "radio") else "")
+                    if effective:
+                        row["type"] = effective
                         if schecked in ("0", "1"):
                             row["checked"] = schecked == "1"
+                        elif saria in ("true", "false"):
+                            row["checked"] = saria == "true"
                 except Exception:
                     pass
                 rows.append(row)
@@ -381,11 +387,11 @@ class BrowserSession:
         # burned snapshot or an 8-second hang.
         try:
             kind = str(handle.evaluate(
-                "el => el.tagName.toLowerCase() + '|' + (el.type||'') + '|' + (el.readOnly?'ro':'') + '|' + (el.disabled?'dis':'') + '|' + (el.isContentEditable?'ce':'')"
+                "el => el.tagName.toLowerCase() + '|' + (el.type||'') + '|' + (el.readOnly?'ro':'') + '|' + (el.disabled?'dis':'') + '|' + (el.isContentEditable?'ce':'') + '|' + (el.getAttribute('role')||'')"
             ) or "")
         except Exception:
             kind = ""
-        tag, etype, ro, dis, ce = (kind.split("|") + ["", "", "", "", ""])[:5]
+        tag, etype, ro, dis, ce, erole = (kind.split("|") + ["", "", "", "", "", ""])[:6]
         if tag == "select":
             raise BrowserActionRejected(
                 "fill",
@@ -396,10 +402,11 @@ class BrowserSession:
             raise BrowserActionRejected("fill", "ref points to a disabled element; it cannot be filled.", target=index)
         if ro == "ro":
             raise BrowserActionRejected("fill", "ref points to a readonly element; it cannot be filled.", target=index)
-        if etype in ("checkbox", "radio"):
+        if etype in ("checkbox", "radio") or erole in ("switch", "checkbox", "radio"):
+            label = etype if etype in ("checkbox", "radio") else erole
             raise BrowserActionRejected(
                 "fill",
-                f"ref points to a {etype}; fill cannot set it — use browser action='check' with ref and text='true' or 'false' (or click only to toggle).",
+                f"ref points to a {label}; fill cannot set it — use browser action='check' with ref and text='true' or 'false' (or click only to toggle).",
                 target=index,
             )
         if etype == "password":
@@ -639,20 +646,23 @@ class BrowserSession:
             raise BrowserActionRejected("check", str(exc), target=ref) from exc
         try:
             kind = str(handle.evaluate(
-                "el => (el.tagName||'').toLowerCase() + '|' + (el.type||'') + '|' + (el.disabled?'dis':'')"
+                "el => [el.tagName.toLowerCase(), el.type||'', el.getAttribute('role')||'', el.disabled?'dis':''].join('|')"
             ) or "")
         except Exception:
             kind = ""
-        tag, etype, dis = (kind.split("|") + ["", "", ""])[:3]
-        if tag != "input" or etype not in ("checkbox", "radio"):
+        _parts = (kind.split("|") + ["", "", "", ""])[:4]
+        tag, etype, erole, dis = _parts
+        # Effective checkable kind: native input type wins, else ARIA role.
+        effective = etype if (tag == "input" and etype in ("checkbox", "radio")) else (erole if erole in ("switch", "checkbox", "radio") else "")
+        if not effective:
             raise BrowserActionRejected(
                 "check",
-                "ref does not point to a checkbox or radio. Use fill for text inputs, select for native dropdowns, or click to toggle.",
+                "ref does not point to a checkbox, radio, or switch. Use fill for text inputs, select for native dropdowns, or click to toggle.",
                 target=index,
             )
         if dis == "dis":
             raise BrowserActionRejected("check", "ref points to a disabled element; it cannot be changed.", target=index)
-        if etype == "radio" and not wanted:
+        if effective == "radio" and not wanted:
             raise BrowserActionRejected(
                 "check",
                 "a radio cannot be unchecked directly; check another radio in the same group instead.",
@@ -684,7 +694,7 @@ class BrowserSession:
             verification={
                 "ok": confirmed,
                 "checked": checked,
-                "type": etype,
+                "type": effective,
                 "requested": wanted,
                 "value_observed": observed_ok,
             },
