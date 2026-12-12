@@ -417,6 +417,95 @@ def test_browser_read_single_frame_uncapped_shape():
         "text": "Hello read", "chars": 10, "frames": 1,
     }
 
+
+def test_browser_read_reports_unreadable_frames():
+    """Round-13 gate: a frame that fails evaluate is counted, not silent."""
+    from hark.tools.browser import BrowserSession
+
+    class Frame:
+        def __init__(self, text):
+            self._text = text
+            self.frames = [self]
+        def evaluate(self, _js):
+            return self._text
+
+    class BrokenFrame(Frame):
+        def evaluate(self, _js):
+            raise RuntimeError("cross-origin denied")
+
+    class Page(Frame):
+        url = "https://example.com/"
+        def __init__(self, text, frames):
+            super().__init__(text)
+            self.frames = frames
+        def title(self):
+            return "Example"
+
+    main = Page("main body", frames=[])
+    main.frames = [main, BrokenFrame(None)]
+
+    session = BrowserSession()
+    session.page = main
+    result = session.read()
+
+    assert result["text"] == "main body"
+    assert result["frames"] == 1
+    assert result["frames_unread"] == 1
+
+
+def test_browser_snapshot_reports_skipped_frames():
+    """Round-13 gate: a frame whose locator fails is counted, not silent."""
+    from hark.tools.browser import BrowserSession
+
+    class BrokenLocator:
+        def count(self):
+            raise RuntimeError("frame detached")
+
+    class BrokenFrame:
+        def locator(self, _selector):
+            return BrokenLocator()
+
+    class Page:
+        url = "https://example.com/"
+        def __init__(self, frames):
+            self.frames = frames
+        def title(self):
+            return "Example"
+
+    class Node:
+        def is_visible(self):
+            return True
+        def get_attribute(self, name):
+            return "Main Save" if name == "aria-label" else ""
+        def inner_text(self, timeout=500):
+            return "Main Save"
+        def element_handle(self, timeout=500):
+            return object()
+        def evaluate(self, _js):
+            return "div"
+
+    class Locator:
+        def __init__(self, nodes):
+            self.nodes = nodes
+        def count(self):
+            return len(self.nodes)
+        def nth(self, i):
+            return self.nodes[i]
+
+    class MainPage(Page):
+        def locator(self, _selector):
+            return Locator([Node()])
+
+    main = MainPage(frames=[])
+    main.frames = [main, BrokenFrame()]
+
+    session = BrowserSession()
+    session.page = main
+    result = session.snapshot()
+
+    assert result["count"] == 1
+    assert result["frames_skipped"] == 1
+
 def test_playwright_tabs_switch_and_media_without_live_bsk():
     """Playwright BrowserSession now implements tabs/switch_tab/media_tab
     natively (same shapes as the BSK driver), so the YouTube flow works

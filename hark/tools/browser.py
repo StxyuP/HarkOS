@@ -288,10 +288,12 @@ class BrowserSession:
             pass
         parts: list[str] = []
         frames_read = 0
+        frames_unread = 0
         for frame in frames:
             try:
                 text = str(frame.evaluate(_VISIBLE_TEXT_JS) or "").strip()
             except Exception:
+                frames_unread += 1
                 continue
             if text:
                 parts.append(text)
@@ -310,6 +312,8 @@ class BrowserSession:
             "status": "ok", "url": page.url, "title": page.title(),
             "text": clipped, "chars": len(raw), "frames": frames_read,
         }
+        if frames_unread:
+            result["frames_unread"] = frames_unread
         if truncated:
             result["truncated"] = True
         return result
@@ -349,6 +353,7 @@ class BrowserSession:
             frames = [page]
         max_rows = max(1, min(int(limit), _MAX_ELEMENTS))
         rows: list[dict[str, Any]] = []
+        frames_skipped = 0
         for frame_idx, frame in enumerate(frames):
             if len(rows) >= max_rows:
                 break
@@ -356,6 +361,7 @@ class BrowserSession:
                 nodes = frame.locator(_ELEMENTS)
                 total = int(nodes.count())
             except Exception:
+                frames_skipped += 1
                 continue
             for i in range(total):
                 if len(rows) >= max_rows:
@@ -428,7 +434,13 @@ class BrowserSession:
                 except Exception:
                     continue
         self._snapshot_url = page.url
-        return {"status": "snapshot", "url": page.url, "title": page.title(), "count": len(rows), "elements": rows}
+        result: dict[str, Any] = {
+            "status": "snapshot", "url": page.url, "title": page.title(),
+            "count": len(rows), "elements": rows,
+        }
+        if frames_skipped:
+            result["frames_skipped"] = frames_skipped
+        return result
 
     @_serialized
     def click(self, ref: int, timeout_ms: int = 8000) -> dict[str, Any]:
