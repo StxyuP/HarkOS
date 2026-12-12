@@ -39,12 +39,14 @@ def _files_mutating(args: dict[str, Any], _context: dict[str, Any]) -> bool:
         mode = str(args.get("mode") or "edit").strip().lower()
         if mode not in {"edit", "create", "append"}:
             return False
+        if mode != "edit":
+            return True
         try:
             from hark.tools.files import _apply_hunks, resolve_scoped_path
 
             target = resolve_scoped_path(str(args.get("path") or ""), _context, for_write=True)
         except Exception:
-            return False
+            return True
         if mode == "edit":
             if not target.is_file():
                 return False

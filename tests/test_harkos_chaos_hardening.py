@@ -138,3 +138,16 @@ def test_files_read_directory_says_so(tmp_path):
     res = _run("files", {"action": "read", "path": str(proj)}, {"approval_mode": "yolo", "project_root": str(proj)})
     assert res.get("error") and "directory" in res["error"]
     assert "not found" not in res["error"]
+
+
+def test_files_write_outside_scope_errors_not_parks(tmp_path):
+    # Round 17: _files_mutating used to return False when the write path did
+    # not resolve in the (empty) classifier ctx, so a yolo write outside the
+    # allowed roots parked at needs_approval forever instead of erroring.
+    outside = tmp_path / "outside.txt"
+    res = _run("files", {"action": "write", "path": str(outside), "mode": "create", "new": "x"},
+               {"approval_mode": "yolo", "project_root": str(tmp_path / "proj"),
+                "workspace_root": str(tmp_path / "proj"), "user_home": str(tmp_path / "proj")})
+    assert res.get("status") != "needs_approval", res
+    assert res.get("error") and "outside allowed scope" in res["error"], res
+    assert not outside.exists(), res

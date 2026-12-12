@@ -90,7 +90,7 @@ def tool_priority_rank(layer: str) -> int:
 
 
 SECRET_BLOCKLIST_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("dotenv file (.env*)", re.compile(r"(^|/)\.env(\.[^/]*)?$", re.IGNORECASE)),
+    ("dotenv file (*.env*)", re.compile(r"(^|/)[^/]*\.env(\.[^/]*)?$", re.IGNORECASE)),
     ("secret-named path (*secret*)", re.compile(r"(^|/)[^/]*secret[^/]*(/|$)", re.IGNORECASE)),
     ("credential-named path (*credential*)", re.compile(r"(^|/)[^/]*credential[^/]*(/|$)", re.IGNORECASE)),
     ("API key pool (keys.json)", re.compile(r"(^|/)keys\.json$", re.IGNORECASE)),
