@@ -279,6 +279,29 @@ def test_a_safe_click_runs_without_asking(core, monkeypatch):
     assert calls and calls[-1]["name"] == "Save"
 
 
+def test_act_type_parks_until_approved(core, monkeypatch):
+    """Round 19: act type pastes into the foreground app — it must park."""
+    called = []
+    monkeypatch.setattr("hark.tools.desktop.desktop_type",
+                        lambda text, **kw: called.append(text) or {"status": "typed"})
+    out = core.run_server_tool("act", {"action": "type", "text": "hello"})
+    assert out["status"] == "needs_approval" and out["mutating"] is True
+    assert called == []
+
+
+def test_act_click_id_only_validates_and_classifies_by_id(core, monkeypatch):
+    """Round 19: id-only clicks are legal (spec declares id) and gated by it."""
+    calls = _fake_click_path(core, monkeypatch)
+
+    parked = core.run_server_tool("act", {"action": "click", "id": "btnDelete"})
+    assert parked["status"] == "needs_approval" and parked["mutating"] is True
+    assert calls == []
+
+    bad = core.run_server_tool("act", {"action": "click", "x": "10", "y": "20"})
+    assert bad.get("error") and "must be numbers" in bad["error"]
+    assert bad.get("status") != "needs_approval"
+
+
 
 def test_a_worker_timeout_error_is_returned_without_fallback(tools, sent, monkeypatch):
     class UncertainWorker:

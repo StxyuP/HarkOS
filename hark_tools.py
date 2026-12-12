@@ -236,12 +236,15 @@ def _act_validate(args: dict[str, Any], _ctx: Any) -> Optional[dict[str, Any]]:
     if action not in valid:
         return _invalid("act", f"act action must be one of: {', '.join(sorted(valid))}.")
     if action in ("click", "double_click", "right_click"):
-        has_label = bool(str(args.get("name") or args.get("target") or "").strip())
-        x, y = args.get("x"), args.get("y")
+        has_label = bool(str(args.get("name") or args.get("target") or args.get("id") or "").strip())
         if not has_label:
-            try:
-                int(x); int(y)
-            except (TypeError, ValueError):
+            if "x" in args or "y" in args:
+                x, y = args.get("x"), args.get("y")
+                bad = (isinstance(x, bool) or isinstance(y, bool)
+                       or not isinstance(x, (int, float)) or not isinstance(y, (int, float)))
+                if bad:
+                    return _invalid("act", "x and y must be numbers to click a point; or give the control's visible name or id.")
+            else:
                 return _invalid("act", "Give the control's visible name or id, or x and y to click a point.")
     if action == "hotkey" and not str(args.get("keys") or args.get("target") or "").strip():
         return _invalid("act", "Hotkey string is empty.")

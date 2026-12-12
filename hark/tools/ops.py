@@ -277,14 +277,30 @@ def v3_shell(
     return res
 
 
+def _act_has_point(args: dict[str, Any]) -> bool | str:
+    """True = usable numeric point, 'bad' = x/y present but unusable, False = absent."""
+    if "x" not in args and "y" not in args:
+        return False
+    x, y = args.get("x"), args.get("y")
+    if isinstance(x, bool) or isinstance(y, bool):
+        return "bad"
+    if isinstance(x, (int, float)) and isinstance(y, (int, float)):
+        return True
+    return "bad"
+
+
 def _act_mutating(args: dict[str, Any], _ctx: dict[str, Any]) -> bool:
     action = str(args.get("action") or "").strip().lower()
-    label = str(args.get("name") or args.get("target") or "").strip()
+    label = str(args.get("name") or args.get("target") or args.get("id") or "").strip()
     from hark.core import policy as policy_mod
 
+    if action == "type":
+        return bool(str(args.get("text") or "").strip())
     if action in ("click", "double_click", "right_click"):
-        has_point = isinstance(args.get("x"), (int, float)) and isinstance(args.get("y"), (int, float))
-        if not label and has_point:
+        has_point = _act_has_point(args)
+        if has_point and not label:
+            return True
+        if has_point == "bad":
             return True
         return bool(policy_mod.classify_desktop_action(action, label)["mutating"])
     if action == "hotkey":

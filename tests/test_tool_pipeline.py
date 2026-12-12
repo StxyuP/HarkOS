@@ -240,6 +240,11 @@ def test_an_act_mutating_follows_the_effect_not_the_name(home, core):
     assert mutating({"action": "hotkey", "keys": "ctrl+enter"}, {}) is True, "ctrl+enter submits"
     assert mutating({"action": "hotkey", "keys": "ctrl+c"}, {}) is False
     assert mutating({"action": "drag"}, {}) is True
+    # Round 19: typing pastes into the foreground app, so it is mutating;
+    # id-only clicks classify by id; unusable x/y fail closed.
+    assert mutating({"action": "type", "text": "hello"}, {}) is True
+    assert mutating({"action": "click", "id": "btnDelete"}, {}) is True
+    assert mutating({"action": "click", "x": "10", "y": "20"}, {}) is True
 
 
 def test_a_mission_that_ends_on_a_failure_is_not_done(home, core):
