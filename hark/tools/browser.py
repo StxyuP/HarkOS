@@ -281,6 +281,17 @@ class BrowserSession:
         handle = self._snapshot_handles.get(index)
         if handle is None:
             raise ValueError("Unknown or stale ref; take a new snapshot and use one of its refs.")
+        # The page can replace its own DOM between calls (framework
+        # re-render) while the URL stays put: the old handle then points
+        # at a detached node and dispatch would die as outcome-unknown
+        # even though nothing was ever sent. Reject it here instead.
+        try:
+            connected = handle.evaluate("el => el.isConnected")
+        except Exception:
+            connected = None
+        if connected is False:
+            self._drop_ref(index)
+            raise ValueError("Ref is stale: its element was replaced in the page; take a new snapshot.")
         return handle, index
 
     @_serialized

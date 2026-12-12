@@ -1525,3 +1525,63 @@ def test_browser_select_rejects_ambiguous_label_before_dispatch():
         session.select(0, "Same")
     assert handle.selected is None
     assert 0 in session._snapshot_handles
+
+
+def test_browser_detached_ref_is_rejected_before_dispatch():
+    """Round-15 gate: a replaced element is stale, not outcome-unknown."""
+    from hark.tools.browser import BrowserActionRejected, BrowserSession
+
+    class Handle:
+        def __init__(self):
+            self.filled = None
+        def evaluate(self, js):
+            if "isConnected" in js:
+                return False
+            return "input|text|||"
+        def fill(self, text, timeout=8000):
+            self.filled = text
+
+    class Node:
+        def __init__(self, handle):
+            self.handle = handle
+        def get_attribute(self, name):
+            return "Search" if name == "aria-label" else ""
+        def inner_text(self, timeout=500):
+            return "Search"
+        def element_handle(self, timeout=500):
+            return self.handle
+        def is_visible(self):
+            return True
+        def evaluate(self, js):
+            if "isConnected" in js:
+                return True
+            return "input"
+
+    class Locator:
+        def __init__(self, node):
+            self.node = node
+        def count(self):
+            return 1
+        def nth(self, index):
+            return self.node
+
+    class Page:
+        url = "https://example.com/"
+        def __init__(self, node):
+            self.frames = [self]
+            self._node = node
+        def title(self):
+            return "Example"
+        def locator(self, _selector):
+            return Locator(self._node)
+
+    handle = Handle()
+    session = BrowserSession()
+    session.page = Page(Node(handle))
+    session.snapshot()
+    assert 0 in session._snapshot_handles
+
+    with pytest.raises(BrowserActionRejected, match="Ref is stale.*replaced"):
+        session.fill(0, "query")
+    assert handle.filled is None
+    assert 0 not in session._snapshot_handles
