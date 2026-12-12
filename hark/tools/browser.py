@@ -63,7 +63,7 @@ _MEDIA_ACTIONS: frozenset[str] = frozenset({
 })
 VALID_BROWSER_ACTIONS: frozenset[str] = frozenset({
     "open", "read", "scroll", "tabs", "switch_tab", "snapshot", "click", "fill",
-    "press", "select", "back", "forward", "reload", "new_tab", "close_tab", "media_tab", "close",
+    "press", "select", "check", "back", "forward", "reload", "new_tab", "close_tab", "media_tab", "close",
 })
 
 
@@ -309,7 +309,21 @@ class BrowserSession:
                 ref = len(rows)
                 self._snapshot_handles[ref] = handle
                 self._snapshot_labels[ref] = label
-                rows.append({"ref": ref, "tag": node.evaluate("n => n.tagName.toLowerCase()"), "name": label})
+                row: dict[str, Any] = {"ref": ref, "tag": node.evaluate("n => n.tagName.toLowerCase()"), "name": label}
+                # Round 7: a bare checkbox/radio row hides its state, so
+                # callers toggled blindly. Surface checked/type when cheap.
+                try:
+                    state = str(handle.evaluate(
+                        "el => (el.type||'') + '|' + (el.checked===true?'1':(el.checked===false?'0':''))"
+                    ) or "")
+                    stype, schecked = (state.split("|") + ["", ""])[:2]
+                    if stype in ("checkbox", "radio"):
+                        row["type"] = stype
+                        if schecked in ("0", "1"):
+                            row["checked"] = schecked == "1"
+                except Exception:
+                    pass
+                rows.append(row)
             except Exception:
                 continue
         self._snapshot_url = page.url
@@ -382,6 +396,12 @@ class BrowserSession:
             raise BrowserActionRejected("fill", "ref points to a disabled element; it cannot be filled.", target=index)
         if ro == "ro":
             raise BrowserActionRejected("fill", "ref points to a readonly element; it cannot be filled.", target=index)
+        if etype in ("checkbox", "radio"):
+            raise BrowserActionRejected(
+                "fill",
+                f"ref points to a {etype}; fill cannot set it — use browser action='check' with ref and text='true' or 'false' (or click only to toggle).",
+                target=index,
+            )
         if etype == "password":
             raise BrowserActionRejected(
                 "fill",
@@ -596,6 +616,77 @@ class BrowserSession:
                 "label": chosen["label"],
                 "requested": wanted,
                 "value_observed": bool(observed or confirmed),
+            },
+        )
+        return self._consumed(result)
+
+    @_serialized
+    def check(self, ref: int, text: str = "true", timeout_ms: int = 8000) -> dict[str, Any]:
+        """Set a checkbox/radio to the requested checked state (idempotent)."""
+        raw = str(text or "").strip().lower()
+        if raw in ("true", "1", "yes", "on", "check", "checked"):
+            wanted = True
+        elif raw in ("false", "0", "no", "off", "uncheck", "unchecked"):
+            wanted = False
+        else:
+            raise BrowserActionRejected(
+                "check", "text must be 'true' or 'false' (the desired checked state).", target=ref
+            )
+        try:
+            self._ensure()
+            handle, index = self._handle_for_ref(ref)
+        except Exception as exc:
+            raise BrowserActionRejected("check", str(exc), target=ref) from exc
+        try:
+            kind = str(handle.evaluate(
+                "el => (el.tagName||'').toLowerCase() + '|' + (el.type||'') + '|' + (el.disabled?'dis':'')"
+            ) or "")
+        except Exception:
+            kind = ""
+        tag, etype, dis = (kind.split("|") + ["", "", ""])[:3]
+        if tag != "input" or etype not in ("checkbox", "radio"):
+            raise BrowserActionRejected(
+                "check",
+                "ref does not point to a checkbox or radio. Use fill for text inputs, select for native dropdowns, or click to toggle.",
+                target=index,
+            )
+        if dis == "dis":
+            raise BrowserActionRejected("check", "ref points to a disabled element; it cannot be changed.", target=index)
+        if etype == "radio" and not wanted:
+            raise BrowserActionRejected(
+                "check",
+                "a radio cannot be unchecked directly; check another radio in the same group instead.",
+                target=index,
+            )
+        self._clear_snapshot()
+        try:
+            if wanted:
+                handle.check(timeout=timeout_ms)
+            else:
+                handle.uncheck(timeout=timeout_ms)
+        except Exception as exc:
+            self._clear_snapshot()
+            raise BrowserActionOutcomeUnknown("check", str(exc), target=index) from exc
+        try:
+            checked = bool(handle.is_checked())
+            observed_ok = True
+        except Exception:
+            try:
+                checked = bool(handle.evaluate("el => !!el.checked"))
+                observed_ok = True
+            except Exception:
+                checked, observed_ok = False, False
+        confirmed = observed_ok and checked == wanted
+        self._clear_snapshot()
+        result = action_completed_result(
+            "check", index, driver="playwright", reported_ok=confirmed,
+            effect_confirmed=confirmed,
+            verification={
+                "ok": confirmed,
+                "checked": checked,
+                "type": etype,
+                "requested": wanted,
+                "value_observed": observed_ok,
             },
         )
         return self._consumed(result)

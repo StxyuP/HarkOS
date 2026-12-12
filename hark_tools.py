@@ -145,7 +145,7 @@ def _browser_validate(args: dict[str, Any], _ctx: Any) -> Optional[dict[str, Any
         media = str(args.get("media_action") or "status").strip().lower()
         if media not in _VALID_MEDIA_ACTIONS:
             return _invalid("browser", f"media_action must be one of: {', '.join(sorted(_VALID_MEDIA_ACTIONS))}.")
-    if action in ("click", "fill", "press", "select"):
+    if action in ("click", "fill", "press", "select", "check"):
         ref = args.get("ref")
         if ref in (None, ""):
             return _invalid("browser", f"browser {action} requires ref from the latest snapshot.")
