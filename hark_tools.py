@@ -263,13 +263,21 @@ def _act_validate(args: dict[str, Any], _ctx: Any) -> Optional[dict[str, Any]]:
 
 def _screen_validate(args: dict[str, Any], _ctx: Any) -> Optional[dict[str, Any]]:
     action = str((args or {}).get("action") or "").strip().lower()
+    if action == "windows":
+        action = "list_windows"
     valid = {"window", "list_windows", "ui", "clipboard", "time", "capture"}
     if action not in valid:
         return _invalid("screen", f"screen action must be one of: {', '.join(sorted(valid))}.")
+    if action == "ui" and (args or {}).get("limit") is not None:
+        raw = args.get("limit")
+        if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+            return _invalid("screen", "limit must be a number of elements, for example 40.")
+        args["limit"] = max(5, min(int(raw), 80))
     if action == "capture":
         mode = str(args.get("mode") or "window").strip().lower()
         if mode not in ("window", "cursor", "desktop"):
             return _invalid("screen", "mode must be window, cursor, or desktop.")
+        args["mode"] = mode
     return None
 
 
@@ -1253,11 +1261,12 @@ def _register_builtin_desktop_tools() -> None:
         routing_hint="Check active window, window list, UI tree, clipboard, or time before taking a screenshot.",
         description="Screen: window, list_windows, ui, clipboard, time, capture.",
         properties={
-            "action": {**_S, "enum": ["window", "list_windows", "ui", "clipboard", "time", "capture"]},
+            "action": {**_S, "enum": ["window", "list_windows", "windows", "ui", "clipboard", "time", "capture"]},
             "mode": {**_S, "enum": ["window", "cursor", "desktop"]},
             "limit": {"type": "INTEGER"},
         },
         required=("action",),
+        validate=_screen_validate,
         handler=v3_screen,
     ))
     REGISTRY.register(ToolSpec(

@@ -416,7 +416,7 @@ def v3_screen(
     if action == "capture":
         core = _resolve_core(core_resolver)
         settings = core.load_settings() if core is not None else {}
-        mode = str(args.get("mode") or settings.get("vision_crop") or "window")
+        mode = str(args.get("mode") or settings.get("vision_crop") or "window").strip().lower()
         return core.capture_screen(mode=mode) if core is not None else {"error": "core unavailable"}
     return {"error": "screen action must be window, list_windows, ui, clipboard, time, or capture."}
 

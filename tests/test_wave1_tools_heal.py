@@ -86,3 +86,22 @@ def test_step2_tool_schemas_and_screen_windows_alias():
     win_alias = hark_tools.v3_screen({"action": "windows"})
     assert win_alias["status"] == "ok" and "windows" in win_alias
 
+
+def test_screen_validate_is_wired_and_gates_bad_args():
+    """Round 20: _screen_validate existed but was not bound to the spec."""
+    import hark_tools
+
+    spec = hark_tools.REGISTRY.get("screen")
+    assert spec is not None and spec.validate is hark_tools._screen_validate
+
+    ok = hark_tools._screen_validate({"action": "windows"}, {})
+    assert ok is None
+    bad_limit = hark_tools._screen_validate({"action": "ui", "limit": "abc"}, {})
+    assert bad_limit and "limit must be a number" in bad_limit["error"]
+    args = {"action": "ui", "limit": 99999}
+    assert hark_tools._screen_validate(args, {}) is None
+    assert args["limit"] == 80
+    args = {"action": "capture", "mode": " WINDOW "}
+    assert hark_tools._screen_validate(args, {}) is None
+    assert args["mode"] == "window"
+
