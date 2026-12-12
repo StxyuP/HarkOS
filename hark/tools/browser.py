@@ -18,7 +18,7 @@ from .browser_contract import (
     action_completed_result, action_rejected_result, action_unknown_result,
 )
 
-_ELEMENTS = "a, button, input, select, textarea, [role=button], [role=link], [role=tab], [role=menuitem], [role=option], [role=combobox], [role=switch], [role=checkbox], [role=radio], [contenteditable=true]"
+_ELEMENTS = "a, button, input, select, textarea, [draggable=true], [dropzone], [data-drop], [data-dropzone], [data-drop-target], .dropzone, [class*=\"dropzone\"], [ondrop], [ondragover], [role=button], [role=link], [role=tab], [role=menuitem], [role=option], [role=combobox], [role=switch], [role=checkbox], [role=radio], [contenteditable=true]"
 _MAX_ELEMENTS = 80
 _MAX_UPLOAD_FILES = 20
 
@@ -65,7 +65,8 @@ _MEDIA_ACTIONS: frozenset[str] = frozenset({
 })
 VALID_BROWSER_ACTIONS: frozenset[str] = frozenset({
     "open", "read", "scroll", "tabs", "switch_tab", "snapshot", "click", "fill",
-    "press", "select", "check", "upload", "back", "forward", "reload", "new_tab", "close_tab", "media_tab", "close",
+    "press", "select", "check", "upload", "hover", "drag", "type",
+    "back", "forward", "reload", "new_tab", "close_tab", "media_tab", "close",
 })
 
 
@@ -396,6 +397,148 @@ class BrowserSession:
         return self._consumed(result)
 
     @_serialized
+    def hover(self, ref: int, timeout_ms: int = 8000) -> dict[str, Any]:
+        """Move the pointer onto a ref so hover-only menus/tooltips appear."""
+        try:
+            page = self._ensure()
+            handle, index = self._handle_for_ref(ref)
+            before_url, before_title = page.url, page.title()
+        except Exception as exc:
+            raise BrowserActionRejected("hover", str(exc), target=ref) from exc
+        # Hover only reveals UI; keep the snapshot so the revealed items can
+        # be acted on after a re-snapshot without burning this ref first.
+        try:
+            handle.hover(timeout=timeout_ms)
+            page.wait_for_timeout(150)
+            target_visible = bool(handle.is_visible())
+            after_url, after_title = page.url, page.title()
+        except Exception as exc:
+            raise BrowserActionOutcomeUnknown("hover", str(exc), target=index) from exc
+        result = action_completed_result(
+            "hover", index, driver="playwright", reported_ok=True,
+            effect_confirmed=False,
+            verification={
+                "dispatched": True,
+                "url_changed": after_url != before_url,
+                "title_changed": after_title != before_title,
+                "target_visible": target_visible,
+                "observable_change": after_url != before_url or after_title != before_title or not target_visible,
+            },
+        )
+        result["url"] = after_url
+        # Deliberately NOT _consumed: hover is a reveal, not a mutation.
+        return result
+
+    @_serialized
+    def type_text(self, ref: int, text: str, timeout_ms: int = 8000) -> dict[str, Any]:
+        """Type text key-by-key into a ref (key events fire, unlike fill)."""
+        try:
+            self._ensure()
+            handle, index = self._handle_for_ref(ref)
+        except Exception as exc:
+            raise BrowserActionRejected("type", str(exc), target=ref) from exc
+        try:
+            kind = str(handle.evaluate(
+                "el => el.tagName.toLowerCase() + '|' + (el.type||'') + '|' + (el.readOnly?'ro':'') + '|' + (el.disabled?'dis':'') + '|' + (el.isContentEditable?'ce':'')"
+            ) or "")
+        except Exception:
+            kind = ""
+        tag, etype, ro, dis, ce = (kind.split("|") + ["", "", "", "", ""])[:5]
+        if tag not in ("input", "textarea") and ce != "ce":
+            raise BrowserActionRejected(
+                "type",
+                "ref does not point to a text entry (input, textarea, or contenteditable). Use fill to set a value, click to activate, or press with ref for keys.",
+                target=index,
+            )
+        if tag == "select":
+            raise BrowserActionRejected(
+                "type",
+                "ref points to a <select>; type cannot set dropdowns — use browser action='select' with ref and text=<option label or value>.",
+                target=index,
+            )
+        if etype in ("checkbox", "radio", "file"):
+            hint = "use browser action='upload' with ref and text=<local file path>" if etype == "file" else "use browser action='check' with ref and text='true' or 'false'"
+            raise BrowserActionRejected("type", f"ref points to a {etype}; type cannot set it — {hint}.", target=index)
+        if dis == "dis":
+            raise BrowserActionRejected("type", "ref points to a disabled element; it cannot be typed into.", target=index)
+        if ro == "ro":
+            raise BrowserActionRejected("type", "ref points to a readonly element; it cannot be typed into.", target=index)
+        if etype == "password":
+            raise BrowserActionRejected(
+                "type",
+                "ref points to a password field; browser type refuses to type secrets. Ask the user to type it, or use press on visible fields only.",
+                target=index,
+            )
+        self._clear_snapshot()
+        typed = str(text or "")
+        try:
+            handle.type(typed, timeout=timeout_ms)
+        except Exception as exc:
+            self._clear_snapshot()
+            raise BrowserActionOutcomeUnknown("type", str(exc), target=index) from exc
+        value, value_observed = "", False
+        try:
+            value = str(handle.evaluate("el => el.value ?? el.innerText ?? ''") or "")
+            value_observed = True
+        except Exception:
+            value, value_observed = "", False
+        self._clear_snapshot()
+        # Typing appends; success is that the typed text is present, and the
+        # key-events are the point — never claim more than was observed.
+        confirmed = value_observed and typed in value
+        return self._consumed(action_completed_result(
+            "type", index, driver="playwright", reported_ok=confirmed,
+            effect_confirmed=confirmed,
+            verification={"ok": confirmed, "value": value, "typed": typed, "value_observed": value_observed},
+        ))
+
+    @_serialized
+    def drag(self, ref: int, target_ref: int, timeout_ms: int = 8000) -> dict[str, Any]:
+        """Drag one ref onto another (real mouse path, HTML5 drag supported)."""
+        try:
+            page = self._ensure()
+            src, src_index = self._handle_for_ref(ref)
+            dst, dst_index = self._handle_for_ref(target_ref)
+            before_url, before_title = page.url, page.title()
+        except Exception as exc:
+            raise BrowserActionRejected("drag", str(exc), target=ref) from exc
+        if src is dst:
+            raise BrowserActionRejected("drag", "source and target refs are the same element.", target=src_index)
+        self._clear_snapshot()
+        try:
+            sbox = src.bounding_box()
+            dbox = dst.bounding_box()
+            if not sbox or not dbox:
+                raise RuntimeError("source or target has no bounding box (not visible).")
+            sx, sy = sbox["x"] + sbox["width"] / 2, sbox["y"] + sbox["height"] / 2
+            dx, dy = dbox["x"] + dbox["width"] / 2, dbox["y"] + dbox["height"] / 2
+            page.mouse.move(sx, sy)
+            page.mouse.down()
+            page.wait_for_timeout(60)
+            page.mouse.move(dx, dy, steps=12)
+            page.wait_for_timeout(60)
+            page.mouse.up()
+            page.wait_for_timeout(150)
+            after_url, after_title = page.url, page.title()
+        except Exception as exc:
+            self._clear_snapshot()
+            raise BrowserActionOutcomeUnknown("drag", str(exc), target=src_index) from exc
+        self._clear_snapshot()
+        result = action_completed_result(
+            "drag", src_index, driver="playwright", reported_ok=True,
+            effect_confirmed=False,
+            verification={
+                "dispatched": True,
+                "target_ref": dst_index,
+                "url_changed": after_url != before_url,
+                "title_changed": after_title != before_title,
+                "observable_change": after_url != before_url or after_title != before_title,
+            },
+        )
+        result["url"] = after_url
+        return self._consumed(result)
+
+    @_serialized
     def fill(self, ref: int, text: str, timeout_ms: int = 8000) -> dict[str, Any]:
         try:
             self._ensure()
@@ -537,14 +680,19 @@ class BrowserSession:
 
     @_serialized
     def press(self, key: str, ref: Any = None, timeout_ms: int = 8000) -> dict[str, Any]:
+        """Press one key/chord, or a comma-separated sequence of them."""
         pressed_key = str(key or "").strip()
         if not pressed_key:
             return {"error": "key is required for press, for example 'Enter' or 'Escape'."}
+        # Chord ('Control+a') is one Playwright key; a comma list is a
+        # sequence pressed in order on the same target (round 10).
+        keys = [k.strip() for k in pressed_key.split(",") if k.strip()]
         if ref is None:
             page = self._ensure()
             self._clear_snapshot()
-            page.keyboard.press(pressed_key)
-            return self._consumed({"status": "pressed", "key": pressed_key, "url": page.url})
+            for k in keys:
+                page.keyboard.press(k)
+            return self._consumed({"status": "pressed", "key": pressed_key, "keys": keys, "url": page.url})
         try:
             page = self._ensure()
             handle, index = self._handle_for_ref(ref)
@@ -553,7 +701,8 @@ class BrowserSession:
             raise BrowserActionRejected("press", str(exc), target=ref) from exc
         self._clear_snapshot()
         try:
-            handle.press(pressed_key, timeout=timeout_ms)
+            for k in keys:
+                handle.press(k, timeout=timeout_ms)
             page.wait_for_timeout(150)
             after_url, after_title = page.url, page.title()
         except Exception as exc:
@@ -566,6 +715,7 @@ class BrowserSession:
             verification={
                 "dispatched": True,
                 "key": pressed_key,
+                "keys": keys,
                 "url_changed": after_url != before_url,
                 "title_changed": after_title != before_title,
             },

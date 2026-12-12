@@ -145,7 +145,7 @@ def _browser_validate(args: dict[str, Any], _ctx: Any) -> Optional[dict[str, Any
         media = str(args.get("media_action") or "status").strip().lower()
         if media not in _VALID_MEDIA_ACTIONS:
             return _invalid("browser", f"media_action must be one of: {', '.join(sorted(_VALID_MEDIA_ACTIONS))}.")
-    if action in ("click", "fill", "press", "select", "check", "upload"):
+    if action in ("click", "fill", "press", "select", "check", "upload", "hover", "type", "drag"):
         ref = args.get("ref")
         if ref in (None, ""):
             return _invalid("browser", f"browser {action} requires ref from the latest snapshot.")
@@ -157,8 +157,20 @@ def _browser_validate(args: dict[str, Any], _ctx: Any) -> Optional[dict[str, Any
             return _invalid("browser", "ref must be the integer ref number from the latest snapshot.")
         if n < 0:
             return _invalid("browser", "ref must be >= 0.")
-    if action in ("fill", "select", "upload") and args.get("text") in (None, "", [], ()):
+    if action in ("fill", "select", "upload", "type") and args.get("text") in (None, "", [], ()):
         return _invalid("browser", f"browser {action} requires text.")
+    if action == "drag":
+        tref = args.get("target_ref")
+        if tref in (None, ""):
+            return _invalid("browser", "browser drag requires target_ref from the latest snapshot.")
+        try:
+            tn = int(tref)
+        except (TypeError, ValueError):
+            return _invalid("browser", "target_ref must be the integer ref number from the latest snapshot.")
+        if isinstance(tref, bool) or (isinstance(tref, float) and not float(tref).is_integer()):
+            return _invalid("browser", "target_ref must be the integer ref number from the latest snapshot.")
+        if tn < 0:
+            return _invalid("browser", "target_ref must be >= 0.")
     if action == "press":
         key = str(args.get("key") or "").strip()
         if not key:
@@ -1205,13 +1217,14 @@ def _register_builtin_desktop_tools() -> None:
         default_enabled=True,
         async_reply=True,
         group="web",
-        routing_hint="Read logged-in pages, switch tabs, click/fill/select/press refs, navigate back/forward/reload, or control in-tab media.",
-        description="Live browser & tab media; snapshot before retry if unverified.",
+        routing_hint="Pages/tabs; click/fill/select/check/upload/hover/drag/type/press refs; navigate; media.",
+        description="Browser.",
         properties={
             "action": {**_S, "enum": sorted(_VALID_BROWSER_ACTIONS)},
             "url": {**_S},
             "tab": {**_S},
             "ref": {"type": "INTEGER"},
+            "target_ref": {"type": "INTEGER"},
             "key": {**_S},
             "text": {**_S},
             "direction": {**_S, "enum": ["up", "down", "top", "bottom"]},

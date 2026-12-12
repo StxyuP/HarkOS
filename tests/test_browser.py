@@ -1135,6 +1135,135 @@ def test_browser_fill_rejects_file_pointing_to_upload():
     assert 0 in session._snapshot_handles
 
 
+def _pointer_probe_session(kind="input|text|||", names=("Src", "Dst")):
+    """Round-10 probe session: recording handles for hover/type/drag/press."""
+    from hark.tools.browser import BrowserSession
+
+    class Handle:
+        def __init__(self, label):
+            self.label = label
+            self.events = []
+            self.value = ""
+        def hover(self, timeout=8000):
+            self.events.append(("hover",))
+        def is_visible(self):
+            return True
+        def type(self, text, timeout=8000):
+            self.events.append(("type", text))
+            self.value += text
+        def press(self, key, timeout=8000):
+            self.events.append(("press", key))
+            if key == "Control+a":
+                self.value = ""
+        def bounding_box(self):
+            return {"x": 0, "y": 0, "width": 10, "height": 10}
+        def evaluate(self, js):
+            if "el.files" in js:
+                return []
+            if "el.value" in js and "Array.from" not in js:
+                return self.value
+            return kind
+
+    handles = [Handle(n) for n in names]
+
+    class Node:
+        def __init__(self, handle):
+            self.handle = handle
+        def get_attribute(self, name): return self.handle.label if name == "aria-label" else ""
+        def inner_text(self, timeout=500): return self.handle.label
+        def element_handle(self, timeout=500): return self.handle
+        def is_visible(self): return True
+        def evaluate(self, js):
+            if "checked===true" in js:
+                return "|||"
+            if "n => n.tagName.toLowerCase()" in js:
+                return kind.split("|")[0]
+            return kind
+
+    nodes = [Node(h) for h in handles]
+
+    class Locator:
+        def count(self): return len(nodes)
+        def nth(self, i): return nodes[i]
+
+    class Mouse:
+        def __init__(self): self.events = []
+        def move(self, x, y, steps=None): self.events.append(("move", x, y, steps))
+        def down(self): self.events.append(("down",))
+        def up(self): self.events.append(("up",))
+
+    class Page:
+        url = "https://example.com/"
+        mouse = Mouse()
+        def title(self): return "Example"
+        def locator(self, _selector): return Locator()
+        def wait_for_timeout(self, _ms): pass
+
+    session = BrowserSession()
+    session.page = Page()
+    session.snapshot()
+    return session, handles, session.page
+
+
+def test_browser_hover_reveals_without_consuming_snapshot():
+    session, handles, _page = _pointer_probe_session("button||")
+    result = session.hover(0)
+    assert handles[0].events == [("hover",)]
+    assert result["verification"]["dispatched"] is True
+    assert "snapshot_consumed" not in result
+    assert set(session._snapshot_handles) == {0, 1}
+
+
+def test_browser_type_confirms_appended_text_and_rejects_non_text():
+    from hark.tools.browser import BrowserActionRejected
+
+    session, handles, _page = _pointer_probe_session("input|text|||")
+    result = session.type_text(0, "F7")
+    assert handles[0].events == [("type", "F7")]
+    assert result["outcome"] == "effect_confirmed"
+    assert result["verification"]["value"] == "F7"
+    assert result["snapshot_consumed"] is True
+
+    session, handles, _page = _pointer_probe_session("button||", names=("File",))
+    with pytest.raises(BrowserActionRejected, match="does not point to a text entry"):
+        session.type_text(0, "x")
+    assert handles[0].events == []
+    assert 0 in session._snapshot_handles
+
+    session, handles, _page = _pointer_probe_session("input|password|||")
+    with pytest.raises(BrowserActionRejected, match="password"):
+        session.type_text(0, "x")
+    assert handles[0].events == []
+
+
+def test_browser_drag_moves_mouse_and_rejects_same_ref():
+    from hark.tools.browser import BrowserActionRejected
+
+    session, handles, page = _pointer_probe_session("div||")
+    result = session.drag(0, 1)
+    assert result["verification"]["target_ref"] == 1
+    assert result["snapshot_consumed"] is True
+    assert ("down",) in page.mouse.events and ("up",) in page.mouse.events
+
+    session, handles, page = _pointer_probe_session("div||")
+    with pytest.raises(BrowserActionRejected, match="same element"):
+        session.drag(0, 0)
+    assert page.mouse.events == []
+    assert set(session._snapshot_handles) == {0, 1}
+
+
+def test_browser_press_sequence_and_chord_share_one_ref():
+    session, handles, _page = _pointer_probe_session("input|text|||")
+    result = session.press("F7,ArrowLeft", ref=0)
+    assert handles[0].events == [("press", "F7"), ("press", "ArrowLeft")]
+    assert result["verification"]["keys"] == ["F7", "ArrowLeft"]
+
+    session, handles, _page = _pointer_probe_session("input|text|||")
+    result = session.press("Control+a", ref=0)
+    assert handles[0].events == [("press", "Control+a")]
+    assert result["verification"]["keys"] == ["Control+a"]
+
+
 def test_browser_select_rejects_unknown_disabled_and_non_select_before_dispatch():
     from hark.tools.browser import BrowserActionRejected
 

@@ -86,6 +86,18 @@ def _browser_mutating(args: dict[str, Any], _ctx: dict[str, Any]) -> bool:
         if action in ("fill", "select", "upload") and text in (None, "", [], ()):
             return False
         return _int_arg(ref) is not None
+    if action == "hover":
+        # Hover only reveals UI (menus/tooltips); parking for approval would
+        # break the reveal-then-click flow, so it stays free like read.
+        return False
+    if action == "type":
+        ref = args.get("ref")
+        text = args.get("text")
+        if ref in (None, "") or text in (None, ""):
+            return False
+        return _int_arg(ref) is not None
+    if action == "drag":
+        return _int_arg(args.get("ref")) is not None and _int_arg(args.get("target_ref")) is not None
     if action in ("click", "press"):
         ref = args.get("ref")
         if ref in (None, ""):
@@ -231,6 +243,32 @@ def v3_browser(
             if ref_int is None:
                 return _int_arg_error("ref")
             res = web.SESSION.upload(ref_int, args.get("text") or "")
+        elif action == "hover":
+            if args.get("ref") is None:
+                return {"error": "ref is required: the number the last snapshot returned."}
+            ref_int = _int_arg(args.get("ref"))
+            if ref_int is None:
+                return _int_arg_error("ref")
+            res = web.SESSION.hover(ref_int)
+        elif action == "type":
+            if args.get("ref") is None:
+                return {"error": "ref is required: the number the last snapshot returned."}
+            ref_int = _int_arg(args.get("ref"))
+            if ref_int is None:
+                return _int_arg_error("ref")
+            res = web.SESSION.type_text(ref_int, str(args.get("text") or ""))
+        elif action == "drag":
+            if args.get("ref") is None:
+                return {"error": "ref is required: the number the last snapshot returned."}
+            if args.get("target_ref") is None:
+                return {"error": "target_ref is required: the drop-target ref number from the last snapshot."}
+            ref_int = _int_arg(args.get("ref"))
+            if ref_int is None:
+                return _int_arg_error("ref")
+            target_int = _int_arg(args.get("target_ref"))
+            if target_int is None:
+                return {"error": "target_ref must be the integer ref number from the latest snapshot.", "code": "invalid_arg"}
+            res = web.SESSION.drag(ref_int, target_int)
         elif action == "press":
             key = str(args.get("key") or "").strip()
             if not key:
@@ -260,7 +298,7 @@ def v3_browser(
         elif action == "close_tab":
             res = web.SESSION.close_tab(str(args.get("tab") or args.get("url") or args.get("query") or ""))
         else:
-            return {"error": "browser action must be open, read, scroll, tabs, switch_tab, snapshot, click, fill, press, select, check, upload, back, forward, reload, new_tab, close_tab, media_tab, or close."}
+            return {"error": "browser action must be open, read, scroll, tabs, switch_tab, snapshot, click, fill, press, select, check, upload, hover, drag, type, back, forward, reload, new_tab, close_tab, media_tab, or close."}
     except Exception as exc:
         if isinstance(exc, (web.BrowserActionRejected, web.BrowserActionOutcomeUnknown)):
             result = exc.as_result()
