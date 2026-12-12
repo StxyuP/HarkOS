@@ -71,8 +71,11 @@ def _forge_mutating(args: dict[str, Any], _ctx: dict[str, Any], *, registry: Any
     action = str(args.get("action") or "list").strip().lower()
     if action not in _KNOWN_FORGE_ACTIONS:
         return False
-    if action in ("list", "show", "health", "watch_start", "watch_stop"):
+    if action in ("list", "show", "health", "watch_start"):
         return False
+    if action == "watch_stop":
+        # stop() compiles captured transitions and saves a routine.
+        return True
     if int((_ctx or {}).get("_forge_depth") or 0) >= MAX_FORGE_DEPTH and (_ctx or {}).get("_forge_parent"):
         return True
     params = _parse_forge_params(args.get("params"))
@@ -85,7 +88,9 @@ def _forge_mutating(args: dict[str, Any], _ctx: dict[str, Any], *, registry: Any
         or ""
     ).strip().lower()
 
-    if action in ("prune", "rollback"):
+    if action == "prune":
+        return bool(item_id)
+    if action == "rollback":
         return True
 
     if action in ("create", "update", "merge"):

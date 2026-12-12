@@ -312,6 +312,60 @@ def _mission_validate(args: dict[str, Any], _ctx: Any) -> Optional[dict[str, Any
     return None
 
 
+def _forge_validate(args: dict[str, Any], _ctx: Any) -> Optional[dict[str, Any]]:
+    """Validate the forge action shape before the gate parks or runs it."""
+    import json as _json
+
+    action = str((args or {}).get("action") or "").strip().lower()
+    valid = {"run", "list", "show", "create", "update", "merge", "prune", "rollback", "health", "watch_start", "watch_stop"}
+    if action not in valid:
+        return _invalid("forge", f"forge action must be one of: {', '.join(sorted(valid))}.")
+    raw = (args or {}).get("params")
+    params: dict[str, Any] = {}
+    if raw is not None and raw != "":
+        if isinstance(raw, dict):
+            params = raw
+        elif isinstance(raw, str):
+            try:
+                parsed = _json.loads(raw)
+            except ValueError:
+                return _invalid("forge", "params must be a JSON object string, for example '{\"version\": 1}'.")
+            if not isinstance(parsed, dict):
+                return _invalid("forge", "params must be a JSON object string, for example '{\"version\": 1}'.")
+            params = parsed
+        else:
+            return _invalid("forge", "params must be a JSON object string, for example '{\"version\": 1}'.")
+    item_id = str((args or {}).get("id") or params.get("id") or "").strip()
+    if action == "run" and not item_id and not str((args or {}).get("query") or "").strip():
+        return _invalid("forge", "run requires id or query.")
+    if action in ("create", "update"):
+        instr = str((args or {}).get("instruction") or params.get("instruction") or "").strip()
+        if not params.get("spec") and not instr:
+            return _invalid("forge", f"{action} requires spec in params or an instruction.")
+        if action == "update" and not item_id:
+            return _invalid("forge", "update requires id.")
+    if action == "merge":
+        raw_tids = (args or {}).get("target_ids") or params.get("target_ids") or ""
+        if isinstance(raw_tids, str):
+            tids = [s.strip() for s in raw_tids.split(",") if s.strip()]
+        elif isinstance(raw_tids, list):
+            tids = [str(s).strip() for s in raw_tids if str(s).strip()]
+        else:
+            tids = []
+        if not item_id or not tids:
+            return _invalid("forge", "merge requires id and at least one target_ids entry.")
+    if action in ("prune", "rollback") and not item_id:
+        return _invalid("forge", f"{action} requires id.")
+    if action == "rollback" and params.get("version") is not None:
+        ver = params.get("version")
+        if isinstance(ver, bool) or not isinstance(ver, (int, float)):
+            return _invalid("forge", "version must be an integer, for example 1.")
+        params["version"] = int(ver)
+        if isinstance(raw, dict):
+            args["params"] = params
+    return None
+
+
 def _local_mcp_validate(args: dict[str, Any], _ctx: Any) -> Optional[dict[str, Any]]:
     action = str((args or {}).get("action") or "list").strip().lower()
     valid = {"list", "call", "add", "remove", "enable", "disable"}
@@ -1355,6 +1409,7 @@ def _register_builtin_desktop_tools() -> None:
         },
         required=("action",),
         mutating=_forge_mutating,
+        validate=_forge_validate,
         handler=v3_forge,
     ))
 
