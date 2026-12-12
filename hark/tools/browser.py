@@ -236,14 +236,27 @@ class BrowserSession:
         self._snapshot_labels.clear()
         self._snapshot_url = None
 
+    def _drop_ref(self, index: int) -> None:
+        """Remove one ref before dispatch so an ambiguous outcome cannot replay it."""
+        self._snapshot_handles.pop(index, None)
+        self._snapshot_labels.pop(index, None)
+
+    def _invalidate_if_navigated(self, page: Any) -> bool:
+        """Drop the whole snapshot when the page navigated away from it."""
+        if self._snapshot_url is not None and str(getattr(page, "url", "") or "") != self._snapshot_url:
+            self._clear_snapshot()
+            return True
+        return False
+
     def _consumed(self, result: dict[str, Any]) -> dict[str, Any]:
         """Tell the caller refs are dead and a fresh snapshot is required.
 
-        Every mutating page action discards the snapshot (so an ambiguous
-        timeout cannot replay it), but the result said nothing — callers
-        learned only via a second failed call. Mutating results now carry
-        ``snapshot_consumed: True`` so the loop is snapshot → action →
-        snapshot without a wasted round-trip.
+        Navigation and unconfirmable actions discard the snapshot (so an
+        ambiguous timeout cannot replay them), but the result said nothing —
+        callers learned only via a second failed call. Those results now
+        carry ``snapshot_consumed: True`` so the loop is snapshot → action →
+        snapshot without a wasted round-trip. Self-contained actions that
+        confirmed their effect keep sibling refs instead.
         """
         result["snapshot_consumed"] = True
         return result
@@ -552,12 +565,12 @@ class BrowserSession:
                 "ref points to a password field; browser type refuses to type secrets. Ask the user to type it, or use press on visible fields only.",
                 target=index,
             )
-        self._clear_snapshot()
+        self._drop_ref(index)
         typed = str(text or "")
         try:
             handle.type(typed, timeout=timeout_ms)
         except Exception as exc:
-            self._clear_snapshot()
+            self._invalidate_if_navigated(self.page)
             raise BrowserActionOutcomeUnknown("type", str(exc), target=index) from exc
         value, value_observed = "", False
         try:
@@ -565,15 +578,16 @@ class BrowserSession:
             value_observed = True
         except Exception:
             value, value_observed = "", False
-        self._clear_snapshot()
+        navigated = self._invalidate_if_navigated(self.page)
         # Typing appends; success is that the typed text is present, and the
         # key-events are the point — never claim more than was observed.
         confirmed = value_observed and typed in value
-        return self._consumed(action_completed_result(
+        result = action_completed_result(
             "type", index, driver="playwright", reported_ok=confirmed,
             effect_confirmed=confirmed,
             verification={"ok": confirmed, "value": value, "typed": typed, "value_observed": value_observed},
-        ))
+        )
+        return self._consumed(result) if navigated else result
 
     @_serialized
     def drag(self, ref: int, target_ref: int, timeout_ms: int = 8000) -> dict[str, Any]:
@@ -668,12 +682,13 @@ class BrowserSession:
                 "ref points to a password field; browser fill refuses to type secrets. Ask the user to type it, or use press on visible fields only.",
                 target=index,
             )
-        # Consume the ref before dispatch so an ambiguous timeout cannot replay the action.
-        self._clear_snapshot()
+        # Drop only this ref before dispatch so an ambiguous timeout cannot
+        # replay it; sibling refs stay usable when the page does not navigate.
+        self._drop_ref(index)
         try:
             handle.fill(str(text), timeout=timeout_ms)
         except Exception as exc:
-            self._clear_snapshot()
+            self._invalidate_if_navigated(self.page)
             raise BrowserActionOutcomeUnknown("fill", str(exc), target=index) from exc
         # A contenteditable div has no input_value(): the fill already succeeded, so a failed
         # read-back must not turn it into "unknown" and invite a duplicate.
@@ -688,13 +703,14 @@ class BrowserSession:
                 value_observed = True
             except Exception:
                 value, value_observed = "", False
-        self._clear_snapshot()
+        navigated = self._invalidate_if_navigated(self.page)
         value_matches = value_observed and value == str(text)
-        return self._consumed(action_completed_result(
+        result = action_completed_result(
             "fill", index, driver="playwright", reported_ok=value_matches,
             effect_confirmed=value_matches,
             verification={"ok": value_matches, "value": value, "value_observed": value_observed},
-        ))
+        )
+        return self._consumed(result) if navigated else result
 
     @_serialized
     def back(self, timeout_ms: int = 20000) -> dict[str, Any]:
@@ -859,11 +875,11 @@ class BrowserSession:
             )
         # The browser may change value itself after dispatch; only a clean
         # pre-dispatch failure can safely vanish without an outcome-unknown.
-        self._clear_snapshot()
+        self._drop_ref(index)
         try:
             handle.select_option(value=chosen["value"], timeout=timeout_ms)
         except Exception as exc:
-            self._clear_snapshot()
+            self._invalidate_if_navigated(page)
             raise BrowserActionOutcomeUnknown("select", str(exc), target=index) from exc
         try:
             observed = str(handle.input_value(timeout=2000) or "")
@@ -873,7 +889,7 @@ class BrowserSession:
             except Exception:
                 observed = ""
         confirmed = observed == chosen["value"]
-        self._clear_snapshot()
+        navigated = self._invalidate_if_navigated(page)
         result = action_completed_result(
             "select", index, driver="playwright", reported_ok=confirmed,
             effect_confirmed=confirmed,
@@ -885,7 +901,7 @@ class BrowserSession:
                 "value_observed": bool(observed or confirmed),
             },
         )
-        return self._consumed(result)
+        return self._consumed(result) if navigated else result
 
     @_serialized
     def check(self, ref: int, text: str = "true", timeout_ms: int = 8000) -> dict[str, Any]:
@@ -928,14 +944,14 @@ class BrowserSession:
                 "a radio cannot be unchecked directly; check another radio in the same group instead.",
                 target=index,
             )
-        self._clear_snapshot()
+        self._drop_ref(index)
         try:
             if wanted:
                 handle.check(timeout=timeout_ms)
             else:
                 handle.uncheck(timeout=timeout_ms)
         except Exception as exc:
-            self._clear_snapshot()
+            self._invalidate_if_navigated(self.page)
             raise BrowserActionOutcomeUnknown("check", str(exc), target=index) from exc
         try:
             checked = bool(handle.is_checked())
@@ -947,7 +963,7 @@ class BrowserSession:
             except Exception:
                 checked, observed_ok = False, False
         confirmed = observed_ok and checked == wanted
-        self._clear_snapshot()
+        navigated = self._invalidate_if_navigated(self.page)
         result = action_completed_result(
             "check", index, driver="playwright", reported_ok=confirmed,
             effect_confirmed=confirmed,
@@ -959,7 +975,7 @@ class BrowserSession:
                 "value_observed": observed_ok,
             },
         )
-        return self._consumed(result)
+        return self._consumed(result) if navigated else result
 
     @_serialized
     def upload(self, ref: int, text: Any = "", timeout_ms: int = 8000) -> dict[str, Any]:
@@ -1030,17 +1046,17 @@ class BrowserSession:
                     target=index,
                 )
         names = [os.path.basename(p) for p in paths]
-        self._clear_snapshot()
+        self._drop_ref(index)
         try:
             if hasattr(handle, "set_input_files"):
                 handle.set_input_files(paths, timeout=timeout_ms)
             else:
                 raise BrowserActionOutcomeUnknown("upload", "driver handle has no set_input_files.", target=index)
         except BrowserActionOutcomeUnknown:
-            self._clear_snapshot()
+            self._invalidate_if_navigated(self.page)
             raise
         except Exception as exc:
-            self._clear_snapshot()
+            self._invalidate_if_navigated(self.page)
             raise BrowserActionOutcomeUnknown("upload", str(exc), target=index) from exc
         try:
             observed_raw = handle.evaluate("el => Array.from(el.files || []).map(f => f.name)") or []
@@ -1049,7 +1065,7 @@ class BrowserSession:
         except Exception:
             observed, observed_ok = [], False
         confirmed = observed_ok and observed == names
-        self._clear_snapshot()
+        navigated = self._invalidate_if_navigated(self.page)
         result = action_completed_result(
             "upload", index, driver="playwright", reported_ok=confirmed,
             effect_confirmed=confirmed,
@@ -1062,7 +1078,7 @@ class BrowserSession:
                 "value_observed": observed_ok,
             },
         )
-        return self._consumed(result)
+        return self._consumed(result) if navigated else result
 
     def _load_media_selectors(self, site: str) -> dict[str, str]:
         """Return media selectors for a site, merging validated Forge adapter overrides over defaults."""

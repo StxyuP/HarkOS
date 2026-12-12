@@ -798,7 +798,7 @@ def test_browser_session_marks_fill_failure_as_unsafe_to_retry():
     assert failure["dispatch_state"] == "unknown"
     assert failure["driver"] == "playwright"
     assert failure["ref"] == 0
-    with pytest.raises(RuntimeError, match="Snapshot is stale"):
+    with pytest.raises(RuntimeError, match="Unknown or stale ref"):
         session.fill(0, "query")
 
 
@@ -1069,7 +1069,8 @@ def test_browser_select_accepts_label_and_value_and_confirms_value():
         assert result["verification"]["ok"] is True
         assert result["verification"]["value"] == "b"
         assert result["verification"]["label"] == "Beta"
-        assert result["snapshot_consumed"] is True
+        assert "snapshot_consumed" not in result
+        assert 0 not in session._snapshot_handles
 
 
 def _check_probe_session(kind, checked):
@@ -1144,7 +1145,8 @@ def test_browser_check_sets_state_idempotently_and_confirms():
     assert result["outcome"] == "effect_confirmed"
     assert result["verification"]["checked"] is True
     assert result["verification"]["type"] == "checkbox"
-    assert result["snapshot_consumed"] is True
+    assert "snapshot_consumed" not in result
+    assert 0 not in session._snapshot_handles
 
     session, handle = _check_probe_session("input|checkbox|", True)
     result = session.check(0, "false")
@@ -1279,7 +1281,8 @@ def test_browser_upload_attaches_single_and_multiple_files_and_confirms():
     assert result["outcome"] == "effect_confirmed"
     assert result["verification"]["files"] == [alpha.split("/")[-1]]
     assert result["verification"]["multiple"] is False
-    assert result["snapshot_consumed"] is True
+    assert "snapshot_consumed" not in result
+    assert 0 not in session._snapshot_handles
 
     session, handle = _upload_probe_session("input|file||multi|.txt,.md")
     result = session.upload(0, [alpha, alpha])
@@ -1441,7 +1444,8 @@ def test_browser_type_confirms_appended_text_and_rejects_non_text():
     assert handles[0].events == [("type", "F7")]
     assert result["outcome"] == "effect_confirmed"
     assert result["verification"]["value"] == "F7"
-    assert result["snapshot_consumed"] is True
+    assert "snapshot_consumed" not in result
+    assert 0 not in session._snapshot_handles
 
     session, handles, _page = _pointer_probe_session("button||", names=("File",))
     with pytest.raises(BrowserActionRejected, match="does not point to a text entry"):
