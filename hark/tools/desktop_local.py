@@ -104,6 +104,11 @@ def read_clipboard(args: dict[str, Any], _context: Optional[dict[str, Any]] = No
         return {"refused": True, "layer": "secrets", "reason": "clipboard looks like a key or secret"}
     limit = 4000
     truncated = len(text) > limit
+    try:
+        from hark.tools.win_system import record_clipboard
+        record_clipboard(text, is_secret=False)
+    except Exception:
+        pass
     return {"status": "ok", "chars": len(text), "truncated": truncated, "text": text[:limit]}
 
 
@@ -273,10 +278,15 @@ def set_timer(args: dict[str, Any], _context: Optional[dict[str, Any]] = None, t
                 }
                 for tid, t in timers.items()
             ]
-        return {"status": "ok", "timers": rows}
+        from hark.tools.win_system import list_watchers
+        return {"status": "ok", "timers": rows, "watchers": list_watchers()}
 
     if action == "cancel":
         tid = str(args.get("timer_id") or "").strip()
+        if tid.startswith("w-"):
+            from hark.tools.win_system import cancel_watcher
+            cancelled = cancel_watcher(tid)
+            return cancelled if cancelled else {"error": "No matching watcher to cancel."}
         with _TIMER_LOCK:
             target = timers.pop(tid, None) if tid else None
             if target is None and not tid and len(timers) == 1:
@@ -284,9 +294,28 @@ def set_timer(args: dict[str, Any], _context: Optional[dict[str, Any]] = None, t
             if target:
                 _save_timers_locked(timers=timers, timer_file=timer_path)
         if not target:
+            from hark.tools.win_system import cancel_watcher
+            cancelled = cancel_watcher(tid) if tid else None
+            if cancelled:
+                return cancelled
             return {"error": "No matching timer to cancel."}
         target["handle"].cancel()
         return {"status": "cancelled", "id": tid, "label": target["label"]}
+
+    if action == "watch":
+        from hark.tools.win_system import watch_target
+        watch_kind = str(args.get("watch") or args.get("kind") or "process").strip().lower()
+        target_name = str(args.get("target") or "").strip()
+        raw_secs = float(args.get("seconds") or 0) + float(args.get("minutes") or 0) * 60.0
+        timeout_sec = raw_secs if raw_secs >= 1 else 3600.0
+        label = str(args.get("label") or "").strip()[:120]
+        return watch_target(
+            watch_kind,
+            target_name,
+            label=label,
+            timeout_sec=timeout_sec,
+            on_done=lambda msg: _call_notify(notify_fn, msg, 0.0, core_resolver, tts_muted_fn, local_tts_voice_fn),
+        )
 
     # action == "set"
     try:

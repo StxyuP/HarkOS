@@ -294,6 +294,17 @@ def _act_mutating(args: dict[str, Any], _ctx: dict[str, Any]) -> bool:
     label = str(args.get("name") or args.get("target") or args.get("id") or "").strip()
     from hark.core import policy as policy_mod
 
+    if action in ("open", "apps", "focus", "scroll", "media"):
+        return False
+    if action == "window":
+        op = str(args.get("op") or args.get("direction") or args.get("kind") or "").strip().lower()
+        return op == "close"
+    if action == "tab":
+        op = str(args.get("op") or "list").strip().lower()
+        return op == "close"
+    if action == "system":
+        op = str(args.get("op") or args.get("kind") or "").strip().lower()
+        return op in ("kill", "sleep")
     if action == "type":
         return bool(str(args.get("text") or "").strip())
     if action in ("click", "double_click", "right_click"):
@@ -343,6 +354,15 @@ def v3_act(
              "steps": args.get("steps", 1)},
             context,
         )
+    elif action == "apps":
+        from hark.tools.app_discovery import APP_CATALOG
+        query = str(args.get("target") or args.get("name") or "").strip()
+        try:
+            limit = int(args.get("amount") or 40)
+        except (TypeError, ValueError):
+            limit = 40
+        apps = APP_CATALOG.search(query=query, limit=limit, refresh=bool(args.get("refresh", False)))
+        res = {"status": "ok", "count": len(apps), "apps": apps}
     elif action == "focus":
         query = str(args.get("target") or args.get("title") or args.get("name") or "").strip()
         if not query:
@@ -383,8 +403,31 @@ def v3_act(
         res = desk_mod.desktop_type(str(args.get("text") or ""))
     elif action == "hotkey":
         res = desk_mod.desktop_hotkey(str(args.get("keys") or args.get("target") or ""))
+    elif action == "window":
+        from hark.tools.win_windows import manage_window
+        op = str(args.get("op") or args.get("direction") or args.get("kind") or "center")
+        res = manage_window(
+            op=op,
+            target=str(args.get("target") or args.get("name") or ""),
+            monitor=args.get("monitor"),
+        )
+    elif action == "tab":
+        from hark.tools.win_windows import real_browser_tab
+        op = str(args.get("op") or "list")
+        idx = int(args["amount"]) if isinstance(args.get("amount"), (int, float)) else None
+        res = real_browser_tab(
+            op=op,
+            query=str(args.get("target") or args.get("name") or args.get("text") or ""),
+            browser=str(args.get("browser") or ""),
+            index=idx,
+        )
+    elif action == "system":
+        from hark.tools.win_system import os_control
+        op = str(args.get("op") or args.get("kind") or "")
+        val = args["value"] if "value" in args else (args["amount"] if "amount" in args else args.get("text"))
+        res = os_control(op=op, value=val, target=str(args.get("target") or args.get("name") or ""))
     else:
-        return {"error": "act action must be open, focus, click, double_click, right_click, drag, scroll, type, hotkey, or media."}
+        return {"error": "act action must be open, apps, focus, click, double_click, right_click, drag, scroll, type, hotkey, media, window, tab, or system."}
 
     emit("act", f"act.{action}", "done", pct=100, status="error" if "error" in res else "done")
     return res
@@ -413,12 +456,21 @@ def v3_screen(
         return read_clipboard_fn({}, context)
     if action == "time":
         return desktop_context_fn({"what": "time"}, context)
+    if action == "downloads":
+        from hark.tools.win_system import recent_downloads
+        return recent_downloads(limit=int(args.get("limit") or 10), query=str(args.get("query") or ""))
+    if action == "system":
+        from hark.tools.win_system import system_doctor
+        return system_doctor(limit=int(args.get("limit") or 8))
+    if action == "clip_history":
+        from hark.tools.win_system import get_clip_history
+        return get_clip_history(limit=int(args.get("limit") or 10))
     if action == "capture":
         core = _resolve_core(core_resolver)
         settings = core.load_settings() if core is not None else {}
         mode = str(args.get("mode") or settings.get("vision_crop") or "window").strip().lower()
         return core.capture_screen(mode=mode) if core is not None else {"error": "core unavailable"}
-    return {"error": "screen action must be window, list_windows, ui, clipboard, time, or capture."}
+    return {"error": "screen action must be window, list_windows, ui, clipboard, clip_history, downloads, system, time, or capture."}
 
 
 def v3_mission(

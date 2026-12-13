@@ -26,7 +26,7 @@ _DICTATE_LOCK = threading.Lock()
 _LIVE_DICTATE_SESSION: Any = None
 
 
-def _try_start_live_dictate(core: Any, eng: Any, resolved: str, hud: Any, hotkey_label: str) -> Optional[Any]:
+def _try_start_live_dictate(core: Any, eng: Any, resolved: str, hud: Any, hotkey_label: str, target_language: str = "English") -> Optional[Any]:
     """Start live streaming STT or Live Translate when running on Windows with websockets + WinMicRecorder."""
     if os.name != "nt" or os.environ.get("PYTEST_CURRENT_TEST"):
         return None
@@ -69,11 +69,14 @@ def _try_start_live_dictate(core: Any, eng: Any, resolved: str, hud: Any, hotkey
         if hud is not None and hasattr(hud, "set_model"):
             hud.set_model(active_model)
 
+    from hark.agent.dictate import resolve_target_language
+
+    lang_code, _ = resolve_target_language(target_language)
     sess = LiveTranscribeSession(
         api_keys=keys,
         models=live_ladder,
         mode=resolved,
-        target_language="en",
+        target_language=lang_code,
         pool=pool_mod.POOL,
         on_update=_on_update,
         on_model_change=_on_model_change,
@@ -85,12 +88,13 @@ def _try_start_live_dictate(core: Any, eng: Any, resolved: str, hud: Any, hotkey
     return sess
 
 
-def _toggle_dictate_sync(core: Any, mode: Optional[str], auto_paste: bool) -> dict[str, Any]:
+def _toggle_dictate_sync(core: Any, mode: Optional[str], auto_paste: bool, target_language: Optional[str] = None) -> dict[str, Any]:
     global _LIVE_DICTATE_SESSION
     with _DICTATE_LOCK:
         eng = core.get_dictate_engine()
         settings = core.load_settings()
         hud = _dictate_hud()
+        target_lang = str(target_language or settings.get("translate_target_lang") or "English").strip() or "English"
         resolved = str(mode or core._DICTATE_MODE or settings.get("dictate_default_mode") or "smart").strip().lower()
         if resolved not in core.DICTATE_MODES:
             raise ValueError(f"Unsupported dictate mode '{resolved}'. Valid: {sorted(core.DICTATE_MODES)}")
@@ -103,7 +107,7 @@ def _toggle_dictate_sync(core: Any, mode: Optional[str], auto_paste: bool) -> di
 
         if _LIVE_DICTATE_SESSION is None and not eng.recorder.is_recording:
             try:
-                live_sess = _try_start_live_dictate(core, eng, resolved, hud, hotkey_label)
+                live_sess = _try_start_live_dictate(core, eng, resolved, hud, hotkey_label, target_language=target_lang)
                 if live_sess is not None:
                     _LIVE_DICTATE_SESSION = live_sess
                     return {"ok": True, "recording": True, "phase": "recording", "mode": resolved, "live": True}
@@ -155,6 +159,7 @@ def _toggle_dictate_sync(core: Any, mode: Optional[str], auto_paste: bool) -> di
                         already_translated=bool(live_res.get("translated")),
                         source_text=str(live_res.get("source_text") or ""),
                         restore_clipboard=bool(core.load_settings().get("dictate_restore_clipboard", True)),
+                        target_language=target_lang,
                     )
                 elif live_res.get("pcm_bytes"):
                     try:
@@ -168,7 +173,8 @@ def _toggle_dictate_sync(core: Any, mode: Optional[str], auto_paste: bool) -> di
                     wav_path = Path(raw)
                     wav_path.write_bytes(pcm_to_wav_bytes(live_res["pcm_bytes"]))
                     entry = eng.dictate_from_wav(
-                        wav_path, mode=resolved, active_window=active_win, auto_paste=auto_paste, duration_ms=dur_ms
+                        wav_path, mode=resolved, active_window=active_win, auto_paste=auto_paste, duration_ms=dur_ms,
+                        target_language=target_lang,
                     )
                 else:
                     raise RuntimeError("No audio captured from microphone")
@@ -178,7 +184,8 @@ def _toggle_dictate_sync(core: Any, mode: Optional[str], auto_paste: bool) -> di
                     hud.show_transcribing(resolved, duration_ms=dur_ms)
                 core.PROGRESS_BUS.emit("dictate", "transcribing", f"Transcribing ({resolved})…", pct=55, status="working")
                 entry = eng.dictate_from_wav(
-                    wav_path, mode=resolved, active_window=active_win, auto_paste=auto_paste, duration_ms=dur_ms
+                    wav_path, mode=resolved, active_window=active_win, auto_paste=auto_paste, duration_ms=dur_ms,
+                    target_language=target_lang,
                 )
 
             final_text = str(entry.get("final_text") or "")
@@ -219,10 +226,13 @@ def _transcribe_dictate_sync(core: Any, body: dict[str, Any]) -> dict[str, Any]:
     auto_paste = bool(body.get("auto_paste", False))
     raw_text = body.get("text")
     audio_b64 = str(body.get("audio_b64") or "").strip()
+    settings = core.load_settings()
+    target_lang = str(body.get("target_language") or settings.get("translate_target_lang") or "English").strip() or "English"
 
     if raw_text is not None and str(raw_text).strip():
         entry = eng.process_text(str(raw_text), mode=mode, active_window=active_win, auto_paste=auto_paste,
-                                 restore_clipboard=bool(core.load_settings().get("dictate_restore_clipboard", True)))
+                                 restore_clipboard=bool(settings.get("dictate_restore_clipboard", True)),
+                                 target_language=target_lang)
         return {"ok": True, "entry": entry, "text": entry["final_text"]}
     if not audio_b64:
         raise ValueError("audio_b64 or text is required")
@@ -237,7 +247,7 @@ def _transcribe_dictate_sync(core: Any, body: dict[str, Any]) -> dict[str, Any]:
     wav_path = Path(tmp_name)
     try:
         wav_path.write_bytes(raw_bytes)
-        entry = eng.dictate_from_wav(wav_path, mode=mode, active_window=active_win, auto_paste=auto_paste)
+        entry = eng.dictate_from_wav(wav_path, mode=mode, active_window=active_win, auto_paste=auto_paste, target_language=target_lang)
         return {"ok": True, "entry": entry, "text": entry["final_text"]}
     finally:
         wav_path.unlink(missing_ok=True)
@@ -287,6 +297,7 @@ def build_dictate_router(core_fn: Callable[[], Any]) -> Router:
             "live_text": " ".join(p for p in (str(hud_snap.get("text") or ""), str(hud_snap.get("partial_text") or "")) if p).strip() if is_rec else "",
             "mode": core._DICTATE_MODE,
             "default_mode": str(settings.get("dictate_default_mode") or "smart"),
+            "translate_target_lang": str(settings.get("translate_target_lang") or "English"),
             "app_mode": str(settings.get("app_mode") or "assistant"),
             "modes": sorted(core.DICTATE_MODES),
             "hotkeys": {
@@ -305,8 +316,10 @@ def build_dictate_router(core_fn: Callable[[], Any]) -> Router:
         raw_mode = body.get("mode")
         mode = str(raw_mode).strip().lower() if raw_mode is not None and str(raw_mode).strip() else None
         auto_paste = bool(body.get("auto_paste", False))
+        raw_lang = body.get("target_language")
+        target_lang = str(raw_lang).strip() if raw_lang is not None and str(raw_lang).strip() else None
         try:
-            return await asyncio.to_thread(_toggle_dictate_sync, core, mode, auto_paste)
+            return await asyncio.to_thread(_toggle_dictate_sync, core, mode, auto_paste, target_lang)
         except ValueError as exc:
             raise HttpError(400, str(exc)) from None
 

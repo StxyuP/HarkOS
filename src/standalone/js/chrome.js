@@ -1,6 +1,6 @@
-/* hark v3 — Global Chrome: Dynamic SVG Favicon, Tier 4 Lock Banner, Visibility-Guarded Orb Loop */
+/* hark v3 — Global Chrome: Dynamic SVG Favicon, Confirm Gate, Visibility-Guarded Orb Loop */
 
-import { formatDuration, hasTier4Pending, state } from './state.js'
+import { formatDuration, hasMutatingPending, state } from './state.js'
 
 const FAV_PALETTES = {
   idle: { ring: '#8f97a6', inner: '#eef0f4', core: '#eef0f4' },
@@ -28,8 +28,9 @@ export function createFaviconUpdater(faviconEl, brandCoreEl) {
   }
 }
 
-const SCAN_RE = /web|search|fetch|file|read|grep|find|screen|look|vision|scan|drop|point_ask|browser/i
-const TYPE_RE = /act|shell|terminal|bash|edit|write|patch|type|click|dictate/i
+const LOOK_RE = /look|vision|screen|point_ask|drop|inspect|capture/i
+const SCAN_RE = /web|search|fetch|file|read|grep|find|browser|recall|memory|aloud/i
+const TYPE_RE = /act|shell|terminal|bash|edit|write|patch|type|click|dictate|forge/i
 
 function resolveOrbGesture(now, snap, vis) {
   const s = (state.status && state.status.settings) || {}
@@ -45,24 +46,31 @@ function resolveOrbGesture(now, snap, vis) {
 
   let gesture = ''
   const prog = state.latestProgress && state.latestProgress.status === 'working' ? state.latestProgress : null
-  const activeTool = !!(vis && vis.tool) || !!(snap && snap.activeTool) || !!prog
-  const activeToolName = String((vis && vis.tool) || (snap && snap.activeTool) || (prog && (prog.kind || prog.step)) || '')
-  if (hasTier4Pending()) {
+  const activeTool = !!(vis && vis.working) || !!(vis && vis.tool) || !!(snap && snap.activeTool) || !!prog
+  const activeToolName = String((vis && vis.tool) || (snap && snap.activeTool) || (prog && ((prog.meta && prog.meta.tool) || prog.kind || prog.step)) || '')
+  if (hasMutatingPending()) {
     gesture = 'waiting'
   } else if (state.orbGestureUntil > now && state.orbGesture) {
     gesture = state.orbGesture
+  } else if (vis && vis.outcome && !(vis && vis.tool) && !prog) {
+    gesture = vis.outcome
   } else {
     const probe = activeToolName
-    if (probe && SCAN_RE.test(probe)) gesture = 'scanning'
+    if (probe && LOOK_RE.test(probe)) gesture = 'looking'
+    else if (probe && SCAN_RE.test(probe)) gesture = 'scanning'
     else if (probe && TYPE_RE.test(probe)) gesture = 'typing'
     else if (activeTool || (snap && snap.thinking) || activeM) gesture = 'thinking'
+    else if (state.dictate && state.dictate.recording) gesture = 'typing'
   }
 
   const rawIntensity = Number(s.orb_intensity)
-  const intensity = Number.isFinite(rawIntensity) ? Math.max(0, Math.min(100, rawIntensity)) : 55
-  const expressive = (intensity >= 75 && activeTool)
-    || gesture === 'waiting'
-    || !!activeM
+  const intensity = Number.isFinite(rawIntensity) ? Math.max(0, Math.min(100, rawIntensity)) : 80
+  const expressive = gesturesEnabled && intensity > 0 && (
+    activeTool
+    || Boolean(gesture)
+    || Boolean(activeM)
+    || Boolean(state.dictate && state.dictate.recording)
+  )
 
   return { gesture, missionStep, missionTotal, gesturesEnabled, expressive, intensity }
 }
@@ -78,7 +86,7 @@ export function createOrbLoop({ engine, orb, studio, topbarMeta }) {
     const get = n => cs.getPropertyValue(n).trim()
     const danger = get('--brand-rose') || '#f16a6a'
     if (snap.phase === 'error') return { color: danger, danger }
-    if (hasTier4Pending()) return { color: get('--brand-amber') || '#f0b44c', danger }
+    if (hasMutatingPending()) return { color: get('--brand-amber') || '#f0b44c', danger }
     if (snap.phase === 'live' && snap.muted) return { color: get('--brand-amber') || '#f0b44c', danger }
     if (snap.phase === 'live' || snap.phase === 'connecting' || snap.phase === 'reconnecting') {
       return { color: get('--brand-emerald') || '#3dd68c', danger }
@@ -94,7 +102,7 @@ export function createOrbLoop({ engine, orb, studio, topbarMeta }) {
     const vis = engine.visual()
     if (orbCtx && state.activeView === 'studio') {
       const pal = orbColors(snap)
-      const mood = hasTier4Pending() ? 'tier4' : state.dictate.recording ? 'dictate' : ''
+      const mood = hasMutatingPending() ? 'tier4' : state.dictate.recording ? 'dictate' : ''
       const gInfo = resolveOrbGesture(now, snap, vis)
       if (gInfo.intensity === 0) {
         orbCtx.clearRect(0, 0, studio.el.orbCanvas.width, studio.el.orbCanvas.height)

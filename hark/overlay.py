@@ -6,16 +6,12 @@ import ctypes, math, os, sys, threading, time
 from ctypes import wintypes
 from typing import Any, Callable, Optional
 
+from hark.overlay_paint import MOOD_COLORS as _MOOD_COLORS, infer_overlay_gesture, paint_floating_orb
+
 CHROMA_KEY, ORB_SIZE, PILL_WIDTH, PILL_GAP = "#010203", 74, 256, 10
 IDLE_FPS, ACTIVE_FPS, _RIPPLE_DURATION = 4, 30, 0.85
 _IDLE_STATES = frozenset({"", "idle", "ready", "muted", "sleeping"})
 _STOPPED_STATES = frozenset({"stopped", "hidden", "closed"})
-_MOOD_COLORS: dict[str, tuple[str, str]] = {
-    "idle": ("#e8ecf4", "#4a5680"), "listening": ("#f6ce80", "#e07e62"),
-    "speaking": ("#6ae8b6", "#3da8b8"), "thinking": ("#9498fa", "#345cd4"),
-    "dictate": ("#5eecd4", "#229490"), "tier4": ("#f8c456", "#ba7624"),
-    "muted": ("#d4ac62", "#6e604c"), "error": ("#f26c72", "#a62e3e"),
-}
 
 def fps_for_state(state: str = "idle", *, hovering: bool = False, pending_tier4: bool = False, ripple_active: bool = False) -> int:
     """Adaptive FPS: 0 when stopped, 30 when active/hovered/tier4/ripple, else 4 (idle)."""
@@ -122,16 +118,19 @@ class FloatingOrbOverlay:
     """Lazy always-on-top native desktop floating orb with Dynamic Island micro-pill."""
 
     def __init__(self, *, on_drop: Optional[Callable[[list[str]], Any]] = None, on_toggle_call: Optional[Callable[[], Any]] = None,
+                 on_toggle_hud: Optional[Callable[[], Any]] = None,
                  on_approval: Optional[Callable[[str, bool], Any]] = None, status_provider: Optional[Callable[[], dict[str, Any]]] = None,
                  orb_size: int = ORB_SIZE) -> None:
-        self.on_drop, self.on_toggle_call, self.on_approval, self.status_provider = on_drop, on_toggle_call, on_approval, status_provider
+        self.on_drop, self.on_toggle_call, self.on_toggle_hud = on_drop, on_toggle_call, on_toggle_hud
+        self.on_approval, self.status_provider = on_approval, status_provider
         self.orb_size = max(48, int(orb_size))
         self._lock, self._stop_event, self._thread = threading.Lock(), threading.Event(), None
         self._running = self._hovering = self._moved_during_drag = False
         self._dock_side, self._pos, self._screen = "right", (0, 0), (1920, 1080)
         self._snap_target, self._pending_tier4, self._drag_origin, self._drop_target = None, None, None, None
         self._ripple_until, self._last_seq = 0.0, 0
-        self._state, self._last_step, self._last_detail = "idle", "Ready", "Click to talk · Drop files here"
+        self._state, self._gesture, self._gesture_until = "idle", "", 0.0
+        self._last_step, self._last_detail = "Ready", "Click to talk · Drop files here"
 
     def is_running(self) -> bool:
         with self._lock:
@@ -169,6 +168,8 @@ class FloatingOrbOverlay:
             self._snap_target = self._pos = (tx, ty)
             self._dock_side = "left" if tx + self.orb_size // 2 < sw // 2 else "right"
             self._ripple_until = time.monotonic() + _RIPPLE_DURATION
+            self._gesture = "looking"
+            self._gesture_until = self._ripple_until
             return tx, ty
 
     def handle_drop(self, paths: list[str]) -> bool:
@@ -178,6 +179,8 @@ class FloatingOrbOverlay:
             return False
         with self._lock:
             self._ripple_until = time.monotonic() + _RIPPLE_DURATION
+            self._gesture = "looking"
+            self._gesture_until = self._ripple_until
             self._last_step, self._last_detail = f"Dropped {len(clean)} file(s)", os.path.basename(clean[0])
         if self.on_drop is not None:
             threading.Thread(target=self.on_drop, args=(clean,), daemon=True).start()
@@ -195,6 +198,12 @@ class FloatingOrbOverlay:
                 self._last_step = str(snap.get("step") or self._last_step)[:48]
                 self._last_detail = str(snap["detail"])[:72] if snap.get("detail") is not None else self._last_detail
                 self._pending_tier4 = snap.get("tier4") if isinstance(snap.get("tier4"), dict) else None
+                if self._pending_tier4:
+                    self._gesture = "waiting"
+                elif snap.get("gesture"):
+                    self._gesture = str(snap.get("gesture") or "")
+                elif time.monotonic() >= self._gesture_until:
+                    self._gesture = infer_overlay_gesture(self._last_step, "", self._state)
                 return
             except Exception:
                 pass
@@ -206,12 +215,19 @@ class FloatingOrbOverlay:
             self._last_step, self._last_detail = str(ev.get("step") or self._last_step)[:48], str(ev.get("detail") or "")[:72]
             st = str(ev.get("status") or "").lower()
             self._state = "thinking" if st == "working" else ("error" if st == "error" else "idle")
+            g = infer_overlay_gesture(self._last_step, st, self._state, ev.get("meta"))
+            self._gesture = g
+            if g in ("pass", "fail"):
+                self._gesture_until = time.monotonic() + (0.9 if g == "pass" else 0.55)
+        elif time.monotonic() >= self._gesture_until and self._state == "idle":
+            self._gesture = ""
         queue = getattr(sys.modules.get("hark.core.approvals"), "APPROVAL_QUEUE", None)
         if queue is not None:
             pending = [it for it in queue.list_pending() if getattr(it, "mutating", True)]
             self._pending_tier4 = pending[0].to_dict() if pending else None
             if self._pending_tier4:
                 self._state = "tier4"
+                self._gesture = "waiting"
 
     def _answer_tier4(self, approve: bool) -> None:
         aid = str((self._pending_tier4 or {}).get("id") or "")
@@ -266,6 +282,7 @@ class FloatingOrbOverlay:
             canvas.bind("<ButtonPress-1>", lambda e: (setattr(self, "_drag_origin", (e.x_root, e.y_root, self._pos[0], self._pos[1])), setattr(self, "_moved_during_drag", False)))
             canvas.bind("<B1-Motion>", lambda ev: self._on_drag(ev, sw, sh))
             canvas.bind("<ButtonRelease-1>", lambda _ev: self._on_release(canvas, sw, sh))
+            canvas.bind("<Button-3>", lambda _ev: threading.Thread(target=self.on_toggle_hud, daemon=True).start() if self.on_toggle_hud is not None else None)
             t0 = time.monotonic()
 
             def _tick() -> None:
@@ -278,8 +295,10 @@ class FloatingOrbOverlay:
                         self._pos, self._snap_target = self._snap_target, None
                 self._poll_live_state()
                 rem, exp = max(0.0, self._ripple_until - now), self._hovering or (self._pending_tier4 is not None)
-                self._paint(canvas, _apply_geom(exp), now - t0, exp, rem)
-                fps = fps_for_state(self._state, hovering=self._hovering, pending_tier4=self._pending_tier4 is not None, ripple_active=rem > 0)
+                active_g = self._gesture if (now < self._gesture_until or self._state != "idle" or self._pending_tier4 is not None) else ""
+                self._paint(canvas, _apply_geom(exp), now - t0, exp, rem, active_g)
+                fps = fps_for_state(self._state, hovering=self._hovering, pending_tier4=self._pending_tier4 is not None,
+                                    ripple_active=(rem > 0 or now < self._gesture_until))
                 root.after(tick_ms_for_fps(fps) or 250, _tick)
 
             root.after(16, _tick)
@@ -313,36 +332,12 @@ class FloatingOrbOverlay:
                 threading.Thread(target=self.on_toggle_call, daemon=True).start()
         self._drag_origin = None
 
-    def _paint(self, canvas: Any, orb_x: int, elapsed: float, expanded: bool, ripple_rem: float) -> None:
-        canvas.delete("all")
-        s, cx, cy = self.orb_size, orb_x + self.orb_size / 2.0, self.orb_size / 2.0
-        fg, bg = _MOOD_COLORS.get(self._state, _MOOD_COLORS["idle"])
-        r = (s * 0.36) * (1.0 + 0.045 * math.sin(elapsed * (3.6 if self._state != "idle" else 1.4)))
-        if ripple_rem > 0:
-            rr = r + (1.0 - ripple_rem / _RIPPLE_DURATION) * (s * 0.16)
-            canvas.create_oval(cx - rr, cy - rr, cx + rr, cy + rr, outline="#5eecd4", width=2)
-        if self._pending_tier4 is not None:
-            tr = r + 5 + 2 * math.sin(elapsed * 4.0)
-            canvas.create_oval(cx - tr, cy - tr, cx + tr, cy + tr, outline="#f8c456", width=2)
-        canvas.create_oval(cx - r - 3, cy - r - 3, cx + r + 3, cy + r + 3, fill="#111319", outline=bg, width=2)
-        canvas.create_oval(cx - r * 0.68, cy - r * 0.68, cx + r * 0.68, cy + r * 0.68, fill=fg, outline="")
-        if not expanded:
-            return
-        px0 = 4 if orb_x > 0 else (s + PILL_GAP)
-        canvas.create_rectangle(px0, 8, px0 + PILL_WIDTH - 4, s - 8, fill="#14161c", outline="#2d3240", width=1)
-        title = self._pending_tier4.get("action", "Tier 4 Lock") if self._pending_tier4 else self._last_step
-        detail = self._pending_tier4.get("summary", "Click Approve or Deny") if self._pending_tier4 else self._last_detail
-        canvas.create_text(px0 + 10, 22, text=str(title)[:28], fill="#f2f4f8", anchor="w", font=("Segoe UI", 9, "bold"))
-        canvas.create_text(px0 + 10, 39, text=str(detail)[:34], fill="#9ba3b2", anchor="w", font=("Segoe UI", 8))
-        if self._pending_tier4 is not None:
-            for x0, x1, fill, out, label, tag in (
-                (px0 + 10, px0 + 88, "#1b5e3c", "#3dd68c", "Approve", "btn_approve"),
-                (px0 + 96, px0 + 160, "#5a1e24", "#f16a6a", "Deny", "btn_deny"),
-            ):
-                canvas.create_rectangle(x0, 48, x1, 63, fill=fill, outline=out, tags=(tag,))
-                canvas.create_text((x0 + x1) // 2, 55, text=label, fill="#f2f4f8", font=("Segoe UI", 8, "bold"), tags=(tag,))
-        else:
-            canvas.create_text(px0 + 10, 55, text="Click orb: Start / Mute", fill="#6cb4ff", anchor="w", font=("Segoe UI", 8))
+    def _paint(self, canvas: Any, orb_x: int, elapsed: float, expanded: bool, ripple_rem: float, gesture: str = "") -> None:
+        paint_floating_orb(
+            canvas, orb_size=self.orb_size, orb_x=orb_x, elapsed=elapsed, state=self._state,
+            gesture=gesture or self._gesture, expanded=expanded, ripple_rem=ripple_rem,
+            ripple_duration=_RIPPLE_DURATION, pending_tier4=self._pending_tier4,
+            last_step=self._last_step, last_detail=self._last_detail, pill_width=PILL_WIDTH, pill_gap=PILL_GAP)
 
 OVERLAY = FloatingOrbOverlay()
 __all__ = ["ACTIVE_FPS", "CHROMA_KEY", "FloatingOrbOverlay", "IDLE_FPS", "ORB_SIZE", "OVERLAY",

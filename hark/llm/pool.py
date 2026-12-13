@@ -16,6 +16,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+import uuid
 from typing import Any, Callable, Mapping, Optional, Sequence
 
 from hark.core.paths import default_api_keys_path
@@ -69,6 +70,171 @@ def load_pool_keys(fallback_key: str = "", pool_path: Optional[Path] = None) -> 
     if fallback_key:
         _add(fallback_key)
     return found
+
+
+def mask_key(key: str) -> str:
+    """Return a non-reversible masked representation of an API key."""
+    k = str(key or "").strip()
+    if not k:
+        return ""
+    if len(k) >= 10:
+        return f"{k[:4]}…{k[-4:]}"
+    return "****" + k[-2:]
+
+
+def _read_pool_records(pool_path: Optional[Path] = None) -> list[dict[str, str]]:
+    path = pool_path or _default_pool_path()
+    records: list[dict[str, str]] = []
+    seen: set[str] = set()
+    try:
+        if path.is_file():
+            data = json.loads(path.read_text(encoding="utf-8"))
+            items = data.get("keys") if isinstance(data, dict) else data
+            if isinstance(items, list):
+                for item in items:
+                    if isinstance(item, dict):
+                        k = str(item.get("key") or item.get("api_key") or "").strip()
+                        lbl = str(item.get("label") or item.get("name") or "").strip()[:40]
+                    else:
+                        k = str(item or "").strip()
+                        lbl = ""
+                    if k and k not in seen:
+                        seen.add(k)
+                        records.append({"key": k, **({"label": lbl} if lbl else {})})
+    except (OSError, ValueError):
+        pass
+    return records
+
+
+def _write_pool_records(pool_path: Optional[Path], records: list[dict[str, str]]) -> None:
+    path = pool_path or _default_pool_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(f".{uuid.uuid4().hex[:6]}.tmp")
+    tmp.write_text(json.dumps({"keys": records}, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    try:
+        os.chmod(tmp, 0o600)
+    except OSError:
+        pass
+    os.replace(tmp, path)
+
+
+def list_pool_entries(
+    pool: Optional["KeyPool"] = None,
+    *,
+    pool_path: Optional[Path] = None,
+    fallback_key: str = "",
+) -> list[dict[str, Any]]:
+    """Return masked pool key entries and active cooldown state (never plaintext keys)."""
+    active_pool = pool or POOL
+    records = _read_pool_records(pool_path)
+    seen = {r["key"] for r in records}
+    out: list[dict[str, Any]] = []
+    now = active_pool._now()
+
+    def _entry(key: str, label: str, source: str, primary: bool) -> dict[str, Any]:
+        fp = _fingerprint(key)
+        with active_pool._lock:
+            cooling = sorted({
+                f"{mdl}" + (f":{sc}" if sc else "")
+                for (kfp, mdl, sc), until in active_pool._cooldowns.items()
+                if kfp == fp and until > now
+            })
+        return {
+            "id": fp,
+            "label": label,
+            "masked": mask_key(key),
+            "source": source,
+            "primary": primary,
+            "cooling": cooling,
+        }
+
+    for idx, rec in enumerate(records):
+        out.append(_entry(rec["key"], rec.get("label") or f"Key {idx + 1}", "pool", idx == 0))
+    fb = str(fallback_key or "").strip()
+    if fb and fb not in seen:
+        out.append(_entry(fb, "Primary key", "credential", len(records) == 0))
+    return out
+
+
+def add_pool_key(
+    api_key: str,
+    *,
+    label: str = "",
+    pool_path: Optional[Path] = None,
+    pool: Optional["KeyPool"] = None,
+) -> dict[str, Any]:
+    """Validate and store a Gemini API key in keys.json, resetting stale cooldowns."""
+    key = str(api_key or "").strip()
+    if len(key) < 12 or any(ch.isspace() for ch in key):
+        raise ValueError("API key must be at least 12 characters with no spaces or line breaks.")
+    clean_lbl = str(label or "").strip()[:40]
+    records = _read_pool_records(pool_path)
+    updated = False
+    for rec in records:
+        if rec["key"] == key:
+            if clean_lbl:
+                rec["label"] = clean_lbl
+            updated = True
+            break
+    if not updated:
+        records.append({"key": key, **({"label": clean_lbl} if clean_lbl else {})})
+    _write_pool_records(pool_path, records)
+    active_pool = pool or POOL
+    fp = _fingerprint(key)
+    with active_pool._lock:
+        for k in [pair for pair in active_pool._cooldowns if pair[0] == fp]:
+            active_pool._cooldowns.pop(k, None)
+    for row in list_pool_entries(active_pool, pool_path=pool_path):
+        if row["id"] == fp:
+            return row
+    return {"id": fp, "label": clean_lbl or f"Key {len(records)}", "masked": mask_key(key), "source": "pool", "primary": len(records) == 1, "cooling": []}
+
+
+def remove_pool_key(
+    key_id: str,
+    *,
+    pool_path: Optional[Path] = None,
+    pool: Optional["KeyPool"] = None,
+) -> bool:
+    """Remove a key from keys.json by its 8-char fingerprint ID."""
+    target = str(key_id or "").strip().lower()
+    if not target:
+        return False
+    records = _read_pool_records(pool_path)
+    kept = [r for r in records if _fingerprint(r["key"]) != target]
+    if len(kept) == len(records):
+        return False
+    _write_pool_records(pool_path, kept)
+    active_pool = pool or POOL
+    with active_pool._lock:
+        for k in [pair for pair in active_pool._cooldowns if pair[0] == target]:
+            active_pool._cooldowns.pop(k, None)
+    return True
+
+
+def promote_pool_key(
+    key_id: str,
+    *,
+    pool_path: Optional[Path] = None,
+    pool: Optional["KeyPool"] = None,
+) -> bool:
+    """Move a pooled key to the front (index 0) and clear sticky/cooldown locks."""
+    target = str(key_id or "").strip().lower()
+    if not target:
+        return False
+    records = _read_pool_records(pool_path)
+    idx = next((i for i, r in enumerate(records) if _fingerprint(r["key"]) == target), -1)
+    if idx < 0:
+        return False
+    chosen = records.pop(idx)
+    records.insert(0, chosen)
+    _write_pool_records(pool_path, records)
+    active_pool = pool or POOL
+    with active_pool._lock:
+        active_pool._sticky.clear()
+        for k in [pair for pair in active_pool._cooldowns if pair[0] == target]:
+            active_pool._cooldowns.pop(k, None)
+    return True
 
 
 class PoolError(RuntimeError):

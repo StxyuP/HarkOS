@@ -189,3 +189,67 @@ def test_obs_overlay_html_markers_and_valid_js(tmp_path: Path) -> None:
         check=False,
     )
     assert proc.returncode == 0, f"overlay.html inline JS syntax error: {proc.stderr}"
+
+
+def test_overlay_paint_kinetic_postures_and_gesture_inference() -> None:
+    from hark.overlay_paint import infer_overlay_gesture, paint_floating_orb
+
+    assert infer_overlay_gesture("look", "working", "thinking", {"tool": "look"}) == "looking"
+    assert infer_overlay_gesture("browser", "working", "thinking", {"tool": "browser"}) == "scanning"
+    assert infer_overlay_gesture("shell", "working", "thinking", {"tool": "shell"}) == "typing"
+    assert infer_overlay_gesture("mission", "working", "thinking") == "thinking"
+    assert infer_overlay_gesture("tool", "done", "idle") == "pass"
+    assert infer_overlay_gesture("tool", "error", "error") == "fail"
+    assert infer_overlay_gesture("approval", "waiting_approval", "tier4") == "waiting"
+
+    class _FakeCanvas:
+        def __init__(self) -> None:
+            self.ops: list[tuple[str, tuple[object, ...], dict[str, object]]] = []
+
+        def delete(self, *args: object) -> None:
+            self.ops.append(("delete", args, {}))
+
+        def create_oval(self, *args: object, **kw: object) -> None:
+            self.ops.append(("oval", args, kw))
+
+        def create_line(self, *args: object, **kw: object) -> None:
+            self.ops.append(("line", args, kw))
+
+        def create_arc(self, *args: object, **kw: object) -> None:
+            self.ops.append(("arc", args, kw))
+
+        def create_rectangle(self, *args: object, **kw: object) -> None:
+            self.ops.append(("rect", args, kw))
+
+        def create_text(self, *args: object, **kw: object) -> None:
+            self.ops.append(("text", args, kw))
+
+    for g, st in (
+        ("looking", "thinking"),
+        ("scanning", "thinking"),
+        ("typing", "dictate"),
+        ("thinking", "thinking"),
+        ("waiting", "tier4"),
+        ("pass", "idle"),
+        ("fail", "error"),
+    ):
+        c = _FakeCanvas()
+        paint_floating_orb(
+            c,
+            orb_size=74,
+            orb_x=0,
+            elapsed=0.45,
+            state=st,
+            gesture=g,
+            expanded=(g == "waiting"),
+            pending_tier4={"action": "files", "summary": "Write foo.py"} if g == "waiting" else None,
+        )
+        kinds = {op[0] for op in c.ops}
+        assert "oval" in kinds
+        if g in ("looking", "scanning", "typing"):
+            assert "line" in kinds, f"expected kinetic lines for {g}"
+        if g == "thinking":
+            assert "arc" in kinds
+        if g == "waiting":
+            tags = [t for _, _, kw in c.ops for t in (kw.get("tags") or ())]
+            assert "btn_approve" in tags and "btn_deny" in tags

@@ -1,18 +1,4 @@
-"""Desktop action pack internals for hark tools.
-
-Extracted mechanically from ``hark_tools.py`` (Desktop Action Pack,
-lines 384-538, plus the Desktop apps & music catalog, lines 1236-1337,
-at rev 3693351) — pure code motion, with the deliberate seam change
-required for the facade contract: the app/browser/media providers are
-passed in by ``hark_tools`` wrappers at call time
-(``resolve_app_id_fn``, ``launch_app_fn``, ``resolve_youtube_video_id_fn``,
-``open_browser_url_fn``, ``validate_http_url_fn``, ``send_media_key_fn``),
-so tests patching ``hark_tools._launch_app`` / ``_open_browser_url`` /
-``_resolve_youtube_video_id`` / ``_send_media_key`` still reach the real
-consumers. ``_APP_CATALOG`` / ``_APP_ALIASES`` / ``_WIN_MEDIA_KEYS`` /
-``_SEARCH_TEMPLATES`` / ``_INNERTUBE_SEARCH`` here are the single shared
-instances also re-exported by the facade.
-"""
+"""Desktop app launcher, YouTube music/URL opener, and OS media keys."""
 
 from __future__ import annotations
 
@@ -29,6 +15,7 @@ import webbrowser
 from collections import deque
 from typing import Any, Optional
 
+from hark.tools.app_discovery import APP_CATALOG, is_blocked_app
 from hark.tools.registry import validate_http_url_fallback as _validate_http_url_fallback
 
 
@@ -80,12 +67,19 @@ def desktop_open(args: dict[str, Any], _context: Optional[dict[str, Any]] = None
                 site = "google"
 
     if kind == "app":
-        app_id = resolve_app_id(target)
+        if resolve_app_id is _resolve_app_id:
+            app_id = _resolve_app_id(target, allow_fuzzy=True, refresh_on_miss=True)
+        else:
+            app_id = resolve_app_id(target)
         if not app_id:
-            return {
-                "error": f"App '{target}' is not in the safe desktop app list. "
-                         f"Available: {', '.join(sorted(_APP_CATALOG))}."
-            }
+            if is_blocked_app(target):
+                return {
+                    "error": f"App '{target}' is not in the safe desktop app list. "
+                             f"Available: {', '.join(sorted(_APP_CATALOG))}."
+                }
+            suggestions = APP_CATALOG.suggest(target) if os.name == "nt" else sorted(_APP_CATALOG)
+            hint = f" Did you mean: {', '.join(suggestions)}?" if suggestions else ""
+            return {"error": f"App '{target}' was not found on this machine.{hint} Use act(action='apps') to list installed apps."}
         try:
             launched = launch_app(app_id)
         except Exception as exc:
@@ -231,14 +225,30 @@ _APP_ALIASES: dict[str, str] = {
 }
 
 
-def _resolve_app_id(raw: str) -> Optional[str]:
+def _resolve_app_id(raw: str, *, allow_fuzzy: bool = False, refresh_on_miss: bool = False) -> Optional[str]:
+    if is_blocked_app(raw):
+        return None
     key = re.sub(r"\s+", " ", str(raw or "").strip().lower())
     if key in _APP_CATALOG:
         return key
-    return _APP_ALIASES.get(key)
+    if key in _APP_ALIASES:
+        return _APP_ALIASES[key]
+    if os.name == "nt":
+        entry = APP_CATALOG.resolve(raw, allow_fuzzy=allow_fuzzy, refresh_on_miss=refresh_on_miss)
+        if entry is not None:
+            return entry.id
+    return None
 
 
 def _launch_app(app_id: str) -> str:
+    if is_blocked_app(app_id):
+        raise PermissionError(f"App '{app_id}' is blocked.")
+    if os.name == "nt":
+        entry = APP_CATALOG.get_by_id(app_id)
+        if entry is not None:
+            return APP_CATALOG.launch_entry(entry)
+    if app_id not in _APP_CATALOG:
+        raise RuntimeError(f"App '{app_id}' was not found on this machine.")
     win_cmd, mac_app, linux_bin = _APP_CATALOG[app_id]
     if os.name == "nt":
         if ":" in win_cmd:

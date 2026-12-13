@@ -14,6 +14,7 @@ _HOTKEY_SETTING_MAP: dict[str, str] = {
     "toggle_dictate": "hotkey_dictate",
     "toggle_translate": "hotkey_translate",
     "toggle_orb": "hotkey_orb",
+    "toggle_hud": "hotkey_hud",
     "point_ask": "hotkey_point_ask",
 }
 _SETTING_TO_CMD: dict[str, str] = {v: k for k, v in _HOTKEY_SETTING_MAP.items()}

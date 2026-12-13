@@ -674,6 +674,19 @@ function createGeminiLiveEngine(env) {
     return true
   }
 
+  function injectContext(text) {
+    const clean = harkSquash(text)
+    if (!clean || state.phase !== 'live') {
+      return false
+    }
+    return send({
+      clientContent: {
+        turns: [{ role: 'user', parts: [{ text: clean }] }],
+        turnComplete: false
+      }
+    })
+  }
+
   function sendImage(base64Data, mimeType = 'image/jpeg') {
     if (!base64Data || state.phase !== 'live') {
       return false
@@ -692,6 +705,7 @@ function createGeminiLiveEngine(env) {
     sendText,
     sendImage,
     injectNotice,
+    injectContext,
     subscribe,
     snapshot,
     levels,

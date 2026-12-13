@@ -611,6 +611,8 @@ def serve(
     host: str,
     port: int,
     handler_factory: Callable[[], type[BaseHTTPRequestHandler]],
+    *,
+    on_server: Optional[Callable[[ThreadingHTTPServer], None]] = None,
 ) -> ThreadingHTTPServer:
     """Serve forever on ``(host, port)``; shut down via ``server.shutdown()``.
 
@@ -621,6 +623,8 @@ def serve(
     """
     handler_cls = handler_factory()
     server = _make_server(host, port, handler_cls)
+    if on_server is not None:
+        on_server(server)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

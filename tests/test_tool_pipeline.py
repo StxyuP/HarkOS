@@ -23,7 +23,7 @@ def test_every_server_tool_call_goes_through_the_pipeline(home, core, monkeypatc
 def test_pipeline_auto_captures_redacted_and_deduplicated_errors(home, core, monkeypatch):
     from dataclasses import replace
 
-    from hark.agent.evolve import EvolutionEngine
+    from hark.agent.incidents import EvolutionEngine
 
     tools = core._tools()
     spec = tools.REGISTRY.get("read_file")
@@ -53,7 +53,7 @@ def test_pipeline_auto_captures_redacted_and_deduplicated_errors(home, core, mon
 
 
 def test_mission_tool_failures_are_not_captured_twice_by_the_pipeline(home, core, monkeypatch):
-    from hark.agent.evolve import EvolutionEngine
+    from hark.agent.incidents import EvolutionEngine
 
     evo = EvolutionEngine(base_dir=home.path / ".hark-evolution-mission")
     monkeypatch.setattr(core, "get_evolution_engine", lambda: evo)
@@ -73,7 +73,7 @@ def test_mission_tool_failures_are_not_captured_twice_by_the_pipeline(home, core
 def test_pipeline_auto_capture_respects_the_user_setting(home, core, monkeypatch):
     from dataclasses import replace
 
-    from hark.agent.evolve import EvolutionEngine
+    from hark.agent.incidents import EvolutionEngine
 
     tools = core._tools()
     spec = tools.REGISTRY.get("read_file")

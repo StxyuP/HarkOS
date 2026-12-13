@@ -130,13 +130,12 @@ Designed as a clean, distraction-free instrument inspired by **Linear × ElevenL
 
 ---
 
-## 3-Tier Hands-Free Autonomy & Safety
+## Binary Approval Safety (Confirm / YOLO)
 
-hark operates under a strict 3-tier policy so routine tasks stay instant while risky actions stay gated behind you:
+hark uses a binary approval policy so read-only tasks stay instant while mutating actions respect your safety mode:
 
-1. **Tier 0 — Auto-Run (Reversible):** `desktop_open`, `media_control`, `read_aloud`, `ask_web`, `desktop_context`, `set_timer`, `read_file`, `grep_project`, `recall_memory`, `remember`, `look`. Executes immediately in the same turn.
-2. **Tier 1 — Do & Announce (Non-Destructive):** Research, planning, analysis, and multi-step read-only tasks. Runs and notifies clearly without blocking conversation.
-3. **Tier 2+ — Confirm First (Irreversible / Mutating):** `edit_line`, file writes, external actions. Never executes until you click **Approve** — or, with `voice_approval` enabled, speak an exact whole-utterance approval in English or Thai (`"approve"`, `"ตกลง"`, `"อนุมัติ"`, `"ลุยเลย"` / `"deny"`, `"ยกเลิก"`, `"ปฏิเสธ"`).
+1. **Read-Only — Auto-Run:** `desktop_open`, `media_control`, `read_aloud`, `ask_web`, `desktop_context`, `set_timer`, `read_file`, `grep_project`, `recall_memory`, `remember`, `look`. Executes immediately in the same turn.
+2. **Mutating — Confirm Mode (default) vs YOLO Mode:** file writes/edits, mutating shell commands, and mutating browser/desktop actions park in the Confirm queue until you click **Approve** (or speak an approval when `voice_approval` is on) in `confirm` mode, or run immediately when `approval_mode` is set to `yolo`.
 
 **Privacy & Security Guarantees:**
 - Your API keys **never** touch the browser for Voice Calls — the backend mints a single-use, 30-minute locked ephemeral token.
@@ -186,11 +185,12 @@ hark/
 ├── hark_tts.py              # Local TTS offload (edge-tts -> SAPI/PowerShell)
 ├── hark_shell.py            # 3-layer POSIX read-only command sandbox
 ├── hark/
-│   ├── agent/               # DictateEngine, LiveTranscribeSession, MissionRunner, EvolutionEngine, Continuity
+│   ├── agent/               # DictateEngine, LiveTranscribeSession, MissionRunner, IncidentStore, Continuity
 │   ├── core/                # Progress bus & approval queue
 │   ├── llm/                 # ModelRegistry, KeyPool, BrainClient, embeddings
+│   ├── tools/               # app_discovery, desktop_launcher, tool_dispatch, browser, files, vision
 │   ├── dictate_hud.py       # Non-activating Windows Floating Dictate HUD
-│   └── overlay.py           # Floating Desktop Orb overlay
+│   └── overlay.py           # Floating Desktop Orb overlay (+ overlay_paint)
 ├── src/
 │   ├── standalone/          # Production Zero-Bundler 3-Zone Web App (index.html, app.css, js/*)
 │   └── engine/              # Modular browser Gemini Live engine (01_utils .. 05_audio_store)

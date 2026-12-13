@@ -569,27 +569,32 @@ def make_stdlib_handler(routers: Any, *, host: str = "127.0.0.1", auth_token: Op
     )
 
 
-def serve_stdlib(routers: Any, *, host: str = "127.0.0.1", port: int = 7865, auth_token: Optional[str] = None, core: Any) -> None:
+def serve_stdlib(
+    routers: Any, *, host: str = "127.0.0.1", port: int = 7865,
+    auth_token: Optional[str] = None, core: Any,
+    on_server: Optional[Callable[[Any], None]] = None,
+) -> None:
     """Serve ``routers`` via ThreadingHTTPServer until Ctrl+C / shutdown()."""
     from functools import partial
 
     from hark.http.server import serve
 
     factory = partial(make_stdlib_handler, routers, host=host, auth_token=auth_token, core=core)
-    serve(host, port, factory)
+    serve(host, port, factory, on_server=on_server)
 
 
 def _hotkey_bindings_from_settings(
     settings: dict[str, Any],
     overrides: Optional[dict[str, Optional[str]]] = None,
 ) -> dict[str, str]:
-    """Build the 6 global hotkey bindings from saved settings with optional CLI overrides."""
+    """Build global hotkey bindings from saved settings with optional CLI overrides."""
     mapping = {
         "toggle_call": str(settings.get("hotkey_call") or "alt+shift+h").strip(),
         "toggle_mute": str(settings.get("hotkey_mute") or "alt+shift+m").strip(),
         "toggle_dictate": str(settings.get("hotkey_dictate") or "alt+shift+d").strip(),
         "toggle_translate": str(settings.get("hotkey_translate") or "alt+shift+t").strip(),
         "toggle_orb": str(settings.get("hotkey_orb") or "alt+shift+o").strip(),
+        "toggle_hud": str(settings.get("hotkey_hud") or "alt+shift+space").strip(),
         "point_ask": str(settings.get("hotkey_point_ask") or "alt+shift+a").strip(),
     }
     if overrides:
@@ -635,6 +640,12 @@ def _handle_hotkey_action(action: str, api_mod: Any) -> None:
             name="hark-toggle-orb",
             daemon=True,
         ).start()
+    elif action == "toggle_hud":
+        def _tog_hud() -> None:
+            from hark.hud import HUD
+            HUD.attach_core(core)
+            HUD.toggle()
+        threading.Thread(target=_tog_hud, name="hark-toggle-hud", daemon=True).start()
     elif action == "point_ask":
         overlay_mod = sys.modules.get("hark.overlay")
         ctrl = getattr(overlay_mod, "OVERLAY", None) if overlay_mod is not None else None
@@ -658,12 +669,15 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--open", action="store_true", help="Open the voice console in your default browser")
     parser.add_argument("--app", action="store_true", help="Launch in frameless Edge/Chrome Desktop App window")
     parser.add_argument("--overlay", action="store_true", help="Launch Floating Desktop Orb overlay on startup (default off)")
+    parser.add_argument("--hud", action="store_true", help="Show the Mini System HUD on startup")
+    parser.add_argument("--tray", action="store_true", help="Run silently with a Windows System Tray icon and single-instance lock")
     parser.add_argument("--dictate-only", action="store_true", help="Open directly in isolated Dictate (STT-only) mode")
     parser.add_argument("--hotkey", default=None, help="Override global call toggle hotkey (default from settings)")
     parser.add_argument("--mute-hotkey", default=None, help="Override global mute toggle hotkey (default from settings)")
     parser.add_argument("--dictate-hotkey", default=None, help="Override global Dictate toggle hotkey (default from settings)")
     parser.add_argument("--translate-hotkey", default=None, help="Override global Translate EN dictate hotkey (default from settings)")
     parser.add_argument("--orb-hotkey", default=None, help="Override Floating Desktop Orb toggle hotkey (default from settings)")
+    parser.add_argument("--hud-hotkey", default=None, help="Override Mini System HUD toggle hotkey (default from settings)")
     parser.add_argument("--point-ask-hotkey", default=None, help="Override Point & Ask cursor crop hotkey (default from settings)")
     parser.add_argument("--no-hotkey", action="store_true", help="Disable Windows global hotkeys")
     return parser
@@ -686,6 +700,14 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     os.environ.setdefault("HARK_STANDALONE", "1")
+    instance_lock = None
+    if args.tray:
+        from hark.tray import SingleInstanceLock
+        instance_lock = SingleInstanceLock()
+        if not instance_lock.acquire():
+            print("HarkOS is already running.")
+            return 0
+
     url = f"http://{args.host}:{args.port}"
     api_mod = _load_plugin_api()
     core = api_mod._core()
@@ -701,6 +723,7 @@ def main(argv: list[str] | None = None) -> int:
                 "toggle_dictate": args.dictate_hotkey,
                 "toggle_translate": args.translate_hotkey,
                 "toggle_orb": args.orb_hotkey,
+                "toggle_hud": args.hud_hotkey,
                 "point_ask": args.point_ask_hotkey,
             },
         )
@@ -725,7 +748,26 @@ def main(argv: list[str] | None = None) -> int:
         if overlay_started:
             print("hark floating desktop orb overlay active")
 
+    from hark.hud import HUD
+    from hark.overlay import OVERLAY
+    HUD.attach_core(core)
+    OVERLAY.on_toggle_hud = lambda: (HUD.attach_core(core), HUD.toggle())
+    if args.hud:
+        HUD.show(focus_input=False)
+
     launch_url = f"{url}/?mode=dictate" if args.dictate_only else url
+    srv_ref: list[Any] = [None]
+    tray_icon = None
+    if args.tray and os.name == "nt":
+        from hark.tray import WindowsTrayIcon
+        tray_icon = WindowsTrayIcon(
+            on_toggle_hud=lambda: (HUD.attach_core(core), HUD.toggle()),
+            on_open_console=lambda: launch_desktop_app(launch_url),
+            on_toggle_orb=lambda: api_mod._toggle_overlay_sync(core, None),
+            on_quit=lambda: (srv_ref[0].shutdown() if srv_ref[0] is not None else os._exit(0)),
+        )
+        tray_icon.start()
+
     print(f"HarkOS standalone listening on {launch_url} (Ctrl+C to stop)")
     if args.app:
         launched = launch_desktop_app(launch_url)
@@ -751,8 +793,14 @@ def main(argv: list[str] | None = None) -> int:
                 [create_static_router(core), api_router],
                 host=args.host, port=args.port,
                 auth_token=os.environ.get("HARK_AUTH_TOKEN"), core=core,
+                on_server=lambda s: srv_ref.__setitem__(0, s),
             )
     finally:
+        if tray_icon is not None:
+            tray_icon.stop()
+        HUD.stop()
+        if instance_lock is not None:
+            instance_lock.release()
         overlay_mod = sys.modules.get("hark.overlay")
         ctrl = getattr(overlay_mod, "OVERLAY", None) if overlay_mod is not None else None
         if overlay_started or (ctrl is not None and ctrl.is_running()):

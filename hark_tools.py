@@ -239,7 +239,7 @@ def _shell_validate(args: dict[str, Any], _ctx: Any) -> Optional[dict[str, Any]]
 
 def _act_validate(args: dict[str, Any], _ctx: Any) -> Optional[dict[str, Any]]:
     action = str((args or {}).get("action") or "").strip().lower()
-    valid = {"open", "focus", "click", "double_click", "right_click", "drag", "scroll", "type", "hotkey", "media"}
+    valid = {"open", "apps", "focus", "click", "double_click", "right_click", "drag", "scroll", "type", "hotkey", "media", "window", "tab", "system"}
     if action not in valid:
         return _invalid("act", f"act action must be one of: {', '.join(sorted(valid))}.")
     if action in ("click", "double_click", "right_click"):
@@ -272,7 +272,7 @@ def _screen_validate(args: dict[str, Any], _ctx: Any) -> Optional[dict[str, Any]
     action = str((args or {}).get("action") or "").strip().lower()
     if action == "windows":
         action = "list_windows"
-    valid = {"window", "list_windows", "ui", "clipboard", "time", "capture"}
+    valid = {"window", "list_windows", "ui", "clipboard", "clip_history", "downloads", "system", "time", "capture"}
     if action not in valid:
         return _invalid("screen", f"screen action must be one of: {', '.join(sorted(valid))}.")
     if action == "ui" and (args or {}).get("limit") is not None:
@@ -282,8 +282,8 @@ def _screen_validate(args: dict[str, Any], _ctx: Any) -> Optional[dict[str, Any]
         args["limit"] = max(5, min(int(raw), 80))
     if action == "capture":
         mode = str(args.get("mode") or "window").strip().lower()
-        if mode not in ("window", "cursor", "desktop"):
-            return _invalid("screen", "mode must be window, cursor, or desktop.")
+        if mode not in ("window", "cursor", "desktop", "clipboard"):
+            return _invalid("screen", "mode must be window, cursor, desktop, or clipboard.")
         args["mode"] = mode
     return None
 
@@ -704,38 +704,38 @@ class ToolRegistry(_BaseToolRegistry):
 REGISTRY = ToolRegistry()
 
 
-from hark.tools import desktop_action as _desktop_action_mod  # noqa: E402
+from hark.tools import desktop_launcher as _desktop_launcher_mod  # noqa: E402
 
-_SEARCH_TEMPLATES = _desktop_action_mod._SEARCH_TEMPLATES
+_SEARCH_TEMPLATES = _desktop_launcher_mod._SEARCH_TEMPLATES
 
 
 def _validate_http_url(raw: str) -> str:
-    return _desktop_action_mod._validate_http_url(raw)
+    return _desktop_launcher_mod._validate_http_url(raw)
 
 
 def _open_browser_url(url: str) -> bool:
-    return _desktop_action_mod._open_browser_url(url)
+    return _desktop_launcher_mod._open_browser_url(url)
 
 
 def desktop_open(args: dict[str, Any], _context: Optional[dict[str, Any]] = None) -> dict[str, Any]:
     """Universal desktop launcher: open an app, play music, open a URL, or search the web."""
-    return _desktop_action_mod.desktop_open(
+    return _desktop_launcher_mod.desktop_open(
         args, _context, resolve_app_id_fn=_resolve_app_id, launch_app_fn=_launch_app,
         resolve_youtube_video_id_fn=_resolve_youtube_video_id,
         open_browser_url_fn=_open_browser_url, validate_http_url_fn=_validate_http_url)
 
 
-_WIN_MEDIA_KEYS = _desktop_action_mod._WIN_MEDIA_KEYS
-_KEYEVENTF_KEYUP = _desktop_action_mod._KEYEVENTF_KEYUP
+_WIN_MEDIA_KEYS = _desktop_launcher_mod._WIN_MEDIA_KEYS
+_KEYEVENTF_KEYUP = _desktop_launcher_mod._KEYEVENTF_KEYUP
 
 
 def _send_media_key(action: str, steps: int = 1) -> None:
-    return _desktop_action_mod._send_media_key(action, steps)
+    return _desktop_launcher_mod._send_media_key(action, steps)
 
 
 def media_control(args: dict[str, Any], _context: Optional[dict[str, Any]] = None) -> dict[str, Any]:
     """Send a media playback or volume key to the OS."""
-    return _desktop_action_mod.media_control(args, _context, send_media_key_fn=_send_media_key)
+    return _desktop_launcher_mod.media_control(args, _context, send_media_key_fn=_send_media_key)
 
 
 
@@ -959,25 +959,25 @@ def ask_web(args: dict[str, Any], _context: Optional[dict[str, Any]] = None) -> 
 
 
 # -- Desktop apps & direct music playback --
-# Catalog + resolvers live in hark.tools.desktop_action; re-exported here so
+# Catalog + resolvers live in hark.tools.desktop_launcher; re-exported here so
 # tests importing them through hark_tools keep working.
-_APP_CATALOG = _desktop_action_mod._APP_CATALOG
-_APP_ALIASES = _desktop_action_mod._APP_ALIASES
+_APP_CATALOG = _desktop_launcher_mod._APP_CATALOG
+_APP_ALIASES = _desktop_launcher_mod._APP_ALIASES
 
 
 def _resolve_app_id(raw: str) -> Optional[str]:
-    return _desktop_action_mod._resolve_app_id(raw)
+    return _desktop_launcher_mod._resolve_app_id(raw)
 
 
 def _launch_app(app_id: str) -> str:
-    return _desktop_action_mod._launch_app(app_id)
+    return _desktop_launcher_mod._launch_app(app_id)
 
 
-_INNERTUBE_SEARCH = _desktop_action_mod._INNERTUBE_SEARCH
+_INNERTUBE_SEARCH = _desktop_launcher_mod._INNERTUBE_SEARCH
 
 
 def _resolve_youtube_video_id(query: str) -> Optional[str]:
-    return _desktop_action_mod._resolve_youtube_video_id(query)
+    return _desktop_launcher_mod._resolve_youtube_video_id(query)
 
 
 
@@ -1052,13 +1052,13 @@ def _uia() -> Any:
 
 from hark.tools import browser_dispatch as _browser_dispatch_mod  # noqa: E402
 from hark.tools import forge_dispatch as _forge_dispatch_mod  # noqa: E402
-from hark.tools import ops as _ops_mod  # noqa: E402
+from hark.tools import tool_dispatch as _dispatch_mod  # noqa: E402
 
-_verify_written = _ops_mod._verify_written
-_files_mutating = _ops_mod._files_mutating
-_heal_into_project = _ops_mod._heal_into_project
-_shell_mutating = _ops_mod._shell_mutating
-_act_mutating = _ops_mod._act_mutating
+_verify_written = _dispatch_mod._verify_written
+_files_mutating = _dispatch_mod._files_mutating
+_heal_into_project = _dispatch_mod._heal_into_project
+_shell_mutating = _dispatch_mod._shell_mutating
+_act_mutating = _dispatch_mod._act_mutating
 
 _browser_mutating = _browser_dispatch_mod._browser_mutating
 _serialize_browser = _browser_dispatch_mod._serialize_browser
@@ -1068,11 +1068,11 @@ _parse_forge_params = _forge_dispatch_mod._parse_forge_params
 
 
 def v3_files(args: dict[str, Any], context: Optional[dict[str, Any]] = None) -> dict[str, Any]:
-    return _ops_mod.v3_files(args, context, core_resolver=_core, emit_progress_fn=_emit_progress)
+    return _dispatch_mod.v3_files(args, context, core_resolver=_core, emit_progress_fn=_emit_progress)
 
 
 def v3_shell(args: dict[str, Any], context: Optional[dict[str, Any]] = None) -> dict[str, Any]:
-    return _ops_mod.v3_shell(args, context, core_resolver=_core, emit_progress_fn=_emit_progress)
+    return _dispatch_mod.v3_shell(args, context, core_resolver=_core, emit_progress_fn=_emit_progress)
 
 
 def v3_browser(args: dict[str, Any], _context: Optional[dict[str, Any]] = None) -> dict[str, Any]:
@@ -1082,7 +1082,7 @@ def v3_browser(args: dict[str, Any], _context: Optional[dict[str, Any]] = None) 
 
 
 def v3_act(args: dict[str, Any], context: Optional[dict[str, Any]] = None) -> dict[str, Any]:
-    return _ops_mod.v3_act(
+    return _dispatch_mod.v3_act(
         args, context,
         desktop_open_fn=desktop_open, desktop_click_fn=desktop_click,
         media_control_fn=media_control, mouse_guard=MOUSE_GUARD,
@@ -1091,14 +1091,14 @@ def v3_act(args: dict[str, Any], context: Optional[dict[str, Any]] = None) -> di
 
 
 def v3_screen(args: dict[str, Any], context: Optional[dict[str, Any]] = None) -> dict[str, Any]:
-    return _ops_mod.v3_screen(
+    return _dispatch_mod.v3_screen(
         args, context,
         desktop_context_fn=desktop_context, read_clipboard_fn=read_clipboard, core_resolver=_core,
     )
 
 
 def v3_mission(args: dict[str, Any], _context: Optional[dict[str, Any]] = None) -> dict[str, Any]:
-    return _ops_mod.v3_mission(args, _context, core_resolver=_core)
+    return _dispatch_mod.v3_mission(args, _context, core_resolver=_core)
 
 
 def _step_tool_mutating(tool_name: str, step_args: dict[str, Any]) -> bool:
@@ -1279,10 +1279,12 @@ def _register_builtin_desktop_tools() -> None:
         setting="desktop_tools",
         default_enabled=True,
         group="desktop",
-        routing_hint="Set, list, or cancel local countdown reminders.",
-        description="Set/list/cancel local timer.",
+        routing_hint="Set/list/cancel timers or watch a process/download.",
+        description="Timer or watch(process/download).",
         properties={
-            "action": {**_S, "enum": ["set", "list", "cancel"]},
+            "action": {**_S, "enum": ["set", "list", "cancel", "watch"]},
+            "watch": {**_S, "enum": ["process", "download"]},
+            "target": {**_S},
             "minutes": {"type": "INTEGER"},
             "seconds": {"type": "INTEGER"},
             "label": {**_S},
@@ -1327,7 +1329,7 @@ def _register_builtin_desktop_tools() -> None:
         async_reply=True,
         group="system",
         routing_hint="Run read-only checks/tests immediately or mutating shell commands with approval.",
-        description="Run shell command (Tier 0-1 auto; 2+ needs approval).",
+        description="Run shell command (read-only auto; mutating confirms).",
         properties={
             "command": {**_S},
             "cwd": {**_S},
@@ -1346,12 +1348,16 @@ def _register_builtin_desktop_tools() -> None:
         default_enabled=True,
         async_reply=True,
         group="desktop",
-        routing_hint="Open apps/URLs, click/type/scroll/hotkey, volume/media (browser media_tab for YouTube/Spotify).",
-        description="Desktop: open/focus/click/drag/scroll/type/hotkey/media.",
+        routing_hint="Apps, window snap/pin/monitor, real browser tabs, OS (volume/brightness/dark_mode/dnd/lock/sleep/kill/copy), UI click/type/hotkey.",
+        description="Desktop: open/apps/focus/window/tab/system/click/drag/scroll/type/hotkey/media.",
         properties={
-            "action": {**_S, "enum": ["open", "focus", "click", "double_click", "right_click",
-                                      "drag", "scroll", "type", "hotkey", "media"]},
+            "action": {**_S, "enum": ["open", "apps", "focus", "click", "double_click", "right_click",
+                                      "drag", "scroll", "type", "hotkey", "media", "window", "tab", "system"]},
+            "op": {**_S},
             "target": {**_S},
+            "value": {**_S},
+            "monitor": {"type": "INTEGER"},
+            "browser": {**_S},
             "kind": {**_S, "enum": ["auto", "app", "music", "url", "search"]},
             "site": {**_S, "enum": ["youtube", "spotify", "google", "web"]},
             "media_action": {**_S, "enum": sorted(_WIN_MEDIA_KEYS)},
@@ -1408,11 +1414,12 @@ def _register_builtin_desktop_tools() -> None:
         setting="desktop_tools",
         default_enabled=True,
         group="desktop",
-        routing_hint="Check active window, window list, UI tree, clipboard, or time before taking a screenshot.",
-        description="Screen: window, list_windows, ui, clipboard, time, capture.",
+        routing_hint="Check active window, window list, UI tree, clipboard/history, downloads, system doctor, or capture.",
+        description="Screen: window/list_windows/ui/clipboard/clip_history/downloads/system/time/capture.",
         properties={
-            "action": {**_S, "enum": ["window", "list_windows", "windows", "ui", "clipboard", "time", "capture"]},
-            "mode": {**_S, "enum": ["window", "cursor", "desktop"]},
+            "action": {**_S, "enum": ["window", "list_windows", "windows", "ui", "clipboard", "clip_history", "downloads", "system", "time", "capture"]},
+            "mode": {**_S, "enum": ["window", "cursor", "desktop", "clipboard"]},
+            "query": {**_S},
             "limit": {"type": "INTEGER"},
         },
         required=("action",),
@@ -1446,7 +1453,7 @@ def _register_builtin_desktop_tools() -> None:
         label="Checked hark status",
         group="system",
         routing_hint="Inspect hark's live tools, workspace projects, quota, Brain, incidents, latency, or update allowlisted settings (turn_detection, primary_language, screen_look, voice, deep_think_voice, visual_widgets_mode).",
-        description="Check status/quota/incidents or configure safe setting.",
+        description="Check status or safe setting.",
         properties={
             "action": {**_S, "enum": ["status", "configure"]},
             "key": {**_S},

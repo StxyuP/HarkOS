@@ -493,8 +493,11 @@ def capture_screen(max_width: int = 1280, mode: Optional[str] = None) -> dict[st
         return {"error": "Looking at the screen is off. The user can turn it on in hark settings."}
     if mode is not None:
         crop_mode = str(mode or "window").strip().lower()
+        if crop_mode == "clipboard":
+            from hark.tools.win_system import capture_clipboard_image
+            return capture_clipboard_image(max_width=max_width)
         if crop_mode not in ("window", "cursor", "desktop"):
-            return {"error": "mode must be window, cursor, or desktop."}
+            return {"error": "mode must be window, cursor, desktop, or clipboard."}
         try:
             root = str(Path(__file__).resolve().parent)
             if root not in sys.path:

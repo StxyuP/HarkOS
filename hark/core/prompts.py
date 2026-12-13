@@ -53,8 +53,8 @@ def build_tool_catalog(
     if settings.get("screen_look", False):
         tools.append(_fn(
             "look",
-            "Screenshot and see it. Use when asked what's on screen or vision is needed; "
-            "lightweight context via screen(action='window') first; skip when vision isn't needed.",
+            "See screen or clipboard image (mode=window|cursor|desktop|clipboard). Check screen(action='window') first if vision isn't needed.",
+            {"mode": {**_S, "enum": ["window", "cursor", "desktop", "clipboard"]}},
             where="client",
         ))
     tools += [

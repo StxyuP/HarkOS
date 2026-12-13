@@ -29,28 +29,8 @@ def build_forge_router(
         return {
             "ok": True,
             "incidents": await asyncio.to_thread(evo.list_incidents, 50),
-            "ledger": await asyncio.to_thread(evo.ledger_entries, 100),
-            "lessons": await asyncio.to_thread(evo.list_lessons, 100),
             "dictionary": await asyncio.to_thread(evo.load_dictionary),
         }
-
-    @r.post("/evolution/promote/{fingerprint}")
-    async def post_evolution_promote(fingerprint: str) -> dict[str, Any]:
-        evo = core_fn().get_evolution_engine()
-        res = await asyncio.to_thread(evo.promote_incident_to_lesson, fingerprint)
-        if not res.get("ok"):
-            code = 404 if res.get("reason") == "incident_not_found" else 400
-            raise HttpError(code, res.get("reason") or "Promote failed")
-        return res
-
-    @r.post("/evolution/rollback/{entry_id}")
-    async def post_evolution_rollback(entry_id: str) -> dict[str, Any]:
-        evo = core_fn().get_evolution_engine()
-        res = await asyncio.to_thread(evo.rollback_evolution, entry_id)
-        if not res.get("ok"):
-            code = 404 if "Unknown evolution entry" in str(res.get("error") or "") else 400
-            raise HttpError(code, res.get("error") or "Rollback failed")
-        return res
 
     @r.get("/forge")
     async def get_forge(kind: Optional[str] = None) -> dict[str, Any]:

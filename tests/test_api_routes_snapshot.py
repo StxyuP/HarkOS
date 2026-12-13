@@ -28,6 +28,7 @@ PREFIX = "/api/plugins/hark"
 EXPECTED_ROUTES = [
     ("DELETE", "/dictate/dictionary/{spoken}"),
     ("DELETE", "/forge/{item_id}"),
+    ("DELETE", "/keys/pool/{key_id}"),
     ("DELETE", "/mcp/{name}"),
     ("DELETE", "/persona/{name}"),
     ("DELETE", "/privacy/activity"),
@@ -35,6 +36,7 @@ EXPECTED_ROUTES = [
     ("GET", "/agents"),
     ("GET", "/ambient"),
     ("GET", "/approvals"),
+    ("GET", "/desktop/autostart"),
     ("GET", "/dictate/dictionary"),
     ("GET", "/dictate/history"),
     ("GET", "/dictate/status"),
@@ -43,6 +45,7 @@ EXPECTED_ROUTES = [
     ("GET", "/forge/{item_id}"),
     ("GET", "/hotkeys"),
     ("GET", "/journal"),
+    ("GET", "/keys"),
     ("GET", "/look"),
     ("GET", "/log"),
     ("GET", "/mcp"),
@@ -65,19 +68,21 @@ EXPECTED_ROUTES = [
     ("POST", "/approvals/scopes/clear"),
     ("POST", "/approvals/{approval_id}/proof"),
     ("POST", "/brain/test"),
+    ("POST", "/desktop/autostart"),
     ("POST", "/dictate/dictionary"),
     ("POST", "/dictate/toggle"),
     ("POST", "/dictate/transcribe"),
     ("POST", "/edit/answer"),
     ("POST", "/edit/proof"),
-    ("POST", "/evolution/promote/{fingerprint}"),
-    ("POST", "/evolution/rollback/{entry_id}"),
     ("POST", "/forge/create"),
     ("POST", "/forge/run"),
     ("POST", "/forge/watch"),
     ("POST", "/forge/{item_id}/rollback"),
     ("POST", "/hotkeys"),
+    ("POST", "/hud/toggle"),
     ("POST", "/journal/note"),
+    ("POST", "/keys/pool"),
+    ("POST", "/keys/pool/{key_id}/promote"),
     ("POST", "/log"),
     ("POST", "/mcp"),
     ("POST", "/mcp/{name}/authorize"),
@@ -126,7 +131,7 @@ def test_hark_api_route_surface_is_pinned():
         "If this is an intentional route change, update EXPECTED_ROUTES "
         "in tests/test_api_routes_snapshot.py in the same commit."
     )
-    assert len(actual) == 71
+    assert len(actual) == 76
 
 
 @pytest.mark.parametrize("method,path", EXPECTED_ROUTES)

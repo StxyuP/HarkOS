@@ -26,10 +26,15 @@ from hark.llm.pool import (  # noqa: E402,F401
     _extract_text_and_sources,
     _fingerprint,
     _post_json,
+    add_pool_key,
     create_decision,
     embed_text,
     generate_text,
+    list_pool_entries,
     load_pool_keys,
+    mask_key,
+    promote_pool_key,
+    remove_pool_key,
 )
 
 DECISION_LADDER: tuple[str, ...] = ("gemini-decision-1", "gemini-3.5-flash-lite")
@@ -49,6 +54,11 @@ __all__ = [
     "POOL",
     "PoolError",
     "load_pool_keys",
+    "mask_key",
+    "list_pool_entries",
+    "add_pool_key",
+    "remove_pool_key",
+    "promote_pool_key",
     "generate_text",
     "create_decision",
     "embed_text",

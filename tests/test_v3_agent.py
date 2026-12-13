@@ -541,69 +541,6 @@ def test_evolution_capture_groups_browser_url_variants_as_one_issue(tmp_path: Pa
     assert rows[0]["count"] == 10
 
 
-def test_evolution_promote_incident_to_lesson_gated_and_idempotent(tmp_path: Path):
-    evo = EvolutionEngine(base_dir=tmp_path / ".hark")
-    err = "open needs an http(s) url."
-    evo.capture_incident("browser", err)
-
-    # Below repeat threshold: no lesson is written.
-    low = evo.promote_incident_to_lesson("browser", err)
-    assert low["ok"] is False
-    assert low["count"] == 1
-    assert evo.list_lessons() == []
-
-    # At threshold: exactly one ledger lesson, shape the UI can render.
-    evo.capture_incident("browser", err)
-    promoted = evo.promote_incident_to_lesson("browser", err)
-    assert promoted["ok"] is True
-    assert promoted["count"] == 2
-    assert promoted["entry_id"]
-    lessons = evo.list_lessons()
-    assert len(lessons) == 1
-    lesson = lessons[0]
-    assert lesson["kind"] == "incident_lesson"
-    assert lesson["status"] == "applied"
-    assert lesson["tool"] == "browser"
-    assert lesson["count"] == 2
-    assert lesson["error"] == err
-    assert lesson["fingerprint"]
-    assert lesson["incident_id"]
-    assert lesson["summary"]
-    assert "browser" in lesson["summary"]
-
-    # Idempotent: promoting again (even after more repeats) never duplicates.
-    again = evo.promote_incident_to_lesson("browser", err)
-    assert again["ok"] is True
-    assert again["entry_id"] == promoted["entry_id"]
-    evo.capture_incident("browser", err)
-    evo.capture_incident("browser", err)
-    again2 = evo.promote_incident_to_lesson("browser", err)
-    assert again2["count"] == 4
-    assert len(evo.list_lessons()) == 1
-    # Ledger is append-only: original + two refresh rows, nothing deleted.
-    assert [e["status"] for e in evo.ledger_entries()] == ["applied", "applied", "applied"]
-
-    # Unknown incident -> explicit miss, no ledger write.
-    miss = evo.promote_incident_to_lesson("browser", "totally different failure")
-    assert miss["ok"] is False
-    assert len(evo.list_lessons()) == 1
-
-
-def test_evolution_promote_incident_to_lesson_redacts_secrets(tmp_path: Path):
-    evo = EvolutionEngine(base_dir=tmp_path / ".hark")
-    err = "failed api_key=AIza123456789012345678901234"
-    evo.capture_incident("shell", err)
-    evo.capture_incident("shell", err)
-    res = evo.promote_incident_to_lesson("shell", err)
-    assert res["ok"] is True
-    lessons = evo.list_lessons()
-    assert len(lessons) == 1
-    blob = json.dumps(lessons[0], ensure_ascii=False)
-    assert "AIza123456789012345678901234" not in blob
-    assert "must-not-persist" not in blob
-    assert lessons[0]["error"].startswith("failed")
-
-
 def test_evolution_incidents_and_antijunk_dictionary(tmp_path: Path):
     evo = EvolutionEngine(base_dir=tmp_path / ".hark")
 
@@ -623,96 +560,6 @@ def test_evolution_incidents_and_antijunk_dictionary(tmp_path: Path):
     a1 = evo.learn_alias("เปิดโฟลเดอร์ฮาร์ค", r"C:\Users\dev\Workspace\hark", explicit_fix=True)
     assert a1["promoted"] is True
     assert evo.load_dictionary()["aliases"]["เปิดโฟลเดอร์ฮาร์ค"] == r"C:\Users\dev\Workspace\hark"
-
-
-def test_evolution_apply_refuses_stale_target_and_rollback_preserves_later_edits(tmp_path: Path):
-    evo = EvolutionEngine(base_dir=tmp_path / ".hark")
-    target = tmp_path / "calc.py"
-    target.write_text("def add(a, b):\n    return a - b\n", encoding="utf-8")
-    rec = evo.propose_code_patch(
-        "inc-1", target, "return a - b", "return a + b",
-        test_runner=lambda _path: (True, "isolated test passed"),
-    )
-    assert rec["status"] == "verified"
-
-    # A human edit after verification invalidates the approval baseline.
-    target.write_text("def add(a, b):\n    return a * b\n", encoding="utf-8")
-    with pytest.raises(RuntimeError, match="changed after verification"):
-        evo.apply_evolution(rec["entry_id"], approved_source="ui_click")
-    assert "return a * b" in target.read_text(encoding="utf-8")
-
-
-def test_evolution_rollback_refuses_to_clobber_later_changes(tmp_path: Path):
-    evo = EvolutionEngine(base_dir=tmp_path / ".hark")
-    target = tmp_path / "calc.py"
-    target.write_text("def add(a, b):\n    return a - b\n", encoding="utf-8")
-    rec = evo.propose_code_patch(
-        "inc-2", target, "return a - b", "return a + b",
-        test_runner=lambda _path: (True, "isolated test passed"),
-    )
-    evo.apply_evolution(rec["entry_id"], approved_source="ui_click")
-    target.write_text("def add(a, b):\n    return a * b\n", encoding="utf-8")
-    rollback = evo.rollback_evolution(rec["entry_id"])
-    assert rollback["ok"] is False
-    assert "changed after HARK applied" in rollback["error"]
-    assert "return a * b" in target.read_text(encoding="utf-8")
-
-
-def test_evolution_test_runner_rejects_shell_commands(tmp_path: Path):
-    evo = EvolutionEngine(base_dir=tmp_path / ".hark")
-    ok, output = evo._run_test_cmd("pytest; echo unsafe", tmp_path, 5)
-    assert ok is False
-    assert "only pytest" in output
-
-
-def test_evolution_verified_mutating_patch_pipeline_and_rollback(tmp_path: Path):
-    evo = EvolutionEngine(base_dir=tmp_path / ".hark")
-    aq = DummyApprovalQueue()
-
-    target = tmp_path / "calc.py"
-    target.write_text("def add(a, b):\n    return a - b\n", encoding="utf-8")
-    inc = evo.log_incident("calc", "add returned wrong sign")
-
-    # 1) Failing test -> MUST NOT submit to ApprovalQueue, target remains untouched
-    res_fail = evo.propose_code_patch(
-        inc["id"], target, "return a - b", "return a * b",
-        approval_queue=aq, cwd=tmp_path,
-        test_runner=lambda _path: (False, "simulated assertion failure"),
-    )
-    assert res_fail["status"] == "rejected"
-    assert res_fail["test_passed"] is False
-    assert res_fail["approval_id"] is None
-    assert len(aq.items) == 0
-    assert "return a - b" in target.read_text(encoding="utf-8")  # untouched!
-
-    # 2) Passing test -> target STILL untouched pending click, ApprovalQueue gets tier=4 click_only=True
-    res_ok = evo.propose_code_patch(
-        inc["id"], target, "return a - b", "return a + b",
-        approval_queue=aq, cwd=tmp_path,
-        test_runner=lambda _path: (True, "simulated assertion passed"),
-    )
-    assert res_ok["status"] == "verified"
-    assert res_ok["test_passed"] is True
-    assert res_ok["mutating"] is True
-    assert res_ok["approval_id"] in aq.items
-    assert aq.items[res_ok["approval_id"]]["mutating"] is True
-    assert "return a - b" in target.read_text(encoding="utf-8")  # NOT mutated before click!
-
-    # 3) Applying via voice MUST fail; applying via ui_click succeeds; rollback restores original!
-    with pytest.raises(PermissionError):
-        evo.apply_evolution(res_ok["entry_id"], approved_source="voice")
-
-    applied = evo.apply_evolution(res_ok["entry_id"], approved_source="ui_click")
-    assert applied["status"] == "applied"
-    assert "return a + b" in target.read_text(encoding="utf-8")
-
-    rb = evo.rollback_evolution(res_ok["entry_id"])
-    assert rb["ok"] is True
-    assert "return a - b" in target.read_text(encoding="utf-8")
-
-    # Ledger is strictly append-only (proposed -> rejected, proposed -> verified -> applied -> rolled_back)
-    statuses = [e["status"] for e in evo.ledger_entries()]
-    assert statuses == ["proposed", "rejected", "proposed", "verified", "applied", "rolled_back"]
 
 
 # =============================================================================
@@ -1427,3 +1274,25 @@ def test_the_journal_clips_what_it_persists(tmp_path: Path):
     assert stored["_chars"] >= 50000
     assert len(stored["_clipped"]) <= 2000
     assert len(rec.steps[0]["output"]["text"]) == 50000, "the live record keeps the full output"
+
+
+def test_evolve_list_incidents_groups_many_occurrences_fast(tmp_path: Path):
+    """Regression: occurrence rows must group in O(N) instead of O(N^2) rescanning."""
+    evo = EvolutionEngine(base_dir=tmp_path)
+    base = evo.capture_incident("browser", "open needs an http(s) url.")
+    fp = base["fingerprint"]
+    with evo.incidents_path.open("a", encoding="utf-8") as fh:
+        for idx in range(2, 602):
+            fh.write(json.dumps({
+                "id": base["id"],
+                "ts": f"2026-12-13T10:{idx // 60:02d}:{idx % 60:02d}+00:00",
+                "fingerprint": fp,
+                "kind": "occurrence",
+                "count": idx,
+            }) + "\n")
+    t0 = time.perf_counter()
+    grouped = evo.list_incidents(limit=10)
+    elapsed_ms = (time.perf_counter() - t0) * 1000.0
+    assert len(grouped) == 1
+    assert grouped[0]["count"] == 601
+    assert elapsed_ms < 250.0, f"list_incidents too slow: {elapsed_ms:.1f}ms"

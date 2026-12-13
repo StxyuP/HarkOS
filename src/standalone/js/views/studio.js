@@ -71,6 +71,7 @@ export function createStudioView(ctx) {
   }
 
   function renderCapPills() {
+    if (!el.capPills || el.capPills.classList.contains('hidden')) return
     const s = (state.status && state.status.settings) || {}
     el.capPills.innerHTML = CAP_PILLS.map(cap => {
       const on = (cap.key === 'screen_look' || cap.key === 'deep_think_voice') ? s[cap.key] === true : s[cap.key] !== false

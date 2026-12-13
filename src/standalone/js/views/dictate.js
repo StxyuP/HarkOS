@@ -1,12 +1,16 @@
 /* hark v3 — View 2: Dictate (OpenWhispr-Plus 4-mode STT, Waveform, History & Dictionary) */
 
 import { api } from '../api.js'
-import { DICTATE_MODES, esc, formatTime, notify, state, toast } from '../state.js'
+import { t } from '../i18n.js'
+import { DICTATE_MODES, TRANSLATE_LANGUAGES, esc, formatTime, notify, state, toast } from '../state.js'
 
 export function createDictateView(ctx) {
   const $ = id => document.getElementById(id)
   const el = {
     modeBar: $('dictateModes'),
+    translateBar: $('dictateTranslateBar'),
+    targetLangSelect: $('dictateTargetLang'),
+    customLangInput: $('dictateCustomLang'),
     recordBtn: $('dictateRecordBtn'),
     recordLabel: $('dictateRecordLabel'),
     targetApp: $('dictateTargetApp'),
@@ -87,11 +91,33 @@ export function createDictateView(ctx) {
     render()
   }
 
+  function currentTargetLang() {
+    const s = (state.status && state.status.settings) || {}
+    return String(s.translate_target_lang || state.dictate.targetLanguage || 'English').trim() || 'English'
+  }
+
+  function renderTranslateBar() {
+    if (!el.targetLangSelect) return
+    const cur = currentTargetLang()
+    const inList = TRANSLATE_LANGUAGES.includes(cur)
+    const opts = TRANSLATE_LANGUAGES.map(l => `<option value="${esc(l)}"${l === cur ? ' selected' : ''}>${esc(l)}</option>`)
+      .concat(`<option value="__custom__"${!inList ? ' selected' : ''}>Custom language…</option>`)
+    el.targetLangSelect.innerHTML = opts.join('')
+    if (el.customLangInput) {
+      el.customLangInput.classList.toggle('hidden', inList)
+      if (!inList) el.customLangInput.value = cur
+    }
+    if (el.translateBar) {
+      el.translateBar.classList.toggle('translate-bar--active', state.dictate.mode === 'translate_en')
+    }
+  }
+
   async function toggleRecord(forcedMode) {
     const mode = forcedMode || state.dictate.mode || 'smart'
+    const targetLang = currentTargetLang()
     state.dictate.mode = mode
     try {
-      const res = await api.dictateToggle(mode)
+      const res = await api.dictateToggle(mode, mode === 'translate_en' ? targetLang : '')
       state.dictate.recording = Boolean(res && res.recording)
       if (!state.dictate.recording && ctx.restoreLiveMicAfterDictate) {
         ctx.restoreLiveMicAfterDictate()
@@ -140,7 +166,7 @@ export function createDictateView(ctx) {
         let bin = ''
         for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000))
         try {
-          const out = await api.dictateTranscribe(btoa(bin), blob.type || 'audio/webm', mode)
+          const out = await api.dictateTranscribe(btoa(bin), blob.type || 'audio/webm', mode, currentTargetLang())
           state.dictate.lastEntry = out.entry || out
           toast('Transcription ready')
           await refresh()
@@ -157,13 +183,16 @@ export function createDictateView(ctx) {
   }
 
   function renderModes() {
+    const curLang = currentTargetLang()
     el.modeBar.innerHTML = DICTATE_MODES.map(m => {
       const on = state.dictate.mode === m.id
+      const lbl = m.id === 'translate_en' ? `Translate → ${curLang}` : m.label
       return (
         `<button type="button" class="mode-pill${on ? ' mode-pill--active' : ''}" data-dmode="${esc(m.id)}" title="${esc(m.hint)}">` +
-        `<span>${esc(m.label)}</span></button>`
+        `<span>${esc(lbl)}</span></button>`
       )
     }).join('')
+    renderTranslateBar()
   }
 
   function renderHistory() {
@@ -243,6 +272,30 @@ export function createDictateView(ctx) {
     state.dictate.mode = b.dataset.dmode
     renderModes()
   })
+  if (el.targetLangSelect) {
+    el.targetLangSelect.addEventListener('change', async () => {
+      const chosen = el.targetLangSelect.value
+      if (chosen === '__custom__') {
+        if (el.customLangInput) {
+          el.customLangInput.classList.remove('hidden')
+          el.customLangInput.focus()
+        }
+        return
+      }
+      state.dictate.targetLanguage = chosen
+      await ctx.saveSettings({ translate_target_lang: chosen }, `${t('dictate_target_lang')}: ${chosen}`)
+      renderModes()
+    })
+  }
+  if (el.customLangInput) {
+    el.customLangInput.addEventListener('change', async () => {
+      const val = (el.customLangInput.value || '').trim()
+      if (!val) return
+      state.dictate.targetLanguage = val
+      await ctx.saveSettings({ translate_target_lang: val }, `${t('dictate_target_lang')}: ${val}`)
+      renderModes()
+    })
+  }
   el.recordBtn.addEventListener('click', () => toggleRecord())
   el.copyBtn.addEventListener('click', async () => {
     if (!el.outputBox.value) return

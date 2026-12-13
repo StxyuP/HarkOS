@@ -99,7 +99,7 @@ def test_auxiliary_runtime_stores_share_the_resolved_user_root(tmp_path, monkeyp
     monkeypatch.setenv("HARK_HOME", str(root))
 
     from hark.agent.dictate import _default_base_dir as _dictate_base_dir
-    from hark.agent.evolve import _default_base_dir
+    from hark.agent.incidents import _default_base_dir
     from hark.agent.runner import _default_snapshot_root
     from hark.llm.embeddings import _default_vector_db_path
     from hark_tools import _default_timer_path

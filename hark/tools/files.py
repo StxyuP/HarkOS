@@ -192,6 +192,18 @@ def fs_find(pattern: str, root: str = "", limit: int = 40,
     if not base.is_dir():
         return {"error": f"Search root is not a directory: {root or base}"}
     max_hits, is_glob, pat_low = _clamp(limit, 40, 1, 200), any(c in pat for c in "*?[]"), pat.lower()
+    if os.name == "nt" and not is_glob:
+        try:
+            from hark.tools.win_system import everything_find
+            es_hits = everything_find(pat, str(base), limit=max_hits)
+            if es_hits:
+                return {
+                    "root": str(base), "pattern": pat, "count": len(es_hits),
+                    "total": len(es_hits), "truncated": len(es_hits) >= max_hits,
+                    "matches": es_hits, "backend": "everything",
+                }
+        except Exception:
+            pass
     tokens = [t for t in _norm(pat).split(" ") if t]
     scored: list[tuple[int, int, int, dict[str, Any]]] = []
     names: list[str] = []

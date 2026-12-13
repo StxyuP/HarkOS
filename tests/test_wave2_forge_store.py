@@ -138,7 +138,7 @@ def test_script_sandbox_ast_allowlist_and_isolated_subprocess(monkeypatch):
 def test_evolver_bans_gemma_blocks_routine_recursion_and_non_escalating_mutation(tmp_path: Path, monkeypatch):
     import hark_core
     import hark_tools
-    from hark.forge.evolver import ForgeEvolver, check_model_allowed, execute_routine
+    from hark.forge.executor import ForgeEvolver, check_model_allowed, execute_routine
 
     # Runtime-safe ValueError (never assert) on banned gemma-4-31b-it
     with pytest.raises(ValueError):

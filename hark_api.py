@@ -428,6 +428,118 @@ def _answer_overlay_approval(core: Any, approval_id: str, approve: bool) -> Opti
     )
 
 
+# ── Hot-Swappable Key Vault, HUD & Desktop Autostart ──────────────────────────────────────────────
+
+@router.get("/keys")
+async def get_keys_vault() -> dict[str, Any]:
+    """Return masked Live credential, masked pool entries, and brain config (never plaintext keys)."""
+    core = _core()
+    key, source = await asyncio.to_thread(core.resolve_api_key)
+    settings = await asyncio.to_thread(core.load_settings)
+    pool_mod = core._pool()
+    cred_stat = await asyncio.to_thread(credential_store_status)
+    pool_entries = await asyncio.to_thread(pool_mod.list_pool_entries, pool_mod.POOL, fallback_key=key or "")
+    return {
+        "ok": True,
+        "live_key": {
+            "configured": bool(key),
+            "source": source or "",
+            "masked": pool_mod.mask_key(key) if key else "",
+            "credential_store": cred_stat,
+        },
+        "pool": pool_entries,
+        "brain": {
+            "mode": str(settings.get("brain_mode") or "auto"),
+            "base_url": str(settings.get("brain_base_url") or ""),
+            "model": str(settings.get("brain_model") or ""),
+            "has_key": bool(str(settings.get("brain_api_key") or "").strip()),
+            "api_key_env": str(settings.get("brain_api_key_env") or ""),
+        },
+    }
+
+
+@router.post("/keys/pool")
+async def post_pool_key(body: dict[str, Any], request: Request) -> dict[str, Any]:
+    _require_loopback_credential_write(request)
+    payload = body if isinstance(body, dict) else {}
+    core = _core()
+    pool_mod = core._pool()
+    try:
+        entry = await asyncio.to_thread(
+            pool_mod.add_pool_key,
+            str(payload.get("api_key") or ""),
+            label=str(payload.get("label") or ""),
+        )
+    except ValueError as exc:
+        raise HttpError(400, str(exc)) from None
+    key, _ = await asyncio.to_thread(core.resolve_api_key)
+    pool_entries = await asyncio.to_thread(pool_mod.list_pool_entries, pool_mod.POOL, fallback_key=key or "")
+    return {"ok": True, "entry": entry, "pool": pool_entries}
+
+
+@router.delete("/keys/pool/{key_id}")
+async def delete_pool_key_route(key_id: str, request: Request) -> dict[str, Any]:
+    _require_loopback_credential_write(request)
+    core = _core()
+    pool_mod = core._pool()
+    removed = await asyncio.to_thread(pool_mod.remove_pool_key, key_id)
+    key, _ = await asyncio.to_thread(core.resolve_api_key)
+    pool_entries = await asyncio.to_thread(pool_mod.list_pool_entries, pool_mod.POOL, fallback_key=key or "")
+    return {"ok": True, "removed": bool(removed), "pool": pool_entries}
+
+
+@router.post("/keys/pool/{key_id}/promote")
+async def post_promote_pool_key(key_id: str, request: Request) -> dict[str, Any]:
+    _require_loopback_credential_write(request)
+    core = _core()
+    pool_mod = core._pool()
+    promoted = await asyncio.to_thread(pool_mod.promote_pool_key, key_id)
+    key, _ = await asyncio.to_thread(core.resolve_api_key)
+    pool_entries = await asyncio.to_thread(pool_mod.list_pool_entries, pool_mod.POOL, fallback_key=key or "")
+    return {"ok": True, "promoted": bool(promoted), "pool": pool_entries}
+
+
+@router.post("/hud/toggle")
+async def post_hud_toggle(body: Optional[dict[str, Any]] = None) -> dict[str, Any]:
+    from hark.hud import HUD
+
+    core = _core()
+    HUD.attach_core(core)
+    payload = body if isinstance(body, dict) else {}
+    if "enabled" in payload:
+        want = bool(payload["enabled"])
+        if want:
+            HUD.show(focus_input=bool(payload.get("focus", True)))
+        else:
+            HUD.hide()
+    else:
+        HUD.toggle()
+    return {"ok": True, "visible": HUD.is_visible()}
+
+
+@router.get("/desktop/autostart")
+async def get_desktop_autostart() -> dict[str, Any]:
+    from hark.tray import default_autostart_command, get_autostart
+
+    return {
+        "ok": True,
+        "enabled": await asyncio.to_thread(get_autostart),
+        "command": default_autostart_command(),
+    }
+
+
+@router.post("/desktop/autostart")
+async def post_desktop_autostart(body: dict[str, Any], request: Request) -> dict[str, Any]:
+    _require_loopback_credential_write(request)
+    from hark.tray import set_autostart
+
+    payload = body if isinstance(body, dict) else {}
+    res = await asyncio.to_thread(set_autostart, bool(payload.get("enabled")))
+    if "error" in res:
+        raise HttpError(500, str(res["error"]))
+    return {"ok": True, **res}
+
+
 # ── Mounted domain sub-routers ──────────────────────────────────────────────────────────────────
 router.mount("", build_approvals_router(_core, _require_ui_session, _require_ui_click))
 router.mount("", build_telemetry_router(_core))

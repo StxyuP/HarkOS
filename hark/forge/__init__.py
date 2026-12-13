@@ -11,10 +11,11 @@ from hark.forge.store import FORGE_STORE, ForgeStore, VALID_KINDS, validate_css_
 from hark.forge.widgets import STRICT_WIDGET_CSP, render_widget, validate_widget_html
 from hark.forge.router import find_overlap, resolve_forge_item
 from hark.forge.sandbox import run_sandboxed_script, validate_script_ast
-from hark.forge.evolver import (
+from hark.forge.executor import (
     ALLOWED_ROUTINE_TOOLS,
     BANNED_MODELS,
     ForgeEvolver,
+    ForgeExecutor,
     check_model_allowed,
     execute_routine,
     verify_forge_item,
@@ -25,6 +26,7 @@ __all__ = [
     "BANNED_MODELS",
     "FORGE_STORE",
     "ForgeEvolver",
+    "ForgeExecutor",
     "ForgeStore",
     "STRICT_WIDGET_CSP",
     "VALID_KINDS",

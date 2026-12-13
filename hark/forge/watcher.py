@@ -15,8 +15,8 @@ import time
 from typing import Any, Callable, Optional
 import urllib.parse
 
-from hark.agent.evolve import _redact_text
-from hark.forge.evolver import ForgeEvolver
+from hark.agent.incidents import _redact_text
+from hark.forge.executor import ForgeEvolver
 from hark.forge.store import FORGE_STORE, ForgeStore
 
 _BROWSER_PROCS = frozenset({"chrome", "msedge", "firefox", "brave", "opera", "vivaldi", "arc"})

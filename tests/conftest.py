@@ -2,12 +2,20 @@
 
 from __future__ import annotations
 
+import atexit
 import importlib
 import json
+import os
+import shutil
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
+
+_PYTEST_HARK_HOME = tempfile.mkdtemp(prefix="hark-pytest-home-")
+os.environ.setdefault("HARK_HOME", _PYTEST_HARK_HOME)
+atexit.register(shutil.rmtree, _PYTEST_HARK_HOME, ignore_errors=True)
 
 ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:

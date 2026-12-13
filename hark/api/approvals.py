@@ -101,12 +101,7 @@ def _answer_approval_sync(
 
     extra: dict[str, Any] = {}
     resumed_result = getattr(resolved, "callback_result", None)
-    if approve and resolved.action == "dev_evolution_patch":
-        entry_id = str(payload.get("entry_id") or "")
-        if entry_id:
-            evo = core.get_evolution_engine()
-            extra["evolution"] = evo.apply_evolution(entry_id, approved_source=source)
-    elif approve and resumed_result is None and payload.get("tool"):
+    if approve and resumed_result is None and payload.get("tool"):
         resumed_result = core.run_server_tool(
             str(payload["tool"]),
             dict(payload.get("args") or {}),

@@ -131,7 +131,7 @@
           </button>
         </div>
         <div class="topbar__right">
-          <div class="mode-switch" id="modeSwitch" role="group" aria-label="Operating mode">
+          <div class="mode-switch hidden" id="modeSwitch" role="group" aria-label="Operating mode">
             <button type="button" class="mode-switch__btn mode-switch__btn--active" data-app-mode="assistant" data-i18n="mode_assistant">Assistant</button>
             <button type="button" class="mode-switch__btn" data-app-mode="dictate" data-i18n="mode_dictate">Dictate</button>
           </div>
@@ -169,7 +169,7 @@
                 <button type="button" class="btn btn--sm" id="mouseResumeBtn">Resume</button>
               </div>
 
-              <div class="stage-top" id="capPills" aria-label="Quick capability toggles"></div>
+              <div class="stage-top hidden" id="capPills" aria-label="Quick capability toggles"></div>
             </div>
 
             <div class="stage-center">
@@ -183,8 +183,8 @@
               <div class="stage-subtitle" id="stageSubtitle">Press Start call or Alt+Shift+H to speak hands-free.</div>
               <div class="stage-error hidden" id="stageError" role="alert"></div>
               <div class="stage-error-actions hidden" id="stageErrorActions">
-                <button type="button" class="btn btn--sm" id="micRetryBtn">ลองใหม่</button>
-                <button type="button" class="btn btn--sm btn--ghost" id="micTestBtn2">ทดสอบไมค์</button>
+                <button type="button" class="btn btn--sm" id="micRetryBtn" data-i18n="mic_retry">ลองใหม่</button>
+                <button type="button" class="btn btn--sm btn--ghost" id="micTestBtn2" data-i18n="mic_test">ทดสอบไมค์</button>
               </div>
 
               <!-- Approval mini-pill lives in flow under the subtitle so it never floats over the dock. -->
@@ -211,10 +211,10 @@
               <div class="widget-card hidden" id="studioWidgetCard" role="region" aria-label="Visual Widget"></div>
 
               <div class="quick-prompts" id="quickPrompts" aria-label="Quick starter prompts">
-                <button type="button" class="prompt-chip" data-prompt="ช่วยดูหน้าจอตอนนี้แล้วสรุปให้หน่อยว่ากำลังทำอะไรอยู่">ดูหน้าจอแล้วสรุป</button>
-                <button type="button" class="prompt-chip" data-prompt="ช่วยค้นข่าวเทคโนโลยีและ AI ล่าสุดวันนี้แบบสั้นๆ">เช็กข่าว AI วันนี้</button>
-                <button type="button" class="prompt-chip" data-prompt="เปิดเพลง Lo-fi ในเบราว์เซอร์ให้หน่อย">เปิดเพลง Lo-fi</button>
-                <button type="button" class="prompt-chip" data-prompt="ช่วยอ่านข้อความในคลิปบอร์ดให้ฟังหน่อย">อ่านคลิปบอร์ด</button>
+                <button type="button" class="prompt-chip" data-prompt="ช่วยดูหน้าจอตอนนี้แล้วสรุปให้หน่อยว่ากำลังทำอะไรอยู่" data-i18n="prompt_screen">ดูหน้าจอแล้วสรุป</button>
+                <button type="button" class="prompt-chip" data-prompt="ช่วยค้นข่าวเทคโนโลยีและ AI ล่าสุดวันนี้แบบสั้นๆ" data-i18n="prompt_news">เช็กข่าว AI วันนี้</button>
+                <button type="button" class="prompt-chip" data-prompt="เปิดเพลง Lo-fi ในเบราว์เซอร์ให้หน่อย" data-i18n="prompt_music">เปิดเพลง Lo-fi</button>
+                <button type="button" class="prompt-chip" data-prompt="ช่วยอ่านข้อความในคลิปบอร์ดให้ฟังหน่อย" data-i18n="prompt_clip">อ่านคลิปบอร์ด</button>
               </div>
             </div>
 
@@ -237,9 +237,9 @@
                   </svg>
                 </button>
 
-                <button type="button" class="btn btn--icon btn--ghost" id="micTestBtn" title="ทดสอบไมค์" aria-label="ทดสอบไมค์">
+                <button type="button" class="btn btn--icon btn--ghost" id="micTestBtn" title="Test microphone" aria-label="Test microphone">
                   <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 14v-2a9 9 0 0 1 18 0v2" /><path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z" /></svg>
-                  <span class="mic-test-label">ทดสอบไมค์</span>
+                  <span class="mic-test-label" data-i18n="mic_test">ทดสอบไมค์</span>
                 </button>
 
                 <input type="text" class="dock__input" id="sayInput" placeholder="Ask or type… (Enter)" autocomplete="off" />
@@ -283,17 +283,25 @@
           <div class="page-container">
             <div class="page-header">
               <div>
-                <h1 class="page-title">Dictate</h1>
-                <p class="page-desc">OpenWhispr-Plus speech-to-text with Thai/English dictionary and cursor auto-paste.</p>
+                <h1 class="page-title" data-i18n="nav_dictate">Dictate</h1>
+                <p class="page-desc" data-i18n="dictate_desc">Speak into any cursor field, translate to any Gemini language, and keep personal terms accurate.</p>
               </div>
               <div class="inline-badges">
                 <span class="kbd" title="Toggle Smart Clean dictation">Alt+Shift+D</span>
-                <span class="kbd" title="Toggle Translate EN dictation">Alt+Shift+T</span>
+                <span class="kbd" title="Toggle Translate dictation">Alt+Shift+T</span>
                 <span class="badge mono" id="dictateStatusBadge">Idle</span>
               </div>
             </div>
 
             <div class="mode-bar" id="dictateModes" role="group" aria-label="Dictation modes"></div>
+
+            <div class="translate-bar" id="dictateTranslateBar">
+              <span class="setting-row__label" data-i18n="dictate_target_lang">Translate to</span>
+              <div class="lang-select-wrap">
+                <select class="field-select" id="dictateTargetLang" aria-label="Target translation language"></select>
+                <input type="text" class="field-input hidden" id="dictateCustomLang" placeholder="Language name or code (e.g. Spanish, ja, ko)" />
+              </div>
+            </div>
 
             <div class="dictate-console">
               <div class="dictate-console__top">
@@ -339,13 +347,13 @@
       </section>
 
       <!-- View 3: Activity (Missions & Approvals + Evolution & Lessons) -->
-      <section class="view" id="view-activity" aria-label="Activity and Evolution">
+      <section class="view" id="view-activity" aria-label="Activity and Incidents">
         <div class="page-scroll">
           <div class="page-container">
             <div class="page-header">
               <div>
-                <h1 class="page-title">Activity</h1>
-                <p class="page-desc">Autonomous missions, Tier 2–4 approval queue, call continuity digests, and self-evolution ledger.</p>
+                <h1 class="page-title" data-i18n="nav_activity">Activity</h1>
+                <p class="page-desc" data-i18n="activity_desc">Track running tasks, approve sensitive actions, and review recent logs.</p>
               </div>
               <div class="inline-badges">
                 <span class="badge mono" id="queueStatusBadge">Queue idle</span>
@@ -355,7 +363,7 @@
 
             <div class="subtabs" id="activitySubtabs" role="tablist">
               <button type="button" class="subtab subtab--active" data-atab="missions" role="tab">Missions &amp; Approvals</button>
-              <button type="button" class="subtab" data-atab="evolution" role="tab">Evolution &amp; Lessons</button>
+              <button type="button" class="subtab" data-atab="evolution" role="tab">Tool Incidents</button>
             </div>
 
             <div id="activityMissionsPane" class="stack-lg">
@@ -375,6 +383,11 @@
               </div>
 
               <div class="section-block">
+                <h2 class="section-title">Timers &amp; Watchers</h2>
+                <div class="timeline" id="watchersList"></div>
+              </div>
+
+              <div class="section-block">
                 <h2 class="section-title">Live Timeline &amp; Call Continuity</h2>
                 <div class="timeline" id="activityTimeline"></div>
               </div>
@@ -385,24 +398,19 @@
                 <h2 class="section-title">Recent Incidents</h2>
                 <div class="timeline" id="evolutionIncidentsList"></div>
               </div>
-
-              <div class="section-block">
-                <h2 class="section-title">Evolution Ledger &amp; Tier 4 Patches</h2>
-                <div class="timeline" id="evolutionLedgerList"></div>
-              </div>
             </div>
           </div>
         </div>
       </section>
 
-      <!-- View 4: Integrations (keeps id="view-tools" for test compatibility) -->
-      <section class="view" id="view-tools" data-view-alias="plugins" aria-label="Integrations, MCP and capabilities">
+      <!-- View 4: Keys & Tools (keeps id="view-tools" for test compatibility) -->
+      <section class="view" id="view-tools" data-view-alias="plugins" aria-label="Keys, providers, MCP and tools">
         <div class="page-scroll">
           <div class="page-container">
             <div class="page-header">
               <div>
-                <h1 class="page-title">Integrations</h1>
-                <p class="page-desc">Connect MCP servers, turn capabilities on or off, and keep reusable routines.</p>
+                <h1 class="page-title" data-i18n="tools_title">Keys &amp; Tools</h1>
+                <p class="page-desc" data-i18n="tools_desc">Swap Gemini keys or 9router anytime, manage MCP servers, and toggle tools in one place.</p>
               </div>
               <button type="button" class="btn btn--sm" id="refreshToolsBtn">Refresh</button>
             </div>
@@ -426,9 +434,25 @@
               </div>
             </div>
 
+            <div class="section-block" id="keyVaultSection">
+              <h2 class="section-title">Key Vault &amp; Providers</h2>
+              <p class="setting-row__hint">Keys are masked for safety and stored only on this computer. Swap, test, or remove any key anytime.</p>
+              <div class="key-vault">
+                <div class="key-card" id="liveKeyCard"></div>
+                <div class="key-card" id="brainProviderCard"></div>
+                <div class="key-card key-card--wide" id="poolKeysCard"></div>
+              </div>
+            </div>
+
+            <div class="section-block">
+              <h2 class="section-title">Core Tools</h2>
+              <p class="setting-row__hint">One home to turn each assistant ability on or off.</p>
+              <div class="card-grid" id="toolsGrid"></div>
+            </div>
+
             <div class="section-block">
               <h2 class="section-title">MCP Servers</h2>
-              <p class="setting-row__hint">A command runs a local server; a https:// url connects a remote one. Turn each on or off without deleting it.</p>
+              <p class="setting-row__hint">Connect local command tools or remote https:// servers, and toggle them on or off without deleting.</p>
               <div class="inline-form">
                 <input type="text" class="field-input mono" id="mcpAddName" placeholder="name (e.g. filesystem)" />
                 <input type="text" class="field-input mono" id="mcpAddCmd" placeholder="command (npx) or https://host/mcp" />
@@ -439,13 +463,9 @@
               <div class="stack-sm" id="mcpList"></div>
             </div>
 
-            <div class="section-block">
-              <h2 class="section-title">Core Capabilities</h2>
-              <div class="card-grid" id="toolsGrid"></div>
-            </div>
-
-            <div class="section-block">
-              <h2 class="section-title">Unified Forge Workshop</h2>
+            <details class="section-block advanced-block">
+              <summary class="section-title">Advanced (Forge routines, Trinity &amp; model limits)</summary>
+              <h2 class="section-title">Custom Widgets &amp; Routines</h2>
               <div class="forge-bar">
                 <div class="forge-filters" id="forgeFilterBar">
                   <button type="button" class="mode-pill mode-pill--active" data-forge-filter="">All</button>
@@ -455,18 +475,14 @@
                   <button type="button" class="mode-pill" data-forge-filter="script">Scripts</button>
                 </div>
                 <div class="forge-watch" id="forgeWatchBar">
-                  <input type="text" class="field-input field-input--sm" id="forgeWatchName" placeholder="Routine name (Watch &amp; Learn)…" />
+                  <input type="text" class="field-input field-input--sm" id="forgeWatchName" placeholder="Routine name…" />
                   <button type="button" class="btn btn--sm btn--primary" id="forgeWatchBtn">Watch &amp; Learn</button>
                 </div>
               </div>
               <div class="card-grid" id="forgeGrid"></div>
-            </div>
-
-            <details class="section-block advanced-block">
-              <summary class="section-title">Advanced (Trinity &amp; model registry)</summary>
               <h2 class="section-title">Global Agent Trinity</h2>
               <div class="card-grid" id="trinityGrid"></div>
-              <h2 class="section-title">Model Registry &amp; Quota Hub</h2>
+              <h2 class="section-title">Model Limits &amp; Usage</h2>
               <div class="stack-sm" id="modelRegistryList"></div>
             </details>
           </div>
@@ -479,8 +495,8 @@
           <div class="page-container">
             <div class="page-header">
               <div>
-                <h1 class="page-title">Settings</h1>
-                <p class="page-desc" id="settingsSubline">Configure brain routing, orb skins, safety tiers, voice pace, memory, and personas.</p>
+                <h1 class="page-title" data-i18n="nav_settings">Settings</h1>
+                <p class="page-desc" id="settingsSubline" data-i18n="settings_desc">Customize voice style, hotkeys, Mini HUD, safety confirm mode, and appearance.</p>
                 <div class="sys-badge-row" id="settingsSysBadges" aria-live="polite"></div>
               </div>
             </div>

@@ -8,7 +8,7 @@ export const VIEW_TITLES = {
   studio: 'Studio',
   dictate: 'Dictate',
   activity: 'Activity',
-  tools: 'Plugins & Capabilities',
+  tools: 'Keys & Tools',
   settings: 'Settings'
 }
 
@@ -39,10 +39,26 @@ export const ORB_SKINS = [
   }
 ]
 
+export const TRANSLATE_LANGUAGES = [
+  'English',
+  'Thai',
+  'Japanese',
+  'Korean',
+  'Chinese (Simplified)',
+  'Chinese (Traditional)',
+  'French',
+  'German',
+  'Spanish',
+  'Vietnamese',
+  'Indonesian',
+  'Russian',
+  'Arabic'
+]
+
 export const DICTATE_MODES = [
-  { id: 'smart', label: 'Smart Clean', hint: 'Removes fillers & fixes self-corrections' },
+  { id: 'smart', label: 'Smart Clean', hint: 'Clean speech, cut fillers & fix slips' },
   { id: 'verbatim', label: 'Verbatim', hint: 'Exact words with personal dictionary' },
-  { id: 'translate_en', label: 'Translate EN', hint: 'Speak Thai/mixed, paste crisp English' },
+  { id: 'translate_en', label: 'Translate', hint: 'Speak naturally and paste in your chosen language' },
   { id: 'rewrite', label: 'Rewrite Selection', hint: 'Transform selected text by voice instruction' }
 ]
 
@@ -122,7 +138,7 @@ export const state = {
   missions: [],
   trinity: null,
   mcpServers: [],
-  evolution: { incidents: [], ledger: [], dictionary: {} },
+  evolution: { incidents: [], dictionary: {} },
   dictate: {
     recording: false,
     mode: 'smart',

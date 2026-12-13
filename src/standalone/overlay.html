@@ -269,9 +269,11 @@
         gesture: '',
         gesturesEnabled: true,
         expressive: false,
-        intensity: 55,
+        intensity: 80,
         missionStep: 0,
         missionTotal: 0,
+        toolCount: 0,
+        toolNames: [],
         working: false,
         input: 0,
         output: 0,
@@ -298,8 +300,9 @@
         if (st === 'done' || st === 'ok' || st === 'complete') return 'pass'
         if (st === 'error' || st === 'failed') return 'fail'
         if (/tier4|approval|wait/.test(s)) return 'waiting'
-        if (/web|search|scan|read|file|look|screen|drop/.test(s)) return 'scanning'
-        if (/act|shell|type|edit|write|dictate/.test(s)) return 'typing'
+        if (/look|vision|screen|drop|point_ask|inspect/.test(s)) return 'looking'
+        if (/web|search|scan|read|file|grep|find|browser|aloud/.test(s)) return 'scanning'
+        if (/act|shell|type|edit|write|dictate|forge/.test(s)) return 'typing'
         if (st === 'working') return 'thinking'
         return ''
       }
@@ -406,6 +409,19 @@
           state.missionTotal = Number(meta.mission_total)
           state.missionStep = Number(meta.mission_step || 0)
         }
+        if (kind === 'tool' || meta.tool) {
+          const toolName = String(meta.tool || step || '').trim()
+          if (toolName) {
+            const tag = (status === 'error' || status === 'failed') ? `!${toolName.replace(/^!/, '')}` : toolName.replace(/^!/, '')
+            if (status === 'working' || !state.toolNames.length) {
+              state.toolNames.push(tag)
+              if (state.toolNames.length > 6) state.toolNames.shift()
+              state.toolCount += 1
+            } else if (tag.startsWith('!')) {
+              state.toolNames[state.toolNames.length - 1] = tag
+            }
+          }
+        }
         if (kind === 'dictate') {
           if (status === 'error' || step === 'error') {
             state.working = false
@@ -425,7 +441,7 @@
         } else {
           state.working = status === 'working'
           state.mood = status === 'error' ? 'error' : (status === 'working' ? 'thinking' : 'speaking')
-          state.gesture = String(meta.gesture || inferGesture(step, status))
+          state.gesture = String(meta.gesture || inferGesture(meta.tool || step, status))
           state.output = status === 'working' ? 0.25 : 0.45
         }
 
@@ -437,18 +453,18 @@
 
       function handleApprovalEvent(ev) {
         const pending = Array.isArray(ev && ev.pending) ? ev.pending : (ev && ev.meta ? [ev.meta] : [])
-        const t4 = pending.find(it => it && (Number(it.tier) >= 4 || it.click_only) && (!it.status || it.status === 'pending'))
+        const t4 = pending.find(it => it && (it.mutating !== false || Number(it.tier) >= 4 || it.click_only) && (!it.status || it.status === 'pending'))
         if (t4) {
           state.mood = 'tier4'
           state.gesture = 'waiting'
           state.working = false
           pushCard({
-            id: 'tier4:' + (t4.id || 'lock'),
-            title: `Tier 4 Lock · ${t4.action || 'Approval Required'}`,
-            detail: t4.summary || 'Waiting for explicit UI click',
+            id: 'confirm:' + (t4.id || 'lock'),
+            title: `Confirm · ${t4.action || 'Approval Required'}`,
+            detail: t4.summary || 'Waiting for confirmation',
             status: 'tier4'
           })
-          setSubtitle('Safety Gate', t4.summary || 'Tier 4 approval waiting for UI click')
+          setSubtitle('Safety Gate', t4.summary || 'Waiting for confirmation')
         } else if (state.mood === 'tier4') {
           state.mood = 'idle'
           state.gesture = 'pass'
@@ -552,20 +568,22 @@
         if (idleFor > IDLE_FADE_MS && !state.working && state.mood !== 'tier4') {
           state.mood = 'idle'
           state.gesture = ''
+          state.toolCount = 0
+          state.toolNames = []
           state.output *= 0.9
           lowerThird.classList.add('is-idle')
           subEl.classList.add('is-idle')
           cardsEl.classList.add('is-idle')
         }
-        state.expressive = state.working || state.mood === 'tier4' || state.gesture === 'waiting' || state.missionTotal > 0
+        state.expressive = state.gesturesEnabled && state.intensity > 0 && (state.working || state.mood !== 'idle' || Boolean(state.gesture) || state.missionTotal > 0)
         if (orb && ctx) {
           orb.draw(ctx, canvas.width, {
             input: state.input,
             output: state.output,
             phase: state.working || state.mood !== 'idle' ? 'live' : 'idle',
-            working: state.working,
-            tools: 0,
-            names: [],
+            working: state.working || state.toolCount > 0,
+            tools: state.toolCount,
+            names: state.toolNames,
             skin: state.skin,
             mood: state.mood,
             gesture: state.gesture,

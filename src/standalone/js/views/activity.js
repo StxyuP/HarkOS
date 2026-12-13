@@ -1,4 +1,4 @@
-/* hark v3 — View 3: Activity (Missions & Approvals + Evolution & Lessons) */
+/* hark v3 — View 3: Activity (Missions & Approvals + Tool Incidents) */
 
 import { api } from '../api.js'
 import { esc, formatTime, normalizeApprovals, state, toast } from '../state.js'
@@ -14,28 +14,33 @@ export function createActivityView(ctx) {
     missionStartBtn: $('newMissionStartBtn'),
     approvalsList: $('approvalsQueueList'),
     missionsList: $('missionsList'),
+    watchersList: $('watchersList'),
     timeline: $('activityTimeline'),
     incidentsList: $('evolutionIncidentsList'),
-    ledgerList: $('evolutionLedgerList'),
     refreshBtn: $('refreshActivityBtn')
   }
+
+  let timersData = { timers: [], watchers: [] }
 
   async function refresh() {
     let evoErr = null
     try {
-      const [appr, miss, evo] = await Promise.all([
+      const [appr, miss, evo, tm] = await Promise.all([
         api.approvals().catch(() => null),
         api.missions().catch(() => null),
-        api.evolution().catch(err => { evoErr = err; return null })
+        api.evolution().catch(err => { evoErr = err; return null }),
+        api.timers ? api.timers().catch(() => null) : Promise.resolve(null)
       ])
       if (appr) state.approvals = normalizeApprovals(appr)
       if (miss) state.missions = Array.isArray(miss) ? miss : (miss.missions || [])
       if (evo) {
         state.evolution = {
           incidents: evo.incidents || [],
-          ledger: evo.ledger || [],
           dictionary: evo.dictionary || {}
         }
+      }
+      if (tm && (Array.isArray(tm.timers) || Array.isArray(tm.watchers))) {
+        timersData = { timers: tm.timers || [], watchers: tm.watchers || [] }
       }
     } catch (err) { evoErr = evoErr || err }
     state._evoError = evoErr ? String(evoErr.message || evoErr) : null
@@ -158,15 +163,13 @@ export function createActivityView(ctx) {
   }
 
   function renderEvolution() {
-    const evo = state.evolution || { incidents: [], ledger: [], lessons: [] }
-    const promotedFps = new Set((evo.lessons || []).map(l => l.fingerprint).filter(Boolean))
+    const evo = state.evolution || { incidents: [] }
     if (state._evoError) {
-      el.incidentsList.innerHTML = '<div class="empty-state empty-state--compact">Could not load evolution data. ' + esc(state._evoError) + ' — incidents/ledger below may be stale or empty. Press Refresh to retry.</div>'
-    } else {
+      el.incidentsList.innerHTML = '<div class="empty-state empty-state--compact">Could not load evolution data. ' + esc(state._evoError) + ' — press Refresh to retry.</div>'
+      return
+    }
     el.incidentsList.innerHTML = (evo.incidents || []).length
-      ? evo.incidents.map(inc => {
-          const canPromote = (inc.count || 1) >= 2 && inc.fingerprint && !promotedFps.has(inc.fingerprint)
-          return (
+      ? evo.incidents.map(inc => (
           `<div class="timeline-row">` +
           `  <span class="badge badge--error mono">×${esc(inc.count || 1)}</span>` +
           `  <div class="timeline-row__body">` +
@@ -174,28 +177,30 @@ export function createActivityView(ctx) {
           `    <span class="timeline-row__detail">${esc(inc.error || '')}</span>` +
           `  </div>` +
           `  <span class="mono muted-ts">${esc(formatTime(inc.ts))}</span>` +
-          (canPromote ? `  <button type="button" class="btn btn--sm btn--ghost" data-evo-promote="${esc(inc.fingerprint)}">Promote to lesson</button>` : '') +
           `</div>`
-        )}).join('')
+        )).join('')
       : '<div class="empty-state empty-state--compact">Zero recorded incidents. Smooth sailing.</div>'
-    }
+  }
 
-    el.ledgerList.innerHTML = (evo.ledger || []).length
-      ? evo.ledger.map(entry => {
-          const isPatch = entry.kind === 'code_patch' || entry.mutating
-          return (
-            `<div class="timeline-row">` +
-            `  <span class="badge mono ${isPatch ? 'badge--warn' : 'badge--ok'}">${esc(entry.kind || 'lesson')}</span>` +
-            `  <div class="timeline-row__body">` +
-            `    <span class="timeline-row__title">${esc(entry.summary || entry.target || entry.id)}</span>` +
-            `    <span class="timeline-row__detail">${esc(entry.detail || entry.reason || '')}</span>` +
-            `  </div>` +
-            `  <span class="mono muted-ts">${esc(formatTime(entry.ts))}</span>` +
-            (entry.id ? `  <button type="button" class="btn btn--sm btn--ghost" data-evo-rollback="${esc(entry.id)}">Rollback</button>` : '') +
-            `</div>`
-          )
-        }).join('')
-      : '<div class="empty-state empty-state--compact">Evolution Ledger is empty. Learned fixes &amp; Tier 4 patches appear here with 1-click rollback.</div>'
+  function renderWatchers() {
+    if (!el.watchersList) return
+    const items = []
+    for (const tm of timersData.timers || []) {
+      items.push({ kind: 'timer', title: tm.label || tm.id, detail: tm.fired ? 'Finished' : `${tm.seconds_left || 0}s left`, done: Boolean(tm.fired) })
+    }
+    for (const w of timersData.watchers || []) {
+      items.push({ kind: w.kind || 'watch', title: w.label || w.target || w.id, detail: w.fired ? 'Finished' : `Watching (${w.elapsed_sec || 0}s)`, done: Boolean(w.fired) })
+    }
+    if (!items.length) {
+      el.watchersList.innerHTML = '<div class="empty-state empty-state--compact">No active timers or download/process watchers.</div>'
+      return
+    }
+    el.watchersList.innerHTML = items.map(it =>
+      `<div class="timeline-row">` +
+      `  <span class="badge mono ${it.done ? 'badge--ok' : 'badge--working'}">${esc(it.kind)}</span>` +
+      `  <div class="timeline-row__body"><span class="timeline-row__title">${esc(it.title)}</span><span class="timeline-row__detail">${esc(it.detail)}</span></div>` +
+      `</div>`
+    ).join('')
   }
 
   function render() {
@@ -215,6 +220,7 @@ export function createActivityView(ctx) {
     if (tab === 'missions') {
       renderApprovals()
       renderMissions()
+      renderWatchers()
       renderTimeline()
     } else {
       renderEvolution()
@@ -272,18 +278,6 @@ export function createActivityView(ctx) {
       try { await api.rollbackMission(rbBtn.dataset.mrollback); toast('Rolled back mission files'); await refresh() }
       catch (err) { toast(err.message || 'Rollback failed') }
     }
-  })
-  el.evolutionPane.addEventListener('click', async e => {
-    const pm = e.target.closest('[data-evo-promote]')
-    if (pm) {
-      try { await api.evolutionPromote(pm.dataset.evoPromote); toast('Incident promoted to lesson'); await refresh() }
-      catch (err) { toast(err.message || 'Promote failed') }
-      return
-    }
-    const rb = e.target.closest('[data-evo-rollback]')
-    if (!rb) return
-    try { await api.evolutionRollback(rb.dataset.evoRollback); toast('Evolution entry rolled back'); await refresh() }
-    catch (err) { toast(err.message || 'Rollback failed') }
   })
 
   return { render, refresh }

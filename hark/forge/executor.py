@@ -1,4 +1,4 @@
-"""Unified Forge Routine Executor, Verify-Before-Activate Gate & Self-Evolver.
+"""Unified Forge Routine Executor, Verify-Before-Activate Gate & Manager.
 
 Enforces:
 - Canonical routine step tool allowlist (forbids recursion/perimeter tools).
@@ -302,3 +302,6 @@ class ForgeEvolver:
             return {"ok": False, "error": "Forge draft must be a JSON object."}
         draft.setdefault("kind", kind)
         return self.create_or_update(draft)
+
+
+ForgeExecutor = ForgeEvolver

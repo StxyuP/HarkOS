@@ -264,6 +264,23 @@ _UIA_WORKER_PS = (
     "while(($ln=[Console]::In.ReadLine()) -ne $null){if([string]::IsNullOrWhiteSpace($ln)){continue}"
     "try{$q=$ln|ConvertFrom-Json;$h=if($q.hwnd){[IntPtr][int64]$q.hwnd}else{[HarkUia]::GetForegroundWindow()};"
     "if($h -eq [IntPtr]::Zero){(@{ok=$false;error='no window'}|ConvertTo-Json -Compress);continue}"
+    "if($q.op -eq 'tabs' -or $q.op -eq 'tab_select'){"
+    "$tc=New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ControlTypeProperty,[Windows.Automation.ControlType]::TabItem);"
+    "$items=[Windows.Automation.AutomationElement]::FromHandle($h).FindAll([Windows.Automation.TreeScope]::Descendants,$tc);"
+    "$tabs=New-Object Collections.Generic.List[object];$idx=0;$hit=$null;$hitRect=$null;$hitIdx=0;"
+    "$wantIdx=if($q.index){[int]$q.index}else{0};$wantQ=([string]$q.query).Trim();"
+    "foreach($e in $items){if($tabs.Count -ge 50){break}try{$c=$e.Current;$nm=([string]$c.Name).Trim();if(-not $nm){continue};$idx++;"
+    "$sel=$false;$sp=$null;if($e.TryGetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern,[ref]$sp)){$sel=[bool]$sp.Current.IsSelected}"
+    "$r=$c.BoundingRectangle;$rc=$null;if(-not [double]::IsNaN($r.Width) -and -not [double]::IsInfinity($r.Width) -and $r.Width -gt 0 -and $r.Height -gt 0){$rc=@([int]$r.X,[int]$r.Y,[int]$r.Width,[int]$r.Height)}"
+    "$tabs.Add([pscustomobject]@{index=$idx;name=$nm.Substring(0,[Math]::Min($nm.Length,120));selected=$sel;rect=$rc});"
+    "if($q.op -eq 'tab_select' -and $null -eq $hit){"
+    "$m=($wantIdx -gt 0 -and $idx -eq $wantIdx) -or ($wantQ -and $nm.IndexOf($wantQ,[StringComparison]::OrdinalIgnoreCase) -ge 0);"
+    "if($m){$hit=$e;$hitRect=$rc;$hitIdx=$idx}}}catch{}}"
+    "if($q.op -eq 'tabs'){(ConvertTo-Json -InputObject @{ok=$true;hwnd=[int64]$h;tabs=$tabs.ToArray()} -Compress -Depth 4);continue}"
+    "if($null -eq $hit){(ConvertTo-Json -InputObject @{ok=$false;error='tab not found';tabs=@($tabs|ForEach-Object{$_.name})} -Compress -Depth 3);continue}"
+    "$via='';try{$hit.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select();$via='SelectionItemPattern'}"
+    "catch{try{$hit.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke();$via='InvokePattern'}catch{$via='none'}}"
+    "(ConvertTo-Json -InputObject @{ok=$true;via=$via;hwnd=[int64]$h;index=$hitIdx;name=[string]$hit.Current.Name;rect=$hitRect} -Compress -Depth 3);continue}"
     "$all=[Windows.Automation.AutomationElement]::FromHandle($h).FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition);"
     "if($q.op -eq 'inspect'){$lim=if($q.limit){[int]$q.limit}else{40};$out=New-Object Collections.Generic.List[object];"
     "foreach($e in $all){if($out.Count -ge $lim){break}try{$c=$e.Current;if($c.IsOffscreen -or $c.IsPassword){continue}"
@@ -308,7 +325,9 @@ class _UiaWorker:
         else:
             self._proc = subprocess.Popen(
                 ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", _UIA_WORKER_PS],
-                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace", bufsize=1)
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+                encoding="utf-8", errors="replace", bufsize=1,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000))
         self._last_used = time.monotonic()
         if self._reaper is None or not self._reaper.is_alive():
             self._reaper = threading.Thread(target=self._idle_loop, daemon=True)
@@ -363,6 +382,39 @@ class _UiaWorker:
         return self._act({"op": "invoke", "hwnd": hwnd, "name": name, "role": role, "id": element_id}, hwnd, verify)
     def set_value(self, hwnd: Optional[int], name: str, value: str, role: str = "", *, verify: bool = False) -> dict[str, Any]:
         return self._act({"op": "set_value", "hwnd": hwnd, "name": name, "value": value, "role": role}, hwnd, verify)
+    def list_tabs(self, hwnd: Optional[int] = None) -> dict[str, Any]:
+        return self.request({"op": "tabs", "hwnd": hwnd})
+    def select_tab(self, hwnd: Optional[int] = None, query: str = "", index: Optional[int] = None) -> dict[str, Any]:
+        return self.request({"op": "tab_select", "hwnd": hwnd, "query": str(query or ""), "index": index})
+
+
+_SHARED_UIA: Optional[_UiaWorker] = None
+_SHARED_UIA_LOCK = threading.Lock()
+
+
+def _shared_uia() -> Optional[_UiaWorker]:
+    global _SHARED_UIA
+    if not _IS_WIN:
+        return None
+    if _SHARED_UIA is None:
+        with _SHARED_UIA_LOCK:
+            if _SHARED_UIA is None:
+                _SHARED_UIA = _UiaWorker()
+    return _SHARED_UIA
+
+
+def uia_list_tabs(hwnd: Optional[int] = None) -> dict[str, Any]:
+    worker = _shared_uia()
+    if worker is None:
+        return {"ok": False, "error": "UI Automation tabs require Windows."}
+    return worker.list_tabs(hwnd)
+
+
+def uia_select_tab(hwnd: Optional[int] = None, query: str = "", index: Optional[int] = None) -> dict[str, Any]:
+    worker = _shared_uia()
+    if worker is None:
+        return {"ok": False, "error": "UI Automation tabs require Windows."}
+    return worker.select_tab(hwnd, query=query, index=index)
 
 
 def active_window() -> dict[str, Any]:

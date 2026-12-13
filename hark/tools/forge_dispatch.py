@@ -61,7 +61,7 @@ def _step_tool_mutating(tool_name: str, step_args: dict[str, Any], *, registry: 
 
 
 def _forge_mutating(args: dict[str, Any], _ctx: dict[str, Any], *, registry: Any = None) -> bool:
-    from hark.forge.evolver import MAX_FORGE_DEPTH, compute_routine_mutating
+    from hark.forge.executor import MAX_FORGE_DEPTH, compute_routine_mutating
     from hark.forge.router import resolve_forge_item
     from hark.forge.store import FORGE_STORE
 
@@ -153,7 +153,7 @@ def v3_forge(
 ) -> dict[str, Any]:
     """Unified Reusable Forge dispatcher: run, list, show, create, update, merge, prune, rollback, health, watch."""
     from hark.core.policy import secret_block_reason
-    from hark.forge.evolver import ForgeEvolver, execute_routine
+    from hark.forge.executor import ForgeEvolver, execute_routine
     from hark.forge.router import resolve_forge_item
     from hark.forge.sandbox import run_sandboxed_script
     from hark.forge.store import FORGE_STORE

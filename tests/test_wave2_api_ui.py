@@ -70,7 +70,7 @@ def test_forge_rest_endpoints_and_security_guards(tmp_path: Path, monkeypatch, c
 def test_widget_card_and_forge_workshop_ui_syntax_and_sandbox():
     html = (ROOT / "src/standalone/index.html").read_text(encoding="utf-8")
     wcard = (ROOT / "src/standalone/js/widget_card.js").read_text(encoding="utf-8")
-    plugins = (ROOT / "src/standalone/js/views/plugins.js").read_text(encoding="utf-8")
+    plugins = (ROOT / "src/standalone/js/views/integrations.js").read_text(encoding="utf-8")
     studio = (ROOT / "src/standalone/js/views/studio.js").read_text(encoding="utf-8")
 
     assert 'id="studioWidgetCard"' in html
@@ -85,7 +85,7 @@ def test_widget_card_and_forge_workshop_ui_syntax_and_sandbox():
         "src/standalone/js/widget_card.js",
         "src/standalone/js/api.js",
         "src/standalone/js/main.js",
-        "src/standalone/js/views/plugins.js",
+        "src/standalone/js/views/integrations.js",
         "src/standalone/js/views/studio.js",
         "src/standalone/js/views/settings.js",
     ):

@@ -1,4 +1,4 @@
-/* hark v3 — View 4: Plugins (4-stat Health Banner, Trinity Cards, MCP Manager, Core Capabilities) */
+/* hark v3 — View 4: Integrations (4-stat Health Banner, Trinity Cards, MCP Manager, Forge & Capabilities) */
 
 import { api } from '../api.js'
 import { esc, state, toast } from '../state.js'
@@ -8,21 +8,21 @@ const TRINITY_META = [
     key: 'memcore',
     settingKey: 'trinity_memcore',
     title: 'MemCore',
-    desc: 'Governed bitemporal memory with Thai phonetic alias expansion and pre-tool lesson recall.',
+    desc: 'Long-term memory that understands Thai/English terms and remembers past lessons before running tools.',
     tag: 'memcore'
   },
   {
     key: 'skill_proof',
     settingKey: 'trinity_skill_proof',
     title: 'Skill Proof',
-    desc: 'Deterministic playbook routing and evolution queue digest for autonomous missions.',
+    desc: 'Selects matching guides automatically when running background tasks.',
     tag: 'skill-proof'
   },
   {
     key: 'trimtok',
     settingKey: 'trinity_trimtok',
     title: 'Trimtok',
-    desc: 'Fail-open deterministic context compressor preserving fault polarity on noisy tool output.',
+    desc: 'Trims huge command output while keeping every error line intact.',
     tag: 'trimtok'
   }
 ]
@@ -30,66 +30,69 @@ const TRINITY_META = [
 const CORE_CAPABILITIES = [
   {
     id: 'desktop',
-    title: 'Desktop & Media',
+    title: 'PC & Window Control',
     settingKey: 'desktop_tools',
-    desc: 'Pure Win32 hands, app launcher, media controls, and Co-Pilot human mouse override.',
-    tags: ['act', 'desktop_open', 'media']
+    desc: 'Open installed apps, snap windows across monitors, control browser tabs, and adjust OS sound/brightness.',
+    tags: ['windows', 'tabs', 'os audio']
   },
   {
     id: 'vision',
-    title: 'Smart Adaptive Vision',
+    title: 'Screen & Clipboard Vision',
     settingKey: 'screen_look',
-    desc: 'Zero-pixel window tracking, UI Automation, perceptual dHash diff, and 3 smart crop modes.',
-    tags: ['screen', 'look', 'cursor-crop']
+    desc: 'See the active app window, area around your mouse, whole screen, or copied clipboard images.',
+    tags: ['screen', 'clipboard', 'cursor-crop']
   },
   {
     id: 'files',
-    title: 'Multi-Root Files & Shell',
+    title: 'Files & Terminal Commands',
     settingKey: 'file_tools',
-    desc: 'Read/search across home/workspace incl. .docx/.pdf, plus guarded Tier 2–4 edits & CLI.',
-    tags: ['files', 'shell', 'undo']
+    desc: 'Read and search folders (Word/PDF/Downloads supported) and run safe commands with approval.',
+    tags: ['files', 'downloads', 'undo']
   },
   {
     id: 'web',
-    title: 'Web Search & Quick Facts',
+    title: 'Quick Web Lookup',
     settingKey: 'google_search',
-    desc: 'Grounded web Q&A with pool-wide 429 cooldown protection and live progress events.',
+    desc: 'Look up fresh facts online and summarize them cleanly without blocking your voice call.',
     tags: ['ask_web']
   },
   {
     id: 'reader',
-    title: 'Universal Reader & TTS',
+    title: 'Read Aloud & Local Voice',
     settingKey: 'desktop_tools',
-    desc: 'Read novels, docs, web pages, or clipboard aloud with bookmarks and edge-tts offload.',
+    desc: 'Read documents, web pages, or clipboard text aloud with bookmarks.',
     tags: ['read_aloud', 'edge-tts']
   },
   {
     id: 'mcp',
-    title: 'Local MCP Bridge',
+    title: 'MCP Tool Connectors',
     settingKey: 'mcp_tools',
-    desc: 'Connect local stdio JSON-RPC 2.0 MCP servers configured in your HARK user data folder (mcp.json).',
+    desc: 'Connect extra local or cloud MCP servers from your Hark data folder.',
     tags: ['local_mcp']
   },
   {
     id: 'memory',
-    title: 'Memory & Call Continuity',
+    title: 'Memory & Past Calls',
     settingKey: 'call_journal',
-    desc: 'Carry context and structured call digests seamlessly across voice sessions.',
+    desc: 'Remember facts, preferences, and short summaries between voice calls.',
     tags: ['recall_memory', 'remember']
   },
   {
     id: 'timers',
-    title: 'Local Desktop Timers',
+    title: 'Timers & Process Watchers',
     settingKey: 'desktop_tools',
-    desc: 'Countdown reminders running locally with zero external dependencies.',
-    tags: ['set_timer']
+    desc: 'Set countdown reminders or get alerted when a download or app finishes.',
+    tags: ['set_timer', 'watch']
   }
 ]
 
-export function createPluginsView(ctx) {
+export function createIntegrationsView(ctx) {
   const $ = id => document.getElementById(id)
   const el = {
     refreshBtn: $('refreshToolsBtn'),
+    liveKeyCard: $('liveKeyCard'),
+    poolKeysCard: $('poolKeysCard'),
+    brainProviderCard: $('brainProviderCard'),
     statBrain: $('poolMode'),
     statPool: $('poolKeys'),
     statTrinity: $('poolModel'),
@@ -112,19 +115,24 @@ export function createPluginsView(ctx) {
   let expandedMcp = new Set()
   let forgeFilter = ''
   let forgeData = { items: [], watcher: { watching: false, step_count: 0 } }
+  let vaultData = null
+  let keyTestMsg = ''
+  let brainTestMsg = ''
 
   async function refresh() {
     try {
-      const [tr, mcp, reg, fg] = await Promise.all([
+      const [tr, mcp, reg, fg, kv] = await Promise.all([
         api.trinity().catch(() => null),
         api.mcpList().catch(() => null),
         api.modelsRegistry().catch(() => null),
-        api.forgeList().catch(() => null)
+        api.forgeList().catch(() => null),
+        api.keys().catch(() => null)
       ])
       if (tr) state.trinity = tr.plugins || tr
       if (mcp) state.mcpServers = Array.isArray(mcp) ? mcp : (mcp.servers || mcp.items || [])
       if (reg) state.modelRegistry = reg
       if (fg && Array.isArray(fg.items)) forgeData = fg
+      if (kv) vaultData = kv
     } catch {}
     render()
   }
@@ -303,8 +311,93 @@ export function createPluginsView(ctx) {
     }).join('')
   }
 
+  function renderKeyVault() {
+    const s = (state.status && state.status.settings) || {}
+    const v = vaultData || {}
+    const live = v.live_key || {}
+    const credOk = Boolean(live.configured || (state.status && state.status.configured))
+    const masked = live.masked || (credOk ? 'Stored securely' : 'Not set yet')
+    const sourceLbl = live.source || (state.status && state.status.key_source) || 'None'
+    if (el.liveKeyCard) {
+      el.liveKeyCard.innerHTML =
+        `<div class="card__top">` +
+        `  <span class="card__title">Gemini Voice Key</span>` +
+        `  <span class="badge mono ${credOk ? 'badge--ok' : 'badge--warn'}">${credOk ? 'Connected' : 'Missing'}</span>` +
+        `</div>` +
+        `<div class="key-row">` +
+        `  <div><div class="key-mask">${esc(masked)}</div><span class="setting-row__hint">Source: ${esc(sourceLbl)}</span></div>` +
+        `  <div class="key-actions">` +
+        `    <button type="button" class="btn btn--sm" id="kvTestLiveBtn">Test</button>` +
+        (credOk ? `<button type="button" class="btn btn--sm btn--ghost" id="kvDelLiveBtn">Remove</button>` : '') +
+        `  </div>` +
+        `</div>` +
+        (keyTestMsg ? `<span class="setting-row__hint mono">${esc(keyTestMsg)}</span>` : '') +
+        `<div class="inline-form">` +
+        `  <input type="password" class="field-input mono" id="kvLiveInput" placeholder="Paste new Gemini key to set or replace…" autocomplete="new-password" />` +
+        `  <button type="button" class="btn btn--primary btn--sm" id="kvSaveLiveBtn">Save / Swap</button>` +
+        `</div>`
+    }
+
+    if (el.brainProviderCard) {
+      const bMode = s.brain_mode || 'auto'
+      el.brainProviderCard.innerHTML =
+        `<div class="card__top">` +
+        `  <span class="card__title">Thinking Brain / 9router</span>` +
+        `  <span class="badge mono">${esc(bMode)}</span>` +
+        `</div>` +
+        `<select class="field-select" id="kvBrainMode">` +
+        `  <option value="auto"${bMode === 'auto' ? ' selected' : ''}>Auto (Use Gemini Pool)</option>` +
+        `  <option value="openai_compat"${bMode === 'openai_compat' ? ' selected' : ''}>9router / OpenAI-Compatible API</option>` +
+        `  <option value="gemini"${bMode === 'gemini' ? ' selected' : ''}>Gemini Pool Only</option>` +
+        `</select>` +
+        `<input type="text" class="field-input mono" id="kvBrainUrl" value="${esc(s.brain_base_url || '')}" placeholder="Base URL (e.g. http://127.0.0.1:20128/v1)" />` +
+        `<div class="inline-form">` +
+        `  <input type="text" class="field-input mono" id="kvBrainModel" value="${esc(s.brain_model || '')}" placeholder="Model ID (optional)" />` +
+        `  <input type="password" class="field-input mono" id="kvBrainKey" value="${esc(s.brain_api_key || '')}" placeholder="Provider key (optional)" autocomplete="new-password" />` +
+        `</div>` +
+        `<div class="key-actions">` +
+        `  <button type="button" class="btn btn--primary btn--sm" id="kvBrainSaveBtn">Save Brain</button>` +
+        `  <button type="button" class="btn btn--sm" id="kvBrainTestBtn">Test Connection</button>` +
+        (brainTestMsg ? `  <span class="setting-row__hint mono">${esc(brainTestMsg)}</span>` : '') +
+        `</div>`
+    }
+
+    if (el.poolKeysCard) {
+      const entries = Array.isArray(v.pool) ? v.pool : []
+      const rowsHtml = entries.length
+        ? entries.map(row => {
+            const cooling = Array.isArray(row.cooling) && row.cooling.length
+            const badge = cooling
+              ? `<span class="badge badge--warn mono">Cooling (${esc(row.cooling.length)})</span>`
+              : `<span class="badge ${row.primary ? 'badge--ok' : ''} mono">${row.primary ? 'Primary' : 'Ready'}</span>`
+            return (
+              `<div class="key-row${row.primary ? ' key-row--primary' : ''}">` +
+              `  <div><div class="key-mask">${esc(row.masked)} <span class="muted-ts">${esc(row.label || '')}</span></div><span class="setting-row__hint">Source: ${esc(row.source || 'pool')} · ID ${esc(row.id)}</span></div>` +
+              `  <div class="key-actions">${badge}` +
+              (row.source === 'pool' && !row.primary ? `<button type="button" class="btn btn--sm" data-pool-promote="${esc(row.id)}">Use First</button>` : '') +
+              (row.source === 'pool' ? `<button type="button" class="btn btn--sm btn--ghost" data-pool-del="${esc(row.id)}">Remove</button>` : '') +
+              `  </div>` +
+              `</div>`
+            )
+          }).join('')
+        : '<div class="empty-state empty-state--compact">No pool keys added yet. Add multiple Gemini keys below so Hark rotates around rate limits automatically.</div>'
+      el.poolKeysCard.innerHTML =
+        `<div class="card__top">` +
+        `  <span class="card__title">Gemini Rotation Key Pool</span>` +
+        `  <span class="badge mono">${entries.length} key${entries.length === 1 ? '' : 's'}</span>` +
+        `</div>` +
+        rowsHtml +
+        `<div class="inline-form">` +
+        `  <input type="text" class="field-input" id="kvPoolLabel" placeholder="Label (e.g. Work / Personal)" />` +
+        `  <input type="password" class="field-input mono" id="kvPoolKey" placeholder="Paste Gemini API key to add to pool…" autocomplete="new-password" />` +
+        `  <button type="button" class="btn btn--primary btn--sm" id="kvPoolAddBtn">+ Add Key</button>` +
+        `</div>`
+    }
+  }
+
   function render() {
     renderHealthBanner()
+    renderKeyVault()
     renderForge()
     renderTrinity()
     renderMcp()
@@ -313,6 +406,106 @@ export function createPluginsView(ctx) {
   }
 
   // Events
+  const vaultSec = $('keyVaultSection')
+  if (vaultSec) {
+    vaultSec.addEventListener('click', async e => {
+      if (e.target.id === 'kvSaveLiveBtn') {
+        const inp = $('kvLiveInput')
+        const val = (inp && inp.value || '').trim()
+        if (!val) return toast('Paste a Gemini key first')
+        try {
+          await api.saveLiveKey(val)
+          if (inp) inp.value = ''
+          keyTestMsg = 'Saved to OS credential vault.'
+          toast('Gemini Voice Key updated')
+          await ctx.loadStatus()
+          await refresh()
+        } catch (err) { toast(err.message || 'Could not save key') }
+        return
+      }
+      if (e.target.id === 'kvDelLiveBtn') {
+        try {
+          await api.deleteLiveKey()
+          keyTestMsg = 'Removed stored live key.'
+          toast('Removed stored live key')
+          await ctx.loadStatus()
+          await refresh()
+        } catch (err) { toast(err.message || 'Could not remove key') }
+        return
+      }
+      if (e.target.id === 'kvTestLiveBtn') {
+        keyTestMsg = 'Checking Gemini access…'
+        renderKeyVault()
+        try {
+          const r = await api.models()
+          const n = Array.isArray(r && r.models) ? r.models.length : 0
+          keyTestMsg = r && r.ok === false ? (r.reason || 'Key check failed') : `Connected · ${n} models ready`
+        } catch (err) { keyTestMsg = err.message || 'Connection failed' }
+        renderKeyVault()
+        return
+      }
+      if (e.target.id === 'kvPoolAddBtn') {
+        const keyInp = $('kvPoolKey')
+        const lblInp = $('kvPoolLabel')
+        const k = (keyInp && keyInp.value || '').trim()
+        const lbl = (lblInp && lblInp.value || '').trim()
+        if (!k) return toast('Paste an API key to add')
+        try {
+          await api.addPoolKey(k, lbl)
+          if (keyInp) keyInp.value = ''
+          if (lblInp) lblInp.value = ''
+          toast('Added key to pool')
+          await ctx.loadStatus()
+          await refresh()
+        } catch (err) { toast(err.message || 'Could not add pool key') }
+        return
+      }
+      const promBtn = e.target.closest('[data-pool-promote]')
+      if (promBtn) {
+        try {
+          await api.promotePoolKey(promBtn.dataset.poolPromote)
+          toast('Key moved to Primary')
+          await refresh()
+        } catch (err) { toast(err.message || 'Could not promote key') }
+        return
+      }
+      const delPoolBtn = e.target.closest('[data-pool-del]')
+      if (delPoolBtn) {
+        try {
+          await api.removePoolKey(delPoolBtn.dataset.poolDel)
+          toast('Removed key from pool')
+          await ctx.loadStatus()
+          await refresh()
+        } catch (err) { toast(err.message || 'Could not remove pool key') }
+        return
+      }
+      if (e.target.id === 'kvBrainSaveBtn') {
+        const patch = {
+          brain_mode: ($('kvBrainMode') && $('kvBrainMode').value) || 'auto',
+          brain_base_url: ($('kvBrainUrl') && $('kvBrainUrl').value.trim()) || '',
+          brain_model: ($('kvBrainModel') && $('kvBrainModel').value.trim()) || '',
+          brain_api_key: ($('kvBrainKey') && $('kvBrainKey').value.trim()) || ''
+        }
+        await ctx.saveSettings(patch, 'Saved Brain settings')
+        await refresh()
+        return
+      }
+      if (e.target.id === 'kvBrainTestBtn') {
+        brainTestMsg = 'Testing…'
+        renderKeyVault()
+        try {
+          const res = await api.testBrain({
+            mode: ($('kvBrainMode') && $('kvBrainMode').value) || 'auto',
+            base_url: ($('kvBrainUrl') && $('kvBrainUrl').value.trim()) || '',
+            model: ($('kvBrainModel') && $('kvBrainModel').value.trim()) || '',
+            api_key: ($('kvBrainKey') && $('kvBrainKey').value.trim()) || ''
+          })
+          brainTestMsg = res.ok !== false ? `OK · ${res.model || res.provider || 'ready'}` : (res.error || 'Failed')
+        } catch (err) { brainTestMsg = err.message || 'Failed' }
+        renderKeyVault()
+      }
+    })
+  }
   el.refreshBtn.addEventListener('click', async () => {
     await ctx.loadStatus()
     await refresh()
@@ -519,3 +712,5 @@ export function createPluginsView(ctx) {
 
   return { render, refresh }
 }
+
+export const createPluginsView = createIntegrationsView

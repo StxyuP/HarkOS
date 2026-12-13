@@ -74,7 +74,7 @@ const GL_TOOL_SYMBOLS = [
   ['message', /message|discord|^yb_|slack|telegram|whatsapp|email|comment|send_/],
   ['folder', /drive|feishu_doc|folder/],
   ['video', /video/],
-  ['eye', /vision/],
+  ['eye', /vision|(^|_)look($|_)|point_ask/],
   ['image', /image/],
   ['audio', /speech|tts|audio|transcri|dictate/],
   ['pointer', /computer_use|gui_tour|(^|_)act($|_)/],
@@ -117,6 +117,8 @@ const GL_GESTURE_EMERALD = [61, 214, 140]
 const GL_GESTURE_CRIMSON = [241, 106, 106]
 const GL_GESTURE_SCAN = [110, 232, 246]
 const GL_GESTURE_AMBER = [248, 196, 86]
+const GL_GESTURE_LOOK = [132, 226, 255]
+const GL_GESTURE_THINK = [168, 158, 255]
 
 function harkParseRgb(str) {
   const s = String(str || '').trim()

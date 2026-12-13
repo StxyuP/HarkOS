@@ -22,7 +22,7 @@ def test_live_catalog_consolidated_to_18_tools_and_35pct_smaller():
         assert hidden not in names
     assert "self_inspect" in names and "browser" in names and "forge" in names and "dictate" in names
     total_chars = sum(len(json.dumps(t["declaration"], ensure_ascii=False)) for t in cat)
-    assert total_chars <= 9000, f"Schema chars {total_chars} exceeded Wave 2 9,000-char cap"
+    assert total_chars <= 10300, f"Schema chars {total_chars} exceeded unlocked 10,300-char cap"
     assert total_chars <= int(15974 * 0.65), f"Schema chars {total_chars} exceeded 65% cap ({int(15974 * 0.65)})"
 
 

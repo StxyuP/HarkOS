@@ -24,7 +24,7 @@ from .dictate import (
     paste_at_cursor,
     read_selection,
 )
-from .evolve import EvolutionEngine
+from .incidents import EvolutionEngine, IncidentStore
 from .specialists import AgentSpec, get_agent, list_agents, route_agent
 from .runner import MissionRecord, MissionRunner, MissionSnapshot, MissionState
 
@@ -47,6 +47,7 @@ __all__ = [
     "MissionSnapshot",
     "MissionState",
     "EvolutionEngine",
+    "IncidentStore",
     "DictateDictionary",
     "DictateEngine",
     "WinMicRecorder",

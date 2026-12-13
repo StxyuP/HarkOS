@@ -1,0 +1,791 @@
+"""Lean Windows OS Control Center, clipboard history/image, downloads, doctor, and watchers."""
+
+from __future__ import annotations
+
+import base64
+import collections
+import ctypes
+import io
+import json
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+import threading
+import time
+import uuid
+from pathlib import Path
+from typing import Any, Callable, Optional
+
+_IS_WIN = os.name == "nt"
+_CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000) if _IS_WIN else 0
+
+PROTECTED_PROCESSES = frozenset({
+    "system", "idle", "registry", "smss", "csrss", "wininit", "services",
+    "lsass", "lsaiso", "svchost", "winlogon", "dwm", "explorer", "fontdrvhost",
+    "memory compression", "ntoskrnl", "audiodg", "sihost", "taskhostw",
+    "ctfmon", "securityhealthservice", "msmpeng",
+})
+
+SYSTEM_OPS = frozenset({
+    "volume", "mute", "unmute", "toggle_mute",
+    "brightness", "dark_mode", "dnd",
+    "lock", "sleep", "kill", "copy", "clip_history",
+})
+
+_PARTIAL_SUFFIXES = frozenset({".crdownload", ".part", ".tmp"})
+_IMAGE_SUFFIXES = frozenset({".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif"})
+_SECRET_CLIP_RE = re.compile(
+    r"(?:sk-[A-Za-z0-9]{16,}|AIza[0-9A-Za-z\-_]{25,}|gh[pousr]_[A-Za-z0-9]{20,}|"
+    r"-----BEGIN [A-Z ]*PRIVATE KEY-----|xox[baprs]-[A-Za-z0-9\-]{12,}|"
+    r"\b(?:api_key|password|secret_key)\s*[=:]\s*\S+)",
+    re.I,
+)
+
+_CLIP_LOCK = threading.Lock()
+_CLIP_HISTORY: collections.deque[dict[str, Any]] = collections.deque(maxlen=20)
+
+_WATCH_LOCK = threading.Lock()
+_WATCHERS: dict[str, dict[str, Any]] = {}
+
+
+def _run_ps(script: str, timeout: float = 8.0) -> tuple[bool, str]:
+    """Run one UTF-8 PowerShell snippet silently without flashing a console window."""
+    if not _IS_WIN:
+        return False, "PowerShell is only available on Windows."
+    full = (
+        "[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false);"
+        "$OutputEncoding=[Text.UTF8Encoding]::new($false);"
+        + script
+    )
+    try:
+        proc = subprocess.run(
+            ["powershell.exe", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", full],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            stdin=subprocess.DEVNULL,
+            timeout=timeout,
+            creationflags=_CREATE_NO_WINDOW,
+        )
+    except subprocess.TimeoutExpired:
+        return False, "PowerShell timed out."
+    except OSError as exc:
+        return False, str(exc)
+    out = (proc.stdout or "").strip()
+    err = (proc.stderr or "").strip()
+    if proc.returncode != 0:
+        return False, err or out or f"exit {proc.returncode}"
+    return True, out
+
+
+def _clamp_pct(val: Any) -> Optional[int]:
+    if val is None or val == "":
+        return None
+    try:
+        return max(0, min(100, int(round(float(val)))))
+    except (TypeError, ValueError):
+        return None
+
+
+def _parse_bool_arg(val: Any) -> str:
+    if val is None or str(val).strip() == "":
+        return "toggle"
+    s = str(val).strip().lower()
+    if s in ("on", "true", "1", "yes", "dark", "enable", "enabled"):
+        return "on"
+    if s in ("off", "false", "0", "no", "light", "disable", "disabled"):
+        return "off"
+    if s == "toggle":
+        return "toggle"
+    return "invalid"
+
+
+# ── Clipboard history ring buffer ───────────────────────────────────────────────────────────────
+
+def record_clipboard(text: str, *, is_secret: Optional[bool] = None) -> bool:
+    """Append non-empty, non-secret text to the in-memory clipboard ring buffer."""
+    raw = str(text or "")
+    if not raw.strip():
+        return False
+    secret = bool(_SECRET_CLIP_RE.search(raw)) if is_secret is None else bool(is_secret)
+    if secret:
+        return False
+    clip = raw[:1500]
+    with _CLIP_LOCK:
+        if _CLIP_HISTORY and _CLIP_HISTORY[0].get("text") == clip:
+            return False
+        _CLIP_HISTORY.appendleft({"text": clip, "chars": len(raw), "at": round(time.time(), 2)})
+    return True
+
+
+def get_clip_history(limit: int = 10) -> dict[str, Any]:
+    """Return newest-first non-secret clipboard history items."""
+    lim = max(1, min(int(limit or 10), 20))
+    with _CLIP_LOCK:
+        items = list(_CLIP_HISTORY)[:lim]
+    return {"status": "ok", "count": len(items), "items": items}
+
+
+# ── Windows Core Audio (master + per-app) ───────────────────────────────────────────────────────
+
+_CORE_AUDIO_CS = r"""
+using System;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+
+public static class HarkAudio {
+    [ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")]
+    private class MMDeviceEnumerator {}
+
+    [Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IMMDeviceEnumerator {
+        int NotImpl1();
+        int GetDefaultAudioEndpoint(int dataFlow, int role, out IMMDevice ppDevice);
+    }
+
+    [Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IMMDevice {
+        int Activate(ref Guid iid, int dwClsCtx, IntPtr pActivationParams, [MarshalAs(UnmanagedType.IUnknown)] out object ppInterface);
+    }
+
+    [Guid("5CDF2C82-841E-4546-9722-0CF74078229A"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IAudioEndpointVolume {
+        int _0(); int _1(); int _2(); int _3();
+        int SetMasterVolumeLevelScalar(float fLevel, ref Guid pguidEventContext);
+        int _5();
+        int GetMasterVolumeLevelScalar(out float pfLevel);
+        int _7(); int _8(); int _9(); int _10();
+        int SetMute([MarshalAs(UnmanagedType.Bool)] bool bMute, ref Guid pguidEventContext);
+        int GetMute(out bool pbMute);
+    }
+
+    [Guid("77AA99A0-1BD6-484F-8BC7-2C654C9A9B6F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IAudioSessionManager2 {
+        int _0(); int _1();
+        int GetSessionEnumerator(out IAudioSessionEnumerator SessionEnum);
+    }
+
+    [Guid("E2F5BB11-0570-40CA-ACDD-3AA01277DEE8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IAudioSessionEnumerator {
+        int GetCount(out int SessionCount);
+        int GetSession(int SessionCount, out IAudioSessionControl Session);
+    }
+
+    [Guid("F4B1A599-7266-4319-A2CA-E70A79F08758"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IAudioSessionControl {
+        int _0(); int _1(); int _2(); int _3(); int _4(); int _5(); int _6(); int _7(); int _8();
+    }
+
+    [Guid("bfb7ff88-7239-4fc9-8fa2-07c950be9c6d"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IAudioSessionControl2 {
+        int _0(); int _1(); int _2(); int _3(); int _4(); int _5(); int _6(); int _7(); int _8();
+        int _9(); int _10();
+        int GetProcessId(out uint pRetVal);
+    }
+
+    [Guid("87CE5498-68D6-44E5-9215-6DA47EF883D8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface ISimpleAudioVolume {
+        int SetMasterVolume(float fLevel, ref Guid EventContext);
+        int GetMasterVolume(out float pfLevel);
+        int SetMute([MarshalAs(UnmanagedType.Bool)] bool bMute, ref Guid EventContext);
+        int GetMute(out bool pbMute);
+    }
+
+    private static IMMDevice DefaultRender() {
+        var enumr = (IMMDeviceEnumerator)(new MMDeviceEnumerator());
+        IMMDevice dev;
+        Marshal.ThrowExceptionForHR(enumr.GetDefaultAudioEndpoint(0, 1, out dev));
+        return dev;
+    }
+
+    public static string MasterOp(int pct, int muteMode) {
+        var iid = typeof(IAudioEndpointVolume).GUID;
+        object obj;
+        Marshal.ThrowExceptionForHR(DefaultRender().Activate(ref iid, 23, IntPtr.Zero, out obj));
+        var vol = (IAudioEndpointVolume)obj;
+        var g = Guid.Empty;
+        if (pct >= 0) vol.SetMasterVolumeLevelScalar(Math.Max(0, Math.Min(100, pct)) / 100.0f, ref g);
+        bool curMute;
+        vol.GetMute(out curMute);
+        if (muteMode == 1) { vol.SetMute(true, ref g); curMute = true; }
+        else if (muteMode == 0) { vol.SetMute(false, ref g); curMute = false; }
+        else if (muteMode == 2) { curMute = !curMute; vol.SetMute(curMute, ref g); }
+        float level;
+        vol.GetMasterVolumeLevelScalar(out level);
+        return ((int)Math.Round(level * 100.0f)) + "|" + (curMute ? "1" : "0");
+    }
+
+    public static string AppOp(string app, int pct, int muteMode) {
+        var iid = typeof(IAudioSessionManager2).GUID;
+        object obj;
+        Marshal.ThrowExceptionForHR(DefaultRender().Activate(ref iid, 23, IntPtr.Zero, out obj));
+        var mgr = (IAudioSessionManager2)obj;
+        IAudioSessionEnumerator en;
+        mgr.GetSessionEnumerator(out en);
+        int count = 0;
+        en.GetCount(out count);
+        string needle = (app ?? "").Trim().ToLowerInvariant().Replace(".exe", "");
+        var g = Guid.Empty;
+        int matched = 0;
+        int lastPct = -1;
+        bool lastMute = false;
+        for (int i = 0; i < count; i++) {
+            IAudioSessionControl ctl;
+            en.GetSession(i, out ctl);
+            var ctl2 = ctl as IAudioSessionControl2;
+            if (ctl2 == null) continue;
+            uint pid = 0;
+            ctl2.GetProcessId(out pid);
+            if (pid == 0) continue;
+            string pname = "";
+            try { pname = Process.GetProcessById((int)pid).ProcessName.ToLowerInvariant(); } catch {}
+            if (string.IsNullOrEmpty(pname) || !pname.Contains(needle)) continue;
+            var sav = ctl as ISimpleAudioVolume;
+            if (sav == null) continue;
+            matched++;
+            if (pct >= 0) sav.SetMasterVolume(Math.Max(0, Math.Min(100, pct)) / 100.0f, ref g);
+            bool m;
+            sav.GetMute(out m);
+            if (muteMode == 1) { sav.SetMute(true, ref g); m = true; }
+            else if (muteMode == 0) { sav.SetMute(false, ref g); m = false; }
+            else if (muteMode == 2) { m = !m; sav.SetMute(m, ref g); }
+            float lv;
+            sav.GetMasterVolume(out lv);
+            lastPct = (int)Math.Round(lv * 100.0f);
+            lastMute = m;
+        }
+        return matched + "|" + lastPct + "|" + (lastMute ? "1" : "0");
+    }
+}
+"""
+
+
+def _audio_control(op: str, value: Any, target: str) -> dict[str, Any]:
+    mute_mode = {"mute": 1, "unmute": 0, "toggle_mute": 2}.get(op, -1)
+    pct = -1
+    if op == "volume" and value is not None and str(value).strip() != "":
+        pct = _clamp_pct(value)
+        if pct is None:
+            return {"error": "volume requires a percentage 0-100."}
+    app = str(target or "").strip()
+    if app and not re.fullmatch(r"[A-Za-z0-9._\- ]+", app):
+        return {"error": "Invalid app name for audio control."}
+    cs_b64 = base64.b64encode(_CORE_AUDIO_CS.encode("utf-8")).decode("ascii")
+    if app:
+        app_lit = app.replace("'", "''")
+        call = f"[HarkAudio]::AppOp('{app_lit}', {pct}, {mute_mode})"
+    else:
+        call = f"[HarkAudio]::MasterOp({pct}, {mute_mode})"
+    ps = (
+        f"$cs=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{cs_b64}'));"
+        "Add-Type -TypeDefinition $cs -Language CSharp;"
+        f"Write-Output ({call})"
+    )
+    ok, out = _run_ps(ps, timeout=10.0)
+    if not ok:
+        return {"error": f"Audio control failed: {out}"}
+    parts = out.splitlines()[-1].strip().split("|")
+    if app:
+        try:
+            matched, level, muted = int(parts[0]), int(parts[1]), parts[2] == "1"
+        except (IndexError, ValueError):
+            return {"error": f"Unexpected audio output: {out}"}
+        if matched == 0:
+            return {"error": f"No active audio session matched '{app}'."}
+        return {"status": "ok", "op": op, "target": app, "sessions": matched, "volume": level, "muted": muted}
+    try:
+        level, muted = int(parts[0]), parts[1] == "1"
+    except (IndexError, ValueError):
+        return {"error": f"Unexpected audio output: {out}"}
+    return {"status": "ok", "op": op, "volume": level, "muted": muted}
+
+
+def _registry_toggle(path: str, names: tuple[str, ...], desired: str, *, active_is_zero: bool = True) -> tuple[bool, Any]:
+    want = _parse_bool_arg(desired)
+    if want == "invalid":
+        return False, "Value must be on, off, or toggle."
+    ps_names = ",".join(f"'{n}'" for n in names)
+    zero_flag = "$true" if active_is_zero else "$false"
+    ps = (
+        f"$p='{path}'; if(-not (Test-Path $p)){{New-Item -Path $p -Force|Out-Null}};"
+        f"$names=@({ps_names}); $curRaw=(Get-ItemProperty -Path $p -Name $names[0] -ErrorAction SilentlyContinue).($names[0]);"
+        f"$curOn=if($null -eq $curRaw){{$false}}elseif({zero_flag}){{([int]$curRaw) -eq 0}}else{{([int]$curRaw) -ne 0}};"
+        f"$nextOn=switch('{want}'){{'on'{{$true}}'off'{{$false}}default{{-not $curOn}}}};"
+        f"$regVal=if({zero_flag}){{if($nextOn){{0}}else{{1}}}}else{{if($nextOn){{1}}else{{0}}}};"
+        "foreach($n in $names){Set-ItemProperty -Path $p -Name $n -Type DWord -Value $regVal};"
+        "Write-Output ([int]$nextOn)"
+    )
+    ok, out = _run_ps(ps, timeout=6.0)
+    if not ok:
+        return False, out
+    return True, (out.strip().endswith("1"))
+
+
+def os_control(op: str, value: Any = None, target: str = "") -> dict[str, Any]:
+    """Unified Windows OS control center: audio, brightness, theme, DND, lock/sleep, kill, copy."""
+    norm = str(op or "").strip().lower()
+    if norm not in SYSTEM_OPS:
+        return {"error": f"Unknown system op '{op}'. Use {', '.join(sorted(SYSTEM_OPS))}."}
+
+    if norm == "clip_history":
+        lim = _clamp_pct(value) or 10
+        return get_clip_history(limit=lim)
+
+    if norm == "copy":
+        payload = str(value if value is not None else target)
+        if not payload:
+            return {"error": "copy needs text in value or target."}
+        if not _IS_WIN:
+            record_clipboard(payload)
+            return {"status": "ok", "op": "copy", "chars": len(payload), "history_saved": not bool(_SECRET_CLIP_RE.search(payload))}
+        from hark.tools.desktop import _clipboard_set_text
+        if not _clipboard_set_text(payload):
+            return {"error": "Could not set Windows clipboard."}
+        saved = record_clipboard(payload)
+        return {"status": "ok", "op": "copy", "chars": len(payload), "history_saved": saved}
+
+    if norm == "kill":
+        raw_t = str(target or value or "").strip()
+        if not raw_t:
+            return {"error": "kill requires target process name or PID."}
+        stem = raw_t.lower().removesuffix(".exe").strip()
+        if stem in PROTECTED_PROCESSES or raw_t == str(os.getpid()):
+            return {"error": f"Refused: '{raw_t}' is a protected system or host process."}
+        if not _IS_WIN:
+            return {"error": "Process termination requires Windows."}
+        if not re.fullmatch(r"[A-Za-z0-9._\- ]+", raw_t):
+            return {"error": "Invalid process name or PID."}
+        cmd = ["taskkill", "/F", "/PID", raw_t] if raw_t.isdigit() else [
+            "taskkill", "/F", "/IM", raw_t if raw_t.lower().endswith(".exe") else f"{raw_t}.exe"
+        ]
+        proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                              stdin=subprocess.DEVNULL, timeout=8, creationflags=_CREATE_NO_WINDOW)
+        if proc.returncode != 0:
+            return {"error": (proc.stderr or proc.stdout or f"taskkill failed ({proc.returncode})").strip()}
+        return {"status": "ok", "op": "kill", "target": raw_t, "detail": (proc.stdout or "terminated").strip()}
+
+    if not _IS_WIN:
+        return {"error": f"OS control '{norm}' requires Windows."}
+
+    if norm in ("volume", "mute", "unmute", "toggle_mute"):
+        return _audio_control(norm, value, target)
+
+    if norm == "brightness":
+        if value is None or str(value).strip() == "":
+            ok, out = _run_ps("$b=Get-WmiObject -Namespace root/WMI -Class WmiMonitorBrightness -ErrorAction Stop;"
+                              "Write-Output ([int]($b|Select-Object -First 1).CurrentBrightness)")
+            if not ok:
+                return {"error": f"Brightness read unavailable (external monitors may not support WMI): {out}"}
+            return {"status": "ok", "op": "brightness", "brightness": int(out.splitlines()[-1])}
+        pct = _clamp_pct(value)
+        if pct is None:
+            return {"error": "brightness requires a percentage 0-100."}
+        ok, out = _run_ps(f"$m=Get-WmiObject -Namespace root/WMI -Class WmiMonitorBrightnessMethods -ErrorAction Stop;"
+                          f"foreach($i in $m){{$i.WmiSetBrightness(1,{pct})|Out-Null}};Write-Output {pct}")
+        if not ok:
+            return {"error": f"Brightness control unavailable (external monitors may not support DDC/WMI): {out}"}
+        return {"status": "ok", "op": "brightness", "brightness": pct}
+
+    if norm == "dark_mode":
+        ok, res = _registry_toggle(
+            r"HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+            ("AppsUseLightTheme", "SystemUsesLightTheme"),
+            str(value or target or "toggle"),
+            active_is_zero=True,
+        )
+        return {"status": "ok", "op": "dark_mode", "dark_mode": bool(res)} if ok else {"error": f"dark_mode failed: {res}"}
+
+    if norm == "dnd":
+        ok, res = _registry_toggle(
+            r"HKCU:\Software\Microsoft\Windows\CurrentVersion\Notifications\Settings",
+            ("NOC_GLOBAL_SETTING_TOASTS_ENABLED",),
+            str(value or target or "toggle"),
+            active_is_zero=True,
+        )
+        return {"status": "ok", "op": "dnd", "dnd": bool(res)} if ok else {"error": f"dnd failed: {res}"}
+
+    if norm == "lock":
+        ctypes.windll.user32.LockWorkStation()
+        return {"status": "ok", "op": "lock"}
+
+    # norm == "sleep"
+    ctypes.windll.powrprof.SetSuspendState(0, 0, 0)
+    return {"status": "ok", "op": "sleep"}
+
+
+# ── Smart clipboard image ───────────────────────────────────────────────────────────────────────
+
+def capture_clipboard_image(max_width: int = 1280) -> dict[str, Any]:
+    """Extract an image (or copied image file) from the clipboard as JPEG base64."""
+    if not _IS_WIN:
+        return {"error": "Clipboard image capture is only available on Windows."}
+    limit = max(320, min(int(max_width or 1280), 2560))
+    try:
+        from PIL import Image, ImageGrab  # type: ignore
+
+        clip = ImageGrab.grabclipboard()
+        img = None
+        if isinstance(clip, Image.Image):
+            img = clip
+        elif isinstance(clip, list) and clip:
+            first = Path(str(clip[0]))
+            if first.is_file() and first.suffix.lower() in _IMAGE_SUFFIXES:
+                img = Image.open(first)
+        if img is not None:
+            if img.width > limit:
+                ratio = limit / float(img.width)
+                img = img.resize((limit, max(1, int(img.height * ratio))))
+            buf = io.BytesIO()
+            img.convert("RGB").save(buf, format="JPEG", quality=80)
+            raw = buf.getvalue()
+            return {
+                "image": base64.b64encode(raw).decode("ascii"),
+                "mime": "image/jpeg",
+                "bytes": len(raw),
+                "width": img.width,
+                "height": img.height,
+                "mode": "clipboard",
+            }
+        return {"error": "No image found in the clipboard."}
+    except ImportError:
+        pass
+    except Exception as exc:
+        return {"error": f"Could not read clipboard image: {exc}"}
+
+    tmp = Path(tempfile.mkdtemp(prefix="hark-clipimg-"))
+    out_path = tmp / "clip.jpg"
+    try:
+        ps = (
+            "Add-Type -AssemblyName System.Windows.Forms,System.Drawing;"
+            "$img=[Windows.Forms.Clipboard]::GetImage();"
+            "if($null -eq $img){Write-Output 'NO_IMAGE';exit 0}"
+            f"$img.Save('{str(out_path).replace(chr(39), chr(39)*2)}',[Drawing.Imaging.ImageFormat]::Jpeg);"
+            "Write-Output 'OK'"
+        )
+        ok, out = _run_ps(ps, timeout=8.0)
+        if not ok or not out.endswith("OK") or not out_path.is_file():
+            return {"error": "No image found in the clipboard."}
+        raw = out_path.read_bytes()
+        return {"image": base64.b64encode(raw).decode("ascii"), "mime": "image/jpeg", "bytes": len(raw), "mode": "clipboard"}
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+# ── Recent downloads ────────────────────────────────────────────────────────────────────────────
+
+def recent_downloads(
+    limit: int = 10,
+    query: str = "",
+    downloads_dir: Optional[Path] = None,
+) -> dict[str, Any]:
+    """List newest files in ~/Downloads without walking the entire user profile."""
+    root = Path(downloads_dir) if downloads_dir is not None else (Path.home() / "Downloads")
+    if not root.is_dir():
+        return {"error": f"Downloads folder not found: {root}"}
+    lim = max(1, min(int(limit or 10), 30))
+    q = str(query or "").strip().lower()
+    now = time.time()
+    rows: list[tuple[float, dict[str, Any]]] = []
+    try:
+        with os.scandir(root) as it:
+            for entry in it:
+                name = entry.name
+                if not name or name.startswith(".") or name.lower() == "desktop.ini":
+                    continue
+                if q and q not in name.lower():
+                    continue
+                try:
+                    if not entry.is_file(follow_symlinks=False):
+                        continue
+                    st = entry.stat(follow_symlinks=False)
+                except OSError:
+                    continue
+                suffix = Path(name).suffix.lower()
+                rows.append((
+                    float(st.st_mtime),
+                    {
+                        "name": name,
+                        "path": str(Path(entry.path)),
+                        "size_bytes": int(st.st_size),
+                        "modified_ago_sec": max(0, round(now - st.st_mtime)),
+                        "in_progress": suffix in _PARTIAL_SUFFIXES,
+                    },
+                ))
+    except OSError as exc:
+        return {"error": f"Could not list Downloads: {exc}"}
+    rows.sort(key=lambda r: r[0], reverse=True)
+    files = [r[1] for r in rows[:lim]]
+    return {"status": "ok", "dir": str(root), "count": len(files), "files": files}
+
+
+# ── Everything (es.exe) accelerator ─────────────────────────────────────────────────────────────
+
+def everything_find(pattern: str, root: str, limit: int = 40) -> Optional[list[dict[str, Any]]]:
+    """Optional instant file lookup via Voidtools Everything CLI (es.exe). Returns None to fall back."""
+    if not _IS_WIN:
+        return None
+    es = shutil.which("es") or shutil.which("es.exe")
+    if not es:
+        return None
+    pat = str(pattern or "").strip()
+    if not pat:
+        return None
+    base = Path(root).resolve()
+    lim = max(1, min(int(limit or 40), 200))
+    try:
+        proc = subprocess.run(
+            [es, "-n", str(max(lim * 2, 40)), "-path", str(base), pat],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            stdin=subprocess.DEVNULL,
+            timeout=3,
+            creationflags=_CREATE_NO_WINDOW,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode != 0:
+        return None
+
+    from hark.tools.files import _SKIP_DIRS, _is_backup, is_secret_path
+
+    hits: list[dict[str, Any]] = []
+    for raw_line in (proc.stdout or "").splitlines():
+        cand = Path(raw_line.strip())
+        if not raw_line.strip():
+            continue
+        try:
+            if cand.is_symlink() or not cand.is_file():
+                continue
+            res = cand.resolve()
+            if res != base and base not in res.parents:
+                continue
+            rel = res.relative_to(base)
+        except (OSError, ValueError):
+            continue
+        if any(part in _SKIP_DIRS for part in rel.parts[:-1]):
+            continue
+        if _is_backup(res.name) or is_secret_path(res):
+            continue
+        hits.append({"path": str(res), "rel": rel.as_posix(), "name": res.name})
+        if len(hits) >= lim:
+            break
+    return hits or None
+
+
+# ── System Doctor (CPU, RAM, listening TCP ports, monitors) ─────────────────────────────────────
+
+def system_doctor(limit: int = 8) -> dict[str, Any]:
+    """Return top CPU/RAM processes, listening TCP ports, memory summary, and monitors."""
+    from hark.tools.win_windows import list_monitors
+
+    lim = max(1, min(int(limit or 8), 20))
+    monitors = list_monitors()
+    if not _IS_WIN:
+        return {"status": "ok", "monitors": monitors, "note": "Windows metrics unavailable on this OS."}
+    ps = (
+        "$os=Get-CimInstance Win32_OperatingSystem;"
+        "$total=[Math]::Round($os.TotalVisibleMemorySize/1MB,2);"
+        "$free=[Math]::Round($os.FreePhysicalMemory/1MB,2);"
+        "$used=[Math]::Round($total-$free,2);"
+        "$cpu=(Get-CimInstance Win32_Processor|Measure-Object -Property LoadPercentage -Average).Average;"
+        f"$topCpu=@(Get-Process|Sort-Object CPU -Descending|Select-Object -First {lim}|ForEach-Object{{[pscustomobject]@{{name=$_.ProcessName;pid=$_.Id;cpu_s=[Math]::Round([double]$_.CPU,1);ram_mb=[Math]::Round($_.WorkingSet64/1MB,1)}}}});"
+        f"$topRam=@(Get-Process|Sort-Object WorkingSet64 -Descending|Select-Object -First {lim}|ForEach-Object{{[pscustomobject]@{{name=$_.ProcessName;pid=$_.Id;ram_mb=[Math]::Round($_.WorkingSet64/1MB,1)}}}});"
+        "$pm=@{};Get-Process|ForEach-Object{$pm[$_.Id]=$_.ProcessName};"
+        "$ports=@(Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue|Select-Object LocalPort,OwningProcess -Unique|Sort-Object LocalPort|Select-Object -First 25|ForEach-Object{[pscustomobject]@{port=$_.LocalPort;pid=$_.OwningProcess;process=$pm[[int]$_.OwningProcess]}});"
+        "ConvertTo-Json -InputObject @{cpu_pct=[Math]::Round([double]$cpu,1);ram_total_gb=$total;ram_used_gb=$used;ram_free_gb=$free;top_cpu=$topCpu;top_ram=$topRam;listening_ports=$ports} -Compress -Depth 4"
+    )
+    ok, out = _run_ps(ps, timeout=10.0)
+    if not ok:
+        return {"error": f"system_doctor failed: {out}", "monitors": monitors}
+    try:
+        data = json.loads(out)
+    except ValueError:
+        return {"error": f"Invalid system_doctor JSON: {out[:200]}", "monitors": monitors}
+    if not isinstance(data, dict):
+        data = {}
+    data["status"] = "ok"
+    data["monitors"] = monitors
+    return data
+
+
+# ── Process / Download Watchers ─────────────────────────────────────────────────────────────────
+
+def _process_running(target: str) -> bool:
+    if not _IS_WIN:
+        return False
+    raw = str(target or "").strip()
+    if not raw:
+        return False
+    proc = subprocess.run(
+        ["tasklist", "/FO", "CSV", "/NH"],
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
+        stdin=subprocess.DEVNULL, timeout=5, creationflags=_CREATE_NO_WINDOW,
+    )
+    if proc.returncode != 0:
+        return False
+    needle = raw.lower().removesuffix(".exe")
+    for line in (proc.stdout or "").splitlines():
+        cols = [c.strip('"') for c in line.split('","')]
+        if len(cols) >= 2:
+            pname = cols[0].lower().removesuffix(".exe")
+            pid = cols[1]
+            if (raw.isdigit() and pid == raw) or (not raw.isdigit() and needle in pname):
+                return True
+    return False
+
+
+def _scan_download_state(target: str, downloads_dir: Optional[Path] = None) -> dict[str, Any]:
+    root = Path(downloads_dir) if downloads_dir is not None else (Path.home() / "Downloads")
+    q = str(target or "").strip().lower()
+    partials: list[str] = []
+    files: dict[str, int] = {}
+    if not root.is_dir():
+        return {"partials": partials, "files": files}
+    try:
+        with os.scandir(root) as it:
+            for entry in it:
+                name = entry.name
+                if not name or name.startswith(".") or name.lower() == "desktop.ini":
+                    continue
+                if q and q not in name.lower():
+                    continue
+                try:
+                    if not entry.is_file(follow_symlinks=False):
+                        continue
+                    size = int(entry.stat(follow_symlinks=False).st_size)
+                except OSError:
+                    continue
+                if Path(name).suffix.lower() in _PARTIAL_SUFFIXES:
+                    partials.append(name)
+                else:
+                    files[name] = size
+    except OSError:
+        pass
+    return {"partials": sorted(partials), "files": files}
+
+
+def watch_target(
+    kind: str,
+    target: str = "",
+    *,
+    label: str = "",
+    timeout_sec: float = 3600.0,
+    poll_sec: float = 3.0,
+    on_done: Optional[Callable[[str], None]] = None,
+    watchers: Optional[dict[str, dict[str, Any]]] = None,
+    check_fn: Optional[Callable[[], Any]] = None,
+    downloads_dir: Optional[Path] = None,
+) -> dict[str, Any]:
+    """Watch in the background until a process exits or a download finishes, then fire ``on_done``."""
+    kind_norm = str(kind or "").strip().lower()
+    if kind_norm not in ("process", "download"):
+        return {"error": "watch kind must be 'process' or 'download'."}
+    targ = str(target or "").strip()
+    if kind_norm == "process" and not targ:
+        return {"error": "Watching a process requires target=<process name or PID>."}
+
+    store = _WATCHERS if watchers is None else watchers
+    poll = max(0.02, float(poll_sec or 3.0))
+    timeout = max(1.0, min(float(timeout_sec or 3600.0), 86400.0))
+    wid = f"w-{uuid.uuid4().hex[:6]}"
+    lbl = str(label or (f"Process {targ} finished" if kind_norm == "process" else f"Download finished{': ' + targ if targ else ''}")).strip()[:120]
+
+    if kind_norm == "process":
+        probe = check_fn or (lambda: _process_running(targ))
+        if not probe():
+            return {"status": "not_running", "kind": "process", "target": targ,
+                    "note": f"Process '{targ}' is not currently running."}
+    else:
+        probe = check_fn or (lambda: _scan_download_state(targ, downloads_dir))
+        initial = probe()
+        initial_partials = set(initial.get("partials") or [])
+        initial_files = dict(initial.get("files") or {})
+
+    stop_ev = threading.Event()
+    rec: dict[str, Any] = {
+        "id": wid,
+        "kind": kind_norm,
+        "target": targ,
+        "label": lbl,
+        "started_at": time.time(),
+        "timeout_sec": timeout,
+        "fired": False,
+        "stop_event": stop_ev,
+    }
+
+    def _run() -> None:
+        deadline = time.monotonic() + timeout
+        had_partial = kind_norm == "download" and bool(initial_partials)
+        prev_new: dict[str, int] = {}
+        while not stop_ev.is_set() and time.monotonic() < deadline:
+            if stop_ev.wait(poll):
+                return
+            try:
+                if kind_norm == "process":
+                    if not probe():
+                        rec["fired"] = True
+                        if on_done:
+                            on_done(lbl)
+                        return
+                else:
+                    cur = probe()
+                    cur_partials = set(cur.get("partials") or [])
+                    cur_files = dict(cur.get("files") or {})
+                    if cur_partials:
+                        had_partial = True
+                    elif had_partial:
+                        rec["fired"] = True
+                        if on_done:
+                            on_done(lbl)
+                        return
+                    new_names = {k: v for k, v in cur_files.items() if k not in initial_files}
+                    if any(v > 0 and prev_new.get(k) == v for k, v in new_names.items()):
+                        rec["fired"] = True
+                        if on_done:
+                            on_done(lbl)
+                        return
+                    prev_new = new_names
+            except Exception:
+                pass
+
+    with _WATCH_LOCK:
+        store[wid] = rec
+    th = threading.Thread(target=_run, daemon=True, name=f"hark-watch-{wid}")
+    th.start()
+    return {"status": "watching", "id": wid, "kind": kind_norm, "target": targ, "label": lbl}
+
+
+def list_watchers(watchers: Optional[dict[str, dict[str, Any]]] = None) -> list[dict[str, Any]]:
+    store = _WATCHERS if watchers is None else watchers
+    now = time.time()
+    with _WATCH_LOCK:
+        for wid in [k for k, v in store.items() if v.get("fired") and now - float(v.get("started_at") or now) > 300]:
+            store.pop(wid, None)
+        return [
+            {
+                "id": wid,
+                "kind": r["kind"],
+                "target": r["target"],
+                "label": r["label"],
+                "fired": bool(r["fired"]),
+                "elapsed_sec": max(0, round(now - float(r["started_at"]))),
+            }
+            for wid, r in store.items()
+        ]
+
+
+def cancel_watcher(watch_id: str, watchers: Optional[dict[str, dict[str, Any]]] = None) -> Optional[dict[str, Any]]:
+    store = _WATCHERS if watchers is None else watchers
+    with _WATCH_LOCK:
+        rec = store.pop(str(watch_id or "").strip(), None)
+    if not rec:
+        return None
+    ev = rec.get("stop_event")
+    if isinstance(ev, threading.Event):
+        ev.set()
+    return {"status": "cancelled", "id": rec["id"], "label": rec["label"]}

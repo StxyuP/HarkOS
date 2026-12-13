@@ -36,7 +36,38 @@ function harkDrawHalosAndRipples(g, cx, cy, radius, unit, mood, gesture, reduced
 }
 
 function harkDrawSemanticGestures(g, cx, cy, radius, unit, gesture, mStep, mTotal, reduced, canStroke, intensity, st) {
-  const { t, curFront, curGlow, curBack, passAge, failAge } = st
+  const { t, ptrX, ptrY, curFront, curGlow, curBack, passAge, failAge } = st
+  // 0. Looking: optical iris ring + 4 corner viewfinder reticle brackets subtly tracking cursor.
+  if (gesture === 'looking' && canStroke) {
+    const ox = cx + (reduced ? 0 : ptrX * radius * 0.16)
+    const oy = cy + (reduced ? 0 : ptrY * radius * 0.16)
+    const pulse = reduced ? 0.5 : 0.5 + 0.5 * Math.sin(t * 3.8)
+    const irisR = radius * (0.42 + pulse * 0.05)
+    g.strokeStyle = harkRgb(GL_GESTURE_LOOK)
+    g.lineWidth = Math.max(1.0, 1.45 * unit)
+    g.globalAlpha = (0.52 + pulse * 0.28) * intensity
+    harkStrokeCircle(g, ox, oy, irisR)
+    g.lineWidth = Math.max(0.7, 0.95 * unit)
+    g.globalAlpha = 0.34 * intensity
+    harkStrokeCircle(g, ox, oy, irisR * 0.52)
+    if (typeof g.moveTo === 'function' && typeof g.lineTo === 'function') {
+      const box = radius * 0.98
+      const tick = radius * 0.19
+      g.strokeStyle = harkRgb(GL_GESTURE_LOOK)
+      g.lineWidth = Math.max(0.9, 1.3 * unit)
+      g.globalAlpha = 0.62 * intensity
+      for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+        const bx = cx + sx * box
+        const by = cy + sy * box
+        g.beginPath()
+        g.moveTo(bx - sx * tick, by)
+        g.lineTo(bx, by)
+        g.lineTo(bx, by - sy * tick)
+        g.stroke()
+      }
+    }
+  }
+
   // 1. Scanning: clean horizontal luminous scan line sweeping top-to-bottom across the sphere.
   if (gesture === 'scanning' && canStroke && typeof g.moveTo === 'function' && typeof g.lineTo === 'function') {
     const scanNorm = reduced ? 0 : Math.sin(t * 2.4)
@@ -58,7 +89,7 @@ function harkDrawSemanticGestures(g, cx, cy, radius, unit, gesture, mStep, mTota
     g.stroke()
   }
 
-  // 2. Typing: subtle rhythmic directional ripple pulse on the right/front hemisphere.
+  // 2. Typing: subtle rhythmic directional ripple pulse on the right/front hemisphere + kinetic keystroke ticks.
   if (gesture === 'typing' && canStroke && typeof g.arc === 'function') {
     for (let k = 0; k < 2; k += 1) {
       const p = reduced ? 0.32 + k * 0.32 : (t * 2.6 + k * 0.5) % 1
@@ -74,9 +105,23 @@ function harkDrawSemanticGestures(g, cx, cy, radius, unit, gesture, mStep, mTota
       g.arc(cx + radius * 0.14, cy, rArc, -0.78, 0.78)
       g.stroke()
     }
+    if (typeof g.moveTo === 'function' && typeof g.lineTo === 'function') {
+      g.strokeStyle = harkRgb(curFront)
+      g.lineWidth = Math.max(1.0, 1.5 * unit)
+      for (let b = 0; b < 3; b += 1) {
+        const beat = reduced ? 0.5 : 0.5 + 0.5 * Math.sin(t * 9.5 + b * 1.45)
+        const bx = cx + radius * (1.06 + b * 0.075)
+        const halfH = radius * (0.08 + beat * 0.14)
+        g.globalAlpha = (0.28 + beat * 0.42) * intensity
+        g.beginPath()
+        g.moveTo(bx, cy - halfH)
+        g.lineTo(bx, cy + halfH)
+        g.stroke()
+      }
+    }
   }
 
-  // 3. Thinking: subtle orbital focus arc around perimeter.
+  // 3. Thinking: dual counter-rotating orbital focus arcs around perimeter.
   if (gesture === 'thinking' && canStroke && typeof g.arc === 'function') {
     const a0 = reduced ? -0.6 : t * 1.4
     g.strokeStyle = harkRgb(curGlow)
@@ -84,6 +129,13 @@ function harkDrawSemanticGestures(g, cx, cy, radius, unit, gesture, mStep, mTota
     g.globalAlpha = 0.38 * intensity
     g.beginPath()
     g.arc(cx, cy, radius * 1.12, a0, a0 + 1.15)
+    g.stroke()
+    const a1 = reduced ? 2.1 : -t * 1.05 + Math.PI
+    g.strokeStyle = harkRgb(GL_GESTURE_THINK)
+    g.lineWidth = Math.max(0.65, 0.95 * unit)
+    g.globalAlpha = 0.3 * intensity
+    g.beginPath()
+    g.arc(cx, cy, radius * 1.18, a1, a1 + 0.95)
     g.stroke()
   }
 

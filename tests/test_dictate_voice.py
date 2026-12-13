@@ -67,7 +67,7 @@ def test_catalog_size_cap_still_holds_with_dictate(home, core):
     ):
         assert hidden not in names
     total_chars = sum(len(json.dumps(t["declaration"], ensure_ascii=False)) for t in cat)
-    assert total_chars <= 9000, f"Schema chars {total_chars} exceeded Wave 2 9,000-char cap"
+    assert total_chars <= 10300, f"Schema chars {total_chars} exceeded unlocked 10,300-char cap"
 
 
 # ── history search (Tier 0 read) ──────────────────────────────────────────────

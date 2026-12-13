@@ -1,4 +1,4 @@
-/* hark v3 — Main App Orchestrator (SSE, Engine, Living Orb, Tier 4 Lock Banner, Routing) */
+/* hark v3 — Main App Orchestrator (SSE, Engine, Living Orb, Confirm Gate, Routing) */
 
 import { api, createEventStream, rest } from './api.js'
 import { createApprovalPill } from './approval_pill.js'
@@ -8,11 +8,11 @@ import { applyI18n, getLang, setLang, t } from './i18n.js'
 import { createWidgetCard } from './widget_card.js'
 import {
   FOCUS_KEY, MIKA_PRESET, SKIN_KEY, THEME_KEY, VIEW_ALIASES, VIEW_TITLES,
-  formatDuration, hasTier4Pending, normalizeApprovals, state, toast
+  formatDuration, hasMutatingPending, normalizeApprovals, state, toast
 } from './state.js'
 import { createActivityView } from './views/activity.js'
 import { createDictateView } from './views/dictate.js'
-import { createPluginsView } from './views/plugins.js'
+import { createIntegrationsView } from './views/integrations.js'
 import { createSettingsView } from './views/settings.js'
 import { createSetupWizard } from './setup.js'
 import { createStudioView } from './views/studio.js'
@@ -54,6 +54,7 @@ export function bootApp(deps = {}) {
     if (el.focusLabel) el.focusLabel.textContent = state.focusMode ? t('btn_transcript') : t('btn_hide_transcript')
     if (el.topbarHeading && VIEW_TITLES[state.activeView]) el.topbarHeading.textContent = t(`nav_${state.activeView === 'tools' ? 'plugins' : state.activeView}`)
     if (typeof studio !== 'undefined' && studio) studio.render(engine.snapshot())
+    if (typeof dictate !== 'undefined' && dictate && state.activeView === 'dictate') dictate.render()
     if (typeof settings !== 'undefined' && settings && state.activeView === 'settings') settings.render()
     if (typeof approvalPill !== 'undefined' && approvalPill) approvalPill.render(engine.snapshot())
     if (persist) api.saveSettings({ ui_language: next }).catch(() => {})
@@ -325,13 +326,13 @@ export function bootApp(deps = {}) {
     const snap = state.snap || { phase: 'idle' }
     const live = snap.phase === 'live'
     const active = snap.phase !== 'idle' && snap.phase !== 'error'
-    const t4 = hasTier4Pending()
-    const stateKey = snap.phase === 'error' ? 'error' : t4 ? 'tier4' : state.dictate.recording ? 'dictate' : live && snap.muted ? 'muted' : active ? 'live' : 'idle'
+    const mutPending = hasMutatingPending()
+    const stateKey = snap.phase === 'error' ? 'error' : mutPending ? 'tier4' : state.dictate.recording ? 'dictate' : live && snap.muted ? 'muted' : active ? 'live' : 'idle'
 
     setFavicon(stateKey)
     el.railDot.className = 'status-dot' + (stateKey !== 'idle' ? ` status-dot--${stateKey === 'dictate' ? 'live' : stateKey === 'tier4' ? 'muted' : stateKey}` : '')
     const phaseText = window.harkPhaseLabel ? window.harkPhaseLabel(snap) : (snap.phase || 'Ready')
-    document.title = t4 ? 'HarkOS · Tier 4 Approval' : live ? (snap.muted ? 'HarkOS · Muted' : 'HarkOS · Live') : active ? `HarkOS · ${phaseText}` : 'HarkOS · Voice Secretary'
+    document.title = mutPending ? 'HarkOS · Confirm Action' : live ? (snap.muted ? 'HarkOS · Muted' : 'HarkOS · Live') : active ? `HarkOS · ${phaseText}` : 'HarkOS · Voice Secretary'
 
     const modelId = snap.model || (state.status && state.status.settings && state.status.settings.model) || 'gemini-4-live'
     const voiceId = snap.voice || (state.status && state.status.settings && state.status.settings.voice) || 'Aoede'
@@ -414,13 +415,16 @@ export function bootApp(deps = {}) {
   const studio = createStudioView(ctx)
   const dictate = createDictateView(ctx)
   const activity = createActivityView(ctx)
-  const plugins = createPluginsView(ctx)
+  const plugins = createIntegrationsView(ctx)
   const settings = createSettingsView(ctx)
   const setup = createSetupWizard({ onConfigured: loadStatus })
   const approvalPill = createApprovalPill(ctx)
   const widgetCard = createWidgetCard()
   createCmdk(ctx)
 
+  let lastContextWin = ''
+  let lastContextSentAt = 0
+  let contextWinTimer = 0
   const stream = createEventStream({
     onState: ok => { state.sseConnected = ok },
     onProgress: ev => {
@@ -520,6 +524,20 @@ export function bootApp(deps = {}) {
       state.ambient = Object.assign({}, state.ambient, amb)
       studio.renderAmbient()
       if (state.activeView === 'dictate') dictate.render()
+      if (amb && typeof amb.window === 'string') {
+        const nextWin = amb.window.trim()
+        if (nextWin && nextWin !== '(none)' && !/^hark\b/i.test(nextWin) && nextWin !== lastContextWin) {
+          clearTimeout(contextWinTimer)
+          contextWinTimer = setTimeout(() => {
+            if (engine.snapshot().phase !== 'live' || typeof engine.injectContext !== 'function') return
+            const now = Date.now()
+            if (now - lastContextSentAt < 4000) return
+            lastContextWin = nextWin
+            lastContextSentAt = now
+            engine.injectContext(`[Ambient] Active window: ${nextWin}`)
+          }, 2500)
+        }
+      }
     },
     onCommand: cmd => {
       const action = typeof cmd === 'string' ? cmd : (cmd && cmd.action)
@@ -552,7 +570,7 @@ export function bootApp(deps = {}) {
     }
   })
 
-  // Navigation & Tier 4 banner clicks (always explicit ui_click)
+  // Navigation & approval clicks (always explicit ui_click)
   document.querySelectorAll('.nav-item[data-view]').forEach(b => b.addEventListener('click', () => switchView(b.dataset.view)))
   if (el.modeSwitch) {
     el.modeSwitch.addEventListener('click', e => {

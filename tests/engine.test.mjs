@@ -1353,6 +1353,54 @@ test('Step 2: async slow tool sets editApproval and emits needs_approval notice'
   await engine.stop()
 })
 
+test('Living Orb kinetic looking posture + normal tool feed to visual()', async () => {
+  const { harkCreateOrb } = loadEngine()
+  const rec = { lines: [], arcs: [], ellipses: [], strokes: [], fills: [] }
+  let lastMove = null
+  const g = {
+    clearRect() {}, beginPath() {},
+    moveTo(x, y) { lastMove = [x, y] },
+    lineTo(x, y) { if (lastMove) rec.lines.push([lastMove[0], lastMove[1], x, y]); lastMove = [x, y] },
+    arc(x, y, r, s, e) { rec.arcs.push({ x, y, r, s, e }) },
+    ellipse(x, y, rx, ry) { rec.ellipses.push({ x, y, rx, ry }) },
+    fill() { rec.fills.push({ style: g.fillStyle, alpha: g.globalAlpha }) },
+    stroke() { rec.strokes.push({ style: g.strokeStyle, alpha: g.globalAlpha, lw: g.lineWidth }) },
+    createRadialGradient() { return { addColorStop() {} } },
+    globalAlpha: 1, fillStyle: '', strokeStyle: '', lineWidth: 1
+  }
+  const orb = harkCreateOrb()
+  orb.draw(g, 280, {
+    input: 0, output: 0, phase: 'live', working: false, tools: 0, names: [],
+    color: '#e4e7ee', skin: 'obsidian-mist', mood: 'idle', reduced: false,
+    intensity: 85, expressive: true, gesture: 'looking', pointerX: 0.4, pointerY: -0.2, now: 120
+  })
+  assert.ok(rec.strokes.some(st => st.style === 'rgb(132,226,255)'), 'looking posture draws optical iris reticle')
+  assert.ok(rec.lines.length >= 8, 'looking posture draws 4 corner brackets (8 segments)')
+
+  // Normal tool execution feeds engine.visual() names/tools/tool/outcome.
+  installBrowserFakes()
+  const t = makeEngine()
+  await t.engine.start({})
+  await tick(5)
+  const s = globalThis.WebSocket.all[0]
+  s.serve({ toolCall: { functionCalls: [{ id: 'c1', name: 'recall_memory', arguments: { query: 'test' } }] } })
+  await tick(20)
+  const visOk = t.engine.visual()
+  assert.equal(visOk.tools, 1, 'normal tool call pushes to orbTools')
+  assert.deepEqual(visOk.names, ['recall_memory'], 'normal tool name reaches orb visual()')
+  assert.equal(visOk.tool, 'recall_memory', 'latest tool name is exposed on visual()')
+  assert.equal(visOk.outcome, 'pass', 'successful tool sets transient pass outcome')
+
+  // Failing / unknown tool prefixes '!' and sets outcome='fail'.
+  s.serve({ toolCall: { functionCalls: [{ id: 'c2', name: 'ask_web', arguments: { query: 'test' } }] } })
+  await tick(20)
+  const visErr = t.engine.visual()
+  assert.equal(visErr.tools, 2, 'second tool call increments orbTools')
+  assert.deepEqual(visErr.names, ['recall_memory', '!ask_web'], 'failing tool is prefixed with ! on orb visual()')
+  assert.equal(visErr.outcome, 'fail', 'failing tool sets transient fail outcome')
+  await t.engine.stop()
+})
+
 let failed = 0
 for (const t of tests) {
   try {

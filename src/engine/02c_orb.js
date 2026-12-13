@@ -53,6 +53,7 @@ function harkCreateOrb() {
   let rider = 0 // the shape that takes the messenger round
   let sweep = 0
   let seat = 0 // the rider's place on the ring when the trip began; swaps mustn't move the ball
+  const posture = { look: 0, scan: 0, type: 0, think: 0, wait: 0 }
 
   function layout(small) {
     lastSmall = small
@@ -324,7 +325,8 @@ function harkCreateOrb() {
       }
     }
 
-    sphereTurn += dt * pace * (waiting ? 0.5 : mood === 'dictate' ? 0.34 : 0.22)
+    const spinScale = Math.max(0.25, 1 - 0.72 * posture.wait + 0.25 * (posture.scan + posture.type))
+    sphereTurn += dt * pace * (waiting ? 0.5 : mood === 'dictate' ? 0.34 : 0.22) * spinScale
     record(s)
 
     // Spin, then swap. The ring eases almost to a stop for the swap, as the iPhone's does.
@@ -370,6 +372,13 @@ function harkCreateOrb() {
     const gesture = expressive && typeof s.gesture === 'string' ? s.gesture : ''
     const mTotal = expressive ? Math.min(24, Math.max(0, Math.floor(Number(s.missionTotal) || 0))) : 0
     const mStep = expressive ? Math.min(mTotal, Math.max(0, Math.floor(Number(s.missionStep) || 0))) : 0
+    const pStep = step(0.14)
+    const pActive = expressive && !s.reduced
+    posture.look += ((pActive && gesture === 'looking' ? 1 : 0) - posture.look) * pStep
+    posture.scan += ((pActive && gesture === 'scanning' ? 1 : 0) - posture.scan) * pStep
+    posture.type += ((pActive && gesture === 'typing' ? 1 : 0) - posture.type) * pStep
+    posture.think += ((pActive && gesture === 'thinking' ? 1 : 0) - posture.think) * pStep
+    posture.wait += ((pActive && (gesture === 'waiting' || mood === 'tier4') ? 1 : 0) - posture.wait) * pStep
     if (!gesturesOn) {
       passAge = -1
       failAge = -1
@@ -406,12 +415,23 @@ function harkCreateOrb() {
       }
     }
 
-    // Gentle 4.5s tidal breathing + mood-responsive radius modulation.
+    // Gentle 4.5s tidal breathing + mood-responsive radius + kinetic posture tension.
     const calmScale = s.reduced ? 0 : (expressive ? 1 : 0.35)
     const breathe = Math.sin(t * (GL_TAU / 4.5)) * 0.022 * calmScale
     const listenPull = mood === 'listening' ? 0.025 : 0
     const dictatePulse = mood === 'dictate' && !s.reduced ? Math.sin(t * 4.2) * 0.03 * (expressive ? 1 : 0.3) : 0
-    const radius = w * 0.31 * (1 + breathe - mic * 0.1 - listenPull + voice * 0.07 + dictatePulse + (waiting ? 0.02 * Math.sin(t * 2.5) : 0))
+    let bodyScale = 0
+    if (expressive && !s.reduced) {
+      if (passAge >= 0 && passAge < 0.9) {
+        const pp = passAge / 0.9
+        bodyScale += pp < 0.16 ? -0.065 * (pp / 0.16) : 0.08 * Math.sin(((pp - 0.16) / 0.84) * Math.PI)
+      }
+      if (failAge >= 0 && failAge < 0.55) {
+        bodyScale -= 0.055 * (1 - failAge / 0.55)
+      }
+      bodyScale -= posture.think * 0.055
+    }
+    const radius = w * 0.31 * (1 + breathe - mic * 0.1 - listenPull + voice * 0.07 + dictatePulse + bodyScale + (waiting ? 0.02 * Math.sin(t * 2.5) : 0))
 
     // Advance & trigger subtle acoustic ripples (respecting reduced motion).
     for (let i = ripples.length - 1; i >= 0; i -= 1) {
@@ -450,7 +470,8 @@ function harkCreateOrb() {
 
     const skin = GL_ORB_SKINS.includes(s.skin) ? s.skin : 'obsidian-mist'
     const canStroke = typeof g.stroke === 'function'
-    const renderState = { t, mic, voice, ptrX, ptrY, ripples, curFront, curBack, curGlow, passAge, failAge }
+    const scanBandY = Math.sin(t * 2.4) * 0.86
+    const renderState = { t, mic, voice, ptrX, ptrY, ripples, curFront, curBack, curGlow, passAge, failAge, posture }
     g.clearRect(0, 0, w, w)
 
     if (w >= 80 && (skin === 'obsidian-mist' || skin === 'constellation')) {
@@ -477,12 +498,51 @@ function harkCreateOrb() {
     for (const d of dots) {
       const rx1 = d.x * cosY + d.z * sinY
       const rz1 = -d.x * sinY + d.z * cosY
-      const py = d.y * cosX - rz1 * sinX
-      const pz = d.y * sinX + rz1 * cosX
-      const px = rx1
+      let py = d.y * cosX - rz1 * sinX
+      let pz = d.y * sinX + rz1 * cosX
+      let px = rx1
       let wave = s.reduced ? 1 : 1 + voice * 0.075 * Math.sin(py * 5.2 - t * 3.4) - mic * 0.07 * Math.sin(py * 4 + t * 2.4)
       if (!s.reduced && mood === 'speaking') {
         wave += voice * 0.028 * Math.cos(px * 4.5 + t * 2.8)
+      }
+      let postureSizeBoost = 0
+      let postureAlphaBoost = 0
+      if (expressive && !s.reduced) {
+        if (posture.look > 0.02 && pz > -0.15) {
+          const rad = Math.hypot(px, py)
+          if (rad > 0.02) {
+            const targetR = 0.58 + (rad - 0.58) * 0.35
+            const pull = posture.look * 0.65 * Math.max(0, (pz + 0.15) / 1.15)
+            px += ((px / rad) * targetR - px) * pull + ptrX * 0.12 * posture.look
+            py += ((py / rad) * targetR - py) * pull + ptrY * 0.12 * posture.look
+            postureSizeBoost += pull * 0.45
+          }
+        }
+        if (posture.scan > 0.02) {
+          const band = Math.exp(-(((py - scanBandY) / 0.22) ** 2))
+          wave += posture.scan * band * 0.055
+          postureSizeBoost += posture.scan * band * 1.15
+          postureAlphaBoost += posture.scan * band * 0.25
+        }
+        if (posture.type > 0.02) {
+          const rowIdx = Math.floor((py + 1) * 4)
+          const beat = Math.sin(t * 9.5 + rowIdx * 1.35 + (px > 0 ? 0.5 : 0))
+          px += Math.sign(px || 1) * posture.type * 0.045 * beat
+          postureSizeBoost += posture.type * Math.max(0, beat) * 0.55
+        }
+        if (posture.think > 0.02 && d.role !== 'core') {
+          const parity = d.delay > 0.5 ? 1 : -1
+          const orbitAng = parity * t * 0.75 * posture.think
+          const oc = Math.cos(orbitAng)
+          const os = Math.sin(orbitAng)
+          const npx = px * oc - py * os * 0.25
+          const npy = py * oc + px * os * 0.25
+          px = px + (npx - px) * posture.think
+          py = py + (npy - py) * posture.think
+        }
+        if (mood === 'listening' && pz > 0) {
+          postureAlphaBoost += Math.min(0.2, mic * 0.35) * pz
+        }
       }
       let ptrBoost = 0
       if (hasPointer && pz > 0) {
@@ -588,10 +648,10 @@ function harkCreateOrb() {
 
       const inner = d.role === 'core' ? 0.22 : 1
       const starScale = skin === 'constellation' ? 0.82 : 1
-      const r = ((0.7 + depth * 1.9) * starScale + ptrBoost * 0.65) * inner * (1 - m) + size * m
+      const r = (((0.7 + depth * 1.9) * starScale + ptrBoost * 0.65 + postureSizeBoost) * inner) * (1 - m) + size * m
       const moodDim = mood === 'muted' ? 0.72 : 1
       const dotOpacity = particleSkin ? 1 : m
-      const baseAlpha = ((0.14 + depth * 0.8 + ptrBoost * 0.18) * inner * (1 - m) + alpha * m) * moodDim * dotOpacity * intensity
+      const baseAlpha = ((0.14 + depth * 0.8 + ptrBoost * 0.18 + postureAlphaBoost) * inner * (1 - m) + alpha * m) * moodDim * dotOpacity * intensity
       g.fillStyle = harkMixRgb(curBack, curFront, depth * (1 - m) + 0.85 * m)
       g.globalAlpha = Math.max(0.04, Math.min(1, baseAlpha))
       g.beginPath()

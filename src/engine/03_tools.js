@@ -24,18 +24,59 @@ function harkTools(env, store, link, wire) {
 
   let pauseTimer = 0
 
-  // Tools for the orb, in the order they happened. A leading ! marks one the safety layers refused.
+  // Tools for the orb, in the order they happened. A leading ! marks one the safety layers refused or failed.
   const orbTools = []
   let approvalWait = 0
   let refusedAt = 0
+  let currentTool = ''
+  let lastOutcome = ''
+  let outcomeUntil = 0
+  let doneHoldUntil = 0
+  let asyncInFlight = 0
 
   function visual() {
-    const active = state.phase === 'live' && (toolRunning || toolQueue.length > 0 || Date.now() - refusedAt < 5500)
+    const now = Date.now()
+    const active = state.phase === 'live' && (toolRunning || toolQueue.length > 0 || asyncInFlight > 0 || now - refusedAt < 5500 || now < doneHoldUntil)
     if (!active) {
       orbTools.length = 0 // the orb is a clean sphere again, ready for the next tool
+      currentTool = ''
     }
+    const latestTool = currentTool || (orbTools.length ? String(orbTools[orbTools.length - 1]).replace(/^!/, '') : '')
 
-    return { working: active, tools: orbTools.length, names: orbTools.slice(-6) }
+    return {
+      working: active,
+      tool: latestTool,
+      outcome: now < outcomeUntil ? lastOutcome : '',
+      tools: orbTools.length,
+      names: orbTools.slice(-6)
+    }
+  }
+
+  function recordOrbOutcome(name, result, outcome) {
+    const now = Date.now()
+    if (result && result.refused) {
+      const tag = name === 'run_readonly' ? '!terminal' : (name === 'read_file' || name === 'files' ? '!read_file' : `!${name}`)
+      if (orbTools.length && orbTools[orbTools.length - 1] === name) {
+        orbTools[orbTools.length - 1] = tag
+      } else {
+        orbTools.push(tag)
+        if (orbTools.length > 12) orbTools.shift()
+      }
+      refusedAt = now
+      lastOutcome = 'fail'
+      outcomeUntil = now + 700
+    } else if (outcome.status === 'error') {
+      if (orbTools.length && orbTools[orbTools.length - 1] === name) {
+        orbTools[orbTools.length - 1] = `!${name}`
+      }
+      lastOutcome = 'fail'
+      outcomeUntil = now + 700
+      doneHoldUntil = now + 700
+    } else {
+      lastOutcome = 'pass'
+      outcomeUntil = now + 950
+      doneHoldUntil = now + 650
+    }
   }
 
   // ── tools ────────────────────────────────────────────────────────────────────────────────────
@@ -107,6 +148,7 @@ function harkTools(env, store, link, wire) {
     } finally {
       if (gen === queueGen) {
         toolRunning = false
+        if (asyncInFlight === 0) currentTool = ''
         queueChanged()
       }
     }
@@ -133,6 +175,9 @@ function harkTools(env, store, link, wire) {
     queueGen += 1
     toolQueue.length = 0
     toolRunning = false
+    asyncInFlight = 0
+    currentTool = ''
+    orbTools.length = 0
     queueChanged()
   }
 
@@ -177,6 +222,9 @@ function harkTools(env, store, link, wire) {
     const name = call.name
     const args = call.args || {}
     const label = labelOf(name)
+    currentTool = name
+    orbTools.push(name)
+    if (orbTools.length > 12) orbTools.shift()
     const item = addActivity(name, label, 'running', summariseArgs(name, args))
     const startedAt = harkNow()
     const call_session = sessionInfo && sessionInfo()
@@ -230,11 +278,13 @@ function harkTools(env, store, link, wire) {
                 }
               })
             }
+            asyncInFlight += 1
             void work.then(finalResult => {
               if (finalResult && finalResult.edit_approval) {
                 set({ editApproval: finalResult.edit_approval })
               }
               const outcome = harkToolOutcome(finalResult)
+              recordOrbOutcome(name, finalResult, outcome)
               finishActivity(item, outcome.status === 'ok' ? 'done' : 'error',
                              outcome.status === 'ok' ? item.detail : outcome.detail)
               harkEvent(env, {
@@ -251,6 +301,9 @@ function harkTools(env, store, link, wire) {
                 return
               }
               queueNotice(formatAsyncNotice(name, finalResult))
+            }).finally(() => {
+              asyncInFlight = Math.max(0, asyncInFlight - 1)
+              if (asyncInFlight === 0 && !toolRunning) currentTool = ''
             })
             return
           }
@@ -274,9 +327,8 @@ function harkTools(env, store, link, wire) {
     }
 
     const outcome = harkToolOutcome(result)
+    recordOrbOutcome(name, result, outcome)
     if (result && result.refused) {
-      orbTools.push(name === 'run_readonly' ? '!terminal' : '!read_file')
-      refusedAt = Date.now()
       // A refused command is a safety outcome, not a crash: show which layer said no and why.
       finishActivity(item, 'error', `Refused (${result.layer === 'review' ? 'safety review' : 'rules'}): ${harkClip(result.reason || '', 160)}`)
     } else {
@@ -407,15 +459,17 @@ function harkTools(env, store, link, wire) {
   // ── client tools ─────────────────────────────────────────────────────────────────────────────
 
   const CLIENT_TOOLS = {
-    async look() {
-      const shot = await env.rest('/look')
+    async look(args) {
+      const mode = args && args.mode ? String(args.mode).trim().toLowerCase() : ''
+      const url = mode ? `/look?mode=${encodeURIComponent(mode)}` : '/look'
+      const shot = await env.rest(url)
       if (!shot || shot.error || !shot.image) {
         return { error: (shot && shot.error) || 'The screenshot did not come back.' }
       }
       send({ realtimeInput: { video: { data: shot.image, mimeType: shot.mime || 'image/jpeg' } } })
       await new Promise(resolve => setTimeout(resolve, 250))
       return { status: 'sent',
-        note: 'The screenshot is in front of you now. Say what matters in one or two sentences, not the whole screen.' }
+        note: 'The image is in front of you now. Say what matters in one or two sentences, not the whole screen.' }
     },
 
     async end_call() {

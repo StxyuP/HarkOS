@@ -27,7 +27,7 @@ def test_html_titles_and_rail_say_harkos():
 
 def test_dynamic_document_title_says_harkos():
     main = _read("src/standalone/js/main.js")
-    assert "'HarkOS · Tier 4 Approval'" in main
+    assert "'HarkOS · Confirm Action'" in main
     assert "'HarkOS · Muted'" in main
     assert "'HarkOS · Live'" in main
     assert "'HarkOS · Voice Secretary'" in main

@@ -1,0 +1,266 @@
+"""Focused unit tests for the Lean PC Control Pack (window, tab, system, downloads, watchers)."""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import time
+from pathlib import Path
+from types import SimpleNamespace
+
+import hark_core
+from hark.tools import files as files_mod, win_system, win_windows
+from hark.tools.desktop_local import set_timer
+from hark.tools.tool_dispatch import _act_mutating
+
+
+def test_compute_window_rect_primary_and_secondary():
+    assert win_windows.compute_window_rect("snap_left", (0, 0, 1920, 1040)) == (0, 0, 960, 1040)
+    assert win_windows.compute_window_rect("snap_right", (0, 0, 1920, 1040)) == (960, 0, 960, 1040)
+    assert win_windows.compute_window_rect("snap_top", (1920, 0, 3840, 1040)) == (1920, 0, 1920, 520)
+    assert win_windows.compute_window_rect("snap_bottom", (1920, 0, 3840, 1040)) == (1920, 520, 1920, 520)
+    cx, cy, cw, ch = win_windows.compute_window_rect("center", (0, 0, 1920, 1040))
+    assert (cw, ch) == (1440, 832)
+    assert (cx, cy) == (240, 104)
+    assert win_windows.compute_window_rect("unknown", (0, 0, 100, 100)) is None
+
+
+def test_manage_window_mocked(monkeypatch):
+    calls: list[tuple] = []
+
+    class FakeUser32:
+        def ShowWindow(self, hwnd, cmd):
+            calls.append(("show", hwnd, cmd))
+            return True
+
+        def MoveWindow(self, hwnd, x, y, w, h, repaint):
+            calls.append(("move", hwnd, x, y, w, h, repaint))
+            return True
+
+        def SetWindowPos(self, hwnd, insert_after, x, y, cx, cy, flags):
+            calls.append(("pos", hwnd, insert_after, flags))
+            return True
+
+        def PostMessageW(self, hwnd, msg, wp, lp):
+            calls.append(("post", hwnd, msg))
+            return True
+
+    monkeypatch.setattr(win_windows, "_IS_WIN", True)
+    monkeypatch.setattr(win_windows, "_user32", FakeUser32())
+    monkeypatch.setattr(
+        win_windows,
+        "list_monitors",
+        lambda: [
+            {"index": 1, "primary": True, "bounds": [0, 0, 1920, 1080], "work": [0, 0, 1920, 1040]},
+            {"index": 2, "primary": False, "bounds": [1920, 0, 3840, 1080], "work": [1920, 0, 3840, 1040]},
+        ],
+    )
+    monkeypatch.setattr(
+        win_windows,
+        "_resolve_target_window",
+        lambda target: ({"hwnd": 101, "title": "Code", "process": "Code.exe", "rect": [100, 100, 900, 700]}, None),
+    )
+
+    res = win_windows.manage_window("snap_left", "Code")
+    assert res["status"] == "ok" and res["rect"] == [0, 0, 960, 1040]
+    assert ("show", 101, 9) in calls and ("move", 101, 0, 0, 960, 1040, True) in calls
+
+    assert win_windows.manage_window("pin", "Code")["op"] == "pin"
+    assert ("pos", 101, -1, 3) in calls
+    assert win_windows.manage_window("unpin", "Code")["op"] == "unpin"
+    assert ("pos", 101, -2, 3) in calls
+
+    moved = win_windows.manage_window("move_monitor", "Code")
+    assert moved["status"] == "ok" and moved["monitor"] == 2
+    assert moved["rect"][0] >= 1920
+
+    assert win_windows.manage_window("close", "Code")["op"] == "close"
+    assert ("post", 101, 0x0010) in calls
+    assert "error" in win_windows.manage_window("bad_op", "Code")
+
+
+def test_real_browser_tab_mocked(monkeypatch):
+    monkeypatch.setattr(win_windows, "_IS_WIN", True)
+    monkeypatch.setattr(win_windows, "_focus_hwnd", lambda _h: True)
+    monkeypatch.setattr(
+        win_windows,
+        "find_browser_window",
+        lambda _b="": {"hwnd": 77, "title": "Brave", "process": "brave.exe"},
+    )
+    sample_tabs = [
+        {"index": 1, "name": "GitHub", "selected": True, "rect": [100, 10, 160, 34]},
+        {"index": 2, "name": "YouTube Music", "selected": False, "rect": [260, 10, 160, 34]},
+    ]
+    monkeypatch.setattr(win_windows.desktop, "uia_list_tabs", lambda _h: {"ok": True, "tabs": sample_tabs})
+    monkeypatch.setattr(
+        win_windows.desktop,
+        "uia_select_tab",
+        lambda _h, query="", index=None: (
+            {"ok": True, "index": 2, "name": "YouTube Music", "rect": [260, 10, 160, 34]}
+            if "youtube" in str(query).lower() or index == 2
+            else {"ok": False, "error": "tab not found", "tabs": ["GitHub", "YouTube Music"]}
+        ),
+    )
+    actions: list[tuple] = []
+    monkeypatch.setattr(win_windows.desktop, "desktop_hotkey", lambda k: actions.append(("hk", k)) or {"status": "ok"})
+    monkeypatch.setattr(win_windows.desktop, "desktop_type", lambda t: actions.append(("type", t)) or {"status": "ok"})
+    monkeypatch.setattr(win_windows.desktop, "desktop_drag", lambda x1, y1, x2, y2: actions.append(("drag", x1, y1, x2, y2)) or {"status": "ok"})
+
+    listed = win_windows.real_browser_tab("list")
+    assert listed["status"] == "ok" and listed["count"] == 2
+
+    switched = win_windows.real_browser_tab("switch", query="youtube")
+    assert switched["status"] == "ok" and switched["tab"] == "YouTube Music"
+
+    # Closing by non-matching query must NOT fire Ctrl+W
+    miss_close = win_windows.real_browser_tab("close", query="nonexistent")
+    assert "error" in miss_close and actions == []
+
+    ok_close = win_windows.real_browser_tab("close", query="youtube")
+    assert ok_close["status"] == "ok" and ("hk", "ctrl+w") in actions
+
+    actions.clear()
+    new_tab = win_windows.real_browser_tab("new", query="https://example.com")
+    assert new_tab["status"] == "ok"
+    assert ("hk", "ctrl+t") in actions and ("type", "https://example.com") in actions and ("hk", "enter") in actions
+
+    actions.clear()
+    det = win_windows.real_browser_tab("detach")
+    assert det["status"] == "ok" and actions == [("drag", 180, 27, 180, 177)]
+
+
+def test_os_control_guards_mutating_and_clipboard(monkeypatch):
+    def boom(*_a, **_kw):
+        raise AssertionError("taskkill must never run for protected processes")
+
+    monkeypatch.setattr(subprocess, "run", boom)
+    for pname in ("explorer", "explorer.exe", "csrss", "svchost", "lsass", "dwm", str(os.getpid())):
+        res = win_system.os_control("kill", target=pname)
+        assert "error" in res
+
+    # Mutating classification contract
+    assert _act_mutating({"action": "window", "op": "snap_left"}, {}) is False
+    assert _act_mutating({"action": "window", "op": "pin"}, {}) is False
+    assert _act_mutating({"action": "window", "op": "close"}, {}) is True
+    assert _act_mutating({"action": "tab", "op": "switch"}, {}) is False
+    assert _act_mutating({"action": "tab", "op": "close"}, {}) is True
+    assert _act_mutating({"action": "system", "op": "volume", "value": "50"}, {}) is False
+    assert _act_mutating({"action": "system", "op": "dark_mode"}, {}) is False
+    assert _act_mutating({"action": "system", "op": "lock"}, {}) is False
+    assert _act_mutating({"action": "system", "op": "kill", "target": "notepad"}, {}) is True
+    assert _act_mutating({"action": "system", "op": "sleep"}, {}) is True
+
+    # Clipboard ring buffer skips secrets & deduplicates
+    win_system._CLIP_HISTORY.clear()
+    assert win_system.record_clipboard("sk-abc12345678901234567890") is False
+    assert win_system.record_clipboard("hello hark") is True
+    assert win_system.record_clipboard("hello hark") is False
+    assert win_system.record_clipboard("second item") is True
+    hist = win_system.get_clip_history(5)
+    assert hist["count"] == 2
+    assert hist["items"][0]["text"] == "second item"
+    assert hist["items"][1]["text"] == "hello hark"
+
+
+def test_recent_downloads_sorts_and_flags_partial(tmp_path: Path):
+    old_f = tmp_path / "report-old.pdf"
+    new_f = tmp_path / "installer-new.exe.crdownload"
+    other = tmp_path / "readme.txt"
+    old_f.write_bytes(b"a" * 10)
+    new_f.write_bytes(b"b" * 20)
+    other.write_bytes(b"c" * 5)
+    now = time.time()
+    os.utime(old_f, (now - 300, now - 300))
+    os.utime(other, (now - 100, now - 100))
+    os.utime(new_f, (now - 5, now - 5))
+
+    res = win_system.recent_downloads(limit=5, downloads_dir=tmp_path)
+    assert res["status"] == "ok" and res["count"] == 3
+    assert res["files"][0]["name"] == "installer-new.exe.crdownload"
+    assert res["files"][0]["in_progress"] is True
+    assert res["files"][1]["in_progress"] is False
+
+    filtered = win_system.recent_downloads(limit=5, query="report", downloads_dir=tmp_path)
+    assert [f["name"] for f in filtered["files"]] == ["report-old.pdf"]
+
+
+def test_watch_target_and_set_timer_integration():
+    # Process not running -> immediate friendly status
+    local_store: dict = {}
+    miss = win_system.watch_target("process", "fake.exe", watchers=local_store, check_fn=lambda: False)
+    assert miss["status"] == "not_running"
+
+    # Process running -> exits -> on_done fires
+    checks = iter([True, True, False])
+    fired: list[str] = []
+    done = win_system.watch_target(
+        "process",
+        "ffmpeg.exe",
+        label="ffmpeg done",
+        poll_sec=0.02,
+        on_done=fired.append,
+        watchers=local_store,
+        check_fn=lambda: next(checks, False),
+    )
+    assert done["status"] == "watching" and done["id"].startswith("w-")
+    deadline = time.time() + 1.5
+    while not fired and time.time() < deadline:
+        time.sleep(0.02)
+    assert fired == ["ffmpeg done"]
+
+    # set_timer(action="list") returns watchers list safely alongside timers
+    listed = set_timer({"action": "list"}, timers={})
+    assert listed["status"] == "ok" and isinstance(listed.get("watchers"), list)
+
+
+def test_capture_clipboard_and_everything_safety(monkeypatch, tmp_path: Path):
+    monkeypatch.setattr(win_system, "capture_clipboard_image", lambda max_width=1280: {"image": "abc", "mime": "image/jpeg", "mode": "clipboard"})
+    out = hark_core.capture_screen(mode="clipboard")
+    assert out["mode"] == "clipboard" and out["image"] == "abc"
+
+    # screen_look=False still gates clipboard image capture
+    orig_load = hark_core.load_settings
+    monkeypatch.setattr(hark_core, "load_settings", lambda: {**orig_load(), "screen_look": False})
+    blocked = hark_core.capture_screen(mode="clipboard")
+    assert "error" in blocked
+    monkeypatch.setattr(hark_core, "load_settings", orig_load)
+
+    # everything_find returns None gracefully when es.exe unavailable
+    monkeypatch.setattr(win_system.shutil, "which", lambda _n: None)
+    assert win_system.everything_find("foo", str(tmp_path)) is None
+
+    # When es.exe returns secret + outside-root + valid files, only safe inside-root matches survive
+    (tmp_path / "safe.py").write_text("ok", encoding="utf-8")
+    (tmp_path / ".env").write_text("SECRET=1", encoding="utf-8")
+    outside = tmp_path.parent / "outside_pc_test.py"
+    outside.write_text("x", encoding="utf-8")
+    try:
+        monkeypatch.setattr(win_system, "_IS_WIN", True)
+        monkeypatch.setattr(win_system.shutil, "which", lambda n: "es.exe" if "es" in n else None)
+        monkeypatch.setattr(
+            win_system.subprocess,
+            "run",
+            lambda *a, **kw: SimpleNamespace(
+                returncode=0,
+                stdout=f"{tmp_path / '.env'}\n{outside}\n{tmp_path / 'safe.py'}\n",
+            ),
+        )
+        hits = win_system.everything_find("safe", str(tmp_path), limit=10)
+        assert hits and [h["rel"] for h in hits] == ["safe.py"]
+    finally:
+        outside.unlink(missing_ok=True)
+
+
+def test_tool_catalog_with_pc_control_within_cap():
+    settings = {**hark_core.load_settings(), "browser_tools": True, "screen_look": True}
+    cat = hark_core.tool_catalog(settings)
+    assert len(cat) == 20
+    by_name = {t["declaration"]["name"]: t["declaration"] for t in cat}
+    assert {"window", "tab", "system"} <= set(by_name["act"]["parameters"]["properties"]["action"]["enum"])
+    assert {"downloads", "system", "clip_history"} <= set(by_name["screen"]["parameters"]["properties"]["action"]["enum"])
+    assert "clipboard" in by_name["screen"]["parameters"]["properties"]["mode"]["enum"]
+    assert "watch" in by_name["set_timer"]["parameters"]["properties"]["action"]["enum"]
+    assert "clipboard" in by_name["look"]["parameters"]["properties"]["mode"]["enum"]
+    total_chars = sum(len(json.dumps(t["declaration"], ensure_ascii=False)) for t in cat)
+    assert total_chars <= 10300, f"Schema chars {total_chars} exceeded unlocked 10,300-char cap"

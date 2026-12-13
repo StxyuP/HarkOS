@@ -44,7 +44,7 @@ if _existing_hark is not None and hasattr(_existing_hark, "__path__") and _HARK_
 from hark.core.events import PROGRESS_BUS  # noqa: E402
 from hark.core.approvals import APPROVAL_QUEUE, APPROVAL_SCOPES, UI_SESSIONS  # noqa: E402
 from hark.agent.runner import MissionRunner  # noqa: E402
-from hark.agent.evolve import EvolutionEngine  # noqa: E402
+from hark.agent.incidents import EvolutionEngine, IncidentStore  # noqa: E402
 from hark.agent.specialists import (  # noqa: E402
     list_agents as _list_specialists, route_agent, restrict_tool_parameters,
 )

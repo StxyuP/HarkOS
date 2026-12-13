@@ -114,14 +114,20 @@ export const api = {
   mcpRevoke: name => rest(`/mcp/${encodeURIComponent(name)}/revoke`, { method: 'POST' }),
   mcpDelete: name => rest(`/mcp/${encodeURIComponent(name)}`, { method: 'DELETE' }),
   evolution: () => rest('/evolution'),
-  evolutionRollback: entryId =>
-    rest(`/evolution/rollback/${encodeURIComponent(entryId)}`, { method: 'POST' }),
-  evolutionPromote: fingerprint =>
-    rest(`/evolution/promote/${encodeURIComponent(fingerprint)}`, { method: 'POST' }),
+  keys: () => rest('/keys'),
+  addPoolKey: (api_key, label = '') => rest('/keys/pool', { method: 'POST', body: { api_key, label } }),
+  removePoolKey: id => rest(`/keys/pool/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  promotePoolKey: id => rest(`/keys/pool/${encodeURIComponent(id)}/promote`, { method: 'POST' }),
+  deleteLiveKey: () => rest('/setup/credentials', { method: 'DELETE' }),
+  toggleHud: enabled => rest('/hud/toggle', { method: 'POST', body: enabled === undefined ? {} : { enabled: Boolean(enabled) } }),
+  autostartStatus: () => rest('/desktop/autostart'),
+  setAutostart: enabled => rest('/desktop/autostart', { method: 'POST', body: { enabled: Boolean(enabled) } }),
+  timers: () => rest('/tool', { method: 'POST', body: { name: 'set_timer', args: { action: 'list' } } }).then(r => (r && r.result) || r),
   dictateStatus: () => rest('/dictate/status'),
-  dictateToggle: mode => rest('/dictate/toggle', { method: 'POST', body: { mode } }),
-  dictateTranscribe: (audio_b64, mime, mode) =>
-    rest('/dictate/transcribe', { method: 'POST', body: { audio_b64, mime, mode } }),
+  dictateToggle: (mode, target_language) =>
+    rest('/dictate/toggle', { method: 'POST', body: Object.assign({ mode }, target_language ? { target_language } : {}) }),
+  dictateTranscribe: (audio_b64, mime, mode, target_language) =>
+    rest('/dictate/transcribe', { method: 'POST', body: Object.assign({ audio_b64, mime, mode }, target_language ? { target_language } : {}) }),
   dictateHistory: (q = '') => rest('/dictate/history' + (q ? `?q=${encodeURIComponent(q)}` : '')),
   dictateDictionary: () => rest('/dictate/dictionary'),
   dictateAddDict: (spoken, canonical) =>

@@ -54,6 +54,7 @@ VALID_COMMANDS = frozenset({
     "toggle_dictate",
     "toggle_translate",
     "toggle_orb",
+    "toggle_hud",
     "point_ask",
 })
 

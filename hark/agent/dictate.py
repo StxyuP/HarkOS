@@ -19,6 +19,34 @@ from .continuity import score_unicode_match
 
 TRANSCRIBE_LADDER: tuple[str, ...] = ("gemini-3.5-transcribe", "gemini-3.5-flash-lite")
 VALID_MODES = frozenset({"smart", "verbatim", "translate_en", "rewrite"})
+
+_LANG_TABLE: tuple[tuple[str, str, tuple[str, ...]], ...] = (
+    ("en", "English", ("en", "english", "อังกฤษ")),
+    ("th", "Thai", ("th", "thai", "ไทย")),
+    ("ja", "Japanese", ("ja", "jp", "japanese", "ญี่ปุ่น")),
+    ("ko", "Korean", ("ko", "kr", "korean", "เกาหลี")),
+    ("zh", "Chinese (Simplified)", ("zh", "zh-cn", "cn", "chinese", "chinese (simplified)", "จีน")),
+    ("zh-TW", "Chinese (Traditional)", ("zh-tw", "tw", "traditional chinese", "chinese (traditional)", "จีนตัวเต็ม")),
+    ("fr", "French", ("fr", "french", "ฝรั่งเศส")),
+    ("de", "German", ("de", "german", "เยอรมัน")),
+    ("es", "Spanish", ("es", "spanish", "สเปน")),
+    ("vi", "Vietnamese", ("vi", "vietnamese", "เวียดนาม")),
+    ("id", "Indonesian", ("id", "indonesian", "อินโดนีเซีย")),
+    ("ru", "Russian", ("ru", "russian", "รัสเซีย")),
+    ("ar", "Arabic", ("ar", "arabic", "อาหรับ")),
+)
+
+
+def resolve_target_language(raw: str = "English") -> tuple[str, str]:
+    """Map language name or BCP-47 code to ``(code, display_name)``."""
+    text = str(raw or "").strip()
+    if not text:
+        return ("en", "English")
+    low = text.lower()
+    for code, name, aliases in _LANG_TABLE:
+        if low == code.lower() or low in aliases:
+            return (code, name)
+    return (text[:20], text[:40])
 _TERMINAL_HINTS = ("windows terminal", "powershell", "pwsh", "command prompt", "cmd.exe", "wt.exe", "wezterm", "alacritty", "kitty", "mintty", "wsl", "bash")
 _THAI_FILLERS = re.compile(r"(?:^|\s)(?:เอ่อ+|อ่า+|อืม+|แบบว่า|คือแบบ|นะเอ่อ)(?=\s|$)", re.UNICODE)
 _EN_FILLERS = re.compile(r"\b(?:um+|uh+|er+|ah+)\b[, ]*", re.IGNORECASE)
@@ -351,10 +379,11 @@ class DictateEngine:
     def process_text(self, raw_text: str, *, mode: str = "smart", active_window: str = "",
                      auto_paste: bool = False, delay_ms: int = 120, duration_ms: int = 0,
                      already_translated: bool = False, source_text: str = "",
-                     restore_clipboard: bool = True) -> dict[str, Any]:
+                     restore_clipboard: bool = True, target_language: str = "English") -> dict[str, Any]:
         mode = str(mode or "smart").strip().lower()
         if mode not in VALID_MODES:
             raise ValueError(f"Unsupported dictate mode '{mode}'. Valid: {sorted(VALID_MODES)}")
+        _, target_name = resolve_target_language(target_language)
         norm, selection = self.dictionary.apply(raw_text), ""
         if mode == "verbatim":
             final_text = norm.strip()
@@ -365,7 +394,7 @@ class DictateEngine:
             if already_translated:
                 final_text = norm.strip()
             else:
-                final_text = str(self._llm_fn("Translate naturally to clean English.", norm)).strip() if self._llm_fn else norm.strip()
+                final_text = str(self._llm_fn(f"Translate naturally into clean {target_name}. Output only the translation.", norm)).strip() if self._llm_fn else norm.strip()
         else:
             selection = read_selection(clipboard=self._clipboard, sender=self._sender)
             final_text = str(self._llm_fn("Rewrite selection per instruction.", f"Selection:\n{selection}\n\nInstruction:\n{norm}")).strip() if self._llm_fn else (f"{selection} ({norm})".strip() if selection else norm.strip())
@@ -377,6 +406,8 @@ class DictateEngine:
             "final_text": final_text, "active_window": active_window, "duration_ms": int(duration_ms),
             "pasted": bool(paste_info and paste_info.get("pasted")),
         }
+        if mode == "translate_en":
+            entry["target_language"] = target_name
         with self._lock:
             self.history_path.parent.mkdir(parents=True, exist_ok=True)
             with self.history_path.open("a", encoding="utf-8") as fh:
