@@ -8,28 +8,10 @@
   <link rel="stylesheet" href="/app.css" />
 </head>
 <body>
-  <header class="native-titlebar" id="nativeTitlebar" data-tauri-drag-region>
-    <div class="native-titlebar__left" data-tauri-drag-region>
-      <span class="native-titlebar__dot"></span>
-      <span class="native-titlebar__name">HarkOS</span>
-      <span class="native-titlebar__pill">NATIVE</span>
-    </div>
-    <div class="native-titlebar__actions">
-      <button type="button" class="ntb-btn" id="ntbPin" title="Pin Always on Top">Pin</button>
-      <button type="button" class="ntb-btn" id="ntbOrb" title="Toggle Floating Orb (Alt+Shift+O)">Orb</button>
-      <button type="button" class="ntb-btn" id="ntbHud" title="Toggle Mini HUD (Alt+Space)">HUD</button>
-      <button type="button" class="ntb-btn" id="ntbDictate" title="Toggle Dictate Pill (Alt+Shift+D)">Dictate</button>
-      <button type="button" class="ntb-btn ntb-btn--accent" id="quickDrawerBtn" title="Quick Controls (Ctrl+,)">⚙ Controls</button>
-      <span class="ntb-sep"></span>
-      <button type="button" class="ntb-win" id="ntbMin" aria-label="Minimize" title="Minimize">&#8212;</button>
-      <button type="button" class="ntb-win" id="ntbMax" aria-label="Maximize" title="Maximize">&#9744;</button>
-      <button type="button" class="ntb-win ntb-win--close" id="ntbClose" aria-label="Hide to Tray" title="Hide to Tray">&times;</button>
-    </div>
-  </header>
   <div class="app-shell" id="appShell">
-    <!-- Left Navigation Rail (5 Views on Desktop & Mobile Bottom Nav) -->
-    <aside class="rail" aria-label="Primary navigation">
-      <div class="rail__brand">
+    <!-- Unified 44px Spatial Header (Desktop) / Bottom Nav (Mobile) -->
+    <aside class="rail" aria-label="Primary navigation" data-tauri-drag-region>
+      <div class="rail__brand" data-tauri-drag-region>
         <svg class="rail__mark" viewBox="0 0 32 32" aria-hidden="true">
           <rect width="32" height="32" rx="8" fill="var(--bg-elevated)" stroke="var(--border-strong)" stroke-width="1" />
           <circle cx="16" cy="16" r="10.2" fill="none" stroke="var(--text-muted)" stroke-width="1.5" stroke-opacity="0.55" />
@@ -126,6 +108,17 @@
           </button>
           <span class="kbd" title="Global call hotkey">Alt+Shift+H</span>
         </div>
+        <div class="rail__native-controls">
+          <button type="button" class="ntb-btn native-only" id="ntbPin" title="Pin Always on Top">Pin</button>
+          <button type="button" class="ntb-btn native-only" id="ntbOrb" title="Toggle Floating Orb (Alt+Shift+O)">Orb</button>
+          <button type="button" class="ntb-btn native-only" id="ntbHud" title="Toggle Mini HUD (Alt+Space)">HUD</button>
+          <button type="button" class="ntb-btn native-only" id="ntbDictate" title="Toggle Dictate Pill (Alt+Shift+D)">Dictate</button>
+          <button type="button" class="ntb-btn ntb-btn--accent" id="quickDrawerBtn" title="Quick Controls (Ctrl+,)">⚙ Controls</button>
+          <span class="ntb-sep native-only"></span>
+          <button type="button" class="ntb-win native-only" id="ntbMin" aria-label="Minimize" title="Minimize">&#8212;</button>
+          <button type="button" class="ntb-win native-only" id="ntbMax" aria-label="Maximize" title="Maximize">&#9744;</button>
+          <button type="button" class="ntb-win ntb-win--close native-only" id="ntbClose" aria-label="Hide to Tray" title="Hide to Tray">&times;</button>
+        </div>
       </div>
     </aside>
 
@@ -170,7 +163,6 @@
             </svg>
             <span id="focusLabel">Transcript</span>
           </button>
-          <button type="button" class="btn btn--ghost btn--sm spatial-controls-btn" id="topbarControlsBtn" title="Quick Controls (Ctrl+,)">⚙ Controls</button>
           <button type="button" class="btn btn--primary btn--sm hidden" id="topbarCallBtn">Start call</button>
         </div>
       </header>

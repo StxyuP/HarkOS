@@ -2583,3 +2583,34 @@ html[data-native-app="true"] .app-shell {
   margin-top: auto;
   padding-top: 8px;
 }
+
+
+/* ── Unified Single 44px Spatial Header & Strict 4px Spacing Polish ─────── */
+.native-only { display: none !important; }
+html[data-native-app="true"] .native-only { display: inline-flex !important; }
+html[data-native-app="true"] .ntb-win.native-only { display: grid !important; }
+html[data-native-app="true"] .app-shell { height: 100vh !important; min-height: 100vh !important; }
+
+.rail__native-controls {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+@media (min-width: 769px) {
+  .rail {
+    height: 44px !important;
+    min-height: 44px !important;
+    padding: 0 10px 0 14px !important;
+  }
+  .rail__actions { display: none !important; }
+  .topbar {
+    height: 32px !important;
+    padding: 0 20px !important;
+    opacity: 0.85;
+  }
+  .stage-wrap {
+    padding: var(--space-4) var(--space-6) var(--space-6) !important;
+    gap: var(--space-4) !important;
+  }
+}
