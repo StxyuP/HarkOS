@@ -45,6 +45,20 @@ _TRANSFORM_PRESETS: dict[str, str] = {
     "formal": "Rewrite in a polished professional tone in the same language. Return ONLY the rewritten text.",
 }
 
+
+def infer_app_tone(active_app: str) -> str:
+    """Infer Wispr-style writing tone guidance from the active app/window name."""
+    low = str(active_app or "").strip().lower()
+    if not low:
+        return ""
+    if any(k in low for k in ("line", "discord", "slack", "telegram", "messenger", "whatsapp")):
+        return "casual, concise, natural chat tone"
+    if any(k in low for k in ("outlook", "thunderbird", "gmail", "mail", "winword", "word", "google docs")):
+        return "polite, clear, professional tone"
+    if any(k in low for k in ("code", "cursor", "windowsterminal", "powershell", "cmd", "pycharm", "rider", "terminal")):
+        return "technical precision; preserve code identifiers, flags, and English technical terms verbatim"
+    return ""
+
 _PARTIAL_SUFFIXES = frozenset({".crdownload", ".part", ".tmp"})
 _IMAGE_SUFFIXES = frozenset({".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif"})
 _SECRET_CLIP_RE = re.compile(
@@ -637,13 +651,14 @@ def _empty_trash() -> dict[str, Any]:
 def _transform_selection(
     instruction: str = "fix_grammar",
     *,
+    active_app: Optional[str] = None,
     clipboard_read_fn: Optional[Callable[[], str]] = None,
     clipboard_write_fn: Optional[Callable[[str], Any]] = None,
     hotkey_fn: Optional[Callable[[str], Any]] = None,
     type_fn: Optional[Callable[[str], Any]] = None,
     llm_fn: Optional[Callable[..., dict[str, Any]]] = None,
 ) -> dict[str, Any]:
-    """Copy highlighted text, transform with Gemini, paste in place, and restore clipboard."""
+    """Copy highlighted text, transform with Gemini (auto-toned), paste in place, and restore clipboard."""
     from hark.tools import desktop, desktop_local
 
     read_clip = clipboard_read_fn or desktop_local._get_clipboard_text
@@ -677,6 +692,17 @@ def _transform_selection(
             return {"refused": True, "layer": "secrets", "reason": "Selected text looks like a secret/credential; refused to send to LLM."}
         norm_inst = str(instruction or "fix_grammar").strip() or "fix_grammar"
         prompt = _TRANSFORM_PRESETS.get(norm_inst.lower(), f"{norm_inst}. Return ONLY the transformed text.")
+        app_ctx = active_app
+        if app_ctx is None and _IS_WIN:
+            try:
+                from hark.tools.win_windows import get_passive_context
+                pctx = get_passive_context()
+                app_ctx = f"{pctx.get('process', '')} {pctx.get('title', '')}".strip()
+            except Exception:
+                app_ctx = ""
+        tone = infer_app_tone(app_ctx or "")
+        if tone and norm_inst.lower() in ("fix_grammar", "shorter"):
+            prompt = f"{prompt} Context tone: {tone}."
         out = call_llm([{"text": f"{prompt}\n\n---\n{selected[:4000]}"}], scope="transform")
         if not isinstance(out, dict) or "error" in out or not str(out.get("text") or "").strip():
             err = out.get("error") if isinstance(out, dict) else "Transform failed."
@@ -692,6 +718,7 @@ def _transform_selection(
             "input_chars": len(selected),
             "output_chars": len(out_text),
             "preview": out_text[:120],
+            **({"tone": tone} if tone else {}),
         }
     finally:
         if orig_clip:

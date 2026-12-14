@@ -720,3 +720,29 @@ def test_workspace_snapshot_and_restore(monkeypatch, tmp_path):
     loaded = win_windows.load_workspace("CODING", store_path=store)
     assert loaded["status"] == "ok" and loaded["restored"] == 2 and loaded["missing"] == []
     assert moves == [(301, 0, 0, 960, 1040), (302, 960, 0, 960, 1040)]
+
+
+def test_context_aware_auto_tone_for_dictate_and_transform(tmp_path):
+    from hark.agent.dictate import DictateEngine
+
+    assert "casual" in win_system.infer_app_tone("LINE - Chat")
+    assert "professional" in win_system.infer_app_tone("Gmail - Compose")
+    assert "technical" in win_system.infer_app_tone("Code.exe hark")
+    assert win_system.infer_app_tone("Calculator") == ""
+
+    seen_prompts: list[str] = []
+    res = win_system._transform_selection(
+        "fix_grammar",
+        active_app="Discord - #general",
+        clipboard_read_fn=lambda: "test msg",
+        clipboard_write_fn=lambda s: None,
+        hotkey_fn=lambda k: {"status": "ok"},
+        type_fn=lambda s: {"status": "ok"},
+        llm_fn=lambda parts, scope="": seen_prompts.append(parts[0]["text"]) or {"text": "test msg"},
+    )
+    assert res["status"] == "ok" and "casual" in res["tone"] and "casual" in seen_prompts[0]
+
+    dic_prompts: list[str] = []
+    eng = DictateEngine(base_dir=tmp_path, llm_fn=lambda sys_p, txt: dic_prompts.append(sys_p) or txt)
+    eng.process_text("hello", mode="smart", active_window="Outlook - Inbox")
+    assert len(dic_prompts) == 1 and "professional" in dic_prompts[0]

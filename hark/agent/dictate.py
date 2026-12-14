@@ -389,7 +389,13 @@ class DictateEngine:
             final_text = norm.strip()
         elif mode == "smart":
             cleaned = clean_smart_text(norm, active_window=active_window)
-            final_text = self.dictionary.apply(self._llm_fn(f"Clean dictation for '{active_window}'.", cleaned)).strip() if self._llm_fn else cleaned
+            if self._llm_fn:
+                from hark.tools.win_system import infer_app_tone
+                tone = infer_app_tone(active_window)
+                sys_p = f"Clean dictation for '{active_window}'." + (f" Use {tone}." if tone else "")
+                final_text = self.dictionary.apply(self._llm_fn(sys_p, cleaned)).strip()
+            else:
+                final_text = cleaned
         elif mode == "translate_en":
             if already_translated:
                 final_text = norm.strip()
