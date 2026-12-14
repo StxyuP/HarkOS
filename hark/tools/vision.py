@@ -19,6 +19,7 @@ import tempfile
 from typing import Any, Optional
 
 _IS_WIN = os.name == "nt"
+_DPI_INIT = False
 _SRCCOPY, _DIB_RGB_COLORS, _BI_RGB = 0x00CC0020, 0, 0
 Rect = tuple[int, int, int, int]  # (left, top, right, bottom)
 
@@ -37,9 +38,30 @@ if _IS_WIN:
         _fields_ = [("bmiHeader", _BIH), ("bmiColors", wintypes.DWORD * 3)]
 
 
+def _ensure_dpi_aware() -> bool:
+    """Enable Per-Monitor DPI Awareness v2 once on Windows for pixel-exact capture/clicks."""
+    global _DPI_INIT
+    if _DPI_INIT or not _IS_WIN:
+        return _DPI_INIT
+    _DPI_INIT = True
+    try:
+        _user32.SetProcessDpiAwarenessContext.argtypes = [ctypes.c_void_p]
+        _user32.SetProcessDpiAwarenessContext.restype = wintypes.BOOL
+        if _user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4)):
+            return True
+    except Exception:
+        pass
+    try:
+        _user32.SetProcessDPIAware()
+    except Exception:
+        pass
+    return True
+
+
 def get_primary_screen_rect() -> Rect:
     if not _IS_WIN:
         return (0, 0, 1920, 1080)
+    _ensure_dpi_aware()
     return (0, 0, int(_user32.GetSystemMetrics(0)) or 1920, int(_user32.GetSystemMetrics(1)) or 1080)
 
 

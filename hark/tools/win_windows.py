@@ -99,10 +99,30 @@ def get_passive_context() -> dict[str, str]:
 
 
 def _focus_hwnd(hwnd: int) -> bool:
-    if not _IS_WIN or _user32 is None or not hwnd:
+    """Bring a window to foreground reliably, bypassing Windows Foreground Lock."""
+    if not _IS_WIN or _user32 is None or _kernel32 is None or not hwnd:
         return False
-    _user32.ShowWindow(hwnd, _SW_RESTORE)
-    return bool(_user32.SetForegroundWindow(hwnd))
+    if _user32.IsIconic(hwnd):
+        _user32.ShowWindow(hwnd, _SW_RESTORE)
+    else:
+        _user32.ShowWindow(hwnd, 5)
+    fg = int(_user32.GetForegroundWindow() or 0)
+    cur_tid = int(_kernel32.GetCurrentThreadId())
+    fg_tid = int(_user32.GetWindowThreadProcessId(fg, None)) if fg else 0
+    attached = False
+    if fg_tid and fg_tid != cur_tid:
+        attached = bool(_user32.AttachThreadInput(cur_tid, fg_tid, True))
+    try:
+        try:
+            _user32.AllowSetForegroundWindow(-1)
+        except Exception:
+            pass
+        _user32.BringWindowToTop(hwnd)
+        ok = bool(_user32.SetForegroundWindow(hwnd))
+    finally:
+        if attached:
+            _user32.AttachThreadInput(cur_tid, fg_tid, False)
+    return ok
 
 
 def list_monitors() -> list[dict[str, Any]]:

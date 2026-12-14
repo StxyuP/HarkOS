@@ -202,8 +202,20 @@ def desktop_drag(x1: int, y1: int, x2: int, y2: int, *, steps: int = 10,
     _send_inputs([_INPUT(type=_INPUT_MOUSE, u=_IU(mi=_MI(dwFlags=up)))])
     return {"status": "yielded", "reason": guard.reason} if (yielded and guard) else {"status": "dragged", "from": [int(x1), int(y1)], "to": [int(x2), int(y2)]}
 
+def _open_clipboard_retry(attempts: int = 5, delay_s: float = 0.025) -> bool:
+    """Open Windows clipboard with brief retry to survive transient contention."""
+    if not _IS_WIN:
+        return False
+    for i in range(max(1, attempts)):
+        if _user32.OpenClipboard(None):
+            return True
+        if i + 1 < attempts:
+            time.sleep(delay_s)
+    return False
+
+
 def _clipboard_get_text() -> Optional[str]:
-    if not _IS_WIN or not _user32.OpenClipboard(None):
+    if not _open_clipboard_retry():
         return None
     try:
         h = _user32.GetClipboardData(_CF_UNICODETEXT)
@@ -215,7 +227,7 @@ def _clipboard_get_text() -> Optional[str]:
         _user32.CloseClipboard()
 
 def _clipboard_set_text(text: str) -> bool:
-    if not _IS_WIN or not _user32.OpenClipboard(None):
+    if not _open_clipboard_retry():
         return False
     try:
         _user32.EmptyClipboard()

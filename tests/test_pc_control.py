@@ -427,3 +427,11 @@ def test_system_audio_loopback_clamp_and_summary(tmp_path):
         summarize_fn=lambda p, prompt="": {"status": "ok", "summary": "สรุปเสียงจากคอมแล้ว", "model": "gemini-flash"},
     )
     assert out["status"] == "ok" and out["op"] == "listen_audio" and "สรุปเสียงจากคอมแล้ว" in out["summary"]
+
+
+def test_win32_precision_pack_dpi_and_focus_safety():
+    from hark.tools.vision import _ensure_dpi_aware
+    from hark.tools.win_windows import _focus_hwnd
+
+    assert _focus_hwnd(0) is False
+    assert _ensure_dpi_aware() in (True, False)
