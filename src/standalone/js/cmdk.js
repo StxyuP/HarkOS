@@ -24,7 +24,7 @@ export function createCmdk(ctx) {
       { label: 'Dictate · Translate to English', hint: s.hotkey_translate || 'Alt+Shift+T', run: () => { ctx.switchView('dictate'); ctx.toggleDictate('translate_en') } },
       { label: 'Toggle Floating Desktop Orb', hint: s.hotkey_orb || 'Alt+Shift+O', run: ctx.toggleFloatingOrb },
       { label: 'Point & Ask (Cursor Crop)', hint: s.hotkey_point_ask || 'Alt+Shift+A', run: ctx.runPointAsk },
-      { label: 'Open OBS Broadcast Overlay', hint: '/overlay', run: ctx.openObsOverlay },
+      { label: 'Toggle Floating Orb', hint: 'Alt+Shift+O', run: ctx.openObsOverlay },
       { label: 'Switch to Mika Persona', hint: 'Mika · Callirrhoe', run: ctx.activateMika },
       { label: 'Go to Studio', hint: 'View', run: () => ctx.switchView('studio') },
       { label: 'Go to Dictate', hint: 'View', run: () => ctx.switchView('dictate') },
