@@ -1,12 +1,13 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "HarkOS",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "identifier": "com.harkos.desktop",
   "build": {
     "frontendDist": "../dist"
   },
   "app": {
+    "withGlobalTauri": true,
     "windows": [
       {
         "label": "main",
@@ -18,6 +19,19 @@
         "center": true,
         "resizable": true,
         "backgroundColor": "#0c0d10"
+      },
+      {
+        "label": "orb",
+        "title": "HarkOS Orb",
+        "url": "http://127.0.0.1:7865/overlay",
+        "width": 220,
+        "height": 220,
+        "decorations": false,
+        "transparent": true,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "resizable": false,
+        "visible": false
       }
     ],
     "security": {

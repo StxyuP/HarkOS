@@ -1,6 +1,6 @@
 {
   "name": "harkos-desktop",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "HarkOS Native Windows Desktop App (Tauri v2 + Edge WebView2)",
   "scripts": {

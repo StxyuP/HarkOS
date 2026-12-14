@@ -7,8 +7,9 @@ use std::time::Duration;
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    Manager, RunEvent, WindowEvent,
+    DragDropEvent, Manager, RunEvent, WindowEvent,
 };
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
 const HARK_PORT: u16 = 7865;
 
@@ -45,6 +46,18 @@ fn find_hark_serve() -> Option<PathBuf> {
             }
         }
     }
+    if let Ok(profile) = std::env::var("USERPROFILE") {
+        let ws = PathBuf::from(&profile).join("Workspace").join("hark").join("hark_serve.py");
+        if ws.is_file() {
+            return Some(ws);
+        }
+    }
+    if let Ok(local_app) = std::env::var("LOCALAPPDATA") {
+        let bundled = PathBuf::from(&local_app).join("HarkOS").join("backend").join("hark_serve.py");
+        if bundled.is_file() {
+            return Some(bundled);
+        }
+    }
     None
 }
 
@@ -58,6 +71,7 @@ fn spawn_backend() -> Option<Child> {
     cmd.arg(&script)
         .arg("--port")
         .arg(HARK_PORT.to_string())
+        .arg("--native-app")
         .current_dir(&workdir);
 
     #[cfg(target_os = "windows")]
@@ -87,6 +101,55 @@ fn show_main(app: &tauri::AppHandle) {
     }
 }
 
+fn toggle_main_window(app: &tauri::AppHandle) {
+    if let Some(win) = app.get_webview_window("main") {
+        if win.is_visible().unwrap_or(false) {
+            let _ = win.hide();
+        } else {
+            show_main(app);
+        }
+    }
+}
+
+fn set_orb_visible(app: &tauri::AppHandle, enabled: Option<bool>) -> Result<bool, String> {
+    let win = app
+        .get_webview_window("orb")
+        .ok_or_else(|| "orb window not available".to_string())?;
+    let next = match enabled {
+        Some(v) => v,
+        None => !win.is_visible().unwrap_or(false),
+    };
+    if next {
+        let _ = win.show();
+    } else {
+        let _ = win.hide();
+    }
+    Ok(next)
+}
+
+#[tauri::command]
+fn toggle_native_orb(app: tauri::AppHandle, enabled: Option<bool>) -> Result<bool, String> {
+    set_orb_visible(&app, enabled)
+}
+
+#[tauri::command]
+fn set_always_on_top(app: tauri::AppHandle, enabled: bool) -> Result<bool, String> {
+    let win = app
+        .get_webview_window("main")
+        .ok_or_else(|| "main window not available".to_string())?;
+    win.set_always_on_top(enabled).map_err(|e| e.to_string())?;
+    Ok(enabled)
+}
+
+#[tauri::command]
+fn get_desktop_runtime() -> serde_json::Value {
+    serde_json::json!({
+        "native": true,
+        "version": "0.2.0",
+        "port": HARK_PORT
+    })
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let app = tauri::Builder::default()
@@ -94,21 +157,43 @@ pub fn run() {
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             show_main(app);
         }))
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .invoke_handler(tauri::generate_handler![
+            toggle_native_orb,
+            set_always_on_top,
+            get_desktop_runtime
+        ])
         .setup(|app| {
             let child = spawn_backend();
             if let Ok(mut guard) = app.state::<BackendChild>().0.lock() {
                 *guard = child;
             }
 
+            // Native global hotkeys (best-effort; never crash if another app owns a combo)
+            let _ = app.global_shortcut().on_shortcut("Ctrl+Shift+H", |app, _shortcut, event| {
+                if event.state() == ShortcutState::Pressed {
+                    toggle_main_window(app);
+                }
+            });
+            let _ = app.global_shortcut().on_shortcut("Alt+Shift+O", |app, _shortcut, event| {
+                if event.state() == ShortcutState::Pressed {
+                    let _ = set_orb_visible(app, None);
+                }
+            });
+
             let open_item = MenuItem::with_id(app, "open", "Open HarkOS", true, None::<&str>)?;
+            let orb_item = MenuItem::with_id(app, "orb", "Toggle Floating Orb", true, None::<&str>)?;
             let quit_item = MenuItem::with_id(app, "quit", "Quit HarkOS", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&open_item, &quit_item])?;
+            let menu = Menu::with_items(app, &[&open_item, &orb_item, &quit_item])?;
 
             let mut tray_builder = TrayIconBuilder::new()
                 .tooltip("HarkOS")
                 .menu(&menu)
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "open" => show_main(app),
+                    "orb" => {
+                        let _ = set_orb_visible(app, None);
+                    }
                     "quit" => {
                         stop_backend(&app.state::<BackendChild>());
                         app.exit(0);
@@ -132,11 +217,27 @@ pub fn run() {
             let _ = tray_builder.build(app)?;
             Ok(())
         })
-        .on_window_event(|window, event| {
-            if let WindowEvent::CloseRequested { api, .. } = event {
+        .on_window_event(|window, event| match event {
+            WindowEvent::CloseRequested { api, .. } => {
                 api.prevent_close();
                 let _ = window.hide();
             }
+            WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) if window.label() == "main" => {
+                let path_strs: Vec<String> = paths
+                    .iter()
+                    .map(|p| p.to_string_lossy().into_owned())
+                    .collect();
+                if let Ok(json_paths) = serde_json::to_string(&path_strs) {
+                    if let Some(wv) = window.app_handle().get_webview_window("main") {
+                        let js = format!(
+                            "window.dispatchEvent(new CustomEvent('hark:native-drop', {{ detail: {} }}))",
+                            json_paths
+                        );
+                        let _ = wv.eval(&js);
+                    }
+                }
+            }
+            _ => {}
         })
         .build(tauri::generate_context!())
         .expect("error while building HarkOS desktop app");
