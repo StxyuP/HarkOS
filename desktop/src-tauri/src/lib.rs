@@ -61,9 +61,38 @@ fn find_hark_serve() -> Option<PathBuf> {
     None
 }
 
+fn find_bundled_engine() -> Option<PathBuf> {
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            let sidecar = dir.join("hark-engine.exe");
+            if sidecar.is_file() {
+                return Some(sidecar);
+            }
+        }
+    }
+    None
+}
+
 fn spawn_backend() -> Option<Child> {
     if is_backend_listening() {
         return None;
+    }
+    if let Some(engine_exe) = find_bundled_engine() {
+        let workdir = engine_exe.parent()?.to_path_buf();
+        let mut cmd = Command::new(&engine_exe);
+        cmd.arg("--port")
+            .arg(HARK_PORT.to_string())
+            .arg("--native-app")
+            .current_dir(&workdir);
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+        if let Ok(child) = cmd.spawn() {
+            return Some(child);
+        }
     }
     let script = find_hark_serve()?;
     let workdir = script.parent()?.to_path_buf();
@@ -189,7 +218,17 @@ fn get_desktop_runtime() -> serde_json::Value {
     serde_json::json!({
         "native": true,
         "version": "0.2.0",
-        "port": HARK_PORT
+        "port": HARK_PORT,
+        "bundled_engine": find_bundled_engine().is_some()
+    })
+}
+
+#[tauri::command]
+fn get_system_audio_info() -> serde_json::Value {
+    serde_json::json!({
+        "supported": true,
+        "platform": "windows",
+        "loopback": "wasapi"
     })
 }
 
@@ -209,7 +248,8 @@ pub fn run() {
             window_toggle_maximize,
             window_hide,
             set_always_on_top,
-            get_desktop_runtime
+            get_desktop_runtime,
+            get_system_audio_info
         ])
         .setup(|app| {
             let child = spawn_backend();
