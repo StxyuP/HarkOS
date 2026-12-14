@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>HarkOS</title>
+  <style>
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      height: 100%; width: 100%;
+      background: #0c0d10; color: #f3f1ec;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      display: grid; place-items: center; overflow: hidden;
+    }
+    .wrap { display: flex; flex-direction: column; align-items: center; gap: 18px; }
+    .orb {
+      width: 68px; height: 68px; border-radius: 50%;
+      background: radial-gradient(circle at 35% 35%, #5ba8f7, #2563eb 55%, #0c0d10 100%);
+      box-shadow: 0 0 36px rgba(91, 168, 247, 0.45);
+      animation: pulse 1.8s ease-in-out infinite;
+    }
+    @keyframes pulse {
+      0%, 100% { transform: scale(0.95); opacity: 0.85; }
+      50% { transform: scale(1.06); opacity: 1; }
+    }
+    .title { font-size: 18px; font-weight: 600; letter-spacing: 0.04em; }
+    .sub { font-size: 13px; color: #9a968e; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="orb"></div>
+    <div class="title">HarkOS</div>
+    <div id="status" class="sub">Starting local voice engine...</div>
+  </div>
+  <script>
+    const TARGET = "http://127.0.0.1:7865/";
+    const HEALTH = "http://127.0.0.1:7865/api/plugins/hark/status";
+    const statusEl = document.getElementById("status");
+    let tries = 0;
+
+    async function poll() {
+      tries += 1;
+      try {
+        const res = await fetch(HEALTH, { cache: "no-store" });
+        if (res.ok) {
+          window.location.replace(TARGET);
+          return;
+        }
+      } catch (_) {}
+      if (tries === 20) {
+        statusEl.textContent = "Waiting for HarkOS backend on 127.0.0.1:7865...";
+      }
+      setTimeout(poll, 250);
+    }
+    poll();
+  </script>
+</body>
+</html>
