@@ -517,3 +517,65 @@ def test_shared_secret_regex_and_winreg_toggle_validation():
     assert desktop_local._SECRET_CLIP_RE is win_system._SECRET_CLIP_RE
     ok, msg = win_system._registry_toggle(r"HKCU:\Software\HarkTest", ("Val",), "bogus")
     assert ok is False and "on, off, or toggle" in str(msg)
+
+
+def test_manage_window_opacity_tile_pair_and_virtual_desktop(monkeypatch):
+    calls: list[tuple] = []
+
+    class FakeUser32:
+        def ShowWindow(self, hwnd, cmd):
+            calls.append(("show", hwnd, cmd))
+            return True
+
+        def MoveWindow(self, hwnd, x, y, w, h, repaint):
+            calls.append(("move", hwnd, x, y, w, h))
+            return True
+
+        def GetWindowLongW(self, hwnd, idx):
+            return 0x10
+
+        def SetWindowLongW(self, hwnd, idx, val):
+            calls.append(("style", hwnd, idx, val))
+            return 0x10
+
+        def SetLayeredWindowAttributes(self, hwnd, cr, alpha, flags):
+            calls.append(("alpha", hwnd, alpha, flags))
+            return True
+
+    monkeypatch.setattr(win_windows, "_IS_WIN", True)
+    monkeypatch.setattr(win_windows, "_user32", FakeUser32())
+    monkeypatch.setattr(
+        win_windows,
+        "list_monitors",
+        lambda: [{"index": 1, "primary": True, "bounds": [0, 0, 1920, 1080], "work": [0, 0, 1920, 1040]}],
+    )
+    win_map = {
+        "brave": {"hwnd": 201, "title": "Brave", "process": "brave.exe", "rect": [0, 0, 800, 600]},
+        "code": {"hwnd": 202, "title": "Code", "process": "Code.exe", "rect": [0, 0, 800, 600]},
+    }
+    monkeypatch.setattr(
+        win_windows,
+        "_resolve_target_window",
+        lambda q: (win_map[q.lower()], None, []) if q.lower() in win_map else (None, f"miss {q}", []),
+    )
+    hotkeys: list[str] = []
+    monkeypatch.setattr(win_windows.desktop, "desktop_hotkey", lambda k: hotkeys.append(k) or {"status": "ok"})
+
+    # opacity clamping & default
+    assert win_windows.manage_window("opacity", "Brave", value=5)["opacity"] == 20
+    assert win_windows.manage_window("opacity", "Brave", value=150)["opacity"] == 100
+    assert win_windows.manage_window("opacity", "Brave")["opacity"] == 80
+    assert any(c[0] == "alpha" and c[1] == 201 and c[2] == 255 for c in calls)
+
+    # tile_pair snaps left + right in one call
+    calls.clear()
+    tp = win_windows.manage_window("tile_pair", "Brave, Code")
+    assert tp["status"] == "ok" and tp["left"]["rect"] == [0, 0, 960, 1040] and tp["right"]["rect"] == [960, 0, 960, 1040]
+    assert ("move", 201, 0, 0, 960, 1040) in calls and ("move", 202, 960, 0, 960, 1040) in calls
+    assert "error" in win_windows.manage_window("tile_pair", "OnlyOne")
+
+    # virtual desktop switching
+    assert win_windows.manage_window("desktop_left")["hotkey"] == "win+ctrl+left"
+    assert win_windows.manage_window("desktop_right")["hotkey"] == "win+ctrl+right"
+    assert win_windows.manage_window("desktop_new")["hotkey"] == "win+ctrl+d"
+    assert hotkeys == ["win+ctrl+left", "win+ctrl+right", "win+ctrl+d"]

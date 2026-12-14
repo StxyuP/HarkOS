@@ -20,11 +20,15 @@ _SWP_NOSIZE = 0x0001
 _SWP_NOMOVE = 0x0002
 _WM_CLOSE = 0x0010
 _MONITORINFOF_PRIMARY = 0x00000001
+_GWL_EXSTYLE = -20
+_WS_EX_LAYERED = 0x00080000
+_LWA_ALPHA = 0x00000002
 
 WINDOW_OPS = frozenset({
     "snap_left", "snap_right", "snap_top", "snap_bottom", "center",
     "max", "maximize", "min", "minimize", "restore",
     "pin", "unpin", "move_monitor", "close",
+    "opacity", "tile_pair", "desktop_left", "desktop_right", "desktop_new",
 })
 
 BROWSER_PROCS = ("brave", "chrome", "msedge", "vivaldi", "opera", "arc", "firefox")
@@ -206,6 +210,13 @@ _WIN_OP_ALIASES: dict[str, str] = {
     "bottom": "snap_bottom",
     "always_on_top": "pin",
     "topmost": "pin",
+    "transparent": "opacity",
+    "alpha": "opacity",
+    "split": "tile_pair",
+    "side_by_side": "tile_pair",
+    "prev_desktop": "desktop_left",
+    "next_desktop": "desktop_right",
+    "new_desktop": "desktop_new",
 }
 
 
@@ -263,8 +274,8 @@ def _current_monitor_index(win_rect: Optional[list[int]], monitors: list[dict[st
     return int(best["index"])
 
 
-def manage_window(op: str, target: str = "", monitor: Optional[int] = None) -> dict[str, Any]:
-    """Snap, maximize, minimize, restore, pin/unpin, move across monitors, or close a window."""
+def manage_window(op: str, target: str = "", monitor: Optional[int] = None, value: Any = None) -> dict[str, Any]:
+    """Snap, tile_pair, opacity, virtual desktop, max/min/restore, pin/unpin, move_monitor, or close."""
     if not _IS_WIN:
         return {"error": "Window control is only available on Windows."}
     raw_op = str(op or "").strip().lower()
@@ -272,7 +283,53 @@ def manage_window(op: str, target: str = "", monitor: Optional[int] = None) -> d
         return {"status": "ok", **desktop.list_windows()}
     norm = _WIN_OP_ALIASES.get(raw_op, raw_op)
     if norm not in WINDOW_OPS:
-        return {"error": f"Unknown window op '{op}'. Use snap_left/right/top/bottom, center, max, min, restore, pin, unpin, move_monitor, or close."}
+        return {"error": f"Unknown window op '{op}'. Use snap_left/right/top/bottom, center, max, min, restore, pin, unpin, opacity, tile_pair, desktop_left/right/new, move_monitor, or close."}
+
+    if norm in ("desktop_left", "desktop_right", "desktop_new"):
+        hk = {"desktop_left": "win+ctrl+left", "desktop_right": "win+ctrl+right", "desktop_new": "win+ctrl+d"}[norm]
+        res = desktop.desktop_hotkey(hk)
+        if isinstance(res, dict) and "error" in res:
+            return res
+        return {"status": "ok", "op": norm, "hotkey": hk}
+
+    if norm == "tile_pair":
+        import re as _re
+        parts = [p.strip() for p in _re.split(r"[,+|]", str(target or "")) if p.strip()]
+        if len(parts) < 2:
+            return {"error": "tile_pair requires two window targets separated by a comma, e.g. 'Brave, Code'."}
+        w_left, err_l, *_ = _resolve_target_window(parts[0])
+        if err_l or w_left is None:
+            return {"error": err_l or f"Left window '{parts[0]}' not found."}
+        w_right, err_r, *_ = _resolve_target_window(parts[1])
+        if err_r or w_right is None:
+            return {"error": err_r or f"Right window '{parts[1]}' not found."}
+        monitors = list_monitors() or [{"index": 1, "primary": True, "bounds": [0, 0, 1920, 1080], "work": [0, 0, 1920, 1040]}]
+        target_mon_idx = 1
+        if monitor is not None:
+            try:
+                idx = int(monitor)
+                if idx < 1 or idx > len(monitors):
+                    return {"error": f"Monitor {monitor} not found ({len(monitors)} active)."}
+                target_mon_idx = idx
+            except (TypeError, ValueError):
+                return {"error": "monitor must be an integer monitor index (starting at 1)."}
+        work = tuple(monitors[target_mon_idx - 1]["work"])
+        l_rect = compute_window_rect("snap_left", work)  # type: ignore[arg-type]
+        r_rect = compute_window_rect("snap_right", work)  # type: ignore[arg-type]
+        if l_rect is None or r_rect is None:
+            return {"error": "Cannot compute tile_pair rectangles."}
+        lh, rh = int(w_left["hwnd"]), int(w_right["hwnd"])
+        _user32.ShowWindow(lh, _SW_RESTORE)
+        _user32.MoveWindow(lh, l_rect[0], l_rect[1], l_rect[2], l_rect[3], True)
+        _user32.ShowWindow(rh, _SW_RESTORE)
+        _user32.MoveWindow(rh, r_rect[0], r_rect[1], r_rect[2], r_rect[3], True)
+        return {
+            "status": "ok",
+            "op": "tile_pair",
+            "monitor": target_mon_idx,
+            "left": {"hwnd": lh, "title": str(w_left.get("title") or ""), "rect": list(l_rect)},
+            "right": {"hwnd": rh, "title": str(w_right.get("title") or ""), "rect": list(r_rect)},
+        }
 
     resolved = _resolve_target_window(target)
     win = resolved[0]
@@ -337,6 +394,26 @@ def manage_window(op: str, target: str = "", monitor: Optional[int] = None) -> d
             _user32.ShowWindow(hwnd, _SW_RESTORE)
             _user32.MoveWindow(hwnd, rect[0], rect[1], rect[2], rect[3], True)
             out_rect = list(rect)
+    elif norm == "opacity":
+        if value is None or str(value).strip() == "":
+            pct = 80
+        else:
+            try:
+                pct = max(20, min(100, int(round(float(value)))))
+            except (TypeError, ValueError):
+                return {"error": "opacity requires a percentage between 20 and 100."}
+        alpha = int(round(pct * 255 / 100))
+        ex = int(_user32.GetWindowLongW(hwnd, _GWL_EXSTYLE) or 0)
+        _user32.SetWindowLongW(hwnd, _GWL_EXSTYLE, ex | _WS_EX_LAYERED)
+        _user32.SetLayeredWindowAttributes(hwnd, 0, alpha, _LWA_ALPHA)
+        return {
+            "status": "ok",
+            "op": "opacity",
+            "hwnd": hwnd,
+            "title": title,
+            "opacity": pct,
+            "monitor": target_mon_idx,
+        }
     elif norm == "close":
         _user32.PostMessageW(hwnd, _WM_CLOSE, 0, 0)
 

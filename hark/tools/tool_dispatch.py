@@ -417,6 +417,7 @@ def v3_act(
             op=op,
             target=str(args.get("target") or args.get("name") or ""),
             monitor=args.get("monitor"),
+            value=args["value"] if "value" in args else args.get("amount"),
         )
     elif action == "tab":
         from hark.tools.win_windows import real_browser_tab
