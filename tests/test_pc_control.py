@@ -435,3 +435,38 @@ def test_win32_precision_pack_dpi_and_focus_safety():
 
     assert _focus_hwnd(0) is False
     assert _ensure_dpi_aware() in (True, False)
+
+
+def test_act_chain_auto_wait_retries_focus_after_open(monkeypatch):
+    from hark.tools import desktop as desk_mod
+    from hark.tools.tool_dispatch import v3_act
+
+    attempts = {"n": 0}
+
+    def flaky_focus(query):
+        attempts["n"] += 1
+        if attempts["n"] < 2:
+            return {"error": f"Window '{query}' not ready yet"}
+        return {"status": "focused", "title": query}
+
+    monkeypatch.setattr(desk_mod, "focus_window", flaky_focus)
+
+    class DummyGuard:
+        def resume(self):
+            pass
+
+    res = v3_act(
+        {
+            "action": "chain",
+            "actions": [
+                {"action": "open", "target": "Brave"},
+                {"action": "focus", "target": "Brave", "retry_wait_s": 0},
+            ],
+        },
+        {},
+        desktop_open_fn=lambda a, c: {"status": "opened", "target": "Brave"},
+        desktop_click_fn=lambda a, c: {"status": "ok"},
+        media_control_fn=lambda a, c: {"status": "ok"},
+        mouse_guard=DummyGuard(),
+    )
+    assert res["status"] == "ok" and res["completed"] == 2 and attempts["n"] == 2

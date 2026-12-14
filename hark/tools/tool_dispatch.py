@@ -456,6 +456,7 @@ def v3_act(
         continue_on_error = bool(args.get("continue_on_error", False))
         results: list[dict[str, Any]] = []
         completed = 0
+        saw_open = False
         for idx, step in enumerate(raw_steps):
             if not isinstance(step, dict):
                 results.append({"step": idx, "error": "each chain step must be a dict"})
@@ -480,6 +481,30 @@ def v3_act(
                 mouse_guard=mouse_guard,
                 emit_progress_fn=emit_progress_fn,
             )
+            # Auto-wait retry when a window/focus/tab step follows an open step
+            if (
+                saw_open
+                and sub_action in ("focus", "window", "tab")
+                and isinstance(sub_res, dict)
+                and "error" in sub_res
+            ):
+                wait_s = float(step.get("retry_wait_s", 0.25))
+                for _ in range(8):
+                    if wait_s > 0:
+                        _time.sleep(min(wait_s, 0.5))
+                    sub_res = v3_act(
+                        step,
+                        context,
+                        desktop_open_fn=desktop_open_fn,
+                        desktop_click_fn=desktop_click_fn,
+                        media_control_fn=media_control_fn,
+                        mouse_guard=mouse_guard,
+                        emit_progress_fn=emit_progress_fn,
+                    )
+                    if not (isinstance(sub_res, dict) and "error" in sub_res):
+                        break
+            if sub_action == "open":
+                saw_open = True
             results.append({"step": idx, "action": sub_action, "result": sub_res})
             if isinstance(sub_res, dict) and "error" in sub_res:
                 if not continue_on_error:
