@@ -94,29 +94,19 @@ def locate_target_bbox(
     """Ask Gemini Vision via Hark KeyPool for normalized [ymin, xmin, ymax, xmax] of ``target``."""
     from hark.llm import pool as pool_mod
 
-    payload: dict[str, Any] = {
-        "contents": [{
-            "role": "user",
-            "parts": [
-                {"inlineData": {"mimeType": mime or "image/jpeg", "data": image_b64}},
-                {"text": _BBOX_PROMPT.format(target=target)},
-            ],
-        }],
-        "generationConfig": {
-            "temperature": 0.0,
-            "maxOutputTokens": 128,
-            "responseMimeType": "application/json",
-        },
-    }
-
-    def _call(key: str, model: str) -> dict[str, Any]:
-        url = f"{pool_mod.API_ROOT}/v1beta/models/{model}:generateContent"
-        if requester is not None:
-            return requester(url, key, payload, timeout)
-        return pool_mod._post_json(url, key, payload, timeout=timeout)
-
-    used_model, raw = pool_mod.POOL.call_with_fallback(pool_mod.FAST_TEXT_LADDER, _call, scope="vision")
-    text, _ = pool_mod._extract_text_and_sources(raw)
+    out = pool_mod.generate_multimodal(
+        [
+            {"inlineData": {"mimeType": mime or "image/jpeg", "data": image_b64}},
+            {"text": _BBOX_PROMPT.format(target=target)},
+        ],
+        scope="vision",
+        temperature=0.0,
+        max_tokens=128,
+        response_mime_type="application/json",
+        timeout=timeout,
+        requester=requester,
+    )
+    used_model, text = out["model"], out["text"]
     parsed = parse_bbox_response(text)
     if parsed is None:
         return {"error": f"Could not parse visual bounding box from {used_model}: {text[:120]}"}

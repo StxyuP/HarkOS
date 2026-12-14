@@ -457,6 +457,40 @@ def generate_text(
     return {"model": used_model, "text": text, "sources": sources, "usage": usage or {}}
 
 
+def generate_multimodal(
+    parts: list[dict[str, Any]],
+    *,
+    models: tuple[str, ...] = FAST_TEXT_LADDER,
+    scope: str = "multimodal",
+    temperature: float = 0.2,
+    max_tokens: int = 256,
+    response_mime_type: str = "",
+    timeout: int = 20,
+    fallback_key: str = "",
+    pool: Optional[KeyPool] = None,
+    requester: Optional[Callable[[str, str, dict[str, Any], int], dict[str, Any]]] = None,
+) -> dict[str, Any]:
+    """Call Gemini generateContent with multimodal parts (image/audio/text) via KeyPool."""
+    gen_cfg: dict[str, Any] = {"temperature": temperature, "maxOutputTokens": max_tokens}
+    if response_mime_type:
+        gen_cfg["responseMimeType"] = response_mime_type
+    payload: dict[str, Any] = {
+        "contents": [{"role": "user", "parts": list(parts)}],
+        "generationConfig": gen_cfg,
+    }
+
+    def _call(key: str, model: str) -> dict[str, Any]:
+        url = f"{API_ROOT}/v1beta/models/{model}:generateContent"
+        if requester is not None:
+            return requester(url, key, payload, timeout)
+        return _post_json(url, key, payload, timeout=timeout)
+
+    used_model, raw = (pool or POOL).call_with_fallback(models, _call, scope=scope, fallback_key=fallback_key)
+    text, sources = _extract_text_and_sources(raw)
+    usage = raw.get("usageMetadata") if isinstance(raw, dict) else {}
+    return {"model": used_model, "text": text, "sources": sources, "usage": usage or {}}
+
+
 def create_decision(
     input_text: str, questions: Mapping[str, Mapping[str, Any]], *, model: str = DECISION_MODEL,
     timeout: int = 15, fallback_key: str = "", pool: Optional[KeyPool] = None,

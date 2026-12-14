@@ -490,3 +490,22 @@ def test_visual_point_screen_lasso_and_non_mutating():
     )
     assert res["status"] == "pointed" and res["rect"] == rect
     assert len(emitted) == 1 and emitted[0][0] == "lasso" and emitted[0][3]["cx"] == 600
+
+
+def test_pool_generate_multimodal_shared_helper():
+    from hark.llm import pool as pool_mod
+
+    seen = []
+
+    def fake_req(url, key, payload, timeout):
+        seen.append((url, payload["generationConfig"]))
+        return {"candidates": [{"content": {"parts": [{"text": '{"ok": true}'}]}}]}
+
+    out = pool_mod.generate_multimodal(
+        [{"text": "ping"}],
+        scope="vision",
+        response_mime_type="application/json",
+        fallback_key="AIza-test-key-1234567890",
+        requester=fake_req,
+    )
+    assert out["text"] == '{"ok": true}' and seen[0][1]["responseMimeType"] == "application/json"

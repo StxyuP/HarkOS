@@ -99,26 +99,18 @@ def summarize_system_audio(
 
     from hark.llm import pool as pool_mod
 
-    payload: dict[str, Any] = {
-        "contents": [{
-            "role": "user",
-            "parts": [
-                {"inlineData": {"mimeType": "audio/wav", "data": audio_b64}},
-                {"text": instruction},
-            ],
-        }],
-        "generationConfig": {"temperature": 0.2, "maxOutputTokens": 512},
-    }
-
-    def _call(key: str, model: str) -> dict[str, Any]:
-        url = f"{pool_mod.API_ROOT}/v1beta/models/{model}:generateContent"
-        if requester is not None:
-            return requester(url, key, payload, 25)
-        return pool_mod._post_json(url, key, payload, timeout=25)
-
-    used_model, raw = pool_mod.POOL.call_with_fallback(pool_mod.FAST_TEXT_LADDER, _call, scope="audio")
-    text, _ = pool_mod._extract_text_and_sources(raw)
-    return {"status": "ok", "model": used_model, "summary": text.strip()}
+    out = pool_mod.generate_multimodal(
+        [
+            {"inlineData": {"mimeType": "audio/wav", "data": audio_b64}},
+            {"text": instruction},
+        ],
+        scope="audio",
+        temperature=0.2,
+        max_tokens=512,
+        timeout=25,
+        requester=requester,
+    )
+    return {"status": "ok", "model": out["model"], "summary": out["text"].strip()}
 
 
 def listen_and_summarize(
