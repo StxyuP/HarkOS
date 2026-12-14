@@ -304,7 +304,7 @@ def _act_mutating(args: dict[str, Any], _ctx: dict[str, Any]) -> bool:
         return op == "close"
     if action == "system":
         op = str(args.get("op") or args.get("kind") or "").strip().lower()
-        return op in ("kill", "sleep", "paste")
+        return op in ("kill", "sleep", "paste", "empty_trash")
     if action == "type":
         return bool(str(args.get("text") or "").strip())
     if action in ("click", "double_click", "right_click"):

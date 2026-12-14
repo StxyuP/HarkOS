@@ -33,6 +33,7 @@ SYSTEM_OPS = frozenset({
     "brightness", "dark_mode", "dnd",
     "lock", "sleep", "kill", "copy", "clip_history",
     "battery", "reveal", "paste", "notify", "listen_audio",
+    "network", "screenshot_save", "empty_trash",
 })
 
 _PARTIAL_SUFFIXES = frozenset({".crdownload", ".part", ".tmp"})
@@ -467,6 +468,18 @@ def os_control(op: str, value: Any = None, target: str = "") -> dict[str, Any]:
         saved = record_clipboard(payload)
         return {"status": "ok", "op": "copy", "chars": len(payload), "history_saved": saved}
 
+    if norm == "network":
+        return _network_status()
+
+    if norm == "screenshot_save":
+        mode = str(value or target or "desktop").strip().lower()
+        return _screenshot_save(mode=mode)
+
+    if norm == "empty_trash":
+        if not _IS_WIN:
+            return {"error": "empty_trash requires Windows."}
+        return _empty_trash()
+
     if norm == "kill":
         raw_t = str(target or value or "").strip()
         if not raw_t:
@@ -534,6 +547,70 @@ def os_control(op: str, value: Any = None, target: str = "") -> dict[str, Any]:
     # norm == "sleep"
     ctypes.windll.powrprof.SetSuspendState(0, 0, 0)
     return {"status": "ok", "op": "sleep"}
+
+
+def _network_status() -> dict[str, Any]:
+    """Return local IP, online reachability, and Windows Wi-Fi SSID/signal."""
+    import socket
+
+    local_ip = ""
+    online = False
+    try:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            sock.settimeout(0.5)
+            sock.connect(("8.8.8.8", 80))
+            local_ip = str(sock.getsockname()[0] or "")
+            online = bool(local_ip)
+        finally:
+            sock.close()
+    except OSError:
+        online = False
+
+    ssid = ""
+    signal = ""
+    if _IS_WIN:
+        try:
+            proc = subprocess.run(
+                ["netsh", "wlan", "show", "interfaces"],
+                capture_output=True, text=True, encoding="utf-8", errors="replace",
+                stdin=subprocess.DEVNULL, timeout=2.0, creationflags=_CREATE_NO_WINDOW,
+            )
+            if proc.returncode == 0:
+                for line in (proc.stdout or "").splitlines():
+                    if not ssid and re.match(r"^\s*SSID\s*:", line):
+                        ssid = line.split(":", 1)[1].strip()
+                    elif not signal and re.match(r"^\s*Signal\s*:", line):
+                        signal = line.split(":", 1)[1].strip()
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    return {"status": "ok", "op": "network", "online": online, "local_ip": local_ip, "ssid": ssid, "signal": signal}
+
+
+def _screenshot_save(mode: str = "desktop", out_dir: Optional[Path] = None) -> dict[str, Any]:
+    """Capture desktop/window/cursor screenshot and save JPEG to ~/Pictures/HarkOS."""
+    from hark.tools import vision as vis_mod
+
+    norm_mode = mode if mode in ("desktop", "window", "cursor") else "desktop"
+    cap = vis_mod.capture_smart(mode=norm_mode)
+    if not isinstance(cap, dict) or "error" in cap or not cap.get("image"):
+        err = cap.get("error") if isinstance(cap, dict) else "Screenshot capture failed."
+        return {"error": str(err or "Screenshot capture failed.")}
+    raw = base64.b64decode(str(cap["image"]))
+    folder = Path(out_dir) if out_dir is not None else (Path.home() / "Pictures" / "HarkOS")
+    folder.mkdir(parents=True, exist_ok=True)
+    dest = folder / f"hark-{time.strftime('%Y%m%d-%H%M%S')}.jpg"
+    dest.write_bytes(raw)
+    return {"status": "ok", "op": "screenshot_save", "path": str(dest), "bytes": len(raw), "mode": norm_mode}
+
+
+def _empty_trash() -> dict[str, Any]:
+    """Empty the Windows Recycle Bin silently via pure Win32 SHEmptyRecycleBinW."""
+    flags = 0x00000001 | 0x00000002 | 0x00000004  # NOCONFIRMATION | NOPROGRESSUI | NOSOUND
+    rc = int(ctypes.windll.shell32.SHEmptyRecycleBinW(0, None, flags))
+    if rc in (0, -2147418113, 0x8000FFFF):
+        return {"status": "ok", "op": "empty_trash", "already_empty": rc != 0}
+    return {"error": f"SHEmptyRecycleBinW failed ({rc})"}
 
 
 # ── Smart clipboard image ───────────────────────────────────────────────────────────────────────

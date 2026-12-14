@@ -579,3 +579,39 @@ def test_manage_window_opacity_tile_pair_and_virtual_desktop(monkeypatch):
     assert win_windows.manage_window("desktop_right")["hotkey"] == "win+ctrl+right"
     assert win_windows.manage_window("desktop_new")["hotkey"] == "win+ctrl+d"
     assert hotkeys == ["win+ctrl+left", "win+ctrl+right", "win+ctrl+d"]
+
+
+def test_os_control_network_screenshot_save_and_empty_trash(monkeypatch, tmp_path):
+    assert _act_mutating({"action": "system", "op": "empty_trash"}, {}) is True
+    assert _act_mutating({"action": "system", "op": "network"}, {}) is False
+    assert _act_mutating({"action": "system", "op": "screenshot_save"}, {}) is False
+
+    # network status mocked
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda *a, **kw: SimpleNamespace(returncode=0, stdout="    SSID                   : HarkWiFi\n    Signal                 : 92%\n", stderr=""),
+    )
+    net = win_system.os_control("network")
+    assert net["status"] == "ok" and net["op"] == "network" and isinstance(net["online"], bool)
+    if win_system._IS_WIN:
+        assert net["ssid"] == "HarkWiFi" and net["signal"] == "92%"
+
+    # screenshot_save into tmp_path
+    import base64
+    from hark.tools import vision as vis_mod
+
+    monkeypatch.setattr(
+        vis_mod,
+        "capture_smart",
+        lambda mode="desktop": {"image": base64.b64encode(b"fakejpeg").decode("ascii"), "mime": "image/jpeg"},
+    )
+    saved = win_system._screenshot_save(mode="window", out_dir=tmp_path)
+    assert saved["status"] == "ok" and saved["mode"] == "window" and saved["bytes"] == 8
+    assert Path(saved["path"]).read_bytes() == b"fakejpeg"
+
+    # empty_trash mocked
+    monkeypatch.setattr(win_system, "_IS_WIN", True)
+    monkeypatch.setattr(win_system, "_empty_trash", lambda: {"status": "ok", "op": "empty_trash", "already_empty": False})
+    tr = win_system.os_control("empty_trash")
+    assert tr["status"] == "ok" and tr["already_empty"] is False
