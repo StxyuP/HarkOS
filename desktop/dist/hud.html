@@ -76,7 +76,7 @@
       <div class="hud__detail" id="detail">Press Alt+Space anytime to toggle · Alt+Shift+O for Floating Orb</div>
     </div>
     <form class="hud__bar" id="cmdForm">
-      <input class="hud__input" id="cmdInput" type="text" placeholder="Type quick command (e.g. open brave, snap left)..." autocomplete="off" />
+      <input class="hud__input" id="cmdInput" type="text" placeholder="Type command (snap left, volume 50, battery, open brave)..." autocomplete="off" />
       <button class="hud__send" type="submit">Run</button>
     </form>
   </div>
@@ -109,17 +109,62 @@
       };
     } catch (_) {}
 
+    function parseHudCommand(raw) {
+      const q = String(raw || '').trim();
+      const lo = q.toLowerCase();
+      let m;
+      if ((m = lo.match(/^(?:snap\s+)?(left|right|top|bottom)(?:\s+(.+))?$/))) {
+        return { action: 'window', op: `snap_${m[1]}`, target: (m[2] || '').trim() };
+      }
+      if ((m = lo.match(/^(center|max|maximize|min|minimize|restore|pin|unpin)(?:\s+(.+))?$/))) {
+        return { action: 'window', op: m[1], target: (m[2] || '').trim() };
+      }
+      if ((m = lo.match(/^(?:opacity|alpha|transparent)\s+(\d{1,3})(?:\s+(.+))?$/))) {
+        return { action: 'window', op: 'opacity', value: Number(m[1]), target: (m[2] || '').trim() };
+      }
+      if ((m = q.match(/^(?:tile|split)\s+(.+)$/i))) {
+        return { action: 'window', op: 'tile_pair', target: m[1].trim() };
+      }
+      if ((m = lo.match(/^desktop\s+(left|right|new)$/))) {
+        return { action: 'window', op: `desktop_${m[1]}` };
+      }
+      if ((m = lo.match(/^(?:vol|volume)\s+(\d{1,3})$/))) {
+        return { action: 'system', op: 'volume', value: Number(m[1]) };
+      }
+      if ((m = lo.match(/^brightness\s+(\d{1,3})$/))) {
+        return { action: 'system', op: 'brightness', value: Number(m[1]) };
+      }
+      if (/^(?:mute|unmute|lock|battery|dnd)$/.test(lo)) {
+        return { action: 'system', op: lo };
+      }
+      if (/^dark(?:\s*mode)?$/.test(lo)) {
+        return { action: 'system', op: 'dark_mode', value: 'toggle' };
+      }
+      if (/^(?:network|wifi)$/.test(lo)) {
+        return { action: 'system', op: 'network' };
+      }
+      if (/^screenshot(?:\s+(window|desktop|cursor))?$/.test(lo)) {
+        const mode = lo.split(/\s+/)[1] || 'desktop';
+        return { action: 'system', op: 'screenshot_save', value: mode };
+      }
+      if (/^(?:play|pause|next|prev|previous)$/.test(lo)) {
+        return { action: 'media', target: lo === 'previous' ? 'prev' : lo };
+      }
+      return { action: 'open', target: q.replace(/^open\s+/i, '').trim() || q };
+    }
+
     document.getElementById('cmdForm').addEventListener('submit', async e => {
       e.preventDefault();
       const q = inputEl.value.trim();
       if (!q) return;
       inputEl.value = '';
-      setPhase('working', 'Running command…', q);
+      const actArgs = parseHudCommand(q);
+      setPhase('working', `${actArgs.action}${actArgs.op ? '.' + actArgs.op : ''}`, q);
       try {
         const res = await fetch('http://127.0.0.1:7865/api/plugins/hark/tool', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ name: 'act', args: { action: 'open', target: q } }),
+          body: JSON.stringify({ name: 'act', args: actArgs }),
         });
         const body = await res.json().catch(() => ({}));
         if (res.ok && !body.error) {
