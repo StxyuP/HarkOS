@@ -83,9 +83,19 @@
     .callout__note {
       font-size: 12.5px; color: var(--muted); line-height: 1.45; margin-top: 3px;
     }
+    .snip-layer {
+      position: fixed; inset: 0; background: rgba(6, 8, 16, 0.28);
+      cursor: crosshair; display: none; pointer-events: auto; z-index: 40;
+    }
+    .snip-layer.active { display: block; }
+    .snip-rect {
+      position: fixed; border: 2px solid var(--amber); background: rgba(242, 159, 61, 0.14);
+      border-radius: 6px; pointer-events: none; display: none;
+    }
   </style>
 </head>
 <body>
+  <div class="snip-layer" id="snipLayer"><div class="snip-rect" id="snipRect"></div></div>
   <div class="fly-orb" id="flyOrb"></div>
   <div class="lasso-box" id="lassoBox"></div>
   <div class="callout" id="callout">
@@ -167,6 +177,47 @@
         } catch (_) {}
       };
     } catch (_) {}
+
+    const snipLayer = document.getElementById('snipLayer');
+    const snipRect = document.getElementById('snipRect');
+    let snipStart = null;
+
+    function finishSnip(cancel) {
+      snipLayer.classList.remove('active');
+      snipRect.style.display = 'none';
+      const box = snipStart;
+      snipStart = null;
+      invoke('end_region_snip');
+      if (cancel || !box || Math.abs(box.x2 - box.x1) < 16 || Math.abs(box.y2 - box.y1) < 16) return;
+      const val = `${Math.round(Math.min(box.x1, box.x2))},${Math.round(Math.min(box.y1, box.y2))},${Math.round(Math.max(box.x1, box.x2))},${Math.round(Math.max(box.y1, box.y2))}`;
+      setTimeout(() => {
+        fetch('http://127.0.0.1:7865/api/plugins/hark/tool', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name: 'act', args: { action: 'system', op: 'region_ocr', value: val } }),
+        }).catch(() => {});
+      }, 90);
+    }
+
+    window.addEventListener('hark:start-snip', () => {
+      snipStart = null;
+      snipRect.style.display = 'none';
+      snipLayer.classList.add('active');
+    });
+    window.addEventListener('keydown', e => { if (e.key === 'Escape' && snipLayer.classList.contains('active')) finishSnip(true); });
+    snipLayer.addEventListener('mousedown', e => {
+      snipStart = { x1: e.screenX, y1: e.screenY, x2: e.screenX, y2: e.screenY, cx1: e.clientX, cy1: e.clientY };
+      snipRect.style.display = 'block';
+    });
+    snipLayer.addEventListener('mousemove', e => {
+      if (!snipStart) return;
+      snipStart.x2 = e.screenX; snipStart.y2 = e.screenY;
+      const l = Math.min(snipStart.cx1, e.clientX), t = Math.min(snipStart.cy1, e.clientY);
+      snipRect.style.left = `${l}px`; snipRect.style.top = `${t}px`;
+      snipRect.style.width = `${Math.abs(e.clientX - snipStart.cx1)}px`;
+      snipRect.style.height = `${Math.abs(e.clientY - snipStart.cy1)}px`;
+    });
+    snipLayer.addEventListener('mouseup', () => finishSnip(false));
 
     window.__lassoDemo = { showLasso, clearLasso };
   </script>

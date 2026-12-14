@@ -284,3 +284,35 @@ def capture_smart(
         return {"skipped": True, "reason": "unchanged_frame", "mode": mode, "rect": list(rect), "window": active["title"]}
     return {"skipped": False, "mode": mode, "rect": list(rect), "window": active["title"],
             "mime": mime, "bytes": len(data), "image": base64.b64encode(data).decode("ascii")}
+
+
+def capture_region_ocr(
+    rect: Rect,
+    question: str = "",
+    *,
+    capture_fn: Any = None,
+    llm_fn: Any = None,
+) -> dict[str, Any]:
+    """Capture a screen region [x1, y1, x2, y2] and run cropped Gemini Vision OCR or Q&A."""
+    x1, y1, x2, y2 = (int(v) for v in rect)
+    left, right = min(x1, x2), max(x1, x2)
+    top, bottom = min(y1, y2), max(y1, y2)
+    if (right - left) < 16 or (bottom - top) < 16:
+        return {"error": "Selected region is too small (minimum 16x16 pixels)."}
+    clamped: Rect = (max(0, left), max(0, top), right, bottom)
+    try:
+        raw, mime = capture_fn(clamped) if callable(capture_fn) else capture_rect_jpeg(clamped, quality=85, max_width=1600)
+    except Exception as exc:
+        return {"error": f"Region capture failed: {exc}"}
+    b64 = base64.b64encode(raw).decode("ascii")
+    prompt = str(question or "").strip() or "Extract all visible text from this screen region accurately, preserving layout. Return ONLY the extracted text."
+    call_llm = llm_fn
+    if call_llm is None:
+        from hark.llm import pool as pool_mod
+        call_llm = pool_mod.generate_multimodal
+    out = call_llm([{"inline_data": {"mime_type": mime, "data": b64}}, {"text": prompt}], scope="vision")
+    if not isinstance(out, dict) or "error" in out:
+        err = out.get("error") if isinstance(out, dict) else "Region OCR failed."
+        return {"error": str(err or "Region OCR failed.")}
+    text = str(out.get("text") or "").strip()
+    return {"status": "ok", "op": "region_ocr", "rect": list(clamped), "text": text, "bytes": len(raw)}

@@ -764,3 +764,24 @@ def test_clipboard_watcher_sequence_and_secret_filter():
     state["seq"], state["text"] = 11, "sk-secret12345678901234567890"
     assert watcher.poll_once() is False and state["reads"] == 2
     assert win_system.get_clip_history(5)["count"] == 1
+
+
+def test_region_ocr_crop_and_os_control(monkeypatch):
+    from hark.tools import vision as vis_mod
+
+    res = vis_mod.capture_region_ocr(
+        (300, 200, 100, 50),
+        question="read error",
+        capture_fn=lambda rect: (b"jpegbytes", "image/jpeg"),
+        llm_fn=lambda parts, scope="": {"text": "TypeError: x is None"},
+    )
+    assert res["status"] == "ok" and res["rect"] == [100, 50, 300, 200] and "TypeError" in res["text"]
+    assert "error" in vis_mod.capture_region_ocr((0, 0, 5, 5))
+
+    monkeypatch.setattr(
+        vis_mod,
+        "capture_region_ocr",
+        lambda rect, question="": {"status": "ok", "op": "region_ocr", "rect": list(rect), "text": f"OCR:{question}", "bytes": 9},
+    )
+    out = win_system.os_control("region_ocr", value="10,20,310,220|read error")
+    assert out["status"] == "ok" and out["text"] == "OCR:read error"

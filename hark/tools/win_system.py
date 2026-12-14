@@ -33,7 +33,7 @@ SYSTEM_OPS = frozenset({
     "lock", "sleep", "kill", "copy", "clip_history",
     "battery", "reveal", "paste", "notify", "listen_audio",
     "network", "screenshot_save", "empty_trash",
-    "transform_selection", "capture", "brief",
+    "transform_selection", "capture", "brief", "region_ocr",
 })
 
 _TRANSFORM_PRESETS: dict[str, str] = {
@@ -579,6 +579,28 @@ def os_control(op: str, value: Any = None, target: str = "") -> dict[str, Any]:
             return {"error": "transform_selection requires Windows."}
         inst = str(value if value is not None else (target or "fix_grammar")).strip() or "fix_grammar"
         return _transform_selection(inst)
+
+    if norm == "region_ocr":
+        spec = str(value if value is not None else target).strip()
+        if "|" in spec:
+            rect_part, q_part = spec.split("|", 1)
+        else:
+            rect_part, q_part = spec, ""
+        nums = [int(v.strip()) for v in rect_part.split(",") if v.strip().lstrip("-").isdigit()]
+        if len(nums) != 4:
+            return {"error": "region_ocr requires 'x1,y1,x2,y2' (optional '|question')."}
+        from hark.tools import vision as vis_mod
+        res = vis_mod.capture_region_ocr((nums[0], nums[1], nums[2], nums[3]), question=q_part.strip())
+        if res.get("status") == "ok" and res.get("text") and not _SECRET_CLIP_RE.search(str(res["text"])):
+            try:
+                if _IS_WIN:
+                    from hark.tools.desktop import _clipboard_set_text
+                    _clipboard_set_text(str(res["text"]))
+                record_clipboard(str(res["text"]), is_secret=False)
+                res["copied"] = True
+            except Exception:
+                pass
+        return res
 
     if norm == "screenshot_save":
         mode = str(value or target or "desktop").strip().lower()

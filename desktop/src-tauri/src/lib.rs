@@ -198,6 +198,28 @@ fn set_lasso_visible(app: tauri::AppHandle, visible: bool) -> Result<bool, Strin
 }
 
 #[tauri::command]
+fn start_region_snip(app: tauri::AppHandle) -> Result<bool, String> {
+    let win = app
+        .get_webview_window("lasso")
+        .ok_or_else(|| "lasso window not available".to_string())?;
+    let _ = win.set_ignore_cursor_events(false);
+    let _ = win.show();
+    let _ = win.set_focus();
+    let _ = win.eval("window.dispatchEvent(new CustomEvent('hark:start-snip'))");
+    Ok(true)
+}
+
+#[tauri::command]
+fn end_region_snip(app: tauri::AppHandle) -> Result<bool, String> {
+    let win = app
+        .get_webview_window("lasso")
+        .ok_or_else(|| "lasso window not available".to_string())?;
+    let _ = win.set_ignore_cursor_events(true);
+    let _ = win.hide();
+    Ok(true)
+}
+
+#[tauri::command]
 fn window_minimize(app: tauri::AppHandle) -> Result<(), String> {
     if let Some(win) = app.get_webview_window("main") {
         win.minimize().map_err(|e| e.to_string())?;
@@ -285,6 +307,8 @@ pub fn run() {
             toggle_native_hud,
             toggle_native_dictate,
             set_lasso_visible,
+            start_region_snip,
+            end_region_snip,
             window_minimize,
             window_toggle_maximize,
             window_hide,
@@ -343,6 +367,11 @@ pub fn run() {
             let _ = app.global_shortcut().on_shortcut("Alt+Shift+D", |app, _shortcut, event| {
                 if event.state() == ShortcutState::Pressed {
                     let _ = set_window_visible(app, "dictate", None, false);
+                }
+            });
+            let _ = app.global_shortcut().on_shortcut("Alt+Shift+S", |app, _shortcut, event| {
+                if event.state() == ShortcutState::Pressed {
+                    let _ = start_region_snip(app.clone());
                 }
             });
 
