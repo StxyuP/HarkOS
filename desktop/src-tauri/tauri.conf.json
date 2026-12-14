@@ -61,6 +61,18 @@
         "resizable": false,
         "center": true,
         "visible": false
+      },
+      {
+        "label": "lasso",
+        "title": "HarkOS Screen Lasso",
+        "url": "lasso.html",
+        "fullscreen": true,
+        "decorations": false,
+        "transparent": true,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "resizable": false,
+        "visible": false
       }
     ],
     "security": {

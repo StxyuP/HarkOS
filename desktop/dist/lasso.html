@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="th">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>HarkOS Screen Lasso</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --ink: #F1ECDF;
+      --muted: #9BA3B4;
+      --midnight: rgba(6, 8, 16, 0.92);
+      --amber: #F29F3D;
+      --sky: #5BA8F7;
+      --emerald: #3DD68C;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100vw; height: 100vh; overflow: hidden; background: transparent;
+      pointer-events: none;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "IBM Plex Sans Thai", sans-serif;
+      color: var(--ink);
+    }
+
+    /* Flying Orb / Knot */
+    .fly-orb {
+      position: fixed; width: 34px; height: 34px; border-radius: 50%;
+      margin-left: -17px; margin-top: -17px;
+      background: radial-gradient(circle at 35% 30%, #FFE0A3 0%, #F29F3D 45%, #3A2208 82%, #060810 100%);
+      box-shadow: 0 0 28px rgba(242, 159, 61, 0.75), 0 0 10px rgba(241, 236, 223, 0.5);
+      border: 1.5px solid rgba(241, 236, 223, 0.7);
+      opacity: 0; left: 90vw; top: 82vh;
+      transition: left 0.55s cubic-bezier(0.22, 1, 0.36, 1), top 0.55s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.22s ease, transform 0.25s ease;
+      z-index: 20;
+    }
+    .fly-orb.visible { opacity: 1; }
+    .fly-orb[data-mode="click"] {
+      background: radial-gradient(circle at 35% 30%, #A3D4FF 0%, #5BA8F7 48%, #102642 84%, #060810 100%);
+      box-shadow: 0 0 28px rgba(91, 168, 247, 0.8);
+    }
+
+    /* Animated Screen Lasso Ring around Target Button */
+    .lasso-box {
+      position: fixed; border-radius: 12px;
+      border: 2.5px solid var(--amber);
+      box-shadow: 0 0 0 4px rgba(242, 159, 61, 0.16), 0 0 24px rgba(242, 159, 61, 0.45), inset 0 0 14px rgba(242, 159, 61, 0.12);
+      opacity: 0; transform: scale(1.18);
+      transition: opacity 0.22s ease, transform 0.32s cubic-bezier(0.22, 1, 0.36, 1), left 0.25s ease, top 0.25s ease, width 0.25s ease, height 0.25s ease;
+      z-index: 15;
+    }
+    .lasso-box.visible { opacity: 1; transform: scale(1); animation: lassoPulse 1.8s ease-in-out infinite; }
+    .lasso-box[data-mode="click"] {
+      border-color: var(--sky);
+      box-shadow: 0 0 0 4px rgba(91, 168, 247, 0.2), 0 0 24px rgba(91, 168, 247, 0.5);
+    }
+    @keyframes lassoPulse {
+      0%, 100% { box-shadow: 0 0 0 4px rgba(242, 159, 61, 0.16), 0 0 22px rgba(242, 159, 61, 0.42); }
+      50% { box-shadow: 0 0 0 8px rgba(242, 159, 61, 0.26), 0 0 32px rgba(242, 159, 61, 0.65); }
+    }
+
+    /* Editorial Warm-Midnight Callout Card */
+    .callout {
+      position: fixed; max-width: 300px;
+      background: var(--midnight);
+      backdrop-filter: blur(20px);
+      -webkit-backdrop-filter: blur(20px);
+      border: 1px solid rgba(241, 236, 223, 0.18);
+      border-radius: 14px; padding: 11px 14px;
+      box-shadow: 0 20px 48px rgba(0, 0, 0, 0.65);
+      opacity: 0; transform: translateY(8px);
+      transition: opacity 0.24s ease, transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+      z-index: 18;
+    }
+    .callout.visible { opacity: 1; transform: translateY(0); }
+    .callout__kicker {
+      font-family: "Consolas", monospace; font-size: 10px; font-weight: 600;
+      letter-spacing: 0.08em; text-transform: uppercase;
+      color: var(--amber); margin-bottom: 3px;
+    }
+    .callout__title {
+      font-size: 14px; font-weight: 600; color: var(--ink); line-height: 1.35;
+    }
+    .callout__note {
+      font-size: 12.5px; color: var(--muted); line-height: 1.45; margin-top: 3px;
+    }
+  </style>
+</head>
+<body>
+  <div class="fly-orb" id="flyOrb"></div>
+  <div class="lasso-box" id="lassoBox"></div>
+  <div class="callout" id="callout">
+    <div class="callout__kicker" id="cKicker">HARKOS · SHOW ME</div>
+    <div class="callout__title" id="cTitle">Target</div>
+    <div class="callout__note" id="cNote"></div>
+  </div>
+
+  <script>
+    const flyOrb = document.getElementById('flyOrb');
+    const lassoBox = document.getElementById('lassoBox');
+    const callout = document.getElementById('callout');
+    const cKicker = document.getElementById('cKicker');
+    const cTitle = document.getElementById('cTitle');
+    const cNote = document.getElementById('cNote');
+    const invoke = (cmd, args = {}) => window.__TAURI_INTERNALS__?.invoke(cmd, args).catch(() => {});
+
+    let hideTimer = null;
+
+    function clearLasso() {
+      flyOrb.classList.remove('visible');
+      lassoBox.classList.remove('visible');
+      callout.classList.remove('visible');
+      setTimeout(() => invoke('set_lasso_visible', { visible: false }), 260);
+    }
+
+    function showLasso(meta) {
+      if (!meta || typeof meta.x !== 'number') return;
+      clearTimeout(hideTimer);
+      invoke('set_lasso_visible', { visible: true });
+
+      const pad = 6;
+      const x = Math.max(4, meta.x - pad);
+      const y = Math.max(4, meta.y - pad);
+      const w = Math.max(24, (meta.w || 40) + pad * 2);
+      const h = Math.max(24, (meta.h || 28) + pad * 2);
+      const mode = meta.mode || 'point';
+
+      flyOrb.dataset.mode = mode;
+      lassoBox.dataset.mode = mode;
+
+      // Fly Orb to top-left corner of the lassoed target
+      flyOrb.classList.add('visible');
+      requestAnimationFrame(() => {
+        flyOrb.style.left = `${x - 6}px`;
+        flyOrb.style.top = `${y - 6}px`;
+      });
+
+      lassoBox.style.left = `${x}px`;
+      lassoBox.style.top = `${y}px`;
+      lassoBox.style.width = `${w}px`;
+      lassoBox.style.height = `${h}px`;
+      lassoBox.classList.add('visible');
+
+      cKicker.textContent = mode === 'click' ? 'HARKOS · ACTING' : 'HARKOS · SHOW ME';
+      cTitle.textContent = meta.label || 'Target';
+      cNote.textContent = meta.note || '';
+
+      // Position callout card smartly without clipping off viewport
+      const vw = window.innerWidth || 1920;
+      const vh = window.innerHeight || 1080;
+      const cx = Math.min(vw - 316, Math.max(12, x));
+      const belowY = y + h + 14;
+      const cy = belowY + 110 < vh ? belowY : Math.max(12, y - 96);
+      callout.style.left = `${cx}px`;
+      callout.style.top = `${cy}px`;
+      callout.classList.add('visible');
+
+      const dur = Math.max(1200, Math.min(15000, Number(meta.duration_ms) || 6500));
+      hideTimer = setTimeout(clearLasso, dur);
+    }
+
+    try {
+      const es = new EventSource('http://127.0.0.1:7865/api/plugins/hark/stream');
+      es.onmessage = ev => {
+        try {
+          const d = JSON.parse(ev.data || '{}');
+          if (d.kind === 'lasso' && d.meta) showLasso(d.meta);
+        } catch (_) {}
+      };
+    } catch (_) {}
+
+    window.__lassoDemo = { showLasso, clearLasso };
+  </script>
+</body>
+</html>

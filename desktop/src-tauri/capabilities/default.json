@@ -2,7 +2,7 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "Default window, tray, HUD, and native orb permissions for HarkOS",
-  "windows": ["main", "orb", "hud", "dictate"],
+  "windows": ["main", "orb", "hud", "dictate", "lasso"],
   "permissions": [
     "core:default",
     "core:window:allow-show",

@@ -183,6 +183,20 @@ fn toggle_native_dictate(app: tauri::AppHandle, enabled: Option<bool>) -> Result
 }
 
 #[tauri::command]
+fn set_lasso_visible(app: tauri::AppHandle, visible: bool) -> Result<bool, String> {
+    let win = app
+        .get_webview_window("lasso")
+        .ok_or_else(|| "lasso window not available".to_string())?;
+    let _ = win.set_ignore_cursor_events(true);
+    if visible {
+        let _ = win.show();
+    } else {
+        let _ = win.hide();
+    }
+    Ok(visible)
+}
+
+#[tauri::command]
 fn window_minimize(app: tauri::AppHandle) -> Result<(), String> {
     if let Some(win) = app.get_webview_window("main") {
         win.minimize().map_err(|e| e.to_string())?;
@@ -253,6 +267,7 @@ pub fn run() {
             toggle_native_orb,
             toggle_native_hud,
             toggle_native_dictate,
+            set_lasso_visible,
             window_minimize,
             window_toggle_maximize,
             window_hide,
@@ -264,6 +279,10 @@ pub fn run() {
             let child = spawn_backend();
             if let Ok(mut guard) = app.state::<BackendChild>().0.lock() {
                 *guard = child;
+            }
+
+            if let Some(lasso) = app.get_webview_window("lasso") {
+                let _ = lasso.set_ignore_cursor_events(true);
             }
 
             // Silent backend watchdog: revive local engine if it exits unexpectedly
