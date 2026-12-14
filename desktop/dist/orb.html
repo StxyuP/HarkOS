@@ -38,38 +38,51 @@
     .orb-shell:active { cursor: grabbing; }
     .halo {
       position: absolute; inset: -14px; border-radius: 50%;
-      background: radial-gradient(circle, rgba(77, 166, 255, 0.25) 0%, rgba(242, 159, 61, 0.08) 48%, transparent 72%);
-      filter: blur(10px); transition: all 0.25s ease; pointer-events: none;
+      background: conic-gradient(from 40deg, #F29F3D, #FF6B35, #FFD28A, #F29F3D, #B85A18, #F29F3D);
+      filter: blur(11px); opacity: 0.78;
+      animation: spinCorona 14s linear infinite;
+      transition: all 0.25s ease; pointer-events: none;
     }
+    @keyframes spinCorona { to { transform: rotate(360deg); } }
     .stage[data-mood="listening"] .halo {
-      background: radial-gradient(circle, rgba(242, 159, 61, 0.38) 0%, rgba(77, 166, 255, 0.15) 55%, transparent 75%);
-      animation: pulseHalo 1.2s ease-in-out infinite;
+      opacity: 0.96; animation: spinCorona 5s linear infinite, pulseHalo 1.1s ease-in-out infinite;
+    }
+    .stage[data-mood="working"] .halo {
+      background: conic-gradient(from 0deg, #4DA6FF, #F29F3D, #FFD28A, #4DA6FF);
+      opacity: 0.92; animation: spinCorona 4s linear infinite;
     }
     .stage[data-mood="approval"] .halo {
-      background: radial-gradient(circle, rgba(242, 159, 61, 0.5) 0%, transparent 72%);
-      animation: pulseHalo 0.9s ease-in-out infinite;
+      background: conic-gradient(from 0deg, #FFD28A, #F29F3D, #FF6B35, #FFD28A);
+      opacity: 1; animation: pulseHalo 0.85s ease-in-out infinite;
     }
-    .stage[data-mood="done"] .halo { background: radial-gradient(circle, rgba(61, 214, 140, 0.48) 0%, transparent 72%); }
-    .stage[data-mood="error"] .halo { background: radial-gradient(circle, rgba(241, 106, 106, 0.5) 0%, transparent 72%); }
-    @keyframes pulseHalo { 0%, 100% { transform: scale(0.94); opacity: 0.8; } 50% { transform: scale(1.12); opacity: 1; } }
+    .stage[data-mood="done"] .halo { background: radial-gradient(circle, rgba(61, 214, 140, 0.72) 0%, transparent 72%); animation: none; }
+    .stage[data-mood="error"] .halo { background: radial-gradient(circle, rgba(241, 106, 106, 0.75) 0%, transparent 72%); animation: none; }
+    @keyframes pulseHalo { 0%, 100% { transform: scale(0.95); opacity: 0.82; } 50% { transform: scale(1.1); opacity: 1; } }
 
     .core {
       width: 78px; height: 78px; border-radius: 50%; position: relative; z-index: 2;
-      background: radial-gradient(circle at 34% 28%, #8AC8FF 0%, #357CF6 38%, #182235 76%, #0B0D12 100%);
-      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55), inset 0 -8px 18px rgba(242, 159, 61, 0.26);
-      border: 1px solid rgba(255, 255, 255, 0.18);
-      transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), background 0.25s ease;
-      animation: breathe 4s ease-in-out infinite;
+      background: radial-gradient(circle at 35% 30%, #1D2130 0%, #07090E 68%, #030407 100%);
+      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.7), inset 0 0 18px rgba(242, 159, 61, 0.28), 0 0 22px rgba(242, 159, 61, 0.55);
+      border: 1.8px solid rgba(255, 210, 138, 0.85);
+      transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.25s ease, box-shadow 0.25s ease;
+      animation: breathe 4.2s ease-in-out infinite;
+    }
+    .stage[data-mood="working"] .core {
+      border-color: rgba(138, 200, 255, 0.88);
+      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.7), inset 0 0 18px rgba(77, 166, 255, 0.3), 0 0 24px rgba(77, 166, 255, 0.5);
     }
     .stage[data-mood="approval"] .core {
-      background: radial-gradient(circle at 34% 28%, #FFD28A 0%, #F29F3D 45%, #3B240C 82%, #0B0D12 100%);
+      border-color: #FFD28A;
+      box-shadow: 0 0 28px rgba(242, 159, 61, 0.85), inset 0 0 20px rgba(242, 159, 61, 0.45);
     }
     .stage[data-mood="done"] .core {
-      background: radial-gradient(circle at 34% 28%, #8CF0BE 0%, #3DD68C 42%, #103324 82%, #0B0D12 100%);
+      border-color: #3DD68C;
+      box-shadow: 0 0 26px rgba(61, 214, 140, 0.7), inset 0 0 18px rgba(61, 214, 140, 0.35);
       transform: scale(1.06);
     }
     .stage[data-mood="error"] .core {
-      background: radial-gradient(circle at 34% 28%, #FFA3A3 0%, #F16A6A 42%, #3A1318 82%, #0B0D12 100%);
+      border-color: #F16A6A;
+      box-shadow: 0 0 26px rgba(241, 106, 106, 0.75), inset 0 0 18px rgba(241, 106, 106, 0.35);
     }
     @keyframes breathe { 0%, 100% { transform: scale(0.97); } 50% { transform: scale(1.02); } }
 
