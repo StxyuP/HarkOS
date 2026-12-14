@@ -88,6 +88,7 @@ EXPECTED_ROUTES = [
     ("POST", "/orb/overlay/toggle"),
     ("POST", "/orb/point_ask"),
     ("POST", "/persona"),
+    ("POST", "/quick"),
     ("POST", "/session"),
     ("POST", "/settings"),
     ("POST", "/settings/import"),
@@ -123,7 +124,7 @@ def test_hark_api_route_surface_is_pinned():
         "If this is an intentional route change, update EXPECTED_ROUTES "
         "in tests/test_api_routes_snapshot.py in the same commit."
     )
-    assert len(actual) == 68
+    assert len(actual) == 69
 
 
 @pytest.mark.parametrize("method,path", EXPECTED_ROUTES)

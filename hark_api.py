@@ -541,6 +541,29 @@ def _set_autostart(enabled: bool) -> dict[str, Any]:
         return {"enabled": False, "error": str(exc)}
 
 
+@router.post("/quick")
+async def post_quick(body: Optional[dict[str, Any]] = None) -> dict[str, Any]:
+    """Execute an offline Thai+English deterministic quick command with 0 LLM tokens."""
+    import re as _re
+    payload = body if isinstance(body, dict) else {}
+    text = str(payload.get("text") or "").strip()
+    if not text:
+        raise HttpError(400, "text is required")
+    from hark.tools.quick_command import parse_quick_command
+    parsed = parse_quick_command(text)
+    fallback_open = bool(payload.get("fallback_open", True))
+    if parsed is None:
+        if not fallback_open:
+            return {"ok": True, "matched": False, "text": text}
+        clean_open = _re.sub(r"^open\s+", "", text, flags=_re.I).strip() or text
+        parsed = {"action": "open", "target": clean_open}
+        matched = False
+    else:
+        matched = True
+    res = await asyncio.to_thread(_core().run_tool, "act", parsed, {"source": "quick_hud"})
+    return {"ok": "error" not in res, "matched": matched, "parsed": parsed, "result": res}
+
+
 @router.post("/hud/toggle")
 async def post_hud_toggle(body: Optional[dict[str, Any]] = None) -> dict[str, Any]:
     global _HUD_VISIBLE

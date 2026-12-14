@@ -390,9 +390,11 @@ pub fn run() {
             let hud_item = MenuItem::with_id(app, "hud", "Toggle Mini HUD", true, None::<&str>)?;
             let orb_item = MenuItem::with_id(app, "orb", "Toggle Floating Orb", true, None::<&str>)?;
             let dictate_item = MenuItem::with_id(app, "dictate", "Toggle Dictate Pill", true, None::<&str>)?;
+            let quickpill_item = MenuItem::with_id(app, "quickpill", "Quick Actions (Alt+Q)", true, None::<&str>)?;
+            let snip_item = MenuItem::with_id(app, "snip", "Region Snip & OCR (Alt+Shift+S)", true, None::<&str>)?;
             let stealth_item = MenuItem::with_id(app, "stealth", "Toggle Stealth (Hide from Screen Share)", true, None::<&str>)?;
             let quit_item = MenuItem::with_id(app, "quit", "Quit HarkOS", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&open_item, &hud_item, &orb_item, &dictate_item, &stealth_item, &quit_item])?;
+            let menu = Menu::with_items(app, &[&open_item, &hud_item, &orb_item, &dictate_item, &quickpill_item, &snip_item, &stealth_item, &quit_item])?;
 
             let mut tray_builder = TrayIconBuilder::new()
                 .tooltip("HarkOS")
@@ -407,6 +409,12 @@ pub fn run() {
                     }
                     "dictate" => {
                         let _ = set_window_visible(app, "dictate", None, false);
+                    }
+                    "quickpill" => {
+                        let _ = set_window_visible(app, "quickpill", None, true);
+                    }
+                    "snip" => {
+                        let _ = start_region_snip(app.clone());
                     }
                     "stealth" => {
                         let next = !STEALTH_MODE.load(Ordering::Relaxed);

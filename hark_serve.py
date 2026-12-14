@@ -511,6 +511,13 @@ def main(argv: list[str] | None = None) -> int:
 
     launch_url = f"{url}/?mode=dictate" if args.dictate_only else url
     srv_ref: list[Any] = [None]
+    clip_watcher = None
+    if os.name == "nt":
+        try:
+            from hark.tools.win_system import start_clipboard_watcher
+            clip_watcher = start_clipboard_watcher(interval=0.5)
+        except Exception:
+            clip_watcher = None
 
     print(f"HarkOS local engine listening on {launch_url} (Ctrl+C to stop)")
     try:
@@ -526,6 +533,8 @@ def main(argv: list[str] | None = None) -> int:
             on_server=lambda s: srv_ref.__setitem__(0, s),
         )
     finally:
+        if clip_watcher is not None:
+            clip_watcher.stop()
         if listener is not None:
             listener.stop()
         mcp_mod = sys.modules.get("hark_mcp")

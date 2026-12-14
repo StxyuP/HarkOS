@@ -253,7 +253,7 @@ def _act_validate(args: dict[str, Any], _ctx: Any) -> Optional[dict[str, Any]]:
         action = _ACT_ACTION_ALIASES.get(raw_action, raw_action)
         if action != raw_action and isinstance(args, dict):
             args["action"] = action
-    valid = {"open", "apps", "focus", "click", "double_click", "right_click", "drag", "scroll", "type", "hotkey", "media", "window", "windows", "tab", "system"}
+    valid = {"open", "apps", "focus", "click", "double_click", "right_click", "drag", "scroll", "type", "hotkey", "media", "window", "windows", "tab", "system", "visual_click", "visual_point", "chain"}
     if action not in valid:
         return _invalid("act", f"act action must be one of: {', '.join(sorted(valid))}.")
     if action in ("click", "double_click", "right_click"):

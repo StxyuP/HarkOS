@@ -136,62 +136,6 @@
       };
     } catch (_) {}
 
-    function parseHudCommand(raw) {
-      const q = String(raw || '').trim();
-      const lo = q.toLowerCase();
-      let m;
-      if ((m = lo.match(/^(?:snap\s+)?(left|right|top|bottom)(?:\s+(.+))?$/))) {
-        return { action: 'window', op: `snap_${m[1]}`, target: (m[2] || '').trim() };
-      }
-      if ((m = lo.match(/^(center|max|maximize|min|minimize|restore|pin|unpin)(?:\s+(.+))?$/))) {
-        return { action: 'window', op: m[1], target: (m[2] || '').trim() };
-      }
-      if ((m = lo.match(/^(?:opacity|alpha|transparent|โปร่งใส)\s+(\d{1,3})(?:\s+(.+))?$/))) {
-        return { action: 'window', op: 'opacity', value: Number(m[1]), target: (m[2] || '').trim() };
-      }
-      if ((m = q.match(/^(?:tile|split|แบ่งจอ)\s+(.+)$/i))) {
-        return { action: 'window', op: 'tile_pair', target: m[1].trim() };
-      }
-      if ((m = lo.match(/^desktop\s+(left|right|new)$/))) {
-        return { action: 'window', op: `desktop_${m[1]}` };
-      }
-      if ((m = lo.match(/^(?:vol|volume|ปรับเสียง)\s+(\d{1,3})%?$/))) {
-        return { action: 'system', op: 'volume', value: Number(m[1]) };
-      }
-      if ((m = lo.match(/^(?:brightness|ปรับแสง)\s+(\d{1,3})%?$/))) {
-        return { action: 'system', op: 'brightness', value: Number(m[1]) };
-      }
-      if (/^(?:mute|ปิดเสียง)$/.test(lo)) return { action: 'system', op: 'mute' };
-      if (/^(?:unmute|เปิดเสียง)$/.test(lo)) return { action: 'system', op: 'unmute' };
-      if (/^(?:lock|ล็อกหน้าจอ|ล็อคหน้าจอ)$/.test(lo)) return { action: 'system', op: 'lock' };
-      if (/^(?:battery|แบต|แบตเตอรี่)$/.test(lo)) return { action: 'system', op: 'battery' };
-      if (/^(?:dnd|ห้ามรบกวน)$/.test(lo)) return { action: 'system', op: 'dnd', value: 'toggle' };
-      if (/^(?:dark(?:\s*mode)?|โหมดมืด)$/.test(lo)) {
-        return { action: 'system', op: 'dark_mode', value: 'toggle' };
-      }
-      if (/^(?:network|wifi|เน็ต)$/.test(lo)) {
-        return { action: 'system', op: 'network' };
-      }
-      if (/^(?:brief|สรุปสถานะ)$/.test(lo)) {
-        return { action: 'system', op: 'brief' };
-      }
-      if ((m = q.match(/^(?:capture|จด|บันทึก)\s+(.+)$/i))) {
-        return { action: 'system', op: 'capture', value: m[1].trim() };
-      }
-      if (/^(?:แก้คำ|แก้คำผิด|fix grammar)$/.test(lo)) return { action: 'system', op: 'transform_selection', value: 'fix_grammar' };
-      if (/^(?:แปลอังกฤษ|translate en)$/.test(lo)) return { action: 'system', op: 'transform_selection', value: 'translate_en' };
-      if (/^(?:แปลไทย|translate th)$/.test(lo)) return { action: 'system', op: 'transform_selection', value: 'translate_th' };
-      if (/^(?:screenshot|แคปจอ)(?:\s+(window|desktop|cursor))?$/.test(lo)) {
-        const mode = lo.split(/\s+/)[1] || 'desktop';
-        return { action: 'system', op: 'screenshot_save', value: mode };
-      }
-      if (/^(?:play|pause|next|prev|previous|หยุดเพลง|เพลงถัดไป)$/.test(lo)) {
-        const map = { previous: 'prev', 'หยุดเพลง': 'pause', 'เพลงถัดไป': 'next' };
-        return { action: 'media', target: map[lo] || lo };
-      }
-      return { action: 'open', target: q.replace(/^open\s+/i, '').trim() || q };
-    }
-
     document.getElementById('cmdForm').addEventListener('submit', async e => {
       e.preventDefault();
       const q = inputEl.value.trim();
@@ -203,19 +147,19 @@
         await setStealth(arg);
         return;
       }
-      const actArgs = parseHudCommand(q);
-      setPhase('working', `${actArgs.action}${actArgs.op ? '.' + actArgs.op : ''}`, q);
+      setPhase('working', 'Running command…', q);
       try {
-        const res = await fetch('http://127.0.0.1:7865/api/plugins/hark/tool', {
+        const res = await fetch('http://127.0.0.1:7865/api/plugins/hark/quick', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ name: 'act', args: actArgs }),
+          body: JSON.stringify({ text: q, fallback_open: true }),
         });
         const body = await res.json().catch(() => ({}));
-        if (res.ok && !body.error) {
-          setPhase('done', 'Completed', JSON.stringify(body).slice(0, 140));
+        const label = body.parsed ? `${body.parsed.action}${body.parsed.op ? '.' + body.parsed.op : ''}` : 'Completed';
+        if (res.ok && body.ok && !(body.result && body.result.error)) {
+          setPhase('done', label, JSON.stringify(body.result || body).slice(0, 140));
         } else {
-          setPhase('error', 'Error', body.error || `HTTP ${res.status}`);
+          setPhase('error', 'Error', (body.result && body.result.error) || body.error || `HTTP ${res.status}`);
         }
       } catch (err) {
         setPhase('error', 'Connection error', String(err.message || err));
