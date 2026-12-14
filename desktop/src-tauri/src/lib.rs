@@ -1,8 +1,11 @@
 use std::net::TcpStream;
 use std::path::PathBuf;
 use std::process::{Child, Command};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
+
+static SHUTTING_DOWN: AtomicBool = AtomicBool::new(false);
 
 use tauri::{
     menu::{Menu, MenuItem},
@@ -263,6 +266,27 @@ pub fn run() {
                 *guard = child;
             }
 
+            // Silent backend watchdog: revive local engine if it exits unexpectedly
+            let app_handle_wd = app.handle().clone();
+            std::thread::spawn(move || loop {
+                std::thread::sleep(Duration::from_secs(5));
+                if SHUTTING_DOWN.load(Ordering::Relaxed) {
+                    break;
+                }
+                if is_backend_listening() {
+                    continue;
+                }
+                if let Ok(mut guard) = app_handle_wd.state::<BackendChild>().0.lock() {
+                    let needs_restart = match guard.as_mut() {
+                        Some(c) => matches!(c.try_wait(), Ok(Some(_))),
+                        None => true,
+                    };
+                    if needs_restart && !SHUTTING_DOWN.load(Ordering::Relaxed) {
+                        *guard = spawn_backend();
+                    }
+                }
+            });
+
             // Native global hotkeys (best-effort; never crash if another app owns a combo)
             let _ = app.global_shortcut().on_shortcut("Ctrl+Shift+H", |app, _shortcut, event| {
                 if event.state() == ShortcutState::Pressed {
@@ -307,6 +331,7 @@ pub fn run() {
                         let _ = set_window_visible(app, "dictate", None, false);
                     }
                     "quit" => {
+                        SHUTTING_DOWN.store(true, Ordering::Relaxed);
                         stop_backend(&app.state::<BackendChild>());
                         app.exit(0);
                     }
@@ -358,6 +383,7 @@ pub fn run() {
 
     app.run(|app_handle, event| {
         if let RunEvent::Exit = event {
+            SHUTTING_DOWN.store(true, Ordering::Relaxed);
             stop_backend(&app_handle.state::<BackendChild>());
         }
     });
