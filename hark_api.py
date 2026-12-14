@@ -560,7 +560,7 @@ async def post_quick(body: Optional[dict[str, Any]] = None) -> dict[str, Any]:
         matched = False
     else:
         matched = True
-    res = await asyncio.to_thread(_core().run_tool, "act", parsed, {"source": "quick_hud"})
+    res = await asyncio.to_thread(_core().run_server_tool, "act", parsed, {"source": "quick_hud"})
     return {"ok": "error" not in res, "matched": matched, "parsed": parsed, "result": res}
 
 
