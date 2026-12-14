@@ -305,7 +305,8 @@ def build_system_instruction(
         "(2) If a window or tab misses, read 'available_windows' or 'tabs' from the error payload and retry immediately with the exact name — or call act(action='open') first if the app is closed, then snap/focus it. "
         "(3) Chain read-only checks freely before acting; never guess blindly. "
         "(4) Always resolve website names, abbreviations, or Thai transliterations into full https:// URLs yourself (e.g. https://www.facebook.com, https://www.instagram.com) and pass English app/process names for Windows apps/windows. "
-        "(5) For multi-step desktop sequences (e.g. open URL + snap window + open music), batch them into a single act(action='chain', actions=[...]) call instead of multiple turns."
+        "(5) For multi-step desktop sequences (e.g. open URL + snap window + open music), batch them into a single act(action='chain', actions=[...]) call instead of multiple turns. "
+        "(6) For any visible app or web UI without DOM/UIA (LINE, Discord, Telegram, Chrome/Brave, games, new apps), use act(action='visual_click', target='<what to click>', text='<optional text to type>')."
     )
     carried = carry_over_fn(str(context.get("carry_over") or ""))
     if carried:

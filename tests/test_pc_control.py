@@ -339,3 +339,41 @@ def test_act_chain_batch_and_mutating_classification():
     # 4. Mutating classification propagates from any mutating child step
     assert _act_mutating({"action": "chain", "actions": [{"action": "open", "target": "x"}]}, {}) is False
     assert _act_mutating({"action": "chain", "actions": [{"action": "open", "target": "x"}, {"action": "drag"}]}, {}) is True
+
+
+def test_visual_grounding_bbox_math_and_click():
+    from hark.tools.tool_dispatch import _act_mutating
+    from hark.tools.visual_grounding import bbox_to_screen_point, parse_bbox_response, visual_click
+
+    # 1. Parse JSON and fenced JSON
+    parsed = parse_bbox_response('```json\n{"found": true, "box_2d": [200, 400, 400, 600], "label": "Send"}\n```')
+    assert parsed == {"found": True, "box_2d": [200, 400, 400, 600], "label": "Send"}
+    assert parse_bbox_response('{"found": false, "reason": "hidden"}') == {"found": False, "reason": "hidden"}
+
+    # 2. Exact coordinate math: window [100, 200, 1100, 700] (w=1000, h=500), box [200, 400, 400, 600] -> center (500/1000, 300/1000) -> (600, 350)
+    assert bbox_to_screen_point([200, 400, 400, 600], [100, 200, 1100, 700]) == (600, 350)
+
+    # 3. End-to-end visual_click with mocked capture + locate + click + type
+    clicked = []
+    typed = []
+    res = visual_click(
+        "Send button",
+        type_text="hello",
+        capture_fn=lambda **kw: {"image": "AA==", "mime": "image/jpeg", "rect": [100, 200, 1100, 700], "window": "LINE"},
+        locate_fn=lambda img, mime, tgt: {"found": True, "box_2d": [200, 400, 400, 600], "label": "Send"},
+        click_fn=lambda x, y, **kw: (clicked.append((x, y)), {"status": "clicked"})[1],
+        type_fn=lambda txt: (typed.append(txt), {"status": "typed"})[1],
+    )
+    assert res["status"] == "clicked" and res["x"] == 600 and res["y"] == 350 and res["typed"] == "hello"
+    assert clicked == [(600, 350)] and typed == ["hello"]
+
+    # 4. Not-found returns clean error without clicking
+    res_miss = visual_click(
+        "Missing icon",
+        capture_fn=lambda **kw: {"image": "AA==", "mime": "image/jpeg", "rect": [0, 0, 1000, 1000], "window": "Discord"},
+        locate_fn=lambda img, mime, tgt: {"found": False, "reason": "not visible"},
+    )
+    assert "error" in res_miss and "not visible" in res_miss["error"]
+
+    # 5. Mutating classification
+    assert _act_mutating({"action": "visual_click", "target": "Send"}, {}) is True

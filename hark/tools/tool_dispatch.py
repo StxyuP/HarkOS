@@ -320,7 +320,7 @@ def _act_mutating(args: dict[str, Any], _ctx: dict[str, Any]) -> bool:
                 k in keys for k in ("enter", "return", "f4", "delete")):
             return True
         return False
-    if action == "drag":
+    if action in ("drag", "visual_click"):
         return True
     if action == "chain":
         raw_steps = args.get("actions") if isinstance(args.get("actions"), list) else args.get("steps")
@@ -433,6 +433,19 @@ def v3_act(
         op = str(args.get("op") or args.get("kind") or "")
         val = args["value"] if "value" in args else (args["amount"] if "amount" in args else args.get("text"))
         res = os_control(op=op, value=val, target=str(args.get("target") or args.get("name") or ""))
+    elif action == "visual_click":
+        from hark.tools.visual_grounding import visual_click
+        target = str(args.get("target") or args.get("name") or "").strip()
+        btn = "right" if str(args.get("op") or "").lower() == "right" else "left"
+        clicks = 2 if str(args.get("op") or "").lower() == "double" else 1
+        res = visual_click(
+            target,
+            window=str(args.get("browser") or ""),
+            button=btn,
+            clicks=clicks,
+            type_text=str(args.get("text") or ""),
+            guard=mouse_guard,
+        )
     elif action == "chain":
         import time as _time
         raw_steps = args.get("actions") if isinstance(args.get("actions"), list) else args.get("steps")
