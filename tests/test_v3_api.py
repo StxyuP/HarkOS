@@ -350,39 +350,9 @@ def test_serve_js_route_traversal_guard_and_app_launcher(tmp_path, monkeypatch, 
     t2 = client.post("/api/plugins/hark/dictate/toggle", json={"mode": "smart"})
     assert t2.status_code == 200 and t2.json()["recording"] is False and "ทดสอบ dictate toggle" in t2.json()["text"]
 
-    # _run_stdlib_server was removed completely
+    # _run_stdlib_server and legacy browser-app launcher were removed completely
     assert not hasattr(serve, "_run_stdlib_server")
-
-    # launch_desktop_app prefers msedge --app=<url>, then chrome, then webbrowser fallback
-    launched_cmds: list[list[str]] = []
-    opened_urls: list[str] = []
-
-    res_edge = serve.launch_desktop_app(
-        "http://127.0.0.1:7865",
-        which_fn=lambda name: r"C:\Edge\msedge.exe" if name == "msedge" else None,
-        popen_fn=lambda cmd, **kw: launched_cmds.append(cmd),
-        open_browser_fn=lambda u, **kw: opened_urls.append(u),
-    )
-    assert res_edge == "msedge"
-    assert launched_cmds[-1] == [r"C:\Edge\msedge.exe", "--app=http://127.0.0.1:7865"]
-
-    res_chrome = serve.launch_desktop_app(
-        "http://127.0.0.1:7865",
-        which_fn=lambda name: r"C:\Chrome\chrome.exe" if name == "chrome" else None,
-        popen_fn=lambda cmd, **kw: launched_cmds.append(cmd),
-        open_browser_fn=lambda u, **kw: opened_urls.append(u),
-    )
-    assert res_chrome == "chrome"
-    assert launched_cmds[-1] == [r"C:\Chrome\chrome.exe", "--app=http://127.0.0.1:7865"]
-
-    res_fb = serve.launch_desktop_app(
-        "http://127.0.0.1:7865",
-        which_fn=lambda name: None,
-        popen_fn=lambda cmd, **kw: launched_cmds.append(cmd),
-        open_browser_fn=lambda u, **kw: opened_urls.append(u),
-    )
-    assert res_fb == "browser"
-    assert opened_urls == ["http://127.0.0.1:7865"]
+    assert not hasattr(serve, "launch_desktop_app")
 
 
 def test_canonical_v3_tools_and_ask_web_progress_events(tmp_path, monkeypatch, serve_full_app):

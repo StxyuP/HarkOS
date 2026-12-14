@@ -24,7 +24,6 @@ import subprocess
 import sys
 import threading
 from typing import Any, Callable, Optional
-import webbrowser
 
 ROOT = Path(__file__).resolve().parent
 DEVDEPS = ROOT / ".devdeps"
@@ -123,55 +122,6 @@ def _windows_browser_candidates(*relative_parts: str) -> tuple[Path, ...]:
             seen.add(key)
             candidates.append(candidate)
     return tuple(candidates)
-
-
-def _find_app_browser(which_fn: Callable[[str], Optional[str]] = shutil.which) -> tuple[str, str]:
-    """Locate Microsoft Edge or Google Chrome executable for frameless ``--app=`` mode."""
-    for kind, names, win_paths in (
-        (
-            "msedge",
-            ("msedge", "msedge.exe"),
-            _windows_browser_candidates("Microsoft", "Edge", "Application", "msedge.exe"),
-        ),
-        (
-            "chrome",
-            ("chrome", "chrome.exe", "google-chrome", "chromium"),
-            _windows_browser_candidates("Google", "Chrome", "Application", "chrome.exe"),
-        ),
-    ):
-        for candidate in names:
-            found = which_fn(candidate)
-            if found:
-                return kind, found
-        if os.name == "nt" and which_fn is shutil.which:
-            for p in win_paths:
-                if p.is_file():
-                    return kind, str(p)
-    return "", ""
-
-
-def launch_desktop_app(
-    url: str,
-    *,
-    which_fn: Callable[[str], Optional[str]] = shutil.which,
-    popen_fn: Callable[..., object] = subprocess.Popen,
-    open_browser_fn: Callable[..., object] = webbrowser.open,
-) -> str:
-    """Launch a frameless Edge/Chrome Desktop App window, falling back to the default browser."""
-    kind, exe = _find_app_browser(which_fn=which_fn)
-    if exe:
-        try:
-            popen_fn(
-                [exe, f"--app={url}"],
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
-            return kind
-        except OSError:
-            pass
-    open_browser_fn(url, new=2)
-    return "browser"
 
 
 # ---------------------------------------------------------------------------
@@ -498,11 +448,6 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Run hark as a lightweight standalone voice server.")
     parser.add_argument("--host", default="127.0.0.1", help="Bind address (default 127.0.0.1)")
     parser.add_argument("--port", type=int, default=int(os.environ.get("HARK_PORT", "7865")), help="Port (default 7865)")
-    parser.add_argument("--open", action="store_true", help="Open the voice console in your default browser")
-    parser.add_argument("--app", action="store_true", help="Launch in frameless Edge/Chrome Desktop App window")
-    parser.add_argument("--overlay", action="store_true", help="Launch Floating Desktop Orb overlay on startup (default off)")
-    parser.add_argument("--hud", action="store_true", help="Show the Mini System HUD on startup")
-    parser.add_argument("--tray", action="store_true", help="Run silently with a Windows System Tray icon and single-instance lock")
     parser.add_argument("--dictate-only", action="store_true", help="Open directly in isolated Dictate (STT-only) mode")
     parser.add_argument("--hotkey", default=None, help="Override global call toggle hotkey (default from settings)")
     parser.add_argument("--mute-hotkey", default=None, help="Override global mute toggle hotkey (default from settings)")
