@@ -90,27 +90,16 @@ def test_key_vault_and_desktop_rest_endpoints(tmp_path: Path, monkeypatch, clien
     )
     assert del_res.status_code == 200 and del_res.json()["removed"] is True
 
-    # Mock HUD & Tray so host GUI / Registry are never touched
-    import hark.hud as hud_mod
-    import hark.tray as tray_mod
-
-    hud_state = {"visible": False}
-    fake_hud = type("FakeHud", (), {
-        "attach_core": staticmethod(lambda _c: None),
-        "show": staticmethod(lambda **_kw: hud_state.__setitem__("visible", True)),
-        "hide": staticmethod(lambda: hud_state.__setitem__("visible", False)),
-        "toggle": staticmethod(lambda: hud_state.__setitem__("visible", not hud_state["visible"])),
-        "is_visible": staticmethod(lambda: hud_state["visible"]),
-    })()
-    monkeypatch.setattr(hud_mod, "HUD", fake_hud)
+    # Mock autostart so host Registry is never touched; /hud/toggle is pure native event
+    monkeypatch.setattr(hark_api, "_HUD_VISIBLE", False)
     hud_r = client.post("/api/plugins/hark/hud/toggle", json={})
     assert hud_r.status_code == 200 and hud_r.json()["visible"] is True
 
     auto_state = {"enabled": False}
-    monkeypatch.setattr(tray_mod, "get_autostart", lambda: auto_state["enabled"])
+    monkeypatch.setattr(hark_api, "_get_autostart", lambda: auto_state["enabled"])
     monkeypatch.setattr(
-        tray_mod,
-        "set_autostart",
+        hark_api,
+        "_set_autostart",
         lambda en: auto_state.__setitem__("enabled", bool(en)) or {"status": "ok", "enabled": auto_state["enabled"]},
     )
     auto_get = client.get("/api/plugins/hark/desktop/autostart")
@@ -143,7 +132,6 @@ def test_redesign_ui_palette_and_contracts():
     html = (ROOT / "src/standalone/index.html").read_text(encoding="utf-8")
     css = (ROOT / "src/standalone/app.css").read_text(encoding="utf-8")
     settings_js = (ROOT / "src/standalone/js/views/settings.js").read_text(encoding="utf-8")
-    hud_py = (ROOT / "hark/hud.py").read_text(encoding="utf-8")
 
     assert "safety tiers" not in html.lower()
     assert 'id="keyVaultSection"' in html
@@ -154,4 +142,3 @@ def test_redesign_ui_palette_and_contracts():
     assert "settingsAutostartSwitch" in settings_js
     assert "--bg-surface: #fbf9f4;" in css  # Warm-Paper light theme, non-#ffffff
     assert "--bg-canvas: #0e1015;" in css
-    assert '"#0e1015"' in hud_py and '"#e8a849"' in hud_py  # Cross-surface parity

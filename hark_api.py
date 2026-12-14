@@ -499,42 +499,78 @@ async def post_promote_pool_key(key_id: str, request: Request) -> dict[str, Any]
     return {"ok": True, "promoted": bool(promoted), "pool": pool_entries}
 
 
+_HUD_VISIBLE = False
+_AUTOSTART_REG_PATH = r"Software\Microsoft\Windows\CurrentVersion\Run"
+_AUTOSTART_VALUE_NAME = "HarkOS"
+
+
+def _default_autostart_command() -> str:
+    exe = Path(sys.executable).resolve()
+    serve = Path(__file__).resolve().parent / "hark_serve.py"
+    return f'"{exe}" "{serve}" --native-app'
+
+
+def _get_autostart() -> bool:
+    if os.name != "nt":
+        return False
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, _AUTOSTART_REG_PATH, 0, winreg.KEY_READ) as key:
+            val, _ = winreg.QueryValueEx(key, _AUTOSTART_VALUE_NAME)
+            return bool(str(val or "").strip())
+    except OSError:
+        return False
+
+
+def _set_autostart(enabled: bool) -> dict[str, Any]:
+    if os.name != "nt":
+        return {"enabled": False, "error": "Windows autostart is only supported on Windows."}
+    try:
+        import winreg
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, _AUTOSTART_REG_PATH) as key:
+            if enabled:
+                cmd = _default_autostart_command()
+                winreg.SetValueEx(key, _AUTOSTART_VALUE_NAME, 0, winreg.REG_SZ, cmd)
+                return {"enabled": True, "command": cmd}
+            try:
+                winreg.DeleteValue(key, _AUTOSTART_VALUE_NAME)
+            except FileNotFoundError:
+                pass
+            return {"enabled": False}
+    except OSError as exc:
+        return {"enabled": False, "error": str(exc)}
+
+
 @router.post("/hud/toggle")
 async def post_hud_toggle(body: Optional[dict[str, Any]] = None) -> dict[str, Any]:
-    from hark.hud import HUD
-
+    global _HUD_VISIBLE
     core = _core()
-    HUD.attach_core(core)
     payload = body if isinstance(body, dict) else {}
-    if "enabled" in payload:
-        want = bool(payload["enabled"])
-        if want:
-            HUD.show(focus_input=bool(payload.get("focus", True)))
-        else:
-            HUD.hide()
-    else:
-        HUD.toggle()
-    return {"ok": True, "visible": HUD.is_visible()}
+    _HUD_VISIBLE = bool(payload["enabled"]) if "enabled" in payload else (not _HUD_VISIBLE)
+    try:
+        core.PROGRESS_BUS.emit(
+            "hud", "toggle", "Native Mini HUD ON" if _HUD_VISIBLE else "Native Mini HUD OFF",
+            pct=100, status="done", meta={"visible": _HUD_VISIBLE, "native": True},
+        )
+    except Exception:
+        pass
+    return {"ok": True, "visible": _HUD_VISIBLE, "native": True}
 
 
 @router.get("/desktop/autostart")
 async def get_desktop_autostart() -> dict[str, Any]:
-    from hark.tray import default_autostart_command, get_autostart
-
     return {
         "ok": True,
-        "enabled": await asyncio.to_thread(get_autostart),
-        "command": default_autostart_command(),
+        "enabled": await asyncio.to_thread(_get_autostart),
+        "command": _default_autostart_command(),
     }
 
 
 @router.post("/desktop/autostart")
 async def post_desktop_autostart(body: dict[str, Any], request: Request) -> dict[str, Any]:
     _require_loopback_credential_write(request)
-    from hark.tray import set_autostart
-
     payload = body if isinstance(body, dict) else {}
-    res = await asyncio.to_thread(set_autostart, bool(payload.get("enabled")))
+    res = await asyncio.to_thread(_set_autostart, bool(payload.get("enabled")))
     if "error" in res:
         raise HttpError(500, str(res["error"]))
     return {"ok": True, **res}

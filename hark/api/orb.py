@@ -242,46 +242,27 @@ def _toggle_overlay_sync(
     *,
     answer_approval_fn: Callable[..., dict[str, Any]],
 ) -> dict[str, Any]:
-    """Lazily import hark.overlay ONLY when toggled so 0 RAM is consumed when unused."""
-    try:
-        overlay_mod = importlib.import_module("hark.overlay")
-    except Exception as exc:
-        return {"ok": False, "running": False, "error": f"Floating overlay unavailable: {exc}"}
-
-    ctrl = getattr(overlay_mod, "OVERLAY", None)
-    if ctrl is None:
-        ctrl = overlay_mod.FloatingOrbOverlay()
-        overlay_mod.OVERLAY = ctrl
-
-    if getattr(ctrl, "on_drop", None) is None:
-        ctrl.on_drop = lambda paths: _orb_drop_sync(core, {"paths": paths})
-    if getattr(ctrl, "on_toggle_call", None) is None:
-        ctrl.on_toggle_call = lambda: (
-            core.COMMAND_BUS.push("toggle_call", source="overlay")
-            if getattr(core, "COMMAND_BUS", None) is not None
-            else None
-        )
-    if getattr(ctrl, "on_approval", None) is None:
-        ctrl.on_approval = lambda aid, approve: answer_overlay_approval(
-            core, aid, approve, answer_approval_fn=answer_approval_fn,
-        )
-
-    try:
-        if enabled is True:
-            ctrl.start()
-        elif enabled is False:
-            ctrl.stop()
-        else:
-            ctrl.toggle()
-        running = bool(ctrl.is_running())
-    except Exception as exc:
-        return {"ok": False, "running": False, "error": str(exc)}
-
+    """Toggle floating orb preference and emit a native Tauri overlay event (0 tkinter)."""
+    del answer_approval_fn
+    settings = core.load_settings() if hasattr(core, "load_settings") else {}
+    current = bool(settings.get("orb_floating", False))
+    running = bool(enabled) if enabled is not None else (not current)
     try:
         core.save_settings({"orb_floating": running})
     except Exception:
         pass
-    return {"ok": True, "running": running}
+    try:
+        core.PROGRESS_BUS.emit(
+            "orb",
+            "toggle",
+            "Native Floating Orb ON" if running else "Native Floating Orb OFF",
+            pct=100,
+            status="done",
+            meta={"running": running, "native": True},
+        )
+    except Exception:
+        pass
+    return {"ok": True, "running": running, "native": True}
 
 
 def build_orb_router(

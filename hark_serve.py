@@ -641,19 +641,8 @@ def _handle_hotkey_action(action: str, api_mod: Any) -> None:
             daemon=True,
         ).start()
     elif action == "toggle_hud":
-        def _tog_hud() -> None:
-            from hark.hud import HUD
-            HUD.attach_core(core)
-            HUD.toggle()
-        threading.Thread(target=_tog_hud, name="hark-toggle-hud", daemon=True).start()
+        core.PROGRESS_BUS.emit("hud", "toggle", "Toggle Native Mini HUD", pct=100, status="done")
     elif action == "point_ask":
-        overlay_mod = sys.modules.get("hark.overlay")
-        ctrl = getattr(overlay_mod, "OVERLAY", None) if overlay_mod is not None else None
-        if ctrl is not None and ctrl.is_running():
-            try:
-                ctrl.snap_near_cursor()
-            except Exception:
-                pass
         threading.Thread(
             target=api_mod._point_ask_sync,
             args=(core, {}),
@@ -701,14 +690,6 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     os.environ.setdefault("HARK_STANDALONE", "1")
-    instance_lock = None
-    if args.tray:
-        from hark.tray import SingleInstanceLock
-        instance_lock = SingleInstanceLock()
-        if not instance_lock.acquire():
-            print("HarkOS is already running.")
-            return 0
-
     url = f"http://{args.host}:{args.port}"
     api_mod = _load_plugin_api()
     core = api_mod._core()
@@ -742,42 +723,10 @@ def main(argv: list[str] | None = None) -> int:
                 conflicts = ", ".join(f"{k}={v}" for k, v in listener.failed.items())
                 print(f"hark global hotkey conflicts: {conflicts}", file=sys.stderr)
 
-    overlay_started = False
-    if args.overlay and not args.native_app:
-        res = api_mod._toggle_overlay_sync(core, True)
-        overlay_started = bool(res.get("running"))
-        if overlay_started:
-            print("hark floating desktop orb overlay active")
-
-    hud_ref = None
-    if not args.native_app:
-        from hark.hud import HUD
-        from hark.overlay import OVERLAY
-        hud_ref = HUD
-        HUD.attach_core(core)
-        OVERLAY.on_toggle_hud = lambda: (HUD.attach_core(core), HUD.toggle())
-        if args.hud:
-            HUD.show(focus_input=False)
-
     launch_url = f"{url}/?mode=dictate" if args.dictate_only else url
     srv_ref: list[Any] = [None]
-    tray_icon = None
-    if args.tray and not args.native_app and os.name == "nt":
-        from hark.tray import WindowsTrayIcon
-        tray_icon = WindowsTrayIcon(
-            on_toggle_hud=lambda: (HUD.attach_core(core), HUD.toggle()),
-            on_open_console=lambda: launch_desktop_app(launch_url),
-            on_toggle_orb=lambda: api_mod._toggle_overlay_sync(core, None),
-            on_quit=lambda: (srv_ref[0].shutdown() if srv_ref[0] is not None else os._exit(0)),
-        )
-        tray_icon.start()
 
-    print(f"HarkOS standalone listening on {launch_url} (Ctrl+C to stop)")
-    if args.app:
-        launched = launch_desktop_app(launch_url)
-        print(f"hark desktop app window launched via {launched}")
-    elif args.open:
-        webbrowser.open(launch_url, new=2)
+    print(f"HarkOS local engine listening on {launch_url} (Ctrl+C to stop)")
     try:
         if backend == "fastapi":
             # Legacy fallback, byte-unchanged: create_app + uvicorn.
@@ -800,16 +749,6 @@ def main(argv: list[str] | None = None) -> int:
                 on_server=lambda s: srv_ref.__setitem__(0, s),
             )
     finally:
-        if tray_icon is not None:
-            tray_icon.stop()
-        if hud_ref is not None:
-            hud_ref.stop()
-        if instance_lock is not None:
-            instance_lock.release()
-        overlay_mod = sys.modules.get("hark.overlay")
-        ctrl = getattr(overlay_mod, "OVERLAY", None) if overlay_mod is not None else None
-        if overlay_started or (ctrl is not None and ctrl.is_running()):
-            api_mod._toggle_overlay_sync(core, False)
         if listener is not None:
             listener.stop()
         mcp_mod = sys.modules.get("hark_mcp")

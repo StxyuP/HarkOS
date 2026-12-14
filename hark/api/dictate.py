@@ -15,11 +15,8 @@ from hark.http import HttpError, Router
 
 
 def _dictate_hud():
-    try:
-        from hark.dictate_hud import DICTATE_HUD
-        return DICTATE_HUD
-    except Exception:
-        return None
+    """Legacy tkinter dictate HUD removed; native Tauri HUD subscribes to PROGRESS_BUS."""
+    return None
 
 
 _DICTATE_LOCK = threading.Lock()

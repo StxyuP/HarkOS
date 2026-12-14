@@ -2,12 +2,6 @@ name: Build Desktop App
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - master
-    paths:
-      - "desktop/**"
-      - ".github/workflows/build-desktop.yml"
 
 permissions:
   contents: read
