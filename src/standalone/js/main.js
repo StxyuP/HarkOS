@@ -90,6 +90,7 @@ export function bootApp(deps = {}) {
     })
     byId('ntbOrb')?.addEventListener('click', () => toggleFloatingOrb())
     byId('ntbHud')?.addEventListener('click', () => nativeInvoke('toggle_native_hud', { enabled: null }).catch(() => {}))
+    byId('ntbDictate')?.addEventListener('click', () => nativeInvoke('toggle_native_dictate', { enabled: null }).catch(() => {}))
     window.addEventListener('hark:native-drop', async ev => {
       const paths = Array.isArray(ev.detail) ? ev.detail.filter(Boolean) : []
       if (!paths.length) return
