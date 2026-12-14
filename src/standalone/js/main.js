@@ -103,6 +103,49 @@ export function bootApp(deps = {}) {
     })
   }
 
+  // Slide-Over Quick Controls Drawer (Direction S)
+  const qdEl = document.getElementById('quickDrawer')
+  const qdBg = document.getElementById('quickDrawerBackdrop')
+  function syncQuickDrawer() {
+    const s = state.settings || {}
+    const vEl = document.getElementById('qdVoice')
+    if (vEl) vEl.textContent = `${s.persona || 'mika'} · ${s.voice || 'Callirrhoe'}`
+    const lEl = document.getElementById('qdLang')
+    if (lEl) lEl.textContent = `Thai → ${s.translate_target_lang || 'English'}`
+    const pEl = document.getElementById('qdPool')
+    if (pEl && el.railPool) pEl.textContent = el.railPool.textContent || '—'
+    const mode = String(s.approval_mode || 'confirm').toLowerCase()
+    document.querySelectorAll('[data-qd-mode]').forEach(btn => {
+      btn.classList.toggle('is-active', btn.dataset.qdMode === mode)
+    })
+  }
+  function setQuickDrawer(open) {
+    if (!qdEl || !qdBg) return
+    const next = typeof open === 'boolean' ? open : !qdEl.classList.contains('is-open')
+    if (next) syncQuickDrawer()
+    qdEl.classList.toggle('is-open', next)
+    qdBg.classList.toggle('is-open', next)
+  }
+  document.getElementById('quickDrawerBtn')?.addEventListener('click', () => setQuickDrawer())
+  document.getElementById('topbarControlsBtn')?.addEventListener('click', () => setQuickDrawer())
+  document.getElementById('quickDrawerClose')?.addEventListener('click', () => setQuickDrawer(false))
+  qdBg?.addEventListener('click', () => setQuickDrawer(false))
+  document.querySelectorAll('[data-qd-mode]').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      const m = btn.dataset.qdMode
+      await saveSettings({ approval_mode: m }, `Mode: ${m.toUpperCase()}`)
+      syncQuickDrawer()
+    })
+  })
+  document.getElementById('qdAllSettings')?.addEventListener('click', () => {
+    setQuickDrawer(false)
+    switchView('settings')
+  })
+  window.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && qdEl?.classList.contains('is-open')) setQuickDrawer(false)
+    if ((e.ctrlKey || e.metaKey) && e.key === ',') { e.preventDefault(); setQuickDrawer() }
+  })
+
   function pulseGesture(kind, ms = 900) {
     state.orbGesture = kind
     state.orbGestureUntil = performance.now() + ms

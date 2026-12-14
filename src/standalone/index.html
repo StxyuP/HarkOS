@@ -19,6 +19,7 @@
       <button type="button" class="ntb-btn" id="ntbOrb" title="Toggle Floating Orb (Alt+Shift+O)">Orb</button>
       <button type="button" class="ntb-btn" id="ntbHud" title="Toggle Mini HUD (Alt+Space)">HUD</button>
       <button type="button" class="ntb-btn" id="ntbDictate" title="Toggle Dictate Pill (Alt+Shift+D)">Dictate</button>
+      <button type="button" class="ntb-btn ntb-btn--accent" id="quickDrawerBtn" title="Quick Controls (Ctrl+,)">⚙ Controls</button>
       <span class="ntb-sep"></span>
       <button type="button" class="ntb-win" id="ntbMin" aria-label="Minimize" title="Minimize">&#8212;</button>
       <button type="button" class="ntb-win" id="ntbMax" aria-label="Maximize" title="Maximize">&#9744;</button>
@@ -169,9 +170,48 @@
             </svg>
             <span id="focusLabel">Transcript</span>
           </button>
+          <button type="button" class="btn btn--ghost btn--sm spatial-controls-btn" id="topbarControlsBtn" title="Quick Controls (Ctrl+,)">⚙ Controls</button>
           <button type="button" class="btn btn--primary btn--sm hidden" id="topbarCallBtn">Start call</button>
         </div>
       </header>
+
+      <!-- Slide-Over Quick Controls Drawer -->
+      <div class="qd-backdrop" id="quickDrawerBackdrop" aria-hidden="true"></div>
+      <aside class="quick-drawer" id="quickDrawer" aria-label="Quick Controls">
+        <div class="qd-head">
+          <h2>Quick Controls</h2>
+          <button type="button" class="btn btn--ghost btn--icon" id="quickDrawerClose" aria-label="Close">&times;</button>
+        </div>
+        <div class="qd-group">
+          <span class="qd-label">Voice &amp; Persona</span>
+          <div class="qd-box"><span id="qdVoice">Mika · Callirrhoe</span><span class="mono qd-muted">Live</span></div>
+        </div>
+        <div class="qd-group">
+          <span class="qd-label">Execution Mode</span>
+          <div class="qd-switch" id="qdModeSwitch">
+            <button type="button" class="qd-opt" data-qd-mode="confirm">Confirm</button>
+            <button type="button" class="qd-opt" data-qd-mode="yolo">YOLO</button>
+          </div>
+        </div>
+        <div class="qd-group">
+          <span class="qd-label">Translate Target</span>
+          <div class="qd-box"><span id="qdLang">Thai → English</span><span class="mono qd-muted">STT</span></div>
+        </div>
+        <div class="qd-group">
+          <span class="qd-label">Gemini Key Pool</span>
+          <div class="qd-box"><span>Active Keys</span><span class="mono qd-ok" id="qdPool">—</span></div>
+        </div>
+        <div class="qd-group">
+          <span class="qd-label">Global Hotkeys (Native Rust)</span>
+          <div class="qd-hk"><span>Show / Hide App</span><kbd class="kbd">Ctrl+Shift+H</kbd></div>
+          <div class="qd-hk"><span>Mini Glass HUD</span><kbd class="kbd">Alt+Space</kbd></div>
+          <div class="qd-hk"><span>Floating Orb</span><kbd class="kbd">Alt+Shift+O</kbd></div>
+          <div class="qd-hk"><span>Dictate Pill</span><kbd class="kbd">Alt+Shift+D</kbd></div>
+        </div>
+        <div class="qd-footer">
+          <button type="button" class="btn btn--primary btn--sm" id="qdAllSettings" style="width:100%;">All Settings &rarr;</button>
+        </div>
+      </aside>
 
       <!-- View 1: Studio -->
       <section class="view view--active" id="view-studio" aria-label="Voice Studio">
