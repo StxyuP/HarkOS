@@ -665,3 +665,23 @@ def test_transform_selection_capture_and_brief(tmp_path):
 
     brief = win_system._daily_brief(capture_file=cap_file)
     assert brief["status"] == "ok" and brief["op"] == "brief" and len(brief["recent_captures"]) == 1
+
+
+def test_quick_command_offline_thai_and_english():
+    from hark.tools.quick_command import parse_quick_command
+
+    assert parse_quick_command("snap left") == {"action": "window", "op": "snap_left", "target": ""}
+    assert parse_quick_command("จัดขวา brave") == {"action": "window", "op": "snap_right", "target": "brave"}
+    assert parse_quick_command("แบ่งจอ Brave, Code") == {"action": "window", "op": "tile_pair", "target": "Brave, Code"}
+    assert parse_quick_command("โปร่งใส 75") == {"action": "window", "op": "opacity", "value": 75, "target": ""}
+    assert parse_quick_command("desktop right") == {"action": "window", "op": "desktop_right"}
+    assert parse_quick_command("ปรับเสียง 45%") == {"action": "system", "op": "volume", "value": 45}
+    assert parse_quick_command("ปิดเสียง") == {"action": "system", "op": "mute"}
+    assert parse_quick_command("โหมดมืด") == {"action": "system", "op": "dark_mode", "value": "toggle"}
+    assert parse_quick_command("แบตเท่าไหร่") == {"action": "system", "op": "battery"}
+    assert parse_quick_command("เน็ต") == {"action": "system", "op": "network"}
+    assert parse_quick_command("สรุปสถานะ") == {"action": "system", "op": "brief"}
+    assert parse_quick_command("จด ประชุมบ่ายสาม") == {"action": "system", "op": "capture", "value": "ประชุมบ่ายสาม"}
+    assert parse_quick_command("แปลอังกฤษ") == {"action": "system", "op": "transform_selection", "value": "translate_en"}
+    assert parse_quick_command("หยุดเพลง") == {"action": "media", "target": "pause"}
+    assert parse_quick_command("ช่วยวิเคราะห์แผนการตลาดปีหน้าให้หน่อย") is None
