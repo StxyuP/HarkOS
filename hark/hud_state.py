@@ -292,7 +292,9 @@ def run_hud_command(raw: str, *, core: Any = None, state: Optional[PresentationS
             badge="RUNNING",
         )
 
-    # Slash command
+    # Slash command (also accept bare 'help' / '?')
+    if text.lower() in ("help", "?"):
+        text = "/help"
     if text.startswith("/"):
         tokens = text[1:].strip().split()
         cmd = (tokens[0].lower() if tokens else "help")

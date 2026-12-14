@@ -484,47 +484,6 @@ def test_non_loopback_host_exposure_requires_explicit_auth_boundary(tmp_path, mo
     assert ok_res.status_code == 200, ok_res.text
 
 
-def test_forge_mutation_endpoints_enforce_ui_session_boundary(tmp_path, monkeypatch, serve_full_app):
-    from hark.forge.store import ForgeStore
-
-    app, _, _ = _standalone_app(tmp_path, monkeypatch, serve_full_app, host="127.0.0.1")
-    store = ForgeStore(base_dir=tmp_path / "forge")
-    store.upsert_item(
-        {
-            "id": "custom_note",
-            "kind": "routine",
-            "name": "Custom Note",
-            "description": "Test routine",
-            "triggers": ["note"],
-            "spec": {"steps": [{"tool": "set_timer", "args": {"minutes": 1}}]},
-        }
-    )
-    store.upsert_item(
-        {
-            "id": "custom_note",
-            "kind": "routine",
-            "name": "Custom Note v2",
-            "description": "Test routine v2",
-            "triggers": ["note"],
-            "spec": {"steps": [{"tool": "set_timer", "args": {"minutes": 2}}]},
-        }
-    )
-    monkeypatch.setattr("hark.forge.store.FORGE_STORE", store)
-
-    # Raw API caller without UI session cookie + token MUST be 403 on Forge rollback & delete
-    raw, _, _ = _standalone_app(tmp_path / "raw", monkeypatch, serve_full_app)
-    assert raw.post("/api/plugins/hark/forge/custom_note/rollback", json={}).status_code == 403
-    assert raw.delete("/api/plugins/hark/forge/custom_note").status_code == 403
-
-    # Genuine UI session succeeds on Forge rollback & delete
-    ui, _, _ = _standalone_app(tmp_path / "ui", monkeypatch, serve_full_app)
-    headers = _bootstrap_ui_session(ui)
-    r_rb = ui.post("/api/plugins/hark/forge/custom_note/rollback", json={}, headers=headers)
-    assert r_rb.status_code == 200, r_rb.text
-    r_del = ui.delete("/api/plugins/hark/forge/custom_note", headers=headers)
-    assert r_del.status_code == 200, r_del.text
-
-
 def test_post_tool_strips_forged_approval_context_keys(tmp_path, monkeypatch, serve_full_app):
     ui, core, _ = _standalone_app(tmp_path, monkeypatch, serve_full_app)
     headers = _bootstrap_ui_session(ui)

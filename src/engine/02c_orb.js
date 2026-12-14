@@ -17,9 +17,9 @@ function harkCreateOrb() {
   const TURN = GL_TAU / 5.4 // radians a second
   const SPINNING = 6
   const SWAPPING = 3.2
-  const HOP = 2.7 // seconds for the messenger's whole trip, from leaving one circle to opening in the next
-  const SCATTER = 0.1 // seconds of difference between its dots, so it moves as a loose group
-  const LANDS = 2.4 // seconds until a symbol has opened
+  const HOP = 2.6 // smooth continuous seconds for messenger's trip
+  const SCATTER = 0.1
+  const LANDS = 2.3
   let dots = []
   let plan = { carry: 0, echo: 0, rim: 0, core: 0 }
   let lastSmall = null
@@ -298,9 +298,9 @@ function harkCreateOrb() {
     const pace = s.reduced ? 0.25 : 1
     const live = s.phase === 'live'
     const waiting = s.phase === 'connecting' || s.phase === 'reconnecting'
-    mic += ((live ? s.input || 0 : 0) - mic) * step(0.1)
-    voice += ((live ? s.output || 0 : 0) - voice) * step(0.07)
-    morph += ((s.working ? 1 : 0) - morph) * step(0.028)
+    mic += ((live ? s.input || 0 : 0) - mic) * step(0.16)
+    voice += ((live ? s.output || 0 : 0) - voice) * step(0.13)
+    morph += ((s.working ? 1 : 0) - morph) * step(0.032)
 
     // Smooth cursor gravity parallax (-1..1 normalized relative to orb center).
     const rawPtrX = Number.isFinite(s.pointerX) ? Math.max(-1, Math.min(1, s.pointerX)) : 0
@@ -415,23 +415,23 @@ function harkCreateOrb() {
       }
     }
 
-    // Gentle 4.5s tidal breathing + mood-responsive radius + kinetic posture tension.
-    const calmScale = s.reduced ? 0 : (expressive ? 1 : 0.35)
-    const breathe = Math.sin(t * (GL_TAU / 4.5)) * 0.022 * calmScale
-    const listenPull = mood === 'listening' ? 0.025 : 0
-    const dictatePulse = mood === 'dictate' && !s.reduced ? Math.sin(t * 4.2) * 0.03 * (expressive ? 1 : 0.3) : 0
+    // Responsive breathing + mood-responsive radius + kinetic posture tension.
+    const calmScale = s.reduced ? 0 : (expressive ? 1.15 : 0.65)
+    const breathe = Math.sin(t * (GL_TAU / 3.8)) * 0.032 * calmScale
+    const listenPull = mood === 'listening' ? 0.038 : 0
+    const dictatePulse = mood === 'dictate' && !s.reduced ? Math.sin(t * 4.6) * 0.045 * (expressive ? 1 : 0.5) : 0
     let bodyScale = 0
     if (expressive && !s.reduced) {
       if (passAge >= 0 && passAge < 0.9) {
         const pp = passAge / 0.9
-        bodyScale += pp < 0.16 ? -0.065 * (pp / 0.16) : 0.08 * Math.sin(((pp - 0.16) / 0.84) * Math.PI)
+        bodyScale += pp < 0.16 ? -0.075 * (pp / 0.16) : 0.105 * Math.sin(((pp - 0.16) / 0.84) * Math.PI)
       }
       if (failAge >= 0 && failAge < 0.55) {
-        bodyScale -= 0.055 * (1 - failAge / 0.55)
+        bodyScale -= 0.065 * (1 - failAge / 0.55)
       }
       bodyScale -= posture.think * 0.055
     }
-    const radius = w * 0.31 * (1 + breathe - mic * 0.1 - listenPull + voice * 0.07 + dictatePulse + bodyScale + (waiting ? 0.02 * Math.sin(t * 2.5) : 0))
+    const radius = w * 0.31 * (1 + breathe - mic * 0.14 - listenPull + voice * 0.13 + dictatePulse + bodyScale + (waiting ? 0.03 * Math.sin(t * 3.0) : 0))
 
     // Advance & trigger subtle acoustic ripples (respecting reduced motion).
     for (let i = ripples.length - 1; i >= 0; i -= 1) {

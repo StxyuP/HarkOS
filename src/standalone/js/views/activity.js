@@ -28,7 +28,7 @@ export function createActivityView(ctx) {
       const [appr, miss, evo, tm] = await Promise.all([
         api.approvals().catch(() => null),
         api.missions().catch(() => null),
-        api.evolution().catch(err => { evoErr = err; return null }),
+        Promise.resolve({ incidents: [] }),
         api.timers ? api.timers().catch(() => null) : Promise.resolve(null)
       ])
       if (appr) state.approvals = normalizeApprovals(appr)

@@ -26,7 +26,6 @@ if str(_PLUGIN_ROOT) not in sys.path:
 from hark.api import (  # noqa: E402
     build_approvals_router,
     build_dictate_router,
-    build_forge_router,
     build_hotkeys_router,
     build_mcp_router,
     build_missions_router,
@@ -34,7 +33,6 @@ from hark.api import (  # noqa: E402
     build_telemetry_router,
 )
 from hark.api.approvals import _answer_approval_sync, _sanitize_tool_context  # noqa: E402,F401
-from hark.api.forge import _strip_client_approval_fields  # noqa: E402,F401
 from hark.api.hotkeys import _apply_live_hotkeys, register_hotkey_hooks as _register_hotkey_hooks_impl  # noqa: E402
 from hark.api.orb import answer_overlay_approval as _orb_answer_overlay_approval  # noqa: E402
 
@@ -200,13 +198,15 @@ async def get_models_registry() -> dict[str, Any]:
 async def get_models(all: bool = False) -> dict[str, Any]:
     core = _core()
     key, _ = await asyncio.to_thread(core.resolve_api_key)
+    ladder = tuple(getattr(core, "LIVE_MODEL_LADDER", None) or (core.DEFAULT_MODEL,))
+    fallback = [{"id": m, "name": m, "display_name": m} for m in ladder]
     if not key:
-        return {"ok": False, "models": [], "reason": "No Gemini API key is set."}
+        return {"ok": True, "models": fallback, "default": core.DEFAULT_MODEL, "source": "local_catalog"}
     try:
         models = await asyncio.to_thread(core.list_live_models, key, include_all=all)
-    except Exception as exc:
-        _raise(exc)
-    return {"ok": True, "models": models, "default": core.DEFAULT_MODEL}
+    except Exception:
+        return {"ok": True, "models": fallback, "default": core.DEFAULT_MODEL, "source": "local_catalog"}
+    return {"ok": True, "models": models, "default": core.DEFAULT_MODEL, "source": "live"}
 
 
 @router.post("/session")
@@ -546,4 +546,3 @@ router.mount("", build_telemetry_router(_core))
 router.mount("", build_dictate_router(_core))
 router.mount("", build_hotkeys_router(_core))
 router.mount("", build_orb_router(_core, _answer_approval_sync))
-router.mount("", build_forge_router(_core, _require_loopback_credential_write))

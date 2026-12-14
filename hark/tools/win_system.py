@@ -324,9 +324,20 @@ def _registry_toggle(path: str, names: tuple[str, ...], desired: str, *, active_
     return True, (out.strip().endswith("1"))
 
 
+_SYSTEM_OP_ALIASES: dict[str, str] = {
+    "vol": "volume",
+    "sound": "volume",
+    "bright": "brightness",
+    "dark": "dark_mode",
+    "do_not_disturb": "dnd",
+    "silence": "mute",
+}
+
+
 def os_control(op: str, value: Any = None, target: str = "") -> dict[str, Any]:
     """Unified Windows OS control center: audio, brightness, theme, DND, lock/sleep, kill, copy."""
-    norm = str(op or "").strip().lower()
+    raw = str(op or "").strip().lower()
+    norm = _SYSTEM_OP_ALIASES.get(raw, raw)
     if norm not in SYSTEM_OPS:
         return {"error": f"Unknown system op '{op}'. Use {', '.join(sorted(SYSTEM_OPS))}."}
 
@@ -579,37 +590,86 @@ def everything_find(pattern: str, root: str, limit: int = 40) -> Optional[list[d
 
 # ── System Doctor (CPU, RAM, listening TCP ports, monitors) ─────────────────────────────────────
 
+def _win_memory_and_disk() -> dict[str, float]:
+    class _MEMORYSTATUSEX(ctypes.Structure):
+        _fields_ = [
+            ("dwLength", ctypes.c_ulong),
+            ("dwMemoryLoad", ctypes.c_ulong),
+            ("ullTotalPhys", ctypes.c_ulonglong),
+            ("ullAvailPhys", ctypes.c_ulonglong),
+            ("ullTotalPageFile", ctypes.c_ulonglong),
+            ("ullAvailPageFile", ctypes.c_ulonglong),
+            ("ullTotalVirtual", ctypes.c_ulonglong),
+            ("ullAvailVirtual", ctypes.c_ulonglong),
+            ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
+        ]
+
+    ms = _MEMORYSTATUSEX()
+    ms.dwLength = ctypes.sizeof(ms)
+    out: dict[str, float] = {}
+    if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(ms)):
+        gb = 1024.0 ** 3
+        total = round(ms.ullTotalPhys / gb, 2)
+        free = round(ms.ullAvailPhys / gb, 2)
+        out["ram_total_gb"] = total
+        out["ram_free_gb"] = free
+        out["ram_used_gb"] = round(total - free, 2)
+        out["ram_pct"] = float(ms.dwMemoryLoad)
+    try:
+        usage = shutil.disk_usage(os.environ.get("SystemDrive", "C:") + "\\")
+        gb = 1024.0 ** 3
+        out["disk_total_gb"] = round(usage.total / gb, 1)
+        out["disk_free_gb"] = round(usage.free / gb, 1)
+    except OSError:
+        pass
+    try:
+        ms_up = ctypes.windll.kernel32.GetTickCount64()
+        out["uptime_hours"] = round(ms_up / 3_600_000.0, 1)
+    except Exception:
+        pass
+    return out
+
+
+def _fast_top_ram_processes(limit: int = 8) -> list[dict[str, Any]]:
+    proc = subprocess.run(
+        ["tasklist", "/FO", "CSV", "/NH"],
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
+        stdin=subprocess.DEVNULL, timeout=4.0, creationflags=_CREATE_NO_WINDOW,
+    )
+    if proc.returncode != 0:
+        return []
+    rows: list[dict[str, Any]] = []
+    for line in (proc.stdout or "").splitlines():
+        cols = [c.strip('"') for c in line.split('","')]
+        if len(cols) < 5:
+            continue
+        name = cols[0].removesuffix(".exe").removesuffix(".EXE")
+        try:
+            pid = int(cols[1])
+        except ValueError:
+            pid = 0
+        mem_digits = re.sub(r"[^0-9]", "", cols[4])
+        ram_mb = round(int(mem_digits) / 1024.0, 1) if mem_digits else 0.0
+        rows.append({"name": name, "pid": pid, "ram_mb": ram_mb})
+    rows.sort(key=lambda r: r["ram_mb"], reverse=True)
+    return rows[:limit]
+
+
 def system_doctor(limit: int = 8) -> dict[str, Any]:
-    """Return top CPU/RAM processes, listening TCP ports, memory summary, and monitors."""
+    """Return fast native RAM/disk/uptime metrics, top RAM processes, and monitors (<250ms, no PowerShell)."""
     from hark.tools.win_windows import list_monitors
 
     lim = max(1, min(int(limit or 8), 20))
     monitors = list_monitors()
     if not _IS_WIN:
         return {"status": "ok", "monitors": monitors, "note": "Windows metrics unavailable on this OS."}
-    ps = (
-        "$os=Get-CimInstance Win32_OperatingSystem;"
-        "$total=[Math]::Round($os.TotalVisibleMemorySize/1MB,2);"
-        "$free=[Math]::Round($os.FreePhysicalMemory/1MB,2);"
-        "$used=[Math]::Round($total-$free,2);"
-        "$cpu=(Get-CimInstance Win32_Processor|Measure-Object -Property LoadPercentage -Average).Average;"
-        f"$topCpu=@(Get-Process|Sort-Object CPU -Descending|Select-Object -First {lim}|ForEach-Object{{[pscustomobject]@{{name=$_.ProcessName;pid=$_.Id;cpu_s=[Math]::Round([double]$_.CPU,1);ram_mb=[Math]::Round($_.WorkingSet64/1MB,1)}}}});"
-        f"$topRam=@(Get-Process|Sort-Object WorkingSet64 -Descending|Select-Object -First {lim}|ForEach-Object{{[pscustomobject]@{{name=$_.ProcessName;pid=$_.Id;ram_mb=[Math]::Round($_.WorkingSet64/1MB,1)}}}});"
-        "$pm=@{};Get-Process|ForEach-Object{$pm[$_.Id]=$_.ProcessName};"
-        "$ports=@(Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue|Select-Object LocalPort,OwningProcess -Unique|Sort-Object LocalPort|Select-Object -First 25|ForEach-Object{[pscustomobject]@{port=$_.LocalPort;pid=$_.OwningProcess;process=$pm[[int]$_.OwningProcess]}});"
-        "ConvertTo-Json -InputObject @{cpu_pct=[Math]::Round([double]$cpu,1);ram_total_gb=$total;ram_used_gb=$used;ram_free_gb=$free;top_cpu=$topCpu;top_ram=$topRam;listening_ports=$ports} -Compress -Depth 4"
-    )
-    ok, out = _run_ps(ps, timeout=10.0)
-    if not ok:
-        return {"error": f"system_doctor failed: {out}", "monitors": monitors}
+    data: dict[str, Any] = {"status": "ok", "monitors": monitors}
+    data.update(_win_memory_and_disk())
     try:
-        data = json.loads(out)
-    except ValueError:
-        return {"error": f"Invalid system_doctor JSON: {out[:200]}", "monitors": monitors}
-    if not isinstance(data, dict):
-        data = {}
-    data["status"] = "ok"
-    data["monitors"] = monitors
+        data["top_ram"] = _fast_top_ram_processes(lim)
+    except (OSError, subprocess.SubprocessError) as exc:
+        data["top_ram"] = []
+        data["top_ram_error"] = str(exc)
     return data
 
 

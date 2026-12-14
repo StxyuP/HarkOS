@@ -263,17 +263,8 @@ def test_brain_test_trinity_mcp_crud_and_evolution(tmp_path, monkeypatch, serve_
     assert r_del.status_code == 200 and client.get("/api/plugins/hark/mcp").json()["servers"] == []
     assert client.delete("/api/plugins/hark/mcp/missing").status_code == 404
 
-    # Incident log & dictionary status; removed promote/rollback routes return 404.
-    evo = core.get_evolution_engine()
-    evo.capture_incident("shell", "timeout")
-    evo.capture_incident("shell", "timeout")
-
-    ev_state = client.get("/api/plugins/hark/evolution").json()
-    assert ev_state["ok"] is True
-    assert len(ev_state["incidents"]) == 1
-    assert ev_state["incidents"][0]["tool"] == "shell"
-    assert ev_state["incidents"][0]["count"] == 2
-    assert isinstance(ev_state["dictionary"], dict)
+    # Removed evolution routes return 404.
+    assert client.get("/api/plugins/hark/evolution").status_code == 404
     assert client.post("/api/plugins/hark/evolution/promote/any").status_code == 404
     assert client.post("/api/plugins/hark/evolution/rollback/any").status_code == 404
 

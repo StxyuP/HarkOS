@@ -27,7 +27,6 @@ PREFIX = "/api/plugins/hark"
 # sides anyway.
 EXPECTED_ROUTES = [
     ("DELETE", "/dictate/dictionary/{spoken}"),
-    ("DELETE", "/forge/{item_id}"),
     ("DELETE", "/keys/pool/{key_id}"),
     ("DELETE", "/mcp/{name}"),
     ("DELETE", "/persona/{name}"),
@@ -40,9 +39,6 @@ EXPECTED_ROUTES = [
     ("GET", "/dictate/dictionary"),
     ("GET", "/dictate/history"),
     ("GET", "/dictate/status"),
-    ("GET", "/evolution"),
-    ("GET", "/forge"),
-    ("GET", "/forge/{item_id}"),
     ("GET", "/hotkeys"),
     ("GET", "/journal"),
     ("GET", "/keys"),
@@ -74,10 +70,6 @@ EXPECTED_ROUTES = [
     ("POST", "/dictate/transcribe"),
     ("POST", "/edit/answer"),
     ("POST", "/edit/proof"),
-    ("POST", "/forge/create"),
-    ("POST", "/forge/run"),
-    ("POST", "/forge/watch"),
-    ("POST", "/forge/{item_id}/rollback"),
     ("POST", "/hotkeys"),
     ("POST", "/hud/toggle"),
     ("POST", "/journal/note"),
@@ -131,7 +123,7 @@ def test_hark_api_route_surface_is_pinned():
         "If this is an intentional route change, update EXPECTED_ROUTES "
         "in tests/test_api_routes_snapshot.py in the same commit."
     )
-    assert len(actual) == 76
+    assert len(actual) == 68
 
 
 @pytest.mark.parametrize("method,path", EXPECTED_ROUTES)

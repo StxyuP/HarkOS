@@ -121,17 +121,15 @@ export function createIntegrationsView(ctx) {
 
   async function refresh() {
     try {
-      const [tr, mcp, reg, fg, kv] = await Promise.all([
+      const [tr, mcp, reg, kv] = await Promise.all([
         api.trinity().catch(() => null),
         api.mcpList().catch(() => null),
         api.modelsRegistry().catch(() => null),
-        api.forgeList().catch(() => null),
         api.keys().catch(() => null)
       ])
       if (tr) state.trinity = tr.plugins || tr
       if (mcp) state.mcpServers = Array.isArray(mcp) ? mcp : (mcp.servers || mcp.items || [])
       if (reg) state.modelRegistry = reg
-      if (fg && Array.isArray(fg.items)) forgeData = fg
       if (kv) vaultData = kv
     } catch {}
     render()

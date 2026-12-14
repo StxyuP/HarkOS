@@ -44,7 +44,6 @@ def test_domain_routers_have_zero_fastapi_imports_and_preserve_mount():
         "__init__.py",
         "approvals.py",
         "dictate.py",
-        "forge.py",
         "hotkeys.py",
         "mcp.py",
         "missions.py",
@@ -65,7 +64,7 @@ def test_domain_routers_have_zero_fastapi_imports_and_preserve_mount():
     paths = {(m, p) for m, p, _h in hark_api.router.routes}
     assert ("GET", "/missions") in paths
     assert ("GET", "/mcp") in paths
-    assert ("GET", "/forge") in paths
+    assert ("GET", "/forge") not in paths
     assert ("GET", "/approvals") in paths
     assert ("GET", "/dictate/status") in paths
     assert ("GET", "/hotkeys") in paths

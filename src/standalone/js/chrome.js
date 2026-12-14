@@ -28,9 +28,9 @@ export function createFaviconUpdater(faviconEl, brandCoreEl) {
   }
 }
 
-const LOOK_RE = /look|vision|screen|point_ask|drop|inspect|capture/i
-const SCAN_RE = /web|search|fetch|file|read|grep|find|browser|recall|memory|aloud/i
-const TYPE_RE = /act|shell|terminal|bash|edit|write|patch|type|click|dictate|forge/i
+const LOOK_RE = /look|vision|screen|point_ask|drop|inspect|capture|desktop_context/i
+const SCAN_RE = /web|search|fetch|file|read|grep|find|browser|recall|memory|aloud|mcp/i
+const TYPE_RE = /act|shell|terminal|bash|edit|write|patch|type|click|dictate|desktop_open|media_control|set_timer|window|tab|system/i
 
 function resolveOrbGesture(now, snap, vis) {
   const s = (state.status && state.status.settings) || {}
@@ -61,6 +61,10 @@ function resolveOrbGesture(now, snap, vis) {
     else if (probe && TYPE_RE.test(probe)) gesture = 'typing'
     else if (activeTool || (snap && snap.thinking) || activeM) gesture = 'thinking'
     else if (state.dictate && state.dictate.recording) gesture = 'typing'
+    if (gesture && activeTool && (!state.orbGestureUntil || state.orbGestureUntil < now + 1400)) {
+      state.orbGesture = gesture
+      state.orbGestureUntil = now + 1400
+    }
   }
 
   const rawIntensity = Number(s.orb_intensity)
@@ -81,17 +85,30 @@ export function createOrbLoop({ engine, orb, studio, topbarMeta }) {
   let rafId = 0
   let lastTick = 0
 
+  let cachedTheme = ''
+  let cachedCss = { rose: '#f16a6a', amber: '#f0b44c', emerald: '#3dd68c', text: '#f2f4f8' }
+
   function orbColors(snap) {
-    const cs = getComputedStyle(document.documentElement)
-    const get = n => cs.getPropertyValue(n).trim()
-    const danger = get('--brand-rose') || '#f16a6a'
-    if (snap.phase === 'error') return { color: danger, danger }
-    if (hasMutatingPending()) return { color: get('--brand-amber') || '#f0b44c', danger }
-    if (snap.phase === 'live' && snap.muted) return { color: get('--brand-amber') || '#f0b44c', danger }
-    if (snap.phase === 'live' || snap.phase === 'connecting' || snap.phase === 'reconnecting') {
-      return { color: get('--brand-emerald') || '#3dd68c', danger }
+    const curTheme = document.documentElement.getAttribute('data-theme') || 'dark'
+    if (curTheme !== cachedTheme) {
+      cachedTheme = curTheme
+      const cs = getComputedStyle(document.documentElement)
+      const get = n => cs.getPropertyValue(n).trim()
+      cachedCss = {
+        rose: get('--brand-rose') || '#f16a6a',
+        amber: get('--brand-amber') || '#f0b44c',
+        emerald: get('--brand-emerald') || '#3dd68c',
+        text: get('--text-primary') || '#f2f4f8'
+      }
     }
-    return { color: get('--text-primary') || '#f2f4f8', danger }
+    const danger = cachedCss.rose
+    if (snap.phase === 'error') return { color: danger, danger }
+    if (hasMutatingPending()) return { color: cachedCss.amber, danger }
+    if (snap.phase === 'live' && snap.muted) return { color: cachedCss.amber, danger }
+    if (snap.phase === 'live' || snap.phase === 'connecting' || snap.phase === 'reconnecting') {
+      return { color: cachedCss.emerald, danger }
+    }
+    return { color: cachedCss.text, danger }
   }
 
   function frame(now) {
