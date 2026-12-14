@@ -33,7 +33,17 @@ SYSTEM_OPS = frozenset({
     "lock", "sleep", "kill", "copy", "clip_history",
     "battery", "reveal", "paste", "notify", "listen_audio",
     "network", "screenshot_save", "empty_trash",
+    "transform_selection", "capture", "brief",
 })
+
+_TRANSFORM_PRESETS: dict[str, str] = {
+    "translate_en": "Translate the text to natural, clear English. Return ONLY the translated text.",
+    "translate_th": "แปลข้อความนี้เป็นภาษาไทยที่เป็นธรรมชาติและสละสลวย ส่งกลับเฉพาะข้อความที่แปลแล้วเท่านั้น",
+    "fix_grammar": "Fix grammar, spelling, and clarity while preserving the original language and tone. Return ONLY the corrected text.",
+    "summarize": "Summarize concisely in 1-3 short bullet points in the same language. Return ONLY the summary.",
+    "shorter": "Make this shorter and punchier while preserving the core meaning and language. Return ONLY the rewritten text.",
+    "formal": "Rewrite in a polished professional tone in the same language. Return ONLY the rewritten text.",
+}
 
 _PARTIAL_SUFFIXES = frozenset({".crdownload", ".part", ".tmp"})
 _IMAGE_SUFFIXES = frozenset({".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif"})
@@ -470,6 +480,18 @@ def os_control(op: str, value: Any = None, target: str = "") -> dict[str, Any]:
     if norm == "network":
         return _network_status()
 
+    if norm == "capture":
+        return _quick_capture(str(value if value is not None else target))
+
+    if norm == "brief":
+        return _daily_brief()
+
+    if norm == "transform_selection":
+        if not _IS_WIN:
+            return {"error": "transform_selection requires Windows."}
+        inst = str(value if value is not None else (target or "fix_grammar")).strip() or "fix_grammar"
+        return _transform_selection(inst)
+
     if norm == "screenshot_save":
         mode = str(value or target or "desktop").strip().lower()
         return _screenshot_save(mode=mode)
@@ -610,6 +632,129 @@ def _empty_trash() -> dict[str, Any]:
     if rc in (0, -2147418113, 0x8000FFFF):
         return {"status": "ok", "op": "empty_trash", "already_empty": rc != 0}
     return {"error": f"SHEmptyRecycleBinW failed ({rc})"}
+
+
+def _transform_selection(
+    instruction: str = "fix_grammar",
+    *,
+    clipboard_read_fn: Optional[Callable[[], str]] = None,
+    clipboard_write_fn: Optional[Callable[[str], Any]] = None,
+    hotkey_fn: Optional[Callable[[str], Any]] = None,
+    type_fn: Optional[Callable[[str], Any]] = None,
+    llm_fn: Optional[Callable[..., dict[str, Any]]] = None,
+) -> dict[str, Any]:
+    """Copy highlighted text, transform with Gemini, paste in place, and restore clipboard."""
+    from hark.tools import desktop, desktop_local
+
+    read_clip = clipboard_read_fn or desktop_local._get_clipboard_text
+    write_clip = clipboard_write_fn or desktop._clipboard_set_text
+    send_hotkey = hotkey_fn or desktop.desktop_hotkey
+    send_type = type_fn or desktop.desktop_type
+    call_llm = llm_fn
+    if call_llm is None:
+        from hark.llm import pool as pool_mod
+        call_llm = pool_mod.generate_multimodal
+
+    orig_clip = ""
+    try:
+        orig_clip = str(read_clip() or "")
+    except Exception:
+        orig_clip = ""
+
+    try:
+        hk = send_hotkey("ctrl+c")
+        if isinstance(hk, dict) and "error" in hk:
+            return hk
+        if hotkey_fn is None:
+            time.sleep(0.09)
+        try:
+            selected = str(read_clip() or "").strip()
+        except Exception as exc:
+            return {"error": f"Could not read selected text from clipboard: {exc}"}
+        if not selected:
+            return {"error": "No text selected (clipboard unchanged). Highlight text first."}
+        if _SECRET_CLIP_RE.search(selected):
+            return {"refused": True, "layer": "secrets", "reason": "Selected text looks like a secret/credential; refused to send to LLM."}
+        norm_inst = str(instruction or "fix_grammar").strip() or "fix_grammar"
+        prompt = _TRANSFORM_PRESETS.get(norm_inst.lower(), f"{norm_inst}. Return ONLY the transformed text.")
+        out = call_llm([{"text": f"{prompt}\n\n---\n{selected[:4000]}"}], scope="transform")
+        if not isinstance(out, dict) or "error" in out or not str(out.get("text") or "").strip():
+            err = out.get("error") if isinstance(out, dict) else "Transform failed."
+            return {"error": str(err or "Transform returned empty text.")}
+        out_text = str(out["text"]).strip()
+        tp = send_type(out_text)
+        if isinstance(tp, dict) and "error" in tp:
+            return tp
+        return {
+            "status": "ok",
+            "op": "transform_selection",
+            "instruction": norm_inst,
+            "input_chars": len(selected),
+            "output_chars": len(out_text),
+            "preview": out_text[:120],
+        }
+    finally:
+        if orig_clip:
+            try:
+                write_clip(orig_clip)
+            except Exception:
+                pass
+
+
+def _quick_capture(
+    note: str = "",
+    *,
+    capture_file: Optional[Path] = None,
+    ctx_fn: Optional[Callable[[], dict[str, str]]] = None,
+) -> dict[str, Any]:
+    """Append a timestamped context-tagged quick note to ~/.hark/captures.md (or list recent)."""
+    from hark.core.paths import resolve_user_paths
+
+    path = Path(capture_file) if capture_file is not None else (resolve_user_paths().root / "captures.md")
+    clean = " ".join(str(note or "").split()).strip()
+    if not clean or clean.lower() == "list":
+        if not path.is_file():
+            return {"status": "ok", "op": "capture", "mode": "list", "count": 0, "items": [], "path": str(path)}
+        lines = [ln.strip() for ln in path.read_text(encoding="utf-8", errors="replace").splitlines() if ln.strip()]
+        recent = lines[-10:]
+        return {"status": "ok", "op": "capture", "mode": "list", "count": len(recent), "items": recent, "path": str(path)}
+    if _SECRET_CLIP_RE.search(clean):
+        return {"refused": True, "layer": "secrets", "reason": "Capture looks like a secret/credential; refused to save."}
+    ctx: dict[str, str] = {}
+    try:
+        if ctx_fn is not None:
+            ctx = ctx_fn() or {}
+        else:
+            from hark.tools.win_windows import get_passive_context
+            ctx = get_passive_context()
+    except Exception:
+        ctx = {}
+    proc = str(ctx.get("process") or "").removesuffix(".exe").strip()
+    title = str(ctx.get("title") or "").strip()[:60]
+    tag = f"{proc}: {title}" if proc and title else (proc or title or "desktop")
+    entry = f"- **{time.strftime('%Y-%m-%d %H:%M')}** [{tag}] {clean}\n"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as fh:
+        fh.write(entry)
+    return {"status": "ok", "op": "capture", "path": str(path), "saved": clean, "context": tag}
+
+
+def _daily_brief(*, capture_file: Optional[Path] = None) -> dict[str, Any]:
+    """Return a <50ms 100% local situational brief (time, battery, network, downloads, captures)."""
+    from hark.tools.win_windows import get_passive_context
+
+    dl = recent_downloads(limit=3)
+    caps = _quick_capture("list", capture_file=capture_file)
+    return {
+        "status": "ok",
+        "op": "brief",
+        "time": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "active_window": get_passive_context() if _IS_WIN else {"process": "", "title": ""},
+        "battery": os_control("battery") if _IS_WIN else {},
+        "network": _network_status(),
+        "recent_downloads": dl.get("files", []) if isinstance(dl, dict) else [],
+        "recent_captures": (caps.get("items") or [])[-5:] if isinstance(caps, dict) else [],
+    }
 
 
 # ── Smart clipboard image ───────────────────────────────────────────────────────────────────────

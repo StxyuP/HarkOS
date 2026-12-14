@@ -615,3 +615,53 @@ def test_os_control_network_screenshot_save_and_empty_trash(monkeypatch, tmp_pat
     monkeypatch.setattr(win_system, "_empty_trash", lambda: {"status": "ok", "op": "empty_trash", "already_empty": False})
     tr = win_system.os_control("empty_trash")
     assert tr["status"] == "ok" and tr["already_empty"] is False
+
+
+def test_transform_selection_capture_and_brief(tmp_path):
+    assert _act_mutating({"action": "system", "op": "transform_selection"}, {}) is True
+    assert _act_mutating({"action": "system", "op": "capture", "value": "buy milk"}, {}) is False
+    assert _act_mutating({"action": "system", "op": "brief"}, {}) is False
+
+    # transform_selection: preserves original clipboard, pastes transformed text, refuses secrets
+    clip_state = {"val": "original-clip"}
+    typed: list[str] = []
+    restored: list[str] = []
+
+    def fake_hotkey(k):
+        assert k == "ctrl+c"
+        clip_state["val"] = "helo wrld"
+        return {"status": "ok"}
+
+    res = win_system._transform_selection(
+        "fix_grammar",
+        clipboard_read_fn=lambda: clip_state["val"],
+        clipboard_write_fn=lambda s: restored.append(s) or clip_state.update(val=s),
+        hotkey_fn=fake_hotkey,
+        type_fn=lambda s: typed.append(s) or {"status": "ok"},
+        llm_fn=lambda parts, scope="": {"text": "Hello world"},
+    )
+    assert res["status"] == "ok" and typed == ["Hello world"] and restored == ["original-clip"]
+
+    # secret refusal before LLM call
+    llm_called = []
+    refused = win_system._transform_selection(
+        "translate_en",
+        clipboard_read_fn=lambda: "sk-secret12345678901234567890",
+        clipboard_write_fn=lambda s: None,
+        hotkey_fn=lambda k: {"status": "ok"},
+        type_fn=lambda s: {"status": "ok"},
+        llm_fn=lambda *a, **kw: llm_called.append(True) or {"text": "x"},
+    )
+    assert refused.get("refused") is True and llm_called == []
+
+    # quick_capture save, list, secret guard, and daily_brief
+    cap_file = tmp_path / "captures.md"
+    c1 = win_system._quick_capture("Ship HarkOS v0.3", capture_file=cap_file, ctx_fn=lambda: {"process": "Code.exe", "title": "hark"})
+    assert c1["status"] == "ok" and c1["context"] == "Code: hark"
+    c_secret = win_system._quick_capture("sk-secret12345678901234567890", capture_file=cap_file)
+    assert c_secret.get("refused") is True
+    listed = win_system._quick_capture("list", capture_file=cap_file)
+    assert listed["status"] == "ok" and listed["count"] == 1 and "Ship HarkOS v0.3" in listed["items"][0]
+
+    brief = win_system._daily_brief(capture_file=cap_file)
+    assert brief["status"] == "ok" and brief["op"] == "brief" and len(brief["recent_captures"]) == 1
