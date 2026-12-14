@@ -36,6 +36,14 @@ def parse_quick_command(text: str) -> Optional[dict[str, Any]]:
     m = re.match(r"^desktop\s+(left|right|new)$", lo)
     if m:
         return {"action": "window", "op": f"desktop_{m.group(1)}"}
+    m = re.match(r"^(?:save\s+workspace|จำหน้าจอ)\s+(.+)$", raw, re.I)
+    if m:
+        return {"action": "window", "op": "save_workspace", "target": m.group(1).strip()}
+    m = re.match(r"^(?:load\s+workspace|เปิดโหมด)\s+(.+)$", raw, re.I)
+    if m:
+        return {"action": "window", "op": "load_workspace", "target": m.group(1).strip()}
+    if lo in ("workspaces", "โหมดหน้าจอ"):
+        return {"action": "window", "op": "list_workspaces"}
 
     # System controls
     m = re.match(r"^(?:vol|volume|ปรับเสียง|เสียง)\s+(\d{1,3})%?$", raw, re.I)

@@ -29,6 +29,7 @@ WINDOW_OPS = frozenset({
     "max", "maximize", "min", "minimize", "restore",
     "pin", "unpin", "move_monitor", "close",
     "opacity", "tile_pair", "desktop_left", "desktop_right", "desktop_new",
+    "save_workspace", "load_workspace", "list_workspaces",
 })
 
 BROWSER_PROCS = ("brave", "chrome", "msedge", "vivaldi", "opera", "arc", "firefox")
@@ -217,6 +218,9 @@ _WIN_OP_ALIASES: dict[str, str] = {
     "prev_desktop": "desktop_left",
     "next_desktop": "desktop_right",
     "new_desktop": "desktop_new",
+    "workspace_save": "save_workspace",
+    "workspace_load": "load_workspace",
+    "workspaces": "list_workspaces",
 }
 
 
@@ -284,6 +288,14 @@ def manage_window(op: str, target: str = "", monitor: Optional[int] = None, valu
     norm = _WIN_OP_ALIASES.get(raw_op, raw_op)
     if norm not in WINDOW_OPS:
         return {"error": f"Unknown window op '{op}'. Use snap_left/right/top/bottom, center, max, min, restore, pin, unpin, opacity, tile_pair, desktop_left/right/new, move_monitor, or close."}
+
+    if norm in ("save_workspace", "load_workspace", "list_workspaces"):
+        ws_name = str(target or value or "").strip()
+        if norm == "list_workspaces":
+            return list_workspaces()
+        if norm == "save_workspace":
+            return save_workspace(ws_name)
+        return load_workspace(ws_name)
 
     if norm in ("desktop_left", "desktop_right", "desktop_new"):
         hk = {"desktop_left": "win+ctrl+left", "desktop_right": "win+ctrl+right", "desktop_new": "win+ctrl+d"}[norm]
@@ -534,3 +546,100 @@ def real_browser_tab(
     if isinstance(drag_res, dict) and "error" in drag_res:
         return drag_res
     return {"status": "ok", "op": "detach", "browser": proc, "hwnd": hwnd, "tab": (target_tab or {}).get("name") or ""}
+
+
+def _workspace_store_path(store_path: Any = None):
+    """Return path to ~/.hark/workspaces.json (or custom path for tests)."""
+    from pathlib import Path
+    if store_path is not None:
+        return Path(store_path)
+    from hark.core.paths import resolve_user_paths
+    return resolve_user_paths().root / "workspaces.json"
+
+
+def _load_workspace_store(path: Any) -> dict[str, Any]:
+    import json
+    if not path.is_file():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def save_workspace(name: str, *, store_path: Any = None) -> dict[str, Any]:
+    """Snapshot all visible window rects into a named workspace profile."""
+    import json
+    clean = " ".join(str(name or "").split()).strip()
+    if not clean:
+        return {"error": "save_workspace requires a profile name, e.g. 'coding'."}
+    wins = desktop.list_windows().get("windows", [])
+    entries: list[dict[str, Any]] = []
+    for w in wins:
+        hwnd = int(w.get("hwnd") or 0)
+        rect = w.get("rect") or (_win_rect(hwnd) if hwnd else None)
+        if not isinstance(rect, list) or len(rect) != 4:
+            continue
+        if (rect[2] - rect[0]) < 80 or (rect[3] - rect[1]) < 60:
+            continue
+        proc = str(w.get("process") or _proc_name_by_pid(int(w.get("pid") or 0)) or "")
+        entries.append({"process": proc, "title": str(w.get("title") or "")[:120], "rect": [int(v) for v in rect]})
+    path = _workspace_store_path(store_path)
+    data = _load_workspace_store(path)
+    data[clean] = {"saved_at": time.strftime("%Y-%m-%d %H:%M:%S"), "windows": entries}
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return {"status": "ok", "op": "save_workspace", "name": clean, "count": len(entries), "path": str(path)}
+
+
+def list_workspaces(*, store_path: Any = None) -> dict[str, Any]:
+    """List saved workspace layout profiles and their window counts."""
+    path = _workspace_store_path(store_path)
+    data = _load_workspace_store(path)
+    summary = {k: len(v.get("windows") or []) for k, v in data.items() if isinstance(v, dict)}
+    return {"status": "ok", "op": "list_workspaces", "count": len(summary), "workspaces": summary}
+
+
+def load_workspace(name: str, *, store_path: Any = None) -> dict[str, Any]:
+    """Restore open windows to their saved positions/sizes for a named workspace profile."""
+    clean = " ".join(str(name or "").split()).strip()
+    if not clean:
+        return {"error": "load_workspace requires a profile name."}
+    path = _workspace_store_path(store_path)
+    data = _load_workspace_store(path)
+    key = next((k for k in data if k.lower() == clean.lower()), None)
+    if not key or not isinstance(data.get(key), dict):
+        return {"error": f"Workspace '{clean}' not found.", "available": sorted(data.keys())}
+    saved = data[key].get("windows") or []
+    wins = desktop.list_windows().get("windows", [])
+    for w in wins:
+        if not w.get("process"):
+            w["process"] = _proc_name_by_pid(int(w.get("pid") or 0))
+    used_hwnds: set[int] = set()
+    restored = 0
+    missing: list[str] = []
+    for item in saved:
+        proc_q = str(item.get("process") or "").lower().removesuffix(".exe")
+        title_q = str(item.get("title") or "").lower()
+        hit = None
+        for w in wins:
+            h = int(w.get("hwnd") or 0)
+            if not h or h in used_hwnds:
+                continue
+            wp = str(w.get("process") or "").lower().removesuffix(".exe")
+            wt = str(w.get("title") or "").lower()
+            if (proc_q and wp == proc_q) or (title_q and title_q[:24] in wt):
+                hit = w
+                break
+        if hit is None:
+            missing.append(str(item.get("process") or item.get("title") or "unknown"))
+            continue
+        hwnd = int(hit["hwnd"])
+        used_hwnds.add(hwnd)
+        l, t, r, b = (int(v) for v in item["rect"])
+        if _IS_WIN and _user32 is not None:
+            _user32.ShowWindow(hwnd, _SW_RESTORE)
+            _user32.MoveWindow(hwnd, l, t, max(200, r - l), max(150, b - t), True)
+        restored += 1
+    return {"status": "ok", "op": "load_workspace", "name": key, "restored": restored, "missing": missing}

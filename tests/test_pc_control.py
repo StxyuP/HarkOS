@@ -685,3 +685,38 @@ def test_quick_command_offline_thai_and_english():
     assert parse_quick_command("แปลอังกฤษ") == {"action": "system", "op": "transform_selection", "value": "translate_en"}
     assert parse_quick_command("หยุดเพลง") == {"action": "media", "target": "pause"}
     assert parse_quick_command("ช่วยวิเคราะห์แผนการตลาดปีหน้าให้หน่อย") is None
+    assert parse_quick_command("จำหน้าจอ coding") == {"action": "window", "op": "save_workspace", "target": "coding"}
+    assert parse_quick_command("เปิดโหมด coding") == {"action": "window", "op": "load_workspace", "target": "coding"}
+
+
+def test_workspace_snapshot_and_restore(monkeypatch, tmp_path):
+    moves: list[tuple] = []
+
+    class FakeUser32:
+        def ShowWindow(self, hwnd, cmd):
+            return True
+
+        def MoveWindow(self, hwnd, x, y, w, h, repaint):
+            moves.append((hwnd, x, y, w, h))
+            return True
+
+    monkeypatch.setattr(win_windows, "_IS_WIN", True)
+    monkeypatch.setattr(win_windows, "_user32", FakeUser32())
+    monkeypatch.setattr(
+        win_windows.desktop,
+        "list_windows",
+        lambda: {
+            "windows": [
+                {"hwnd": 301, "title": "hark - VS Code", "process": "Code.exe", "rect": [0, 0, 960, 1040]},
+                {"hwnd": 302, "title": "Brave", "process": "brave.exe", "rect": [960, 0, 1920, 1040]},
+            ]
+        },
+    )
+    store = tmp_path / "workspaces.json"
+    saved = win_windows.save_workspace("coding", store_path=store)
+    assert saved["status"] == "ok" and saved["count"] == 2
+    listed = win_windows.list_workspaces(store_path=store)
+    assert listed["workspaces"] == {"coding": 2}
+    loaded = win_windows.load_workspace("CODING", store_path=store)
+    assert loaded["status"] == "ok" and loaded["restored"] == 2 and loaded["missing"] == []
+    assert moves == [(301, 0, 0, 960, 1040), (302, 960, 0, 960, 1040)]
