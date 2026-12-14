@@ -63,19 +63,19 @@ def test_invalid_call_errors_never_parks(tool, args):
 
 # --- valid mutating calls: confirm parks, ctx yolo runs ----------------------
 
-def test_valid_mutating_parks_in_confirm_and_runs_in_yolo_ctx():
+def test_valid_mutating_parks_in_confirm_and_runs_in_yolo_ctx(tmp_path):
     args = {"action": "undo", "path": "nope-chaos.txt"}
-    parked = _run("files", args)
+    parked = _run("files", args, {"project_root": str(tmp_path)})
     assert parked.get("status") == "needs_approval" or parked.get("mutating") is True
 
-    ran = _run("files", args, {"approval_mode": "yolo"})
+    ran = _run("files", args, {"approval_mode": "yolo", "project_root": str(tmp_path)})
     assert ran.get("status") != "needs_approval"
     assert "No backup found" in str(ran.get("error") or ran.get("status") or "")
 
 
-def test_ctx_approval_mode_overrides_settings_default():
+def test_ctx_approval_mode_overrides_settings_default(tmp_path):
     # settings default is confirm; caller ctx yolo must be honored (no park).
-    res = _run("files", {"action": "undo", "path": "nope-chaos.txt"}, {"approval_mode": "yolo"})
+    res = _run("files", {"action": "undo", "path": "nope-chaos.txt"}, {"approval_mode": "yolo", "project_root": str(tmp_path)})
     assert res.get("status") != "needs_approval"
     assert res.get("approval_mode") in (None, "yolo")
 
