@@ -13,8 +13,10 @@ bench/.pcm_cache/
 .superpowers/
 .preview/
 
-# Local docs — intentionally not tracked (removed 2026-12-09)
-docs/
+# Local docs — internal audits/notes stay untracked; README showcase media is tracked
+docs/*
+!docs/preview-studio.png
+!docs/harkos-demo.mp4
 
 # Local workspace clutter — not part of the repo
 dashboard/

@@ -292,11 +292,11 @@ export function bootApp(deps = {}) {
     }
 
     el.railSub.textContent = st.version ? `Voice Secretary · v${st.version}` : 'Voice Secretary'
-    el.railMode.textContent = st.host_mode === 'standalone' ? 'Standalone' : String(st.host_mode || 'Standalone')
+    el.railMode.textContent = t('rail_keys')
     const pool = st.pool || {}
     const total = Number(pool.keys || 0)
     const avail = Number(pool.available != null ? pool.available : total)
-    el.railPool.textContent = total > 0 ? `${avail}/${total} keys` : (st.configured ? '1 key' : 'No key')
+    el.railPool.textContent = total > 0 ? `${avail}/${total}` : (st.configured ? '1/1' : '0')
 
     studio.renderPickers()
     studio.renderCapPills()

@@ -255,7 +255,7 @@ export function createSettingsView(ctx) {
     return (
       `<h2 class="settings-section-title">Voice &amp; Style</h2>` +
       `<div class="setting-card">` +
-      textRow('user_name', 'Your Name', 'How Hark calls you in conversation (e.g. พี่โชค or Alex).', s.user_name, 'e.g. พี่โชค / Alex', 'text', false) +
+      textRow('user_name', 'Your Name', 'How HarkOS calls you in conversation (e.g. พี่โชค or Alex).', s.user_name, 'e.g. พี่โชค / Alex', 'text', false) +
       selectRow('primary_language', 'Spoken Language', 'Preferred language when talking to the voice assistant.', s.primary_language || 'auto', LANGUAGE_CHOICES) +
       textareaRow('custom_instructions', 'Extra Instructions', 'Personal rules added to every voice call.', s.custom_instructions, 'e.g. Keep answers short and natural…', 3) +
       `</div>` +
@@ -268,10 +268,10 @@ export function createSettingsView(ctx) {
       `</div>` +
       `<div class="setting-card">${sliders}</div>` +
       `<div class="setting-card">` +
-      selectRow('turn_detection', 'Reply Timing', 'How fast Hark replies after you stop speaking.', s.turn_detection || 'balanced', [
+      selectRow('turn_detection', 'Reply Timing', 'How fast HarkOS replies after you stop speaking.', s.turn_detection || 'balanced', [
         { id: 'patient', label: 'Patient (wait longer)' }, { id: 'balanced', label: 'Balanced' }, { id: 'snappy', label: 'Snappy (fast reply)' }
       ]) +
-      toggleRow('tool_earcon', 'Tool Sound Cue', 'Play a soft sound when Hark starts a tool.', s.tool_earcon !== false) +
+      toggleRow('tool_earcon', 'Tool Sound Cue', 'Play a soft sound when HarkOS starts a tool.', s.tool_earcon !== false) +
       toggleRow('adaptive_endpointing', 'Noisy Room Shield', 'Wait a little longer in noisy environments.', s.adaptive_endpointing !== false) +
       toggleRow('deep_think_voice', 'Deep Think Voice', 'Use deeper thinking voice model during live calls.', s.deep_think_voice === true) +
       selectRow('visual_widgets_mode', 'Visual Cards', 'When Studio pops out mini charts or summary cards.', s.visual_widgets_mode || 'on_demand', [
@@ -366,14 +366,14 @@ export function createSettingsView(ctx) {
     return (
       `<h2 class="settings-section-title">Safety &amp; Folder</h2>` +
       `<div class="setting-card">` +
-      selectRow('approval_mode', 'Approval Gate', 'Choose whether Hark asks before making changes or closing apps.', s.approval_mode || 'confirm', APPROVAL_MODE_CHOICES) +
+      selectRow('approval_mode', 'Approval Gate', 'Choose whether HarkOS asks before making changes or closing apps.', s.approval_mode || 'confirm', APPROVAL_MODE_CHOICES) +
       textRow('project_root', 'Project Folder', 'Main workspace folder for reading, searching, and guarded edits.', s.project_root, 'Absolute folder path on this device') +
       selectRow('fs_access_mode', 'File Access Scope', 'Limit how far file tools can browse (secrets are always blocked).', s.fs_access_mode || 'user_home', [
         { id: 'project', label: 'Project Folder Only' },
         { id: 'workspace', label: 'Workspace Directory' },
         { id: 'user_home', label: 'User Home (Default)' }
       ]) +
-      selectRow('vision_crop', 'Default Screenshot Area', 'What to capture when asking Hark to look at your screen.', s.vision_crop || 'window', [
+      selectRow('vision_crop', 'Default Screenshot Area', 'What to capture when asking HarkOS to look at your screen.', s.vision_crop || 'window', [
         { id: 'window', label: 'Active Window' },
         { id: 'cursor', label: 'Around Mouse Cursor' },
         { id: 'desktop', label: 'Full Screen' }
@@ -406,7 +406,7 @@ export function createSettingsView(ctx) {
       `<div class="setting-card">` +
       `<div class="setting-row"><div class="setting-row__info"><span class="setting-row__label">Orb Brightness</span><span class="setting-row__hint">0 hides the orb · 80 default · 100 brightest.</span></div>` +
       `<input type="number" class="field-input field-input--num mono" data-setting="orb_intensity" min="0" max="100" value="${esc(Number(s.orb_intensity ?? 80))}" /></div>` +
-      toggleRow('orb_floating', 'Start Floating Orb Automatically', 'Open the desktop orb when Hark starts.', Boolean(s.orb_floating)) +
+      toggleRow('orb_floating', 'Start Floating Orb Automatically', 'Open the desktop orb when HarkOS starts.', Boolean(s.orb_floating)) +
       toggleRow('orb_gestures', 'Action Animations on Orb', 'Show subtle gestures while scanning, typing, or finishing work.', s.orb_gestures !== false) +
       `<label class="setting-row"><div class="setting-row__info"><span class="setting-row__label">Warm Paper Light Theme</span><span class="setting-row__hint">Switch between Warm Obsidian (dark) and Warm Paper (light).</span></div>` +
       `<input type="checkbox" class="switch" id="settingsThemeSwitch"${state.theme === 'light' ? ' checked' : ''} /></label>` +
@@ -414,7 +414,7 @@ export function createSettingsView(ctx) {
       `<input type="checkbox" class="switch" id="settingsFocusSwitch"${state.focusMode ? ' checked' : ''} /></label>` +
       `</div>` +
       `<div class="setting-card">` +
-      selectRow('memory_provider', 'Memory Store', 'Where Hark stores long-term facts and preferences.', mem.choice || s.memory_provider || 'auto', opts) +
+      selectRow('memory_provider', 'Memory Store', 'Where HarkOS stores long-term facts and preferences.', mem.choice || s.memory_provider || 'auto', opts) +
       textRow('memory_project', 'Memory Folder Name', 'Project label used for long-term recall.', s.memory_project || 'default', 'default') +
       toggleRow('call_journal', 'Remember Recent Calls', 'Save a short summary of each call for continuity.', s.call_journal !== false) +
       `<div class="setting-row"><div class="setting-row__info"><span class="setting-row__label">Continuity Window (Minutes)</span></div>` +

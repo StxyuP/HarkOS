@@ -67,7 +67,7 @@ const CORE_CAPABILITIES = [
     id: 'mcp',
     title: 'MCP Tool Connectors',
     settingKey: 'mcp_tools',
-    desc: 'Connect extra local or cloud MCP servers from your Hark data folder.',
+    desc: 'Connect extra local or cloud MCP servers from your HarkOS data folder.',
     tags: ['local_mcp']
   },
   {
@@ -380,7 +380,7 @@ export function createIntegrationsView(ctx) {
               `</div>`
             )
           }).join('')
-        : '<div class="empty-state empty-state--compact">No pool keys added yet. Add multiple Gemini keys below so Hark rotates around rate limits automatically.</div>'
+        : '<div class="empty-state empty-state--compact">No pool keys added yet. Add multiple Gemini keys below so HarkOS rotates around rate limits automatically.</div>'
       el.poolKeysCard.innerHTML =
         `<div class="card__top">` +
         `  <span class="card__title">Gemini Rotation Key Pool</span>` +
