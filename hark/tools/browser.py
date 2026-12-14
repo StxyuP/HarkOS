@@ -10,6 +10,7 @@ from functools import wraps
 import json
 import os
 import re
+import socket
 import threading
 import urllib.parse
 from typing import Any, Optional
@@ -21,6 +22,62 @@ from .browser_contract import (
 _ELEMENTS = "a, button, input, select, textarea, [draggable=true], [dropzone], [data-drop], [data-dropzone], [data-drop-target], .dropzone, [class*=\"dropzone\"], [ondrop], [ondragover], [role=button], [role=link], [role=tab], [role=menuitem], [role=option], [role=combobox], [role=switch], [role=checkbox], [role=radio], [contenteditable=true]"
 _MAX_ELEMENTS = 80
 _MAX_UPLOAD_FILES = 20
+
+_SNAPSHOT_JS = """({selector, maxRows, startRef}) => {
+  document.querySelectorAll('[data-hark-ref]').forEach(el => el.removeAttribute('data-hark-ref'));
+  const nodes = Array.from(document.querySelectorAll(selector));
+  const candidates = [];
+  for (let i = 0; i < nodes.length; i++) {
+    const el = nodes[i];
+    const tag = (el.tagName || '').toLowerCase();
+    const inputType = tag === 'input' ? (el.type || '').toLowerCase() : '';
+    const isFile = inputType === 'file';
+    if (!isFile) {
+      const style = window.getComputedStyle(el);
+      if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') continue;
+      const rect = el.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) continue;
+    }
+    let name = (el.getAttribute('aria-label') || el.innerText || '').trim();
+    if (!name) name = (el.getAttribute('placeholder') || el.getAttribute('name') || el.getAttribute('title') || '').trim();
+    name = name.replace(/\\s+/g, ' ').slice(0, 120);
+    if (!name && !isFile && tag !== 'input' && tag !== 'textarea' && tag !== 'select') continue;
+    let prio = 2;
+    if (el.matches('a#video-title, h1 a, h2 a, h3 a, article a, main a, [role="main"] a, ytd-video-renderer a#video-title, ytd-compact-video-renderer a')) {
+      prio = 0;
+    } else if (tag === 'input' || tag === 'textarea' || tag === 'select' || el.isContentEditable) {
+      prio = 1;
+    } else if (el.closest('main, [role="main"], article, #contents')) {
+      prio = 1;
+    }
+    candidates.push({el, tag, name, prio, idx: i, inputType});
+  }
+  candidates.sort((a, b) => (a.prio - b.prio) || (a.idx - b.idx));
+  const picked = candidates.slice(0, maxRows);
+  const out = [];
+  for (let i = 0; i < picked.length; i++) {
+    const c = picked[i];
+    const ref = startRef + i;
+    c.el.setAttribute('data-hark-ref', String(ref));
+    const role = (c.el.getAttribute('role') || '').toLowerCase();
+    const ariaChecked = c.el.getAttribute('aria-checked') || '';
+    const effective = (c.inputType === 'checkbox' || c.inputType === 'radio')
+      ? c.inputType
+      : ((role === 'switch' || role === 'checkbox' || role === 'radio') ? role : '');
+    const row = {ref, tag: c.tag, name: c.name};
+    if (effective) {
+      row.type = effective;
+      if (typeof c.el.checked === 'boolean') row.checked = c.el.checked;
+      else if (ariaChecked === 'true' || ariaChecked === 'false') row.checked = ariaChecked === 'true';
+    } else if (c.inputType === 'file') {
+      row.type = 'file';
+      if (c.el.accept) row.accept = String(c.el.accept).slice(0, 120);
+      if (c.el.multiple) row.multiple = true;
+    }
+    out.push(row);
+  }
+  return out;
+}"""
 
 _DOMAIN_LIKE_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9-]+)+(?:[:/?#].*)?$")
 _SCHEME_RE = re.compile(r"^([A-Za-z][A-Za-z0-9+.-]*):")
@@ -222,6 +279,24 @@ class BrowserSession:
             raise RuntimeError("playwright is not installed (pip install playwright, then python -m playwright install chromium)") from exc
 
         self._pw = sync_playwright().start()
+        # Fail-open CDP auto-attach: if the user's real browser (e.g. Brave/Chrome)
+        # is listening on remote debugging port 9222, attach directly (zero extensions).
+        cdp_url = os.environ.get("HARK_BROWSER_CDP_URL", "http://127.0.0.1:9222").strip()
+        if cdp_url:
+            try:
+                parsed = urllib.parse.urlparse(cdp_url)
+                host = parsed.hostname or "127.0.0.1"
+                port = parsed.port or (443 if parsed.scheme == "https" else 9222)
+                with socket.create_connection((host, port), timeout=0.15):
+                    pass
+                self._browser = self._pw.chromium.connect_over_cdp(cdp_url, timeout=1500)
+                self._context = self._browser.contexts[0] if self._browser.contexts else self._browser.new_context()
+                self.page = self._context.pages[0] if self._context.pages else self._context.new_page()
+                return self.page
+            except Exception:
+                self._browser = None
+                self._context = None
+                self.page = None
         launch: dict[str, Any] = {"headless": self.headless}
         profile_dir = self.profile_dir
         if profile_dir is None:
@@ -386,6 +461,49 @@ class BrowserSession:
         for frame_idx, frame in enumerate(frames):
             if len(rows) >= max_rows:
                 break
+            remaining = max_rows - len(rows)
+            try:
+                evaluated = frame.evaluate(
+                    _SNAPSHOT_JS,
+                    {"selector": _ELEMENTS, "maxRows": remaining, "startRef": len(rows)},
+                )
+            except Exception:
+                evaluated = None
+            if isinstance(evaluated, list):
+                for item in evaluated:
+                    if len(rows) >= max_rows:
+                        break
+                    if not isinstance(item, dict):
+                        continue
+                    ref = int(item.get("ref", len(rows)))
+                    try:
+                        handle = frame.locator(f'[data-hark-ref="{ref}"]').first.element_handle(timeout=500)
+                    except Exception:
+                        handle = None
+                    if handle is None:
+                        continue
+                    label = str(item.get("name") or "")[:120]
+                    actual_ref = len(rows)
+                    self._snapshot_handles[actual_ref] = handle
+                    self._snapshot_labels[actual_ref] = label
+                    row: dict[str, Any] = {
+                        "ref": actual_ref,
+                        "tag": str(item.get("tag") or ""),
+                        "name": label,
+                    }
+                    if frame_idx:
+                        row["frame"] = frame_idx
+                    if "type" in item:
+                        row["type"] = item["type"]
+                    if "checked" in item:
+                        row["checked"] = bool(item["checked"])
+                    if "accept" in item:
+                        row["accept"] = str(item["accept"])[:120]
+                    if item.get("multiple"):
+                        row["multiple"] = True
+                    rows.append(row)
+                continue
+            # Fallback for non-JS frames or unit-test fakes that only implement frame.locator()
             try:
                 nodes = frame.locator(_ELEMENTS)
                 total = int(nodes.count())
@@ -397,16 +515,8 @@ class BrowserSession:
                     break
                 node = nodes.nth(i)
                 try:
-                    # Visibility gate (round 6): hidden options/menus exist in
-                    # the DOM, so a closed custom dropdown used to advertise
-                    # refs the user cannot see or click. Skip invisible nodes;
-                    # refs are the index into visible rows, not DOM order.
                     try:
                         if not node.is_visible():
-                            # File inputs are routinely display:none behind a
-                            # styled button; set_input_files works on them, so
-                            # keep hidden file inputs (round 9) but skip other
-                            # hidden controls/menus.
                             try:
                                 hidden_type = str(node.evaluate("n => n.type || ''") or "")
                             except Exception:
@@ -425,13 +535,9 @@ class BrowserSession:
                     ref = len(rows)
                     self._snapshot_handles[ref] = handle
                     self._snapshot_labels[ref] = label
-                    row: dict[str, Any] = {"ref": ref, "tag": node.evaluate("n => n.tagName.toLowerCase()"), "name": label}
+                    row = {"ref": ref, "tag": node.evaluate("n => n.tagName.toLowerCase()"), "name": label}
                     if frame_idx:
                         row["frame"] = frame_idx
-                    # Round 7/8: a bare checkbox/radio row hides its state, so
-                    # callers toggled blindly. Surface checked/type when cheap.
-                    # Native inputs report via el.type/el.checked; custom ARIA
-                    # widgets (role=switch/checkbox/radio) via attributes.
                     try:
                         state = str(handle.evaluate(
                             "el => [(el.type||''), (el.checked===true?'1':(el.checked===false?'0':'')), (el.getAttribute('role')||''), (el.getAttribute('aria-checked')||'')].join('|')"
@@ -447,8 +553,6 @@ class BrowserSession:
                                 row["checked"] = saria == "true"
                         elif stype == "file":
                             row["type"] = "file"
-                            # accept/multiple are capabilities the caller needs
-                            # before choosing an upload action (round 9).
                             try:
                                 accept = str(handle.evaluate("el => el.accept || ''") or "")
                                 if accept:

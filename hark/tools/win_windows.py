@@ -145,33 +145,69 @@ def compute_window_rect(op: str, work: tuple[int, int, int, int]) -> Optional[tu
     return None
 
 
-def _resolve_target_window(target: str) -> tuple[Optional[dict[str, Any]], Optional[str]]:
+_WIN_TARGET_ALIASES: dict[str, tuple[str, ...]] = {
+    "เบรฟ": ("brave",),
+    "โน้ตแพด": ("notepad", "แผ่นจดบันทึก"),
+    "โน๊ตแพด": ("notepad", "แผ่นจดบันทึก"),
+    "แผ่นจดบันทึก": ("notepad", "แผ่นจดบันทึก"),
+    "เอดจ์": ("msedge", "edge"),
+    "โครม": ("chrome",),
+    "วีเอสโค้ด": ("code", "visual studio code"),
+    "vscode": ("code", "visual studio code"),
+    "เทอร์มินัล": ("windowsterminal", "terminal", "wt"),
+    "แอนตี้กราวิตี้": ("antigravity",),
+}
+
+_WIN_OP_ALIASES: dict[str, str] = {
+    "maximize": "max",
+    "full": "max",
+    "fullscreen": "max",
+    "minimize": "min",
+    "hide": "min",
+    "left": "snap_left",
+    "half_left": "snap_left",
+    "right": "snap_right",
+    "half_right": "snap_right",
+    "top": "snap_top",
+    "bottom": "snap_bottom",
+    "always_on_top": "pin",
+    "topmost": "pin",
+}
+
+
+def _resolve_target_window(target: str) -> tuple[Optional[dict[str, Any]], Optional[str], list[dict[str, str]]]:
     q = str(target or "").strip().lower()
     if q:
         wins = desktop.list_windows().get("windows", [])
         for w in wins:
             w["process"] = _proc_name_by_pid(int(w.get("pid") or 0))
-        hit = next(
-            (w for pred in (
-                lambda w: w["title"].lower() == q or w["process"].lower().removesuffix(".exe") == q.removesuffix(".exe"),
-                lambda w: w["title"].lower().startswith(q) or w["process"].lower().startswith(q),
-                lambda w: q in w["title"].lower() or q in w["process"].lower(),
-            ) for w in wins if pred(w)),
-            None,
-        )
+        queries = [q, *_WIN_TARGET_ALIASES.get(q, ())]
+        hit = None
+        for cand in queries:
+            hit = next(
+                (w for pred in (
+                    lambda w: w["title"].lower() == cand or w["process"].lower().removesuffix(".exe") == cand.removesuffix(".exe"),
+                    lambda w: w["title"].lower().startswith(cand) or w["process"].lower().startswith(cand),
+                    lambda w: cand in w["title"].lower() or cand in w["process"].lower(),
+                ) for w in wins if pred(w)),
+                None,
+            )
+            if hit:
+                break
         if not hit:
-            return None, f"No visible window matched '{target}'."
-        return hit, None
+            avail = [{"title": str(w.get("title") or "")[:60], "process": str(w.get("process") or "")} for w in wins[:10]]
+            return None, f"No visible window matched '{target}'.", avail
+        return hit, None, []
     fg = desktop.active_window()
     if not fg.get("hwnd"):
-        return None, "No active window found."
+        return None, "No active window found.", []
     hwnd = int(fg["hwnd"])
     return {
         "hwnd": hwnd,
         "title": fg.get("title") or _win_title(hwnd),
         "process": fg.get("process") or "",
         "rect": _win_rect(hwnd) or [0, 0, 1280, 800],
-    }, None
+    }, None, []
 
 
 def _current_monitor_index(win_rect: Optional[list[int]], monitors: list[dict[str, Any]]) -> int:
@@ -198,13 +234,21 @@ def manage_window(op: str, target: str = "", monitor: Optional[int] = None) -> d
     if not _IS_WIN:
         return {"error": "Window control is only available on Windows."}
     raw_op = str(op or "").strip().lower()
-    norm = {"maximize": "max", "minimize": "min"}.get(raw_op, raw_op)
+    if raw_op == "list":
+        return {"status": "ok", **desktop.list_windows()}
+    norm = _WIN_OP_ALIASES.get(raw_op, raw_op)
     if norm not in WINDOW_OPS:
         return {"error": f"Unknown window op '{op}'. Use snap_left/right/top/bottom, center, max, min, restore, pin, unpin, move_monitor, or close."}
 
-    win, err = _resolve_target_window(target)
+    resolved = _resolve_target_window(target)
+    win = resolved[0]
+    err = resolved[1]
+    avail = resolved[2] if len(resolved) > 2 else []
     if err or win is None:
-        return {"error": err or "Window not found."}
+        out: dict[str, Any] = {"error": err or "Window not found."}
+        if avail:
+            out["available_windows"] = avail
+        return out
 
     hwnd = int(win["hwnd"])
     title = str(win.get("title") or "")

@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import threading
 import time
@@ -65,6 +66,53 @@ _THAI_APP_HINTS: dict[str, tuple[str, ...]] = {
     "สแลค": ("slack",),
     "ซูม": ("zoom", "zoom workplace"),
 }
+
+_ENGLISH_APP_HINTS: dict[str, tuple[str, ...]] = {
+    "code": ("visual studio code", "vscode"),
+    "vscode": ("visual studio code", "code"),
+    "edge": ("microsoft edge", "msedge"),
+    "chrome": ("google chrome", "chrome"),
+    "brave": ("brave", "brave browser"),
+    "terminal": ("windows terminal", "wt"),
+    "calc": ("calculator", "calc"),
+    "explorer": ("file explorer", "explorer"),
+    "notepad": ("notepad",),
+}
+
+_BUILTIN_PATH_APPS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
+    ("notepad", "Notepad", ("notepad",)),
+    ("calc", "Calculator", ("calc", "calculator")),
+    ("mspaint", "Paint", ("paint", "mspaint")),
+    ("explorer", "File Explorer", ("explorer", "file explorer")),
+    ("wt", "Windows Terminal", ("wt", "terminal", "windows terminal")),
+    ("msedge", "Microsoft Edge", ("edge", "msedge", "microsoft edge")),
+    ("chrome", "Google Chrome", ("chrome", "google chrome")),
+    ("brave", "Brave", ("brave", "brave browser")),
+    ("code", "Visual Studio Code", ("code", "vscode", "visual studio code")),
+)
+
+
+def scan_path_builtins() -> list[AppEntry]:
+    """Fast PATH/built-in executable discovery via shutil.which (<5ms)."""
+    if os.name != "nt":
+        return []
+    entries: list[AppEntry] = []
+    for exe_name, display, extra_aliases in _BUILTIN_PATH_APPS:
+        found = shutil.which(exe_name) or shutil.which(f"{exe_name}.exe")
+        if not found:
+            continue
+        if is_blocked_app(display, found):
+            continue
+        entries.append(AppEntry(
+            id=_slug(display),
+            name=display,
+            launch_kind="exe",
+            target=found,
+            source="builtin",
+            aliases=_build_aliases(display, extra=(exe_name, *extra_aliases)),
+        ))
+    return entries
+
 
 _SOURCE_PRIORITY: dict[str, int] = {
     "start_menu": 3,
@@ -353,10 +401,25 @@ class AppCatalog:
             )
         return sorted(by_key.values(), key=lambda e: e.name.casefold())
 
+    def _warm_uwp_async(self) -> None:
+        def _worker() -> None:
+            try:
+                uwp = self._uwp_fn() or []
+            except Exception:
+                return
+            if not uwp:
+                return
+            with self._lock:
+                merged = self._merge_entries([*self._entries, *uwp])
+                self._entries = merged
+                self._by_id = {e.id: e for e in merged}
+
+        threading.Thread(target=_worker, name="hark-uwp-scan", daemon=True).start()
+
     def refresh(self) -> list[AppEntry]:
-        """Rescan all configured sources and rebuild the in-memory catalog."""
+        """Rescan fast native sources synchronously (<25ms) and warm UWP apps in background."""
         collected: list[AppEntry] = []
-        for fn in (self._start_menu_fn, self._registry_fn, self._uwp_fn):
+        for fn in (self._start_menu_fn, self._registry_fn, scan_path_builtins):
             try:
                 collected.extend(fn() or [])
             except Exception:
@@ -369,7 +432,9 @@ class AppCatalog:
             self._by_id = {e.id: e for e in merged}
             self._loaded_at = now
             self._last_mtime = mtime
-            return list(self._entries)
+            result = list(self._entries)
+        self._warm_uwp_async()
+        return result
 
     def _ensure_loaded(self) -> list[AppEntry]:
         now = time.monotonic()
@@ -392,6 +457,8 @@ class AppCatalog:
         candidates: list[str] = [q]
         if q in _THAI_APP_HINTS:
             candidates.extend(_THAI_APP_HINTS[q])
+        if q in _ENGLISH_APP_HINTS:
+            candidates.extend(_ENGLISH_APP_HINTS[q])
         try:
             dct = self._dictionary_fn() or {}
         except Exception:

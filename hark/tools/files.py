@@ -58,13 +58,17 @@ def write_is_mutating(raw_path: str, ctx: Optional[dict[str, Any]] = None) -> bo
 
 
 def resolve_scoped_path(raw_path: str, ctx: Optional[dict[str, Any]] = None, *, for_write: bool = False) -> Path:
-    """Resolve relative or absolute path inside allowed scope; always block secrets."""
+    """Resolve relative or absolute path inside allowed scope; always block secrets and '..' escapes."""
     raw = str(raw_path or "").strip()
     proj, ws, _ = _ctx_roots(ctx)
     base = proj or ws or Path.cwd().resolve()
-    target = base if not raw else ((Path(raw).expanduser()) if Path(raw).expanduser().is_absolute() else base / Path(raw).expanduser()).resolve()
+    raw_p = Path(raw).expanduser() if raw else Path(".")
+    is_abs = bool(raw) and raw_p.is_absolute()
+    target = base if not raw else (raw_p if is_abs else (base / raw_p)).resolve()
     if is_secret_path(raw) or is_secret_path(target):
         raise PermissionError(f"Access denied by secret blocklist: {raw_path}")
+    if not is_abs and ".." in raw_p.parts and not _within(target, base):
+        raise PermissionError(f"Relative path traversal '..' outside workspace is blocked: {raw_path}")
     roots = _allowed_roots(ctx, for_write=for_write)
     if not any(_within(target, r) for r in roots):
         raise PermissionError(f"Path is outside allowed scope ({roots[0]}): {raw_path}")
@@ -79,9 +83,13 @@ def _clamp(val: Any, default: int, lo: int, hi: int) -> int:
 
 def _near_misses(target: Path, ctx: Optional[dict[str, Any]], limit: int = 5) -> list[str]:
     wanted = target.name.lower()
+    proj, ws, _ = _ctx_roots(ctx)
+    floor = proj or ws or Path.cwd().resolve()
     for parent in (target, *target.parents):
         if not parent.is_dir():
             continue
+        if _within(target, floor) and not _within(parent, floor):
+            break
         try:
             kids = [p for p in parent.iterdir() if p.is_file() and not is_secret_path(p)]
         except OSError:

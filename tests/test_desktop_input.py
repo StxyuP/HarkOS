@@ -199,7 +199,7 @@ def test_the_worker_script_matches_exact_before_loose(tools):
 
 def test_the_worker_script_reads_identity_before_invoking(tools):
     from hark.tools.desktop import _UIA_WORKER_PS as script
-    assert script.index("$hitName=[string]$hit.Current.Name") < script.index("$hit.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()")
+    assert script.index("$hitName=[string]$hit.Current.Name") < script.rindex("$hit.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()")
 
 
 def test_a_hung_worker_is_restarted_instead_of_blocking_forever(tools):

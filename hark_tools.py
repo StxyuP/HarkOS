@@ -237,9 +237,23 @@ def _shell_validate(args: dict[str, Any], _ctx: Any) -> Optional[dict[str, Any]]
     return None
 
 
+_ACT_ACTION_ALIASES = {
+    "tabs": "tab",
+    "launch": "open",
+    "start": "open",
+}
+
 def _act_validate(args: dict[str, Any], _ctx: Any) -> Optional[dict[str, Any]]:
-    action = str((args or {}).get("action") or "").strip().lower()
-    valid = {"open", "apps", "focus", "click", "double_click", "right_click", "drag", "scroll", "type", "hotkey", "media", "window", "tab", "system"}
+    raw_action = str((args or {}).get("action") or "").strip().lower()
+    if raw_action in ("volume", "brightness"):
+        args["action"] = "system"
+        args.setdefault("op", raw_action)
+        action = "system"
+    else:
+        action = _ACT_ACTION_ALIASES.get(raw_action, raw_action)
+        if action != raw_action and isinstance(args, dict):
+            args["action"] = action
+    valid = {"open", "apps", "focus", "click", "double_click", "right_click", "drag", "scroll", "type", "hotkey", "media", "window", "windows", "tab", "system"}
     if action not in valid:
         return _invalid("act", f"act action must be one of: {', '.join(sorted(valid))}.")
     if action in ("click", "double_click", "right_click"):
@@ -268,10 +282,19 @@ def _act_validate(args: dict[str, Any], _ctx: Any) -> Optional[dict[str, Any]]:
     return None
 
 
+_SCREEN_ACTION_ALIASES = {
+    "windows": "list_windows",
+    "look": "capture",
+    "screenshot": "capture",
+    "see": "capture",
+    "snap": "capture",
+}
+
 def _screen_validate(args: dict[str, Any], _ctx: Any) -> Optional[dict[str, Any]]:
-    action = str((args or {}).get("action") or "").strip().lower()
-    if action == "windows":
-        action = "list_windows"
+    raw_action = str((args or {}).get("action") or "").strip().lower()
+    action = _SCREEN_ACTION_ALIASES.get(raw_action, raw_action)
+    if action != raw_action and isinstance(args, dict):
+        args["action"] = action
     valid = {"window", "list_windows", "ui", "clipboard", "clip_history", "downloads", "system", "time", "capture"}
     if action not in valid:
         return _invalid("screen", f"screen action must be one of: {', '.join(sorted(valid))}.")
@@ -1051,7 +1074,6 @@ def _uia() -> Any:
 
 
 from hark.tools import browser_dispatch as _browser_dispatch_mod  # noqa: E402
-from hark.tools import forge_dispatch as _forge_dispatch_mod  # noqa: E402
 from hark.tools import tool_dispatch as _dispatch_mod  # noqa: E402
 
 _verify_written = _dispatch_mod._verify_written
@@ -1063,8 +1085,6 @@ _act_mutating = _dispatch_mod._act_mutating
 _browser_mutating = _browser_dispatch_mod._browser_mutating
 _serialize_browser = _browser_dispatch_mod._serialize_browser
 _open_instead = _browser_dispatch_mod._open_instead
-
-_parse_forge_params = _forge_dispatch_mod._parse_forge_params
 
 
 def v3_files(args: dict[str, Any], context: Optional[dict[str, Any]] = None) -> dict[str, Any]:
@@ -1099,20 +1119,6 @@ def v3_screen(args: dict[str, Any], context: Optional[dict[str, Any]] = None) ->
 
 def v3_mission(args: dict[str, Any], _context: Optional[dict[str, Any]] = None) -> dict[str, Any]:
     return _dispatch_mod.v3_mission(args, _context, core_resolver=_core)
-
-
-def _step_tool_mutating(tool_name: str, step_args: dict[str, Any]) -> bool:
-    return _forge_dispatch_mod._step_tool_mutating(tool_name, step_args, registry=REGISTRY)
-
-
-def _forge_mutating(args: dict[str, Any], _ctx: dict[str, Any]) -> bool:
-    return _forge_dispatch_mod._forge_mutating(args, _ctx, registry=REGISTRY)
-
-
-def v3_forge(args: dict[str, Any], context: Optional[dict[str, Any]] = None) -> dict[str, Any]:
-    return _forge_dispatch_mod.v3_forge(
-        args, context, core_resolver=_core, emit_progress_fn=_emit_progress, registry=REGISTRY,
-    )
 
 
 def _edit_line_validate(args: dict[str, Any], _ctx: Any) -> Optional[dict[str, Any]]:
@@ -1384,8 +1390,8 @@ def _register_builtin_desktop_tools() -> None:
         default_enabled=True,
         async_reply=True,
         group="web",
-        routing_hint="Pages/tabs; click/fill/select/check/upload/hover/drag/type/press refs; navigate; media.",
-        description="Browser.",
+        routing_hint="Automated Playwright web page scraping/forms ONLY. For the user's real Brave/Chrome/Edge tabs, ALWAYS use act(action='tab').",
+        description="Automated Playwright browser (scraping/forms). Use act(action='tab') for real Windows browser tabs.",
         properties={
             "action": {**_S, "enum": sorted(_VALID_BROWSER_ACTIONS)},
             "url": {**_S},
@@ -1463,26 +1469,6 @@ def _register_builtin_desktop_tools() -> None:
         mutating=self_inspect_mutating,
         validate=self_inspect_validate,
         handler=run_self_inspect,
-    ))
-    REGISTRY.register(ToolSpec(
-        name="forge",
-        label="Used Unified Forge",
-        group="forge",
-        routing_hint="Run or manage routines, widgets, adapters, sandbox scripts, or Watch & Learn.",
-        description="Forge: routines, widgets, adapters, scripts, watch.",
-        properties={
-            "action": {**_S, "enum": ["run", "list", "show", "create", "update", "merge", "prune", "rollback", "health", "watch_start", "watch_stop"]},
-            "id": {**_S},
-            "query": {**_S},
-            "kind": {**_S, "enum": ["routine", "script", "adapter", "widget"]},
-            "params": {**_S},
-            "instruction": {**_S},
-            "target_ids": {**_S},
-        },
-        required=("action",),
-        mutating=_forge_mutating,
-        validate=_forge_validate,
-        handler=v3_forge,
     ))
 
 

@@ -87,22 +87,51 @@ def desktop_open(args: dict[str, Any], _context: Optional[dict[str, Any]] = None
         return {"status": "opened", "kind": "app", "app": app_id, "target": launched}
 
     if kind == "music":
+        try:
+            index = max(1, int(args.get("index") or args.get("amount") or 1))
+        except (TypeError, ValueError):
+            index = 1
+        videos: list[dict[str, str]] = []
+        chosen_title = ""
         if site == "spotify":
             url = f"https://open.spotify.com/search/{urllib.parse.quote(target)}"
             mode = "opened"
         else:
-            vid = resolve_youtube_video_id(target)
-            if vid:
-                url = f"https://www.youtube.com/watch?v={vid}"
-                mode = "playing"
+            if resolve_youtube_video_id is _resolve_youtube_video_id:
+                videos = resolve_youtube_videos(target, limit=max(5, index))
+                chosen = videos[index - 1] if len(videos) >= index else (videos[0] if videos else None)
+                if chosen:
+                    url = chosen["url"]
+                    chosen_title = chosen["title"]
+                    mode = "playing"
+                else:
+                    url = f"https://www.youtube.com/results?search_query={urllib.parse.quote_plus(target)}"
+                    mode = "search"
             else:
-                url = f"https://www.youtube.com/results?search_query={urllib.parse.quote_plus(target)}"
-                mode = "search"
+                vid = resolve_youtube_video_id(target)
+                if vid:
+                    url = f"https://www.youtube.com/watch?v={vid}"
+                    mode = "playing"
+                else:
+                    url = f"https://www.youtube.com/results?search_query={urllib.parse.quote_plus(target)}"
+                    mode = "search"
         try:
             opened = open_browser_url(url)
         except Exception as exc:
             return {"error": f"Could not open music player: {exc}"}
-        return {"status": mode if opened else "requested", "kind": "music", "site": site, "query": target, "url": url}
+        result: dict[str, Any] = {
+            "status": mode if opened else "requested",
+            "kind": "music",
+            "site": site,
+            "query": target,
+            "url": url,
+        }
+        if chosen_title:
+            result["title"] = chosen_title
+            result["index"] = index
+        if videos:
+            result["results"] = videos[:5]
+        return result
 
     if kind == "url":
         try:
@@ -273,12 +302,13 @@ def _launch_app(app_id: str) -> str:
 _INNERTUBE_SEARCH = "https://www.youtube.com/youtubei/v1/search?key=AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8"
 
 
-def _resolve_youtube_video_id(query: str) -> Optional[str]:
-    """Resolve the top YouTube search hit to a videoId via InnerTube (no API key needed).
+def resolve_youtube_videos(query: str, limit: int = 5) -> list[dict[str, str]]:
+    """Resolve top YouTube search hits to [{id, title, url}] via InnerTube (no API key needed).
 
     YouTube's results page is a JS app and no longer carries ``videoId`` in its HTML,
     so scraping it returns nothing; the same endpoint the web player itself calls does.
     """
+    cap = max(1, min(int(limit), 15))
     payload = json.dumps({
         "context": {"client": {"clientName": "WEB", "clientVersion": "2.20240101.00.00",
                                "hl": "en", "gl": "US"}},
@@ -293,17 +323,40 @@ def _resolve_youtube_video_id(query: str) -> Optional[str]:
         with urllib.request.urlopen(req, timeout=8) as resp:
             data = json.loads(resp.read().decode("utf-8", errors="ignore"))
     except Exception:
-        return None
+        return []
+    results: list[dict[str, str]] = []
+    seen: set[str] = set()
     stack: deque[Any] = deque([data])
-    while stack:
+    while stack and len(results) < cap:
         node = stack.popleft()
         if isinstance(node, dict):
             renderer = node.get("videoRenderer")
             if isinstance(renderer, dict):
                 vid = str(renderer.get("videoId") or "")
-                if re.fullmatch(r"[A-Za-z0-9_-]{11}", vid):
-                    return vid
+                if re.fullmatch(r"[A-Za-z0-9_-]{11}", vid) and vid not in seen:
+                    seen.add(vid)
+                    title_obj = renderer.get("title") or {}
+                    runs = title_obj.get("runs") if isinstance(title_obj, dict) else None
+                    if isinstance(runs, list) and runs:
+                        title = "".join(str(r.get("text") or "") for r in runs if isinstance(r, dict)).strip()
+                    else:
+                        title = str(title_obj.get("simpleText") or "").strip() if isinstance(title_obj, dict) else ""
+                    results.append({
+                        "id": vid,
+                        "title": title,
+                        "url": f"https://www.youtube.com/watch?v={vid}",
+                    })
+                    continue
             stack.extend(node.values())
         elif isinstance(node, list):
             stack.extend(node)
-    return None
+    return results
+
+
+def _resolve_youtube_video_id(query: str, index: int = 1) -> Optional[str]:
+    """Resolve the Nth (1-based) YouTube search hit to a videoId via InnerTube."""
+    idx = max(1, int(index))
+    videos = resolve_youtube_videos(query, limit=idx)
+    if len(videos) >= idx:
+        return videos[idx - 1]["id"]
+    return videos[0]["id"] if videos else None

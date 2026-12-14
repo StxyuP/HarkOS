@@ -293,27 +293,41 @@ def _load_story_source(source: str, project_root: Optional[Path], core_resolver=
         url = _normalize_http_url(source)
         return _fetch_url_text(url)
 
-    # Local text/markdown/html file inside project_root (never hidden or outside root).
-    if project_root is None:
-        raise ValueError("No project folder is set for local files. Pass an http(s) URL or set project_root.")
+    # Local text/markdown/html/pdf/docx file inside project_root, user_home, or temp (never secrets).
+    from hark.core.policy import is_secret_path
+    import tempfile
+
     raw = source.replace("\\", "/")
-    if raw.startswith("/") or re.match(r"^[A-Za-z]:", raw):
-        raise ValueError("Give the file path relative to the project folder, or an http(s) URL.")
-    parts = [p for p in raw.split("/") if p not in ("", ".")]
-    if not parts or ".." in parts:
-        raise ValueError("That path is outside the project folder.")
-    if any(p.startswith(".") for p in parts):
-        raise ValueError("Hidden files and folders are off limits.")
-    target = (project_root / "/".join(parts)).resolve()
-    if target != project_root and project_root not in target.parents:
-        raise ValueError("That path is outside the project folder.")
+    cand_abs = Path(source).expanduser()
+    if cand_abs.is_absolute():
+        target = cand_abs.resolve()
+        if is_secret_path(source) or is_secret_path(target):
+            raise ValueError("Hidden or secret files are off limits.")
+        allowed_roots = [Path.home().resolve(), Path(tempfile.gettempdir()).resolve()]
+        if project_root is not None:
+            allowed_roots.insert(0, project_root.resolve())
+        if not any(target == r or r in target.parents for r in allowed_roots):
+            raise ValueError("That file is outside allowed user folders.")
+    else:
+        if project_root is None:
+            raise ValueError("No project folder is set for relative paths. Pass an absolute file path or an http(s) URL.")
+        parts = [p for p in raw.split("/") if p not in ("", ".")]
+        if not parts or ".." in parts:
+            raise ValueError("That path is outside the project folder.")
+        if any(p.startswith(".") for p in parts) or is_secret_path(source):
+            raise ValueError("Hidden files and folders are off limits.")
+        target = (project_root / "/".join(parts)).resolve()
+        if target != project_root and project_root not in target.parents:
+            raise ValueError("That path is outside the project folder.")
     if not target.is_file():
-        near = (core_resolver() if core_resolver else None)._files()._near_miss(source)
+        near = None
+        if project_root is not None and core_resolver:
+            try:
+                near = core_resolver()._files()._near_miss(source)
+            except Exception:
+                near = None
         if near:
             raise ValueError(f"No file at {source}. Closest matches: {near}. Pass one of those as source.")
-        if "/" not in raw and "." not in Path(raw).name:
-            raise ValueError(f"No file at {source}, and that looks like a title rather than a path. "
-                             "Find the file with grep_project first, then pass its path, or pass an http(s) URL.")
         raise ValueError(f"No file at {source}.")
     suf = target.suffix.lower()
     if suf == ".docx":

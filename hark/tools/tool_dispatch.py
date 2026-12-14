@@ -343,11 +343,7 @@ def v3_act(
     emit("act", f"act.{action}", str(args.get("target") or args.get("name") or args.get("keys") or "")[:80], pct=35)
 
     if action == "open":
-        if str(args.get("kind") or "").strip().lower() == "music":
-            from hark.tools import browser as web
-            res = web.SESSION.media_tab("search_in_tab", query=str(args.get("target") or ""), site=str(args.get("site") or "youtube"))
-        else:
-            res = desktop_open_fn(args, context)
+        res = desktop_open_fn(args, context)
     elif action == "media":
         res = media_control_fn(
             {"action": args.get("media_action") or args.get("command") or args.get("target") or "",
@@ -403,6 +399,8 @@ def v3_act(
         res = desk_mod.desktop_type(str(args.get("text") or ""))
     elif action == "hotkey":
         res = desk_mod.desktop_hotkey(str(args.get("keys") or args.get("target") or ""))
+    elif action == "windows":
+        res = {"status": "ok", **desk_mod.list_windows(include_empty=False)}
     elif action == "window":
         from hark.tools.win_windows import manage_window
         op = str(args.get("op") or args.get("direction") or args.get("kind") or "center")
@@ -445,6 +443,7 @@ def v3_screen(
     from hark.tools import desktop as desk_mod, vision as vis_mod
 
     action = str(args.get("action") or "window").strip().lower()
+    action = {"look": "capture", "screenshot": "capture", "see": "capture", "snap": "capture"}.get(action, action)
     if action == "window":
         info = vis_mod.get_active_window_info()
         return {"status": "ok", "window": info.get("title") or "(none)", **info}
