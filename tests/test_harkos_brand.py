@@ -20,9 +20,8 @@ def test_html_titles_and_rail_say_harkos():
     index = _read("src/standalone/index.html")
     assert "<title>HarkOS · Voice Secretary</title>" in index
     assert '<span class="rail__title">HarkOS</span>' in index
-    overlay = _read("src/standalone/overlay.html")
-    assert "<title>HarkOS · Broadcast Overlay</title>" in overlay
-    assert '<span id="subSpeaker">HarkOS</span>' in overlay
+    orb = _read("desktop/dist/orb.html")
+    assert "<title>HarkOS Companion Orb</title>" in orb
 
 
 def test_dynamic_document_title_says_harkos():

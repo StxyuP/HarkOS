@@ -27,3 +27,5 @@ browser-profile/
 # Tauri v2 Desktop App build artifacts
 desktop/node_modules/
 desktop/src-tauri/target/
+desktop/release/
+.preview/

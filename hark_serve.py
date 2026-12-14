@@ -285,11 +285,10 @@ def create_static_router(core: Any, *, commands: Any = None):
 
     @router.get("/overlay")
     async def overlay_page(request):
-        try:
-            text = _standalone_asset("overlay.html")
-        except FileNotFoundError:
-            raise HttpError(status_code=404, detail="Overlay page not found") from None
-        return _stdlib_static_response(request, text, "text/html; charset=utf-8")
+        orb_file = ROOT / "desktop" / "dist" / "orb.html"
+        if not orb_file.is_file():
+            raise HttpError(status_code=404, detail="Overlay page not found")
+        return _stdlib_static_response(request, orb_file.read_text(encoding="utf-8"), "text/html; charset=utf-8")
 
     @router.get("/app.css")
     async def app_css(request):
