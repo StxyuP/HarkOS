@@ -7,7 +7,6 @@ atomic, bounded JSONL Call Digests and full Unicode Thai + English search.
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
-import datetime as _dt
 import json
 import os
 from pathlib import Path

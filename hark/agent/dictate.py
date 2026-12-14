@@ -8,7 +8,7 @@ and Unicode-searchable history.
 
 from __future__ import annotations
 
-import base64, ctypes, datetime as _dt, json, os, queue, re, tempfile, threading, time, urllib.request, uuid
+import base64, ctypes, json, os, queue, re, tempfile, threading, time, urllib.request, uuid
 from ctypes import wintypes
 from pathlib import Path
 from typing import Any, Callable, Optional

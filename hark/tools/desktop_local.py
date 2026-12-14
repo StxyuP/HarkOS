@@ -110,17 +110,10 @@ def read_clipboard(args: dict[str, Any], _context: Optional[dict[str, Any]] = No
 
 
 def _get_active_window_title() -> str:
+    """Return the foreground window title via shared Win32 helper on Windows."""
     if os.name == "nt":
-        user32 = ctypes.windll.user32
-        hwnd = user32.GetForegroundWindow()
-        if not hwnd:
-            return ""
-        length = user32.GetWindowTextLengthW(hwnd)
-        if length <= 0:
-            return ""
-        buf = ctypes.create_unicode_buffer(length + 1)
-        user32.GetWindowTextW(hwnd, buf, length + 1)
-        return buf.value.strip()
+        from hark.tools.win_windows import get_passive_context
+        return get_passive_context().get("title", "")
     if sys.platform == "darwin":
         out = subprocess.run(
             ["osascript", "-e", 'tell application "System Events" to get name of first process whose frontmost is true'],

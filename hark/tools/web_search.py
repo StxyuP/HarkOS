@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import html as _html
 import re
-import sys
 import urllib.parse
 import urllib.request
 from typing import Any, Optional
