@@ -384,3 +384,26 @@ def test_hark_serve_native_app_flag_parses():
 
     args = hark_serve.build_arg_parser().parse_args(["--port", "7865", "--native-app"])
     assert args.port == 7865 and args.native_app is True
+
+
+def test_native_win32_superpowers_battery_reveal_paste_notify():
+    import time
+    from hark.tools.tool_dispatch import _act_mutating
+    from hark.tools.win_system import SYSTEM_OPS, os_control
+
+    assert {"battery", "reveal", "paste", "notify"} <= SYSTEM_OPS
+
+    # 1. Pure Win32 battery check (<50ms)
+    t0 = time.perf_counter()
+    bat = os_control("battery")
+    dt_ms = (time.perf_counter() - t0) * 1000
+    assert bat.get("status") == "ok" and "plugged_in" in bat and dt_ms < 250
+
+    # 2. Reveal blocks secrets and missing paths
+    assert "error" in os_control("reveal", target=".env")
+    assert "error" in os_control("reveal", target="C:/definitely_missing_hark_path_999.txt")
+
+    # 3. Paste blocks secret patterns and is classified as mutating
+    assert "error" in os_control("paste", value="sk-1234567890abcdef123456")
+    assert _act_mutating({"action": "system", "op": "paste", "value": "hi"}, {}) is True
+    assert _act_mutating({"action": "system", "op": "battery"}, {}) is False

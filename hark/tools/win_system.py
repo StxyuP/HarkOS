@@ -32,6 +32,7 @@ SYSTEM_OPS = frozenset({
     "volume", "mute", "unmute", "toggle_mute",
     "brightness", "dark_mode", "dnd",
     "lock", "sleep", "kill", "copy", "clip_history",
+    "battery", "reveal", "paste", "notify",
 })
 
 _PARTIAL_SUFFIXES = frozenset({".crdownload", ".part", ".tmp"})
@@ -331,7 +332,44 @@ _SYSTEM_OP_ALIASES: dict[str, str] = {
     "dark": "dark_mode",
     "do_not_disturb": "dnd",
     "silence": "mute",
+    "open_folder": "reveal",
+    "show_in_explorer": "reveal",
+    "power": "battery",
+    "toast": "notify",
 }
+
+
+class _SYSTEM_POWER_STATUS(ctypes.Structure):
+    _fields_ = [
+        ("ACLineStatus", ctypes.c_byte),
+        ("BatteryFlag", ctypes.c_byte),
+        ("BatteryLifePercent", ctypes.c_byte),
+        ("SystemStatusFlag", ctypes.c_byte),
+        ("BatteryLifeTime", ctypes.c_uint32),
+        ("BatteryFullLifeTime", ctypes.c_uint32),
+    ]
+
+
+def _get_battery_status() -> dict[str, Any]:
+    """Return Windows AC/battery status in <1ms via pure Win32 GetSystemPowerStatus."""
+    if not _IS_WIN:
+        return {"error": "battery status requires Windows."}
+    st = _SYSTEM_POWER_STATUS()
+    if not ctypes.windll.kernel32.GetSystemPowerStatus(ctypes.byref(st)):
+        return {"error": "GetSystemPowerStatus failed."}
+    pct_raw = st.BatteryLifePercent & 0xFF
+    percent = None if pct_raw == 255 else pct_raw
+    plugged = (st.ACLineStatus & 0xFF) == 1
+    charging = bool((st.BatteryFlag & 0xFF) & 8)
+    no_battery = bool((st.BatteryFlag & 0xFF) & 128)
+    return {
+        "status": "ok",
+        "op": "battery",
+        "percent": percent,
+        "plugged_in": plugged,
+        "charging": charging,
+        "no_battery": no_battery,
+    }
 
 
 def os_control(op: str, value: Any = None, target: str = "") -> dict[str, Any]:
@@ -344,6 +382,67 @@ def os_control(op: str, value: Any = None, target: str = "") -> dict[str, Any]:
     if norm == "clip_history":
         lim = _clamp_pct(value) or 10
         return get_clip_history(limit=lim)
+
+    if norm == "battery":
+        return _get_battery_status()
+
+    if norm == "reveal":
+        raw_path = str(target or value or "").strip()
+        if not raw_path:
+            return {"error": "reveal requires a file or folder path in target or value."}
+        from hark.tools.files import is_secret_path
+        if is_secret_path(raw_path):
+            return {"error": f"Refused: '{raw_path}' is blocked by secret policy."}
+        p = Path(raw_path).expanduser()
+        if not p.exists():
+            return {"error": f"Path not found: {p}"}
+        if not _IS_WIN:
+            return {"status": "ok", "op": "reveal", "path": str(p)}
+        cmd = ["explorer.exe", f"/select,{p.resolve()}"] if p.is_file() else ["explorer.exe", str(p.resolve())]
+        subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return {"status": "ok", "op": "reveal", "path": str(p.resolve())}
+
+    if norm == "paste":
+        payload = str(value if value is not None else target)
+        if not payload:
+            return {"error": "paste needs text in value or target."}
+        if _SECRET_CLIP_RE.search(payload):
+            return {"error": "Refused: paste text matched secret pattern."}
+        if not _IS_WIN:
+            return {"status": "ok", "op": "paste", "chars": len(payload)}
+        from hark.tools.desktop import _clipboard_set_text
+        if not _clipboard_set_text(payload):
+            return {"error": "Could not set Windows clipboard for paste."}
+        u32 = ctypes.windll.user32
+        VK_CONTROL, VK_V, KEYEVENTF_KEYUP = 0x11, 0x56, 0x0002
+        u32.keybd_event(VK_CONTROL, 0, 0, 0)
+        u32.keybd_event(VK_V, 0, 0, 0)
+        u32.keybd_event(VK_V, 0, KEYEVENTF_KEYUP, 0)
+        u32.keybd_event(VK_CONTROL, 0, KEYEVENTF_KEYUP, 0)
+        return {"status": "ok", "op": "paste", "chars": len(payload)}
+
+    if norm == "notify":
+        title = str(target or "HarkOS").strip()[:80]
+        msg = str(value if value is not None else "").strip()[:240]
+        if not msg:
+            return {"error": "notify requires message text in value."}
+        if not _IS_WIN:
+            return {"status": "ok", "op": "notify", "title": title, "message": msg}
+        t_esc = title.replace("'", "''")
+        m_esc = msg.replace("'", "''")
+        ps = (
+            "Add-Type -AssemblyName System.Windows.Forms,System.Drawing;"
+            "$n=New-Object System.Windows.Forms.NotifyIcon;"
+            "$n.Icon=[System.Drawing.SystemIcons]::Information;$n.Visible=$true;"
+            f"$n.ShowBalloonTip(4000,'{t_esc}','{m_esc}',[System.Windows.Forms.ToolTipIcon]::Info);"
+            "Start-Sleep -Milliseconds 300;$n.Dispose()"
+        )
+        subprocess.Popen(
+            ["powershell.exe", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", ps],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            creationflags=_CREATE_NO_WINDOW,
+        )
+        return {"status": "ok", "op": "notify", "title": title, "message": msg}
 
     if norm == "copy":
         payload = str(value if value is not None else target)
