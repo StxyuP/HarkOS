@@ -68,4 +68,4 @@ def test_persona_styles_say_harkos(core):
 
 def test_serve_banner_says_harkos():
     serve = _read("hark_serve.py")
-    assert "HarkOS standalone listening on" in serve
+    assert "HarkOS local engine listening on" in serve
