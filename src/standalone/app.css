@@ -2614,3 +2614,18 @@ html[data-native-app="true"] .app-shell { height: 100vh !important; min-height: 
     gap: var(--space-4) !important;
   }
 }
+
+
+/* ── Warm Midnight Editorial & O2 Solar Obsidian Eclipse Studio Signature ── */
+[data-theme="dark"] .viewport {
+  background: radial-gradient(circle at 50% 34%, rgba(242, 159, 61, 0.09) 0%, rgba(16, 20, 34, 0.65) 36%, #060810 72%) !important;
+}
+[data-theme="dark"] .rail {
+  background: rgba(6, 8, 16, 0.88) !important;
+  border-bottom-color: rgba(241, 236, 223, 0.1) !important;
+}
+[data-theme="dark"] #orbHalo {
+  box-shadow: 0 0 48px rgba(242, 159, 61, 0.22), inset 0 0 24px rgba(242, 159, 61, 0.12);
+  border: 1px solid rgba(255, 210, 138, 0.22);
+  border-radius: 50%;
+}
