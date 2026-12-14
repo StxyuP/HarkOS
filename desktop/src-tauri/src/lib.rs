@@ -6,6 +6,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 static SHUTTING_DOWN: AtomicBool = AtomicBool::new(false);
+static STEALTH_MODE: AtomicBool = AtomicBool::new(false);
 
 use tauri::{
     menu::{Menu, MenuItem},
@@ -235,6 +236,22 @@ fn set_always_on_top(app: tauri::AppHandle, enabled: bool) -> Result<bool, Strin
     Ok(enabled)
 }
 
+fn apply_stealth(app: &tauri::AppHandle, enabled: bool) -> bool {
+    for label in ["main", "orb", "hud", "dictate", "lasso"] {
+        if let Some(win) = app.get_webview_window(label) {
+            let _ = win.set_content_protected(enabled);
+        }
+    }
+    STEALTH_MODE.store(enabled, Ordering::Relaxed);
+    enabled
+}
+
+#[tauri::command]
+fn set_stealth_mode(app: tauri::AppHandle, enabled: Option<bool>) -> bool {
+    let next = enabled.unwrap_or_else(|| !STEALTH_MODE.load(Ordering::Relaxed));
+    apply_stealth(&app, next)
+}
+
 #[tauri::command]
 fn get_desktop_runtime() -> serde_json::Value {
     serde_json::json!({
@@ -272,6 +289,7 @@ pub fn run() {
             window_toggle_maximize,
             window_hide,
             set_always_on_top,
+            set_stealth_mode,
             get_desktop_runtime,
             get_system_audio_info
         ])
@@ -332,8 +350,9 @@ pub fn run() {
             let hud_item = MenuItem::with_id(app, "hud", "Toggle Mini HUD", true, None::<&str>)?;
             let orb_item = MenuItem::with_id(app, "orb", "Toggle Floating Orb", true, None::<&str>)?;
             let dictate_item = MenuItem::with_id(app, "dictate", "Toggle Dictate Pill", true, None::<&str>)?;
+            let stealth_item = MenuItem::with_id(app, "stealth", "Toggle Stealth (Hide from Screen Share)", true, None::<&str>)?;
             let quit_item = MenuItem::with_id(app, "quit", "Quit HarkOS", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&open_item, &hud_item, &orb_item, &dictate_item, &quit_item])?;
+            let menu = Menu::with_items(app, &[&open_item, &hud_item, &orb_item, &dictate_item, &stealth_item, &quit_item])?;
 
             let mut tray_builder = TrayIconBuilder::new()
                 .tooltip("HarkOS")
@@ -348,6 +367,10 @@ pub fn run() {
                     }
                     "dictate" => {
                         let _ = set_window_visible(app, "dictate", None, false);
+                    }
+                    "stealth" => {
+                        let next = !STEALTH_MODE.load(Ordering::Relaxed);
+                        apply_stealth(app, next);
                     }
                     "quit" => {
                         SHUTTING_DOWN.store(true, Ordering::Relaxed);
