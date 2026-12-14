@@ -680,6 +680,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--hud-hotkey", default=None, help="Override Mini System HUD toggle hotkey (default from settings)")
     parser.add_argument("--point-ask-hotkey", default=None, help="Override Point & Ask cursor crop hotkey (default from settings)")
     parser.add_argument("--no-hotkey", action="store_true", help="Disable Windows global hotkeys")
+    parser.add_argument("--native-app", action="store_true", help="Run lean headless backend for Tauri v2 Native Desktop App (skip tkinter HUD/Overlay/Tray)")
     return parser
 
 
@@ -742,23 +743,26 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"hark global hotkey conflicts: {conflicts}", file=sys.stderr)
 
     overlay_started = False
-    if args.overlay:
+    if args.overlay and not args.native_app:
         res = api_mod._toggle_overlay_sync(core, True)
         overlay_started = bool(res.get("running"))
         if overlay_started:
             print("hark floating desktop orb overlay active")
 
-    from hark.hud import HUD
-    from hark.overlay import OVERLAY
-    HUD.attach_core(core)
-    OVERLAY.on_toggle_hud = lambda: (HUD.attach_core(core), HUD.toggle())
-    if args.hud:
-        HUD.show(focus_input=False)
+    hud_ref = None
+    if not args.native_app:
+        from hark.hud import HUD
+        from hark.overlay import OVERLAY
+        hud_ref = HUD
+        HUD.attach_core(core)
+        OVERLAY.on_toggle_hud = lambda: (HUD.attach_core(core), HUD.toggle())
+        if args.hud:
+            HUD.show(focus_input=False)
 
     launch_url = f"{url}/?mode=dictate" if args.dictate_only else url
     srv_ref: list[Any] = [None]
     tray_icon = None
-    if args.tray and os.name == "nt":
+    if args.tray and not args.native_app and os.name == "nt":
         from hark.tray import WindowsTrayIcon
         tray_icon = WindowsTrayIcon(
             on_toggle_hud=lambda: (HUD.attach_core(core), HUD.toggle()),
@@ -798,7 +802,8 @@ def main(argv: list[str] | None = None) -> int:
     finally:
         if tray_icon is not None:
             tray_icon.stop()
-        HUD.stop()
+        if hud_ref is not None:
+            hud_ref.stop()
         if instance_lock is not None:
             instance_lock.release()
         overlay_mod = sys.modules.get("hark.overlay")

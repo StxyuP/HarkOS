@@ -73,6 +73,23 @@ export function bootApp(deps = {}) {
     }
   }
 
+  const isNativeApp = () => Boolean(window.__TAURI_INTERNALS__ && typeof window.__TAURI_INTERNALS__.invoke === 'function')
+  const nativeInvoke = (cmd, args = {}) => window.__TAURI_INTERNALS__.invoke(cmd, args)
+
+  if (isNativeApp()) {
+    document.documentElement.dataset.nativeApp = 'true'
+    window.addEventListener('hark:native-drop', async ev => {
+      const paths = Array.isArray(ev.detail) ? ev.detail.filter(Boolean) : []
+      if (!paths.length) return
+      try {
+        await api.orbDrop({ paths })
+        toast(`Dropped ${paths.length} file(s) into HarkOS`)
+      } catch (err) {
+        toast((err && err.message) || 'Native file drop failed')
+      }
+    })
+  }
+
   function pulseGesture(kind, ms = 900) {
     state.orbGesture = kind
     state.orbGestureUntil = performance.now() + ms
@@ -80,6 +97,13 @@ export function bootApp(deps = {}) {
 
   async function toggleFloatingOrb(explicitEnabled) {
     try {
+      if (isNativeApp()) {
+        const running = await nativeInvoke('toggle_native_orb', { enabled: typeof explicitEnabled === 'boolean' ? explicitEnabled : null })
+        state.orbOverlayRunning = Boolean(running)
+        toast(state.orbOverlayRunning ? 'Native Floating Orb ON' : 'Native Floating Orb OFF')
+        if (state.activeView === 'settings') settings.render()
+        return { running: state.orbOverlayRunning, native: true }
+      }
       const res = await api.orbOverlayToggle(explicitEnabled)
       state.orbOverlayRunning = Boolean(res && res.running)
       toast(state.orbOverlayRunning ? 'Floating Desktop Orb ON' : 'Floating Desktop Orb OFF')
@@ -124,6 +148,10 @@ export function bootApp(deps = {}) {
   }
 
   function openObsOverlay() {
+    if (isNativeApp()) {
+      toggleFloatingOrb(true)
+      return
+    }
     window.open('/overlay', '_blank', 'noopener')
   }
 

@@ -377,3 +377,10 @@ def test_visual_grounding_bbox_math_and_click():
 
     # 5. Mutating classification
     assert _act_mutating({"action": "visual_click", "target": "Send"}, {}) is True
+
+
+def test_hark_serve_native_app_flag_parses():
+    import hark_serve
+
+    args = hark_serve.build_arg_parser().parse_args(["--port", "7865", "--native-app"])
+    assert args.port == 7865 and args.native_app is True
