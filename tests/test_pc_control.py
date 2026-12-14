@@ -407,3 +407,23 @@ def test_native_win32_superpowers_battery_reveal_paste_notify():
     assert "error" in os_control("paste", value="sk-1234567890abcdef123456")
     assert _act_mutating({"action": "system", "op": "paste", "value": "hi"}, {}) is True
     assert _act_mutating({"action": "system", "op": "battery"}, {}) is False
+
+
+def test_system_audio_loopback_clamp_and_summary(tmp_path):
+    from hark.tools.system_audio import clamp_duration, listen_and_summarize
+    from hark.tools.win_system import SYSTEM_OPS
+
+    assert "listen_audio" in SYSTEM_OPS
+    assert clamp_duration(0) == 1.0
+    assert clamp_duration(999) == 60.0
+    assert clamp_duration("bad") == 8.0
+
+    fake_wav = tmp_path / "clip.wav"
+    fake_wav.write_bytes(b"RIFF....WAVE")
+    out = listen_and_summarize(
+        seconds=5,
+        prompt="สรุป",
+        capture_fn=lambda seconds=8.0: {"status": "ok", "path": str(fake_wav), "seconds": seconds, "backend": "mock"},
+        summarize_fn=lambda p, prompt="": {"status": "ok", "summary": "สรุปเสียงจากคอมแล้ว", "model": "gemini-flash"},
+    )
+    assert out["status"] == "ok" and out["op"] == "listen_audio" and "สรุปเสียงจากคอมแล้ว" in out["summary"]

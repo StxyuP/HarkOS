@@ -32,7 +32,7 @@ SYSTEM_OPS = frozenset({
     "volume", "mute", "unmute", "toggle_mute",
     "brightness", "dark_mode", "dnd",
     "lock", "sleep", "kill", "copy", "clip_history",
-    "battery", "reveal", "paste", "notify",
+    "battery", "reveal", "paste", "notify", "listen_audio",
 })
 
 _PARTIAL_SUFFIXES = frozenset({".crdownload", ".part", ".tmp"})
@@ -336,6 +336,8 @@ _SYSTEM_OP_ALIASES: dict[str, str] = {
     "show_in_explorer": "reveal",
     "power": "battery",
     "toast": "notify",
+    "system_audio": "listen_audio",
+    "loopback": "listen_audio",
 }
 
 
@@ -385,6 +387,10 @@ def os_control(op: str, value: Any = None, target: str = "") -> dict[str, Any]:
 
     if norm == "battery":
         return _get_battery_status()
+
+    if norm == "listen_audio":
+        from hark.tools.system_audio import listen_and_summarize
+        return listen_and_summarize(seconds=value if value is not None else 8.0, prompt=str(target or ""))
 
     if norm == "reveal":
         raw_path = str(target or value or "").strip()
