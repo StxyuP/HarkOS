@@ -305,24 +305,31 @@ def _audio_control(op: str, value: Any, target: str) -> dict[str, Any]:
 
 
 def _registry_toggle(path: str, names: tuple[str, ...], desired: str, *, active_is_zero: bool = True) -> tuple[bool, Any]:
+    """Toggle one or more HKCU DWORD registry values in <1ms via stdlib winreg (zero PowerShell)."""
     want = _parse_bool_arg(desired)
     if want == "invalid":
         return False, "Value must be on, off, or toggle."
-    ps_names = ",".join(f"'{n}'" for n in names)
-    zero_flag = "$true" if active_is_zero else "$false"
-    ps = (
-        f"$p='{path}'; if(-not (Test-Path $p)){{New-Item -Path $p -Force|Out-Null}};"
-        f"$names=@({ps_names}); $curRaw=(Get-ItemProperty -Path $p -Name $names[0] -ErrorAction SilentlyContinue).($names[0]);"
-        f"$curOn=if($null -eq $curRaw){{$false}}elseif({zero_flag}){{([int]$curRaw) -eq 0}}else{{([int]$curRaw) -ne 0}};"
-        f"$nextOn=switch('{want}'){{'on'{{$true}}'off'{{$false}}default{{-not $curOn}}}};"
-        f"$regVal=if({zero_flag}){{if($nextOn){{0}}else{{1}}}}else{{if($nextOn){{1}}else{{0}}}};"
-        "foreach($n in $names){Set-ItemProperty -Path $p -Name $n -Type DWord -Value $regVal};"
-        "Write-Output ([int]$nextOn)"
-    )
-    ok, out = _run_ps(ps, timeout=6.0)
-    if not ok:
-        return False, out
-    return True, (out.strip().endswith("1"))
+    if not _IS_WIN:
+        return False, "Windows registry is only available on Windows."
+    subkey = re.sub(r"^HKCU:\\", "", str(path or "").strip(), flags=re.I)
+    if not subkey or not names:
+        return False, "Registry path and value names are required."
+    try:
+        import winreg
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, subkey) as key:
+            try:
+                cur_raw, _ = winreg.QueryValueEx(key, names[0])
+                cur_int = int(cur_raw)
+                cur_on = (cur_int == 0) if active_is_zero else (cur_int != 0)
+            except (FileNotFoundError, OSError, ValueError, TypeError):
+                cur_on = False
+            next_on = True if want == "on" else (False if want == "off" else (not cur_on))
+            reg_val = (0 if next_on else 1) if active_is_zero else (1 if next_on else 0)
+            for name in names:
+                winreg.SetValueEx(key, name, 0, winreg.REG_DWORD, reg_val)
+            return True, next_on
+    except OSError as exc:
+        return False, str(exc)
 
 
 _SYSTEM_OP_ALIASES: dict[str, str] = {
@@ -416,20 +423,16 @@ def os_control(op: str, value: Any = None, target: str = "") -> dict[str, Any]:
             return {"error": "Refused: paste text matched secret pattern."}
         if not _IS_WIN:
             return {"status": "ok", "op": "paste", "chars": len(payload)}
-        from hark.tools.desktop import _clipboard_set_text
-        if not _clipboard_set_text(payload):
-            return {"error": "Could not set Windows clipboard for paste."}
-        u32 = ctypes.windll.user32
-        VK_CONTROL, VK_V, KEYEVENTF_KEYUP = 0x11, 0x56, 0x0002
-        u32.keybd_event(VK_CONTROL, 0, 0, 0)
-        u32.keybd_event(VK_V, 0, 0, 0)
-        u32.keybd_event(VK_V, 0, KEYEVENTF_KEYUP, 0)
-        u32.keybd_event(VK_CONTROL, 0, KEYEVENTF_KEYUP, 0)
-        return {"status": "ok", "op": "paste", "chars": len(payload)}
+        from hark.tools.desktop import desktop_type
+        typed = desktop_type(payload)
+        if "error" in typed:
+            return typed
+        return {"status": "ok", "op": "paste", "chars": len(payload), "clipboard_restored": typed.get("clipboard_restored", False)}
 
     if norm == "notify":
-        title = str(target or "HarkOS").strip()[:80]
-        msg = str(value if value is not None else "").strip()[:240]
+        clean_ctrl = lambda s: re.sub(r"[\r\n\t\x00]+", " ", str(s or "")).strip()
+        title = clean_ctrl(target or "HarkOS")[:80]
+        msg = clean_ctrl(value if value is not None else "")[:240]
         if not msg:
             return {"error": "notify requires message text in value."}
         if not _IS_WIN:
@@ -443,8 +446,9 @@ def os_control(op: str, value: Any = None, target: str = "") -> dict[str, Any]:
             f"$n.ShowBalloonTip(4000,'{t_esc}','{m_esc}',[System.Windows.Forms.ToolTipIcon]::Info);"
             "Start-Sleep -Milliseconds 300;$n.Dispose()"
         )
+        encoded = base64.b64encode(ps.encode("utf-16-le")).decode("ascii")
         subprocess.Popen(
-            ["powershell.exe", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", ps],
+            ["powershell.exe", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-EncodedCommand", encoded],
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             creationflags=_CREATE_NO_WINDOW,
         )

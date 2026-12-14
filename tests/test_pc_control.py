@@ -509,3 +509,11 @@ def test_pool_generate_multimodal_shared_helper():
         requester=fake_req,
     )
     assert out["text"] == '{"ok": true}' and seen[0][1]["responseMimeType"] == "application/json"
+
+
+def test_shared_secret_regex_and_winreg_toggle_validation():
+    from hark.tools import desktop_local, win_system
+
+    assert desktop_local._SECRET_CLIP_RE is win_system._SECRET_CLIP_RE
+    ok, msg = win_system._registry_toggle(r"HKCU:\Software\HarkTest", ("Val",), "bogus")
+    assert ok is False and "on, off, or toggle" in str(msg)

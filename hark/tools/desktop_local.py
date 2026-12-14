@@ -53,10 +53,7 @@ def _call_notify(notify_fn, label, seconds, core_resolver=None, tts_muted_fn=Non
 
 # ── Clipboard, Active Window & Local Desktop Timers ─────────────────────────────────────────────
 
-_SECRET_CLIP_RE = re.compile(
-    r"(?:AIza[0-9A-Za-z\-_]{30,}|sk-[A-Za-z0-9]{20,}|ghp_[A-Za-z0-9]{20,}|BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY)",
-    re.I,
-)
+from hark.tools.win_system import _SECRET_CLIP_RE
 
 
 def _get_clipboard_text() -> str:
