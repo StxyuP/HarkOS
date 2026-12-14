@@ -184,6 +184,11 @@ fn toggle_native_dictate(app: tauri::AppHandle, enabled: Option<bool>) -> Result
 }
 
 #[tauri::command]
+fn toggle_quick_pill(app: tauri::AppHandle, enabled: Option<bool>) -> Result<bool, String> {
+    set_window_visible(&app, "quickpill", enabled, true)
+}
+
+#[tauri::command]
 fn set_lasso_visible(app: tauri::AppHandle, visible: bool) -> Result<bool, String> {
     let win = app
         .get_webview_window("lasso")
@@ -259,7 +264,7 @@ fn set_always_on_top(app: tauri::AppHandle, enabled: bool) -> Result<bool, Strin
 }
 
 fn apply_stealth(app: &tauri::AppHandle, enabled: bool) -> bool {
-    for label in ["main", "orb", "hud", "dictate", "lasso"] {
+    for label in ["main", "orb", "hud", "dictate", "lasso", "quickpill"] {
         if let Some(win) = app.get_webview_window(label) {
             let _ = win.set_content_protected(enabled);
         }
@@ -306,6 +311,7 @@ pub fn run() {
             toggle_native_orb,
             toggle_native_hud,
             toggle_native_dictate,
+            toggle_quick_pill,
             set_lasso_visible,
             start_region_snip,
             end_region_snip,
@@ -372,6 +378,11 @@ pub fn run() {
             let _ = app.global_shortcut().on_shortcut("Alt+Shift+S", |app, _shortcut, event| {
                 if event.state() == ShortcutState::Pressed {
                     let _ = start_region_snip(app.clone());
+                }
+            });
+            let _ = app.global_shortcut().on_shortcut("Alt+Q", |app, _shortcut, event| {
+                if event.state() == ShortcutState::Pressed {
+                    let _ = set_window_visible(app, "quickpill", None, true);
                 }
             });
 

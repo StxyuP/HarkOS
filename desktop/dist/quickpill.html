@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="th">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>HarkOS Quick Actions</title>
+  <style>
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%; height: 100%; background: transparent; overflow: hidden;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "IBM Plex Sans Thai", sans-serif;
+    }
+    .pill {
+      width: 100%; height: 100%;
+      background: rgba(14, 16, 21, 0.92);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      border: 1px solid rgba(243, 241, 236, 0.16);
+      border-radius: 999px;
+      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55);
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 6px 8px; gap: 6px;
+    }
+    .btn {
+      flex: 1; height: 34px; border-radius: 999px;
+      border: 1px solid rgba(243, 241, 236, 0.1);
+      background: rgba(243, 241, 236, 0.06);
+      color: #f3f1ec; font-size: 12px; font-weight: 600;
+      cursor: pointer; white-space: nowrap;
+      transition: background 0.14s ease, border-color 0.14s ease;
+    }
+    .btn:hover { background: rgba(232, 168, 73, 0.2); border-color: rgba(232, 168, 73, 0.55); color: #f6c878; }
+    .close {
+      width: 30px; height: 30px; border-radius: 999px; border: none;
+      background: transparent; color: #a49f96; font-size: 15px; cursor: pointer;
+    }
+    .close:hover { background: rgba(243, 241, 236, 0.1); color: #f3f1ec; }
+  </style>
+</head>
+<body>
+  <div class="pill" data-tauri-drag-region>
+    <button type="button" class="btn" data-preset="fix_grammar">แก้คำ</button>
+    <button type="button" class="btn" data-preset="translate_en">แปล EN</button>
+    <button type="button" class="btn" data-preset="translate_th">แปล TH</button>
+    <button type="button" class="btn" data-preset="summarize">สรุป</button>
+    <button type="button" class="close" id="closeBtn" title="Close (Esc)">&times;</button>
+  </div>
+  <script>
+    const hidePill = () => window.__TAURI_INTERNALS__?.invoke('toggle_quick_pill', { enabled: false }).catch(() => {});
+    document.getElementById('closeBtn').addEventListener('click', hidePill);
+    window.addEventListener('keydown', e => { if (e.key === 'Escape') hidePill(); });
+    document.querySelectorAll('.btn[data-preset]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const preset = btn.dataset.preset;
+        hidePill();
+        setTimeout(() => {
+          fetch('http://127.0.0.1:7865/api/plugins/hark/tool', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ name: 'act', args: { action: 'system', op: 'transform_selection', value: preset } }),
+          }).catch(() => {});
+        }, 80);
+      });
+    });
+  </script>
+</body>
+</html>

@@ -73,6 +73,20 @@
         "skipTaskbar": true,
         "resizable": false,
         "visible": false
+      },
+      {
+        "label": "quickpill",
+        "title": "HarkOS Quick Actions",
+        "url": "quickpill.html",
+        "width": 360,
+        "height": 52,
+        "decorations": false,
+        "transparent": true,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "resizable": false,
+        "center": true,
+        "visible": false
       }
     ],
     "security": {
