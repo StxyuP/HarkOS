@@ -1,12 +1,14 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Default window, tray, and native orb permissions for HarkOS",
-  "windows": ["main", "orb"],
+  "description": "Default window, tray, HUD, and native orb permissions for HarkOS",
+  "windows": ["main", "orb", "hud"],
   "permissions": [
     "core:default",
     "core:window:allow-show",
     "core:window:allow-hide",
+    "core:window:allow-minimize",
+    "core:window:allow-toggle-maximize",
     "core:window:allow-set-focus",
     "core:window:allow-unminimize",
     "core:window:allow-set-always-on-top",

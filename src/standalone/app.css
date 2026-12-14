@@ -2253,3 +2253,109 @@ textarea.field-input {
   gap: var(--space-2);
   flex: 1 1 220px;
 }
+
+
+/* ── Native Tauri v2 Frameless Titlebar ─────────────────────────────────── */
+.native-titlebar {
+  display: none;
+  height: 36px;
+  padding: 0 8px 0 14px;
+  background: var(--bg-rail);
+  border-bottom: 1px solid var(--border-subtle);
+  align-items: center;
+  justify-content: space-between;
+  user-select: none;
+  -webkit-user-select: none;
+  flex-shrink: 0;
+}
+html[data-native-app="true"] .native-titlebar {
+  display: flex;
+}
+html[data-native-app="true"] .app-shell {
+  height: calc(100vh - 36px);
+  min-height: calc(100vh - 36px);
+}
+.native-titlebar__left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  height: 100%;
+}
+.native-titlebar__dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--brand-emerald);
+  box-shadow: 0 0 8px rgba(61, 214, 140, 0.55);
+}
+.native-titlebar__name {
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--text-primary);
+}
+.native-titlebar__pill {
+  font-family: "JetBrains Mono", monospace;
+  font-size: 9.5px;
+  font-weight: 500;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(232, 168, 73, 0.14);
+  color: var(--accent);
+  border: 1px solid rgba(232, 168, 73, 0.28);
+}
+.native-titlebar__actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.ntb-btn {
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+}
+.ntb-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+.ntb-btn.is-active {
+  background: rgba(232, 168, 73, 0.15);
+  color: var(--accent);
+  border-color: rgba(232, 168, 73, 0.35);
+}
+.ntb-sep {
+  width: 1px;
+  height: 14px;
+  background: var(--border-subtle);
+  margin: 0 4px;
+}
+.ntb-win {
+  width: 30px;
+  height: 26px;
+  border-radius: 6px;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+.ntb-win:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+.ntb-win--close:hover {
+  background: rgba(241, 106, 106, 0.22);
+  color: var(--brand-rose);
+}

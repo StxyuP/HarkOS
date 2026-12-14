@@ -17,8 +17,9 @@
         "minWidth": 420,
         "minHeight": 620,
         "center": true,
+        "decorations": false,
         "resizable": true,
-        "backgroundColor": "#0c0d10"
+        "backgroundColor": "#0e1015"
       },
       {
         "label": "orb",
@@ -31,6 +32,20 @@
         "alwaysOnTop": true,
         "skipTaskbar": true,
         "resizable": false,
+        "visible": false
+      },
+      {
+        "label": "hud",
+        "title": "HarkOS HUD",
+        "url": "hud.html",
+        "width": 560,
+        "height": 230,
+        "decorations": false,
+        "transparent": true,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "resizable": false,
+        "center": true,
         "visible": false
       }
     ],

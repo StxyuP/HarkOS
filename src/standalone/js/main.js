@@ -78,6 +78,18 @@ export function bootApp(deps = {}) {
 
   if (isNativeApp()) {
     document.documentElement.dataset.nativeApp = 'true'
+    let pinned = false
+    const byId = id => document.getElementById(id)
+    byId('ntbMin')?.addEventListener('click', () => nativeInvoke('window_minimize').catch(() => {}))
+    byId('ntbMax')?.addEventListener('click', () => nativeInvoke('window_toggle_maximize').catch(() => {}))
+    byId('ntbClose')?.addEventListener('click', () => nativeInvoke('window_hide').catch(() => {}))
+    byId('ntbPin')?.addEventListener('click', async e => {
+      pinned = !pinned
+      await nativeInvoke('set_always_on_top', { enabled: pinned }).catch(() => {})
+      e.currentTarget.classList.toggle('is-active', pinned)
+    })
+    byId('ntbOrb')?.addEventListener('click', () => toggleFloatingOrb())
+    byId('ntbHud')?.addEventListener('click', () => nativeInvoke('toggle_native_hud', { enabled: null }).catch(() => {}))
     window.addEventListener('hark:native-drop', async ev => {
       const paths = Array.isArray(ev.detail) ? ev.detail.filter(Boolean) : []
       if (!paths.length) return

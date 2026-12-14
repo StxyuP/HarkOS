@@ -11,6 +11,22 @@
   <link rel="stylesheet" href="/app.css" />
 </head>
 <body>
+  <header class="native-titlebar" id="nativeTitlebar" data-tauri-drag-region>
+    <div class="native-titlebar__left" data-tauri-drag-region>
+      <span class="native-titlebar__dot"></span>
+      <span class="native-titlebar__name">HarkOS</span>
+      <span class="native-titlebar__pill">NATIVE</span>
+    </div>
+    <div class="native-titlebar__actions">
+      <button type="button" class="ntb-btn" id="ntbPin" title="Pin Always on Top">Pin</button>
+      <button type="button" class="ntb-btn" id="ntbOrb" title="Toggle Floating Orb (Alt+Shift+O)">Orb</button>
+      <button type="button" class="ntb-btn" id="ntbHud" title="Toggle Mini HUD (Alt+Space)">HUD</button>
+      <span class="ntb-sep"></span>
+      <button type="button" class="ntb-win" id="ntbMin" aria-label="Minimize" title="Minimize">&#8212;</button>
+      <button type="button" class="ntb-win" id="ntbMax" aria-label="Maximize" title="Maximize">&#9744;</button>
+      <button type="button" class="ntb-win ntb-win--close" id="ntbClose" aria-label="Hide to Tray" title="Hide to Tray">&times;</button>
+    </div>
+  </header>
   <div class="app-shell" id="appShell">
     <!-- Left Navigation Rail (5 Views on Desktop & Mobile Bottom Nav) -->
     <aside class="rail" aria-label="Primary navigation">

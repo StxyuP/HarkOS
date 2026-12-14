@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="th">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>HarkOS Mini HUD</title>
+  <style>
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      height: 100%; width: 100%; background: transparent; overflow: hidden;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "IBM Plex Sans Thai", sans-serif;
+      color: #f3f1ec;
+    }
+    .hud {
+      height: 100%; width: 100%;
+      background: rgba(14, 16, 21, 0.88);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      border: 1px solid rgba(243, 241, 236, 0.14);
+      border-radius: 14px;
+      box-shadow: 0 20px 48px rgba(0, 0, 0, 0.55);
+      display: flex; flex-direction: column; padding: 12px 14px; gap: 10px;
+    }
+    .hud__head {
+      display: flex; align-items: center; justify-content: space-between;
+      cursor: grab; user-select: none;
+    }
+    .hud__brand { display: flex; align-items: center; gap: 8px; font-size: 12.5px; font-weight: 600; }
+    .phase {
+      font-family: "JetBrains Mono", monospace; font-size: 10px; font-weight: 600;
+      padding: 2px 8px; border-radius: 999px; letter-spacing: 0.05em;
+      background: rgba(112, 108, 101, 0.2); color: #a49f96;
+    }
+    .phase[data-phase="working"] { background: rgba(91, 168, 247, 0.18); color: #5ba8f7; }
+    .phase[data-phase="done"] { background: rgba(61, 214, 140, 0.18); color: #3dd68c; }
+    .phase[data-phase="error"] { background: rgba(241, 106, 106, 0.18); color: #f16a6a; }
+    .phase[data-phase="approval"] { background: rgba(232, 168, 73, 0.2); color: #e8a849; }
+    .hud__close {
+      background: transparent; border: none; color: #a49f96; font-size: 15px;
+      cursor: pointer; width: 24px; height: 24px; border-radius: 6px;
+    }
+    .hud__close:hover { background: rgba(243, 241, 236, 0.08); color: #f3f1ec; }
+    .hud__card {
+      flex: 1; background: rgba(23, 27, 36, 0.78); border: 1px solid rgba(243, 241, 236, 0.08);
+      border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 4px;
+      overflow: hidden;
+    }
+    .hud__step { font-size: 13px; font-weight: 600; color: #f3f1ec; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .hud__detail { font-size: 12px; color: #a49f96; line-height: 1.4; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
+    .hud__bar { display: flex; gap: 8px; }
+    .hud__input {
+      flex: 1; height: 34px; padding: 0 11px; border-radius: 8px;
+      background: rgba(18, 21, 29, 0.9); border: 1px solid rgba(243, 241, 236, 0.14);
+      color: #f3f1ec; font-size: 12.5px; outline: none;
+    }
+    .hud__input:focus { border-color: #e8a849; }
+    .hud__send {
+      height: 34px; padding: 0 14px; border-radius: 8px; border: none;
+      background: #e8a849; color: #14110b; font-size: 12px; font-weight: 600; cursor: pointer;
+    }
+    .hud__send:hover { filter: brightness(1.06); }
+  </style>
+</head>
+<body>
+  <div class="hud">
+    <div class="hud__head" data-tauri-drag-region>
+      <div class="hud__brand" data-tauri-drag-region>
+        <span>HarkOS HUD</span>
+        <span class="phase" id="phase" data-phase="idle">READY</span>
+      </div>
+      <button type="button" class="hud__close" id="closeBtn" title="Hide (Esc)">&times;</button>
+    </div>
+    <div class="hud__card">
+      <div class="hud__step" id="step">Ready for voice or quick command</div>
+      <div class="hud__detail" id="detail">Press Alt+Space anytime to toggle · Alt+Shift+O for Floating Orb</div>
+    </div>
+    <form class="hud__bar" id="cmdForm">
+      <input class="hud__input" id="cmdInput" type="text" placeholder="Type quick command (e.g. open brave, snap left)..." autocomplete="off" />
+      <button class="hud__send" type="submit">Run</button>
+    </form>
+  </div>
+  <script>
+    const phaseEl = document.getElementById('phase');
+    const stepEl = document.getElementById('step');
+    const detailEl = document.getElementById('detail');
+    const inputEl = document.getElementById('cmdInput');
+    const hideHud = () => window.__TAURI_INTERNALS__?.invoke('toggle_native_hud', { enabled: false }).catch(() => {});
+
+    document.getElementById('closeBtn').addEventListener('click', hideHud);
+    window.addEventListener('keydown', e => { if (e.key === 'Escape') hideHud(); });
+
+    function setPhase(p, step, detail) {
+      phaseEl.dataset.phase = p || 'idle';
+      phaseEl.textContent = String(p || 'ready').toUpperCase();
+      if (step) stepEl.textContent = step;
+      if (detail !== undefined) detailEl.textContent = detail;
+    }
+
+    try {
+      const es = new EventSource('http://127.0.0.1:7865/api/plugins/hark/stream');
+      es.onmessage = ev => {
+        try {
+          const data = JSON.parse(ev.data || '{}');
+          if (data.step || data.detail) {
+            setPhase(data.status || 'working', data.step || data.kind || 'HarkOS', data.detail || '');
+          }
+        } catch (_) {}
+      };
+    } catch (_) {}
+
+    document.getElementById('cmdForm').addEventListener('submit', async e => {
+      e.preventDefault();
+      const q = inputEl.value.trim();
+      if (!q) return;
+      inputEl.value = '';
+      setPhase('working', 'Running command…', q);
+      try {
+        const res = await fetch('http://127.0.0.1:7865/api/plugins/hark/tool', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name: 'act', args: { action: 'open', target: q } }),
+        });
+        const body = await res.json().catch(() => ({}));
+        if (res.ok && !body.error) {
+          setPhase('done', 'Completed', JSON.stringify(body).slice(0, 140));
+        } else {
+          setPhase('error', 'Error', body.error || `HTTP ${res.status}`);
+        }
+      } catch (err) {
+        setPhase('error', 'Connection error', String(err.message || err));
+      }
+    });
+  </script>
+</body>
+</html>

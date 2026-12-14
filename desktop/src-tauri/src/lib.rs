@@ -111,16 +111,19 @@ fn toggle_main_window(app: &tauri::AppHandle) {
     }
 }
 
-fn set_orb_visible(app: &tauri::AppHandle, enabled: Option<bool>) -> Result<bool, String> {
+fn set_window_visible(app: &tauri::AppHandle, label: &str, enabled: Option<bool>, focus: bool) -> Result<bool, String> {
     let win = app
-        .get_webview_window("orb")
-        .ok_or_else(|| "orb window not available".to_string())?;
+        .get_webview_window(label)
+        .ok_or_else(|| format!("{} window not available", label))?;
     let next = match enabled {
         Some(v) => v,
         None => !win.is_visible().unwrap_or(false),
     };
     if next {
         let _ = win.show();
+        if focus {
+            let _ = win.set_focus();
+        }
     } else {
         let _ = win.hide();
     }
@@ -129,7 +132,42 @@ fn set_orb_visible(app: &tauri::AppHandle, enabled: Option<bool>) -> Result<bool
 
 #[tauri::command]
 fn toggle_native_orb(app: tauri::AppHandle, enabled: Option<bool>) -> Result<bool, String> {
-    set_orb_visible(&app, enabled)
+    set_window_visible(&app, "orb", enabled, false)
+}
+
+#[tauri::command]
+fn toggle_native_hud(app: tauri::AppHandle, enabled: Option<bool>) -> Result<bool, String> {
+    set_window_visible(&app, "hud", enabled, true)
+}
+
+#[tauri::command]
+fn window_minimize(app: tauri::AppHandle) -> Result<(), String> {
+    if let Some(win) = app.get_webview_window("main") {
+        win.minimize().map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn window_toggle_maximize(app: tauri::AppHandle) -> Result<bool, String> {
+    let win = app
+        .get_webview_window("main")
+        .ok_or_else(|| "main window not available".to_string())?;
+    let is_max = win.is_maximized().unwrap_or(false);
+    if is_max {
+        win.unmaximize().map_err(|e| e.to_string())?;
+    } else {
+        win.maximize().map_err(|e| e.to_string())?;
+    }
+    Ok(!is_max)
+}
+
+#[tauri::command]
+fn window_hide(app: tauri::AppHandle) -> Result<(), String> {
+    if let Some(win) = app.get_webview_window("main") {
+        win.hide().map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -160,6 +198,10 @@ pub fn run() {
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
             toggle_native_orb,
+            toggle_native_hud,
+            window_minimize,
+            window_toggle_maximize,
+            window_hide,
             set_always_on_top,
             get_desktop_runtime
         ])
@@ -177,22 +219,31 @@ pub fn run() {
             });
             let _ = app.global_shortcut().on_shortcut("Alt+Shift+O", |app, _shortcut, event| {
                 if event.state() == ShortcutState::Pressed {
-                    let _ = set_orb_visible(app, None);
+                    let _ = set_window_visible(app, "orb", None, false);
+                }
+            });
+            let _ = app.global_shortcut().on_shortcut("Alt+Space", |app, _shortcut, event| {
+                if event.state() == ShortcutState::Pressed {
+                    let _ = set_window_visible(app, "hud", None, true);
                 }
             });
 
             let open_item = MenuItem::with_id(app, "open", "Open HarkOS", true, None::<&str>)?;
+            let hud_item = MenuItem::with_id(app, "hud", "Toggle Mini HUD", true, None::<&str>)?;
             let orb_item = MenuItem::with_id(app, "orb", "Toggle Floating Orb", true, None::<&str>)?;
             let quit_item = MenuItem::with_id(app, "quit", "Quit HarkOS", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&open_item, &orb_item, &quit_item])?;
+            let menu = Menu::with_items(app, &[&open_item, &hud_item, &orb_item, &quit_item])?;
 
             let mut tray_builder = TrayIconBuilder::new()
                 .tooltip("HarkOS")
                 .menu(&menu)
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "open" => show_main(app),
+                    "hud" => {
+                        let _ = set_window_visible(app, "hud", None, true);
+                    }
                     "orb" => {
-                        let _ = set_orb_visible(app, None);
+                        let _ = set_window_visible(app, "orb", None, false);
                     }
                     "quit" => {
                         stop_backend(&app.state::<BackendChild>());
