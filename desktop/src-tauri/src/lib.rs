@@ -141,6 +141,11 @@ fn toggle_native_hud(app: tauri::AppHandle, enabled: Option<bool>) -> Result<boo
 }
 
 #[tauri::command]
+fn toggle_native_dictate(app: tauri::AppHandle, enabled: Option<bool>) -> Result<bool, String> {
+    set_window_visible(&app, "dictate", enabled, false)
+}
+
+#[tauri::command]
 fn window_minimize(app: tauri::AppHandle) -> Result<(), String> {
     if let Some(win) = app.get_webview_window("main") {
         win.minimize().map_err(|e| e.to_string())?;
@@ -199,6 +204,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             toggle_native_orb,
             toggle_native_hud,
+            toggle_native_dictate,
             window_minimize,
             window_toggle_maximize,
             window_hide,
@@ -227,12 +233,18 @@ pub fn run() {
                     let _ = set_window_visible(app, "hud", None, true);
                 }
             });
+            let _ = app.global_shortcut().on_shortcut("Alt+Shift+D", |app, _shortcut, event| {
+                if event.state() == ShortcutState::Pressed {
+                    let _ = set_window_visible(app, "dictate", None, false);
+                }
+            });
 
             let open_item = MenuItem::with_id(app, "open", "Open HarkOS", true, None::<&str>)?;
             let hud_item = MenuItem::with_id(app, "hud", "Toggle Mini HUD", true, None::<&str>)?;
             let orb_item = MenuItem::with_id(app, "orb", "Toggle Floating Orb", true, None::<&str>)?;
+            let dictate_item = MenuItem::with_id(app, "dictate", "Toggle Dictate Pill", true, None::<&str>)?;
             let quit_item = MenuItem::with_id(app, "quit", "Quit HarkOS", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&open_item, &hud_item, &orb_item, &quit_item])?;
+            let menu = Menu::with_items(app, &[&open_item, &hud_item, &orb_item, &dictate_item, &quit_item])?;
 
             let mut tray_builder = TrayIconBuilder::new()
                 .tooltip("HarkOS")
@@ -244,6 +256,9 @@ pub fn run() {
                     }
                     "orb" => {
                         let _ = set_window_visible(app, "orb", None, false);
+                    }
+                    "dictate" => {
+                        let _ = set_window_visible(app, "dictate", None, false);
                     }
                     "quit" => {
                         stop_backend(&app.state::<BackendChild>());

@@ -47,6 +47,20 @@
         "resizable": false,
         "center": true,
         "visible": false
+      },
+      {
+        "label": "dictate",
+        "title": "HarkOS Dictate",
+        "url": "dictate.html",
+        "width": 340,
+        "height": 64,
+        "decorations": false,
+        "transparent": true,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "resizable": false,
+        "center": true,
+        "visible": false
       }
     ],
     "security": {
