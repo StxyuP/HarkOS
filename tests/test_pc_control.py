@@ -746,3 +746,21 @@ def test_context_aware_auto_tone_for_dictate_and_transform(tmp_path):
     eng = DictateEngine(base_dir=tmp_path, llm_fn=lambda sys_p, txt: dic_prompts.append(sys_p) or txt)
     eng.process_text("hello", mode="smart", active_window="Outlook - Inbox")
     assert len(dic_prompts) == 1 and "professional" in dic_prompts[0]
+
+
+def test_clipboard_watcher_sequence_and_secret_filter():
+    win_system._CLIP_HISTORY.clear()
+    state = {"seq": 10, "text": "first note", "reads": 0}
+
+    def fake_read():
+        state["reads"] += 1
+        return state["text"]
+
+    watcher = win_system.ClipboardWatcher(seq_fn=lambda: state["seq"], read_fn=fake_read)
+    assert watcher.poll_once() is True and state["reads"] == 1
+    # Unchanged sequence must NOT read clipboard at all
+    assert watcher.poll_once() is False and state["reads"] == 1
+    # New sequence with secret must be filtered out
+    state["seq"], state["text"] = 11, "sk-secret12345678901234567890"
+    assert watcher.poll_once() is False and state["reads"] == 2
+    assert win_system.get_clip_history(5)["count"] == 1

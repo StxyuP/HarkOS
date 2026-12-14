@@ -154,6 +154,80 @@ def get_clip_history(limit: int = 10) -> dict[str, Any]:
     return {"status": "ok", "count": len(items), "items": items}
 
 
+class ClipboardWatcher:
+    """Zero-CPU passive Windows clipboard watcher via GetClipboardSequenceNumber()."""
+
+    def __init__(
+        self,
+        *,
+        interval: float = 0.5,
+        seq_fn: Optional[Callable[[], int]] = None,
+        read_fn: Optional[Callable[[], str]] = None,
+    ) -> None:
+        self.interval = max(0.15, float(interval))
+        self._seq_fn = seq_fn or (
+            (lambda: int(ctypes.windll.user32.GetClipboardSequenceNumber())) if _IS_WIN else (lambda: 0)
+        )
+        self._read_fn = read_fn
+        self._last_seq: int = 0
+        self._stop = threading.Event()
+        self._thread: Optional[threading.Thread] = None
+
+    def poll_once(self) -> bool:
+        """Check clipboard sequence number once; record new non-secret text if changed."""
+        try:
+            seq = int(self._seq_fn() or 0)
+        except Exception:
+            return False
+        if seq == 0 or seq == self._last_seq:
+            return False
+        self._last_seq = seq
+        try:
+            if self._read_fn is not None:
+                text = self._read_fn()
+            else:
+                from hark.tools.desktop_local import _get_clipboard_text
+                text = _get_clipboard_text()
+        except Exception:
+            return False
+        return record_clipboard(str(text or ""))
+
+    def start(self) -> None:
+        """Start daemon watcher thread (idempotent)."""
+        if self._thread is not None and self._thread.is_alive():
+            return
+        self._stop.clear()
+
+        def _loop() -> None:
+            while not self._stop.wait(self.interval):
+                self.poll_once()
+
+        self._thread = threading.Thread(target=_loop, name="hark-clip-watch", daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        """Stop daemon watcher thread."""
+        self._stop.set()
+
+
+_CLIP_WATCHER: Optional[ClipboardWatcher] = None
+
+
+def start_clipboard_watcher(interval: float = 0.5) -> ClipboardWatcher:
+    """Start the process-wide passive clipboard history watcher."""
+    global _CLIP_WATCHER
+    if _CLIP_WATCHER is None:
+        _CLIP_WATCHER = ClipboardWatcher(interval=interval)
+    _CLIP_WATCHER.start()
+    return _CLIP_WATCHER
+
+
+def stop_clipboard_watcher() -> None:
+    """Stop the process-wide passive clipboard history watcher if running."""
+    if _CLIP_WATCHER is not None:
+        _CLIP_WATCHER.stop()
+
+
 # ── Windows Core Audio (master + per-app) ───────────────────────────────────────────────────────
 
 _CORE_AUDIO_CS = r"""
