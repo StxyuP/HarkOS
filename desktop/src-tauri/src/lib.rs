@@ -160,6 +160,11 @@ fn set_window_visible(app: &tauri::AppHandle, label: &str, enabled: Option<bool>
 }
 
 #[tauri::command]
+fn show_main_window(app: tauri::AppHandle) {
+    show_main(&app);
+}
+
+#[tauri::command]
 fn toggle_native_orb(app: tauri::AppHandle, enabled: Option<bool>) -> Result<bool, String> {
     set_window_visible(&app, "orb", enabled, false)
 }
@@ -241,6 +246,7 @@ pub fn run() {
         }))
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
+            show_main_window,
             toggle_native_orb,
             toggle_native_hud,
             toggle_native_dictate,
@@ -328,13 +334,15 @@ pub fn run() {
                 api.prevent_close();
                 let _ = window.hide();
             }
-            WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) if window.label() == "main" => {
+            WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. })
+                if window.label() == "main" || window.label() == "orb" =>
+            {
                 let path_strs: Vec<String> = paths
                     .iter()
                     .map(|p| p.to_string_lossy().into_owned())
                     .collect();
                 if let Ok(json_paths) = serde_json::to_string(&path_strs) {
-                    if let Some(wv) = window.app_handle().get_webview_window("main") {
+                    if let Some(wv) = window.app_handle().get_webview_window(window.label()) {
                         let js = format!(
                             "window.dispatchEvent(new CustomEvent('hark:native-drop', {{ detail: {} }}))",
                             json_paths

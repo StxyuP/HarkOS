@@ -1,0 +1,314 @@
+<!doctype html>
+<html lang="th">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>HarkOS Companion Orb</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --ink: #F4F1EA;
+      --muted: #9AA2B5;
+      --amber: #F29F3D;
+      --sky: #4DA6FF;
+      --emerald: #3DD68C;
+      --rose: #F16A6A;
+      --glass: rgba(14, 17, 25, 0.88);
+      --border: rgba(244, 241, 234, 0.14);
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%; height: 100%; overflow: hidden; background: transparent;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "IBM Plex Sans Thai", sans-serif;
+      color: var(--ink); user-select: none; -webkit-user-select: none;
+    }
+    .stage {
+      width: 100%; height: 100%; position: relative;
+      display: grid; place-items: center;
+      transition: opacity 0.35s ease;
+    }
+    .stage.is-dim { opacity: 0.48; }
+    .stage:hover { opacity: 1 !important; }
+
+    /* Center Interactive Orb */
+    .orb-shell {
+      position: relative; width: 104px; height: 104px;
+      display: grid; place-items: center; cursor: grab;
+    }
+    .orb-shell:active { cursor: grabbing; }
+    .halo {
+      position: absolute; inset: -14px; border-radius: 50%;
+      background: radial-gradient(circle, rgba(77, 166, 255, 0.25) 0%, rgba(242, 159, 61, 0.08) 48%, transparent 72%);
+      filter: blur(10px); transition: all 0.25s ease; pointer-events: none;
+    }
+    .stage[data-mood="listening"] .halo {
+      background: radial-gradient(circle, rgba(242, 159, 61, 0.38) 0%, rgba(77, 166, 255, 0.15) 55%, transparent 75%);
+      animation: pulseHalo 1.2s ease-in-out infinite;
+    }
+    .stage[data-mood="approval"] .halo {
+      background: radial-gradient(circle, rgba(242, 159, 61, 0.5) 0%, transparent 72%);
+      animation: pulseHalo 0.9s ease-in-out infinite;
+    }
+    .stage[data-mood="done"] .halo { background: radial-gradient(circle, rgba(61, 214, 140, 0.48) 0%, transparent 72%); }
+    .stage[data-mood="error"] .halo { background: radial-gradient(circle, rgba(241, 106, 106, 0.5) 0%, transparent 72%); }
+    @keyframes pulseHalo { 0%, 100% { transform: scale(0.94); opacity: 0.8; } 50% { transform: scale(1.12); opacity: 1; } }
+
+    .core {
+      width: 78px; height: 78px; border-radius: 50%; position: relative; z-index: 2;
+      background: radial-gradient(circle at 34% 28%, #8AC8FF 0%, #357CF6 38%, #182235 76%, #0B0D12 100%);
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55), inset 0 -8px 18px rgba(242, 159, 61, 0.26);
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), background 0.25s ease;
+      animation: breathe 4s ease-in-out infinite;
+    }
+    .stage[data-mood="approval"] .core {
+      background: radial-gradient(circle at 34% 28%, #FFD28A 0%, #F29F3D 45%, #3B240C 82%, #0B0D12 100%);
+    }
+    .stage[data-mood="done"] .core {
+      background: radial-gradient(circle at 34% 28%, #8CF0BE 0%, #3DD68C 42%, #103324 82%, #0B0D12 100%);
+      transform: scale(1.06);
+    }
+    .stage[data-mood="error"] .core {
+      background: radial-gradient(circle at 34% 28%, #FFA3A3 0%, #F16A6A 42%, #3A1318 82%, #0B0D12 100%);
+    }
+    @keyframes breathe { 0%, 100% { transform: scale(0.97); } 50% { transform: scale(1.02); } }
+
+    /* SVG Progress Arc */
+    .arc-svg {
+      position: absolute; inset: 0; width: 104px; height: 104px;
+      transform: rotate(-90deg); pointer-events: none; z-index: 3;
+    }
+    .arc-bg { fill: none; stroke: rgba(244, 241, 234, 0.08); stroke-width: 3; }
+    .arc-fg {
+      fill: none; stroke: var(--sky); stroke-width: 3.2; stroke-linecap: round;
+      stroke-dasharray: 289; stroke-dashoffset: 289;
+      transition: stroke-dashoffset 0.25s ease, stroke 0.2s ease;
+    }
+    .stage[data-mood="approval"] .arc-fg { stroke: var(--amber); }
+    .stage[data-mood="done"] .arc-fg { stroke: var(--emerald); }
+    .stage[data-mood="error"] .arc-fg { stroke: var(--rose); }
+
+    /* Radial Quick-Action Ring (4 Orbital Buttons) */
+    .radial {
+      position: absolute; inset: 0; pointer-events: none; z-index: 4;
+    }
+    .rad-btn {
+      position: absolute; left: 50%; top: 50%;
+      width: 58px; height: 28px; margin-left: -29px; margin-top: -14px;
+      border-radius: 999px; border: 1px solid var(--border);
+      background: var(--glass); backdrop-filter: blur(14px);
+      color: var(--ink); font-size: 11px; font-weight: 500;
+      display: flex; align-items: center; justify-content: center; gap: 4px;
+      box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45);
+      cursor: pointer; opacity: 0; transform: translate(0, 0) scale(0.6);
+      transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.16s ease, border-color 0.12s ease;
+      pointer-events: none;
+    }
+    .rad-btn:hover { border-color: var(--amber); color: var(--amber); }
+    .stage.radial-open .rad-btn { opacity: 1; pointer-events: auto; }
+    .stage.radial-open .rad-top { transform: translate(0, -78px) scale(1); }
+    .stage.radial-open .rad-right { transform: translate(84px, 0) scale(1); }
+    .stage.radial-open .rad-bottom { transform: translate(0, 78px) scale(1); }
+    .stage.radial-open .rad-left { transform: translate(-84px, 0) scale(1); }
+
+    /* Bottom Status Pill & Inline Approval Card */
+    .pill-bar {
+      position: absolute; bottom: 8px; left: 50%; transform: translateX(-50%);
+      max-width: 244px; background: var(--glass); backdrop-filter: blur(16px);
+      border: 1px solid var(--border); border-radius: 999px;
+      padding: 4px 11px; font-size: 11px; color: var(--ink);
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+      box-shadow: 0 10px 24px rgba(0, 0, 0, 0.5);
+      opacity: 0; pointer-events: none; transition: opacity 0.2s ease; z-index: 6;
+    }
+    .pill-bar.visible { opacity: 1; }
+
+    .approval-bar {
+      position: absolute; bottom: 6px; left: 50%; transform: translateX(-50%);
+      background: var(--glass); backdrop-filter: blur(18px);
+      border: 1px solid rgba(242, 159, 61, 0.45); border-radius: 12px;
+      padding: 7px 10px; display: none; flex-direction: column; align-items: center; gap: 6px;
+      box-shadow: 0 14px 32px rgba(0, 0, 0, 0.6); z-index: 7; min-width: 204px;
+    }
+    .approval-bar.visible { display: flex; }
+    .approval-title { font-size: 11px; color: var(--amber); font-weight: 600; max-width: 210px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .approval-btns { display: flex; gap: 6px; }
+    .ap-btn {
+      border: none; border-radius: 7px; padding: 4px 12px; font-size: 11px; font-weight: 600; cursor: pointer;
+    }
+    .ap-ok { background: var(--emerald); color: #091B12; }
+    .ap-no { background: rgba(241, 106, 106, 0.2); color: var(--rose); border: 1px solid rgba(241, 106, 106, 0.35); }
+  </style>
+</head>
+<body>
+  <div class="stage" id="stage" data-mood="idle">
+    <div class="orb-shell" id="orbShell" data-tauri-drag-region title="Click: Talk · Right-click: Actions · Drag: Move · Drop file">
+      <div class="halo"></div>
+      <svg class="arc-svg" viewBox="0 0 104 104">
+        <circle class="arc-bg" cx="52" cy="52" r="46" />
+        <circle class="arc-fg" id="arcFg" cx="52" cy="52" r="46" />
+      </svg>
+      <div class="core" id="orbCore" data-tauri-drag-region></div>
+    </div>
+
+    <div class="radial">
+      <button type="button" class="rad-btn rad-top" id="radTalk">🎙 Talk</button>
+      <button type="button" class="rad-btn rad-right" id="radAsk">👁 Ask</button>
+      <button type="button" class="rad-btn rad-bottom" id="radHud">⌨ HUD</button>
+      <button type="button" class="rad-btn rad-left" id="radListen">🎧 PC</button>
+    </div>
+
+    <div class="pill-bar" id="pillBar">Ready</div>
+
+    <div class="approval-bar" id="approvalBar">
+      <div class="approval-title" id="approvalTitle">Confirm action?</div>
+      <div class="approval-btns">
+        <button type="button" class="ap-btn ap-ok" id="apApprove">✓ อนุมัติ</button>
+        <button type="button" class="ap-btn ap-no" id="apReject">× ยกเลิก</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const API = 'http://127.0.0.1:7865/api/plugins/hark';
+    const stage = document.getElementById('stage');
+    const arcFg = document.getElementById('arcFg');
+    const pillBar = document.getElementById('pillBar');
+    const approvalBar = document.getElementById('approvalBar');
+    const approvalTitle = document.getElementById('approvalTitle');
+    const invoke = (cmd, args = {}) => window.__TAURI_INTERNALS__?.invoke(cmd, args).catch(() => {});
+
+    let idleTimer = null;
+    let pendingApprovalId = null;
+
+    function wake() {
+      stage.classList.remove('is-dim');
+      clearTimeout(idleTimer);
+      idleTimer = setTimeout(() => {
+        if (stage.dataset.mood === 'idle' && !stage.classList.contains('radial-open')) {
+          stage.classList.add('is-dim');
+        }
+      }, 10000);
+    }
+
+    function setOrbState(mood, pct = 0, text = '') {
+      wake();
+      stage.dataset.mood = mood || 'idle';
+      const clamped = Math.max(0, Math.min(100, Number(pct) || 0));
+      arcFg.style.strokeDashoffset = String(289 - (289 * clamped) / 100);
+      if (text) {
+        pillBar.textContent = text;
+        pillBar.classList.add('visible');
+      } else {
+        pillBar.classList.remove('visible');
+      }
+      if (mood === 'done' || mood === 'error') {
+        setTimeout(() => {
+          if (stage.dataset.mood === mood) setOrbState('idle', 0, '');
+        }, 2800);
+      }
+    }
+
+    function showApproval(id, label) {
+      pendingApprovalId = id;
+      approvalTitle.textContent = label || 'Confirm action?';
+      approvalBar.classList.add('visible');
+      pillBar.classList.remove('visible');
+      setOrbState('approval', 100, '');
+    }
+
+    async function answerApproval(approve) {
+      const id = pendingApprovalId;
+      pendingApprovalId = null;
+      approvalBar.classList.remove('visible');
+      if (!id) return setOrbState('idle', 0, '');
+      try {
+        await fetch(`${API}/approvals/answer`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ approval_id: id, approve }),
+        });
+      } catch (_) {}
+      setOrbState(approve ? 'done' : 'idle', approve ? 100 : 0, approve ? 'Approved' : '');
+    }
+
+    document.getElementById('apApprove').addEventListener('click', () => answerApproval(true));
+    document.getElementById('apReject').addEventListener('click', () => answerApproval(false));
+
+    document.getElementById('orbShell').addEventListener('contextmenu', e => {
+      e.preventDefault();
+      wake();
+      stage.classList.toggle('radial-open');
+    });
+    document.getElementById('orbCore').addEventListener('dblclick', () => {
+      stage.classList.toggle('radial-open');
+    });
+    window.addEventListener('keydown', e => {
+      if (e.key === 'Escape') stage.classList.remove('radial-open');
+    });
+
+    document.getElementById('radTalk').addEventListener('click', () => {
+      stage.classList.remove('radial-open');
+      invoke('show_main_window');
+    });
+    document.getElementById('radHud').addEventListener('click', () => {
+      stage.classList.remove('radial-open');
+      invoke('toggle_native_hud', { enabled: null });
+    });
+    document.getElementById('radAsk').addEventListener('click', async () => {
+      stage.classList.remove('radial-open');
+      setOrbState('working', 45, 'Point & Ask…');
+      try {
+        const r = await fetch(`${API}/orb/point_ask`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+        setOrbState(r.ok ? 'done' : 'error', 100, r.ok ? 'Captured cursor' : 'Point & Ask error');
+      } catch (_) { setOrbState('error', 100, 'Offline'); }
+    });
+    document.getElementById('radListen').addEventListener('click', async () => {
+      stage.classList.remove('radial-open');
+      setOrbState('listening', 50, 'Listening to PC audio…');
+      try {
+        const r = await fetch(`${API}/tool`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name: 'act', args: { action: 'system', op: 'listen_audio', value: 10 } }),
+        });
+        setOrbState(r.ok ? 'done' : 'error', 100, r.ok ? 'PC audio summarized' : 'Audio unavailable');
+      } catch (_) { setOrbState('error', 100, 'Offline'); }
+    });
+
+    // Drop-on-Orb native full paths
+    window.addEventListener('hark:native-drop', async ev => {
+      const paths = Array.isArray(ev.detail) ? ev.detail.filter(Boolean) : [];
+      if (!paths.length) return;
+      setOrbState('working', 40, `Reading ${paths.length} file(s)…`);
+      try {
+        const r = await fetch(`${API}/orb/drop`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ paths }),
+        });
+        setOrbState(r.ok ? 'done' : 'error', 100, r.ok ? `Dropped ${paths.length} file(s)` : 'Drop failed');
+      } catch (_) { setOrbState('error', 100, 'Drop error'); }
+    });
+
+    // Live SSE progress subscription
+    try {
+      const es = new EventSource(`${API}/stream`);
+      es.onmessage = ev => {
+        try {
+          const d = JSON.parse(ev.data || '{}');
+          if (d.approval_id) {
+            showApproval(d.approval_id, d.detail || d.step || 'Confirm action');
+            return;
+          }
+          if (d.step || d.detail) {
+            const st = String(d.status || 'working').toLowerCase();
+            setOrbState(st, d.pct ?? (st === 'done' ? 100 : 55), d.detail || d.step);
+          }
+        } catch (_) {}
+      };
+    } catch (_) {}
+
+    // Expose demo helper for Playwright visual verification
+    window.__orbDemo = { setOrbState, showApproval, openRadial: () => stage.classList.add('radial-open') };
+    wake();
+  </script>
+</body>
+</html>

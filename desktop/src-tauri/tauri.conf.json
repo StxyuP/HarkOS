@@ -24,9 +24,9 @@
       {
         "label": "orb",
         "title": "HarkOS Orb",
-        "url": "http://127.0.0.1:7865/overlay",
-        "width": 220,
-        "height": 220,
+        "url": "orb.html",
+        "width": 260,
+        "height": 260,
         "decorations": false,
         "transparent": true,
         "alwaysOnTop": true,
