@@ -264,3 +264,78 @@ def test_tool_catalog_with_pc_control_within_cap():
     assert "clipboard" in by_name["look"]["parameters"]["properties"]["mode"]["enum"]
     total_chars = sum(len(json.dumps(t["declaration"], ensure_ascii=False)) for t in cat)
     assert total_chars <= 10300, f"Schema chars {total_chars} exceeded unlocked 10,300-char cap"
+
+
+def test_passive_context_fast_win32():
+    import time
+    from hark.tools.win_windows import get_passive_context
+
+    t0 = time.perf_counter()
+    ctx = get_passive_context()
+    elapsed_ms = (time.perf_counter() - t0) * 1000
+    assert isinstance(ctx, dict) and "process" in ctx and "title" in ctx
+    assert elapsed_ms < 250, f"get_passive_context too slow: {elapsed_ms:.1f}ms"
+
+
+def test_act_chain_batch_and_mutating_classification():
+    from hark.tools.tool_dispatch import _act_mutating, v3_act
+
+    calls = []
+
+    def fake_open(args, _ctx):
+        calls.append(("open", args.get("target")))
+        if args.get("target") == "FAIL":
+            return {"error": "boom"}
+        return {"status": "opened", "target": args.get("target")}
+
+    class DummyGuard:
+        def resume(self):
+            pass
+
+    # 1. Multi-step success
+    res = v3_act(
+        {"action": "chain", "actions": [{"action": "open", "target": "A"}, {"action": "open", "target": "B"}]},
+        {},
+        desktop_open_fn=fake_open,
+        desktop_click_fn=lambda a, c: {"status": "ok"},
+        media_control_fn=lambda a, c: {"status": "ok"},
+        mouse_guard=DummyGuard(),
+    )
+    assert res["status"] == "ok" and res["completed"] == 2 and res["total"] == 2
+    assert calls == [("open", "A"), ("open", "B")]
+
+    # 2. Stop on error
+    res_err = v3_act(
+        {"action": "chain", "actions": [{"action": "open", "target": "FAIL"}, {"action": "open", "target": "C"}]},
+        {},
+        desktop_open_fn=fake_open,
+        desktop_click_fn=lambda a, c: {"status": "ok"},
+        media_control_fn=lambda a, c: {"status": "ok"},
+        mouse_guard=DummyGuard(),
+    )
+    assert res_err["status"] == "partial" and res_err["completed"] == 0 and len(res_err["results"]) == 1
+
+    # 3. Nested chain rejected & max 10 cap
+    res_nested = v3_act(
+        {"action": "chain", "actions": [{"action": "chain", "actions": []}]},
+        {},
+        desktop_open_fn=fake_open,
+        desktop_click_fn=lambda a, c: {"status": "ok"},
+        media_control_fn=lambda a, c: {"status": "ok"},
+        mouse_guard=DummyGuard(),
+    )
+    assert res_nested["status"] == "partial" and "nested" in res_nested["results"][0]["error"]
+
+    res_cap = v3_act(
+        {"action": "chain", "actions": [{"action": "open", "target": str(i)} for i in range(11)]},
+        {},
+        desktop_open_fn=fake_open,
+        desktop_click_fn=lambda a, c: {"status": "ok"},
+        media_control_fn=lambda a, c: {"status": "ok"},
+        mouse_guard=DummyGuard(),
+    )
+    assert "error" in res_cap
+
+    # 4. Mutating classification propagates from any mutating child step
+    assert _act_mutating({"action": "chain", "actions": [{"action": "open", "target": "x"}]}, {}) is False
+    assert _act_mutating({"action": "chain", "actions": [{"action": "open", "target": "x"}, {"action": "drag"}]}, {}) is True

@@ -322,6 +322,15 @@ def _act_mutating(args: dict[str, Any], _ctx: dict[str, Any]) -> bool:
         return False
     if action == "drag":
         return True
+    if action == "chain":
+        raw_steps = args.get("actions") if isinstance(args.get("actions"), list) else args.get("steps")
+        if isinstance(raw_steps, list):
+            return any(
+                isinstance(st, dict) and str(st.get("action") or "").strip().lower() != "chain"
+                and _act_mutating(st, _ctx)
+                for st in raw_steps[:10]
+            )
+        return False
     return False
 
 
@@ -424,8 +433,50 @@ def v3_act(
         op = str(args.get("op") or args.get("kind") or "")
         val = args["value"] if "value" in args else (args["amount"] if "amount" in args else args.get("text"))
         res = os_control(op=op, value=val, target=str(args.get("target") or args.get("name") or ""))
+    elif action == "chain":
+        import time as _time
+        raw_steps = args.get("actions") if isinstance(args.get("actions"), list) else args.get("steps")
+        if not isinstance(raw_steps, list) or not raw_steps:
+            return {"error": "chain requires a non-empty actions list of act step dicts."}
+        if len(raw_steps) > 10:
+            return {"error": f"chain supports at most 10 steps (got {len(raw_steps)})."}
+        continue_on_error = bool(args.get("continue_on_error", False))
+        results: list[dict[str, Any]] = []
+        completed = 0
+        for idx, step in enumerate(raw_steps):
+            if not isinstance(step, dict):
+                results.append({"step": idx, "error": "each chain step must be a dict"})
+                if not continue_on_error:
+                    break
+                continue
+            sub_action = str(step.get("action") or "").strip().lower()
+            if sub_action == "chain":
+                results.append({"step": idx, "error": "nested chain is not allowed"})
+                if not continue_on_error:
+                    break
+                continue
+            delay_ms = step.get("delay_ms")
+            if isinstance(delay_ms, (int, float)) and delay_ms > 0:
+                _time.sleep(min(float(delay_ms), 1500.0) / 1000.0)
+            sub_res = v3_act(
+                step,
+                context,
+                desktop_open_fn=desktop_open_fn,
+                desktop_click_fn=desktop_click_fn,
+                media_control_fn=media_control_fn,
+                mouse_guard=mouse_guard,
+                emit_progress_fn=emit_progress_fn,
+            )
+            results.append({"step": idx, "action": sub_action, "result": sub_res})
+            if isinstance(sub_res, dict) and "error" in sub_res:
+                if not continue_on_error:
+                    break
+            else:
+                completed += 1
+        status = "ok" if completed == len(raw_steps) else "partial"
+        res = {"status": status, "completed": completed, "total": len(raw_steps), "results": results}
     else:
-        return {"error": "act action must be open, apps, focus, click, double_click, right_click, drag, scroll, type, hotkey, media, window, tab, or system."}
+        return {"error": "act action must be open, apps, focus, click, double_click, right_click, drag, scroll, type, hotkey, media, window, tab, system, or chain."}
 
     emit("act", f"act.{action}", "done", pct=100, status="error" if "error" in res else "done")
     return res

@@ -264,9 +264,11 @@ def build_system_instruction(
         active_app = str(context.get("active_app") or "").strip()
         if not active_app and not os.environ.get("PYTEST_CURRENT_TEST"):
             try:
-                from hark.tools.desktop import active_window
-                win = active_window()
-                active_app = f"{win.get('process') or ''} {win.get('title') or ''}".strip()[:80]
+                from hark.tools.win_windows import get_passive_context
+                win = get_passive_context()
+                proc = win.get("process") or ""
+                title = win.get("title") or ""
+                active_app = f"{proc} — \"{title}\"".strip(" —\"")[:100] if (proc or title) else ""
             except Exception:
                 active_app = ""
         manifest = build_live_self_manifest(
@@ -302,7 +304,8 @@ def build_system_instruction(
         "(1) For real Windows browser tabs (Brave/Chrome/Edge/Firefox) ALWAYS use act(action='tab'); reserve browser() only for automated scraping/forms. "
         "(2) If a window or tab misses, read 'available_windows' or 'tabs' from the error payload and retry immediately with the exact name — or call act(action='open') first if the app is closed, then snap/focus it. "
         "(3) Chain read-only checks freely before acting; never guess blindly. "
-        "(4) Always resolve website names, abbreviations, or Thai transliterations into full https:// URLs yourself (e.g. https://www.facebook.com, https://www.instagram.com) and pass English app/process names for Windows apps/windows."
+        "(4) Always resolve website names, abbreviations, or Thai transliterations into full https:// URLs yourself (e.g. https://www.facebook.com, https://www.instagram.com) and pass English app/process names for Windows apps/windows. "
+        "(5) For multi-step desktop sequences (e.g. open URL + snap window + open music), batch them into a single act(action='chain', actions=[...]) call instead of multiple turns."
     )
     carried = carry_over_fn(str(context.get("carry_over") or ""))
     if carried:

@@ -84,6 +84,20 @@ def _win_title(hwnd: int) -> str:
     return buf.value.strip()
 
 
+def get_passive_context() -> dict[str, str]:
+    """Return foreground {process, title} in <5ms via pure Win32 (zero PowerShell)."""
+    if not _IS_WIN or _user32 is None:
+        return {"process": "", "title": ""}
+    hwnd = int(_user32.GetForegroundWindow() or 0)
+    if not hwnd:
+        return {"process": "", "title": ""}
+    pid = wintypes.DWORD(0)
+    _user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+    proc = _proc_name_by_pid(int(pid.value))
+    title = _win_title(hwnd)
+    return {"process": proc, "title": title}
+
+
 def _focus_hwnd(hwnd: int) -> bool:
     if not _IS_WIN or _user32 is None or not hwnd:
         return False
