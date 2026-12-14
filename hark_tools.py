@@ -1358,7 +1358,7 @@ def _register_builtin_desktop_tools() -> None:
         description="Desktop: open/apps/focus/window/tab/system/click/drag/scroll/type/hotkey/media.",
         properties={
             "action": {**_S, "enum": ["open", "apps", "focus", "click", "double_click", "right_click",
-                                      "drag", "scroll", "type", "hotkey", "media", "window", "tab", "system", "visual_click", "chain"]},
+                                      "drag", "scroll", "type", "hotkey", "media", "window", "tab", "system", "visual_click", "visual_point", "chain"]},
             "actions": {"type": "ARRAY", "items": {"type": "OBJECT"}},
             "op": {**_S},
             "target": {**_S},

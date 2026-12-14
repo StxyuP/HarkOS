@@ -445,6 +445,16 @@ def v3_act(
             clicks=clicks,
             type_text=str(args.get("text") or ""),
             guard=mouse_guard,
+            emit_fn=emit,
+        )
+    elif action == "visual_point":
+        from hark.tools.visual_grounding import visual_point
+        target = str(args.get("target") or args.get("name") or "").strip()
+        res = visual_point(
+            target,
+            note=str(args.get("text") or args.get("value") or ""),
+            window=str(args.get("browser") or ""),
+            emit_fn=emit,
         )
     elif action == "chain":
         import time as _time

@@ -470,3 +470,23 @@ def test_act_chain_auto_wait_retries_focus_after_open(monkeypatch):
         mouse_guard=DummyGuard(),
     )
     assert res["status"] == "ok" and res["completed"] == 2 and attempts["n"] == 2
+
+
+def test_visual_point_screen_lasso_and_non_mutating():
+    from hark.tools.tool_dispatch import _act_mutating
+    from hark.tools.visual_grounding import bbox_to_screen_rect, visual_point
+
+    assert _act_mutating({"action": "visual_point", "target": "Settings"}, {}) is False
+    rect = bbox_to_screen_rect([200, 400, 300, 600], [100, 200, 1100, 700])
+    assert rect == {"x": 500, "y": 300, "w": 200, "h": 50, "cx": 600, "cy": 325}
+
+    emitted = []
+    res = visual_point(
+        "Audio settings",
+        note="กดตรงนี้เพื่อตั้งค่าเสียง",
+        emit_fn=lambda kind, step, detail, **kw: emitted.append((kind, step, detail, kw.get("meta"))),
+        capture_fn=lambda **kw: {"image": "AA==", "mime": "image/jpeg", "rect": [100, 200, 1100, 700], "window": "Discord"},
+        locate_fn=lambda img, mime, tgt: {"found": True, "box_2d": [200, 400, 300, 600], "label": "Settings"},
+    )
+    assert res["status"] == "pointed" and res["rect"] == rect
+    assert len(emitted) == 1 and emitted[0][0] == "lasso" and emitted[0][3]["cx"] == 600
