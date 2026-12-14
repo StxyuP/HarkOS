@@ -292,163 +292,6 @@ def enforce_write_boundary(
     return None
 
 
-def create_app(
-    api_mod: Any = None, *, host: str = "127.0.0.1", auth_token: Optional[str] = None
-) -> "FastAPI":
-    """Build the standalone app with a loopback-only UI trust boundary by default."""
-    from fastapi import FastAPI, HTTPException, Request
-    from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
-
-    # ``from __future__ import annotations`` makes every annotation a string;
-    # FastAPI resolves nested-handler annotations against module globals, so
-    # publish ONLY the annotation-referenced names there (Request/HTMLResponse/
-    # PlainTextResponse). FastAPI/JSONResponse/HTTPException are runtime
-    # closure references and stay local. No module-level fastapi import.
-    globals().update({
-        "Request": Request,
-        "HTMLResponse": HTMLResponse, "PlainTextResponse": PlainTextResponse,
-    })
-
-    os.environ.setdefault("HARK_STANDALONE", "1")
-    api = api_mod if api_mod is not None else _load_plugin_api()
-    core = api._core()
-    core.COMMAND_BUS = COMMAND_BUS
-
-    # Shared bind/token validation (also used by the stdlib adapter path).
-    bind_host, host_loopback, bearer_token = validate_bind(host, auth_token)
-
-    app = FastAPI(title="hark standalone", docs_url=None, redoc_url=None)
-
-    @app.middleware("http")
-    async def enforce_standalone_write_boundary(request, call_next):
-        # Delegates to the single shared rule (stdlib adapter uses it too).
-        rejection = enforce_write_boundary(
-            request.method,
-            request.client.host if request.client else "",
-            request.headers,
-            request.cookies,
-            host_loopback=host_loopback,
-            bearer_token=bearer_token,
-            verify_fn=core.UI_SESSIONS.verify,
-        )
-        if rejection is not None:
-            status, detail = rejection
-            return JSONResponse({"detail": detail}, status_code=status)
-        return await call_next(request)
-
-    from fastapi.middleware.gzip import GZipMiddleware
-
-    app.add_middleware(GZipMiddleware, minimum_size=1024)
-
-    def _static_response(text: str, media_type: str, request=None) -> PlainTextResponse:
-        import hashlib
-
-        etag = '"' + hashlib.sha256(text.encode("utf-8")).hexdigest()[:16] + '"'
-        inm = request.headers.get("if-none-match", "") if request is not None else ""
-        if inm.strip() == etag:
-            resp = PlainTextResponse("", status_code=304)
-            resp.headers["ETag"] = etag
-            resp.headers["Cache-Control"] = "no-cache"
-            return resp
-        resp = PlainTextResponse(text, media_type=media_type)
-        # Revalidate every load: dev edits must show without a manual cache purge,
-        # while unchanged files still answer 304 via ETag.
-        resp.headers["Cache-Control"] = "no-cache"
-        resp.headers["ETag"] = etag
-        return resp
-
-    @app.get("/", response_class=HTMLResponse)
-    async def index(request: Request) -> HTMLResponse:
-        session_id, ui_token, _ = core.UI_SESSIONS.ensure_session(request.cookies.get("hark_ui_session"))
-        html = _standalone_asset("index.html")
-        html = html.replace("</head>", f'<meta name="hark-ui-token" content="{ui_token}"></head>', 1)
-        response = HTMLResponse(html)
-        response.set_cookie(
-            "hark_ui_session", session_id, httponly=True, secure=request.url.scheme == "https",
-            samesite="strict", path="/", max_age=60 * 60 * 24 * 30,
-        )
-        response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, private"
-        response.headers["Pragma"] = "no-cache"
-        return response
-
-    @app.get("/overlay", response_class=HTMLResponse)
-    async def overlay_page(request: Request) -> PlainTextResponse:
-        try:
-            text = _standalone_asset("overlay.html")
-        except FileNotFoundError:
-            raise HTTPException(status_code=404, detail="Overlay page not found") from None
-        return _static_response(text, "text/html; charset=utf-8", request)
-
-    @app.get("/app.css")
-    async def app_css(request: Request) -> PlainTextResponse:
-        return _static_response(_cached_asset("app.css", [ROOT / "src" / "standalone" / "app.css"]), "text/css; charset=utf-8", request)
-
-    @app.get("/app.js")
-    async def app_js(request: Request) -> PlainTextResponse:
-        return _static_response(_cached_asset("app.js", [ROOT / "src" / "standalone" / "app.js"]), "application/javascript; charset=utf-8", request)
-
-    @app.get("/js/{file_path:path}")
-    async def standalone_js(file_path: str, request: Request) -> PlainTextResponse:
-        from hark.http import HttpError
-
-        try:
-            target = _resolve_standalone_js(file_path)
-        except HttpError as exc:
-            # Migration glue (mirror of the stdlib twin): the shared guard
-            # raises HttpError; FastAPI renders HTTPException identically.
-            raise HTTPException(status_code=exc.status_code, detail=exc.detail) from None
-        return _static_response(_cached_asset(f"js:{file_path}", [target]), "application/javascript; charset=utf-8", request)
-
-    @app.get("/engine.js")
-    async def engine_js(request: Request) -> PlainTextResponse:
-        parts = sorted((ROOT / "src" / "engine").glob("*.js"))
-        return _static_response(_cached_asset("engine", parts), "application/javascript; charset=utf-8", request)
-
-    @app.get("/style.css")
-    async def style_css(request: Request) -> PlainTextResponse:
-        return _static_response(_cached_asset("style.css", [ROOT / "src" / "ui.css"]), "text/css; charset=utf-8", request)
-
-    @app.get("/favicon.svg")
-    async def favicon_svg(request: Request) -> PlainTextResponse:
-        return _static_response(_FAVICON_SVG, "image/svg+xml; charset=utf-8", request)
-
-    @app.get("/api/plugins/hark/commands")
-    async def get_commands(since: int = 0) -> dict:
-        seq, items = COMMAND_BUS.poll(since)
-        return {"ok": True, "seq": seq, "commands": items}
-
-    @app.post("/api/plugins/hark/commands")
-    async def post_command(body: dict) -> dict:
-        try:
-            item = COMMAND_BUS.push(str((body or {}).get("action") or ""), source="api")
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from None
-        core.PROGRESS_BUS.emit("command", item["action"], "api", meta=item)
-        return {"ok": True, "command": item}
-
-    # Mounted AFTER create_app's own routes (first-match wins): the
-    # /commands routes above take precedence over the catch-all, and the
-    # catch-all answers 404/405 for everything else under the prefix.
-    from hark_fastapi_compat import mount_on_fastapi
-
-    mount_on_fastapi(app, api.router, prefix="/api/plugins/hark")
-
-    return app
-
-
-# ---------------------------------------------------------------------------
-# Stdlib static routes + handler wiring (Task 3)
-#
-# ``create_static_router`` mirrors the FastAPI handlers in ``create_app``
-# above handler-for-handler (same asset helpers, same cookie semantics,
-# same commands logic) on the zero-dependency ``hark.http.Router``.
-# ``make_stdlib_handler`` validates the bind with the shared rule and
-# returns a ``BaseHTTPRequestHandler`` subclass for ``ThreadingHTTPServer``.
-# ``main()`` defaults to the stdlib backend; HARK_HTTP_BACKEND=fastapi
-# keeps the FastAPI/uvicorn path as an opt-in fallback (Task 7 flip).
-# ---------------------------------------------------------------------------
-
-
 def _stdlib_static_response(request: Any, text: str, media_type: str):
     """ETag/no-cache static response, mirroring ``_static_response``."""
     import hashlib
@@ -681,10 +524,9 @@ def main(argv: list[str] | None = None) -> int:
     # fallback. Unknown values fail loud (return 2) instead of silently
     # serving on a backend the operator did not ask for.
     backend = os.environ.get("HARK_HTTP_BACKEND", "stdlib").strip().lower()
-    if backend not in ("stdlib", "fastapi"):
+    if backend != "stdlib":
         print(
-            f"error: unknown HARK_HTTP_BACKEND={backend!r} "
-            "(expected 'stdlib' (default) or 'fastapi')",
+            f"error: unknown HARK_HTTP_BACKEND={backend!r} (expected 'stdlib')",
             file=sys.stderr,
         )
         return 2
@@ -728,26 +570,17 @@ def main(argv: list[str] | None = None) -> int:
 
     print(f"HarkOS local engine listening on {launch_url} (Ctrl+C to stop)")
     try:
-        if backend == "fastapi":
-            # Legacy fallback, byte-unchanged: create_app + uvicorn.
-            app = create_app(api_mod=api_mod, host=args.host, auth_token=os.environ.get("HARK_AUTH_TOKEN"))
-            import uvicorn
-            uvicorn.run(app, host=args.host, port=args.port, log_level="warning")
-        else:
-            # Default (stdlib): static router first (its /commands routes
-            # win), then the api router under /api/plugins/hark -- same
-            # composition serve_app uses in tests, via serve_stdlib.
-            from hark.http import Router
+        from hark.http import Router
 
-            core.COMMAND_BUS = COMMAND_BUS
-            api_router = Router(prefix="/api/plugins/hark")
-            api_router.include_router(api_mod.router)
-            serve_stdlib(
-                [create_static_router(core), api_router],
-                host=args.host, port=args.port,
-                auth_token=os.environ.get("HARK_AUTH_TOKEN"), core=core,
-                on_server=lambda s: srv_ref.__setitem__(0, s),
-            )
+        core.COMMAND_BUS = COMMAND_BUS
+        api_router = Router(prefix="/api/plugins/hark")
+        api_router.include_router(api_mod.router)
+        serve_stdlib(
+            [create_static_router(core), api_router],
+            host=args.host, port=args.port,
+            auth_token=os.environ.get("HARK_AUTH_TOKEN"), core=core,
+            on_server=lambda s: srv_ref.__setitem__(0, s),
+        )
     finally:
         if listener is not None:
             listener.stop()

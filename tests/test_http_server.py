@@ -1118,25 +1118,6 @@ def test_main_default_backend_is_stdlib(main_default_server):
     assert status == 403
 
 
-def test_main_fastapi_fallback_backend(main_fastapi_server):
-    # Task 8: skip cleanly when the fastapi family is absent/incomplete
-    # in the env (fixture normally skips first). Default-backend behavior
-    # unchanged.
-    _needed = ("fastapi", "starlette", "uvicorn", "pydantic")
-    if any(importlib.util.find_spec(m) is None for m in _needed):
-        pytest.skip("fastapi-family backend unavailable in this env")
-    port = main_fastapi_server
-    status, hdrs, _c, body = _request(port, "GET", "/api/plugins/hark/status")
-    assert status == 200
-    assert hdrs.get("server", "").lower().startswith("uvicorn")
-    assert "settings" in json.loads(body)
-
-    # 404 detail identical on both backends (R-T7-2 wire pin).
-    status, _h, _c, body = _request(port, "GET", "/js/../hark_api.py")
-    assert status == 404
-    assert json.loads(body) == {"detail": "JS asset not found"}
-
-
 # --------------------------------------------------------------------------
 # Task 8: zero-dependency import-block proof
 #
