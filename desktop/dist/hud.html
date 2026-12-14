@@ -93,6 +93,7 @@
       <button class="hud__send" type="submit">Run</button>
     </form>
   </div>
+  <script src="native_api.js"></script>
   <script>
     const phaseEl = document.getElementById('phase');
     const stepEl = document.getElementById('step');
@@ -149,11 +150,7 @@
       }
       setPhase('working', 'Running command…', q);
       try {
-        const res = await fetch('http://127.0.0.1:7865/api/plugins/hark/quick', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ text: q, fallback_open: true }),
-        });
+        const res = await window.harkNativePost('http://127.0.0.1:7865/api/plugins/hark/quick', { text: q, fallback_open: true });
         const body = await res.json().catch(() => ({}));
         const label = body.parsed ? `${body.parsed.action}${body.parsed.op ? '.' + body.parsed.op : ''}` : 'Completed';
         if (res.ok && body.ok && !(body.result && body.result.error)) {

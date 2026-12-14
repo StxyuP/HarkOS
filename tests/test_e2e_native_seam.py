@@ -138,3 +138,42 @@ def test_e2e_tool_chain_windows_and_secret_guard(live_base_url: str, ui_session:
     )
     sres = sec.get("result") or {}
     assert code_s == 200 and sres.get("refused") is True
+
+
+def test_e2e_tauri_native_token_and_cors(live_base_url: str, monkeypatch):
+    import urllib.error
+    monkeypatch.setenv("HARK_NATIVE_TOKEN", "test-native-secret-1234567890")
+    url = f"{live_base_url}/api/plugins/hark/quick"
+
+    # 1) CORS preflight from Tauri WebView2 origin
+    opt_req = urllib.request.Request(url, headers={"Origin": "http://tauri.localhost"}, method="OPTIONS")
+    with urllib.request.urlopen(opt_req, timeout=5) as resp:
+        assert resp.status == 204
+        assert resp.headers.get("Access-Control-Allow-Origin") == "http://tauri.localhost"
+
+    # 2) POST from Tauri origin WITH valid X-Hark-Native-Token -> 200 OK + CORS header
+    ok_req = urllib.request.Request(
+        url,
+        data=json.dumps({"text": "แบตเท่าไหร่", "fallback_open": False}).encode("utf-8"),
+        headers={
+            "Origin": "http://tauri.localhost",
+            "Content-Type": "application/json",
+            "X-Hark-Native-Token": "test-native-secret-1234567890",
+        },
+        method="POST",
+    )
+    with urllib.request.urlopen(ok_req, timeout=10) as resp:
+        body = json.loads(resp.read().decode("utf-8"))
+        assert resp.status == 200 and body["matched"] is True and body["result"]["status"] == "ok"
+        assert resp.headers.get("Access-Control-Allow-Origin") == "http://tauri.localhost"
+
+    # 3) POST from Tauri origin WITHOUT valid token -> 403 Forbidden
+    bad_req = urllib.request.Request(
+        url,
+        data=json.dumps({"text": "แบตเท่าไหร่"}).encode("utf-8"),
+        headers={"Origin": "http://tauri.localhost", "Content-Type": "application/json"},
+        method="POST",
+    )
+    with pytest.raises(urllib.error.HTTPError) as exc_info:
+        urllib.request.urlopen(bad_req, timeout=5)
+    assert exc_info.value.code == 403

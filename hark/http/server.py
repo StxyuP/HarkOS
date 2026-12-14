@@ -251,12 +251,21 @@ def make_handler(
                 if body is None:  # 411 already written (chunked request)
                     return
                 request = self._build_request(body)
+                origin = str(self.headers.get("Origin") or "").strip()
+                tauri_org = origin if origin in ("http://tauri.localhost", "https://tauri.localhost", "tauri://localhost") else ""
                 rejection = _enforce(request)
                 if rejection is not None:
                     status, detail = rejection
                     response = json_response({"detail": detail}, status=status)
+                elif tauri_org and str(request.method or "").upper() == "OPTIONS":
+                    response = Response(b"", status=204)
+                    response.headers.set("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
+                    response.headers.set("Access-Control-Allow-Headers", "Content-Type, X-Hark-Native-Token, X-Hark-UI-Token")
                 else:
                     response = self._dispatch(request)
+                if tauri_org:
+                    response.headers.set("Access-Control-Allow-Origin", tauri_org)
+                    response.headers.set("Vary", "Origin")
             except Exception:
                 logger.exception(
                     "Unhandled error serving %s %s", getattr(self, "command", "?"), getattr(self, "path", "?")

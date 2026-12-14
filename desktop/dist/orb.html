@@ -108,6 +108,7 @@
     </div>
   </div>
 
+  <script src="native_api.js"></script>
   <script>
     const API = 'http://127.0.0.1:7865/api/plugins/hark';
     const stage = document.getElementById('stage');
@@ -357,10 +358,7 @@
       approvalBar.classList.remove('visible');
       if (!id) return setOrbState('idle', 0, '');
       try {
-        await fetch(`${API}/approvals/answer`, {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ approval_id: id, approve }),
-        });
+        await window.harkNativePost(`${API}/approvals/answer`, { approval_id: id, approve });
       } catch (_) {}
       setOrbState(approve ? 'done' : 'idle', approve ? 100 : 0, approve ? 'Approved' : '');
     }
@@ -378,7 +376,7 @@
       stage.classList.remove('radial-open');
       setOrbState('working', 45, 'Point & Ask…');
       try {
-        const r = await fetch(`${API}/orb/point_ask`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+        const r = await window.harkNativePost(`${API}/orb/point_ask`, {});
         setOrbState(r.ok ? 'done' : 'error', 100, r.ok ? 'Captured cursor' : 'Point & Ask error');
       } catch (_) { setOrbState('error', 100, 'Offline'); }
     });
@@ -386,10 +384,7 @@
       stage.classList.remove('radial-open');
       setOrbState('listening', 50, 'Listening to PC audio…');
       try {
-        const r = await fetch(`${API}/tool`, {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ name: 'act', args: { action: 'system', op: 'listen_audio', value: 10 } }),
-        });
+        const r = await window.harkNativePost(`${API}/tool`, { name: 'act', args: { action: 'system', op: 'listen_audio', value: 10 } });
         setOrbState(r.ok ? 'done' : 'error', 100, r.ok ? 'PC audio summarized' : 'Audio unavailable');
       } catch (_) { setOrbState('error', 100, 'Offline'); }
     });
@@ -399,10 +394,7 @@
       if (!paths.length) return;
       setOrbState('working', 40, `Reading ${paths.length} file(s)…`);
       try {
-        const r = await fetch(`${API}/orb/drop`, {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ paths }),
-        });
+        const r = await window.harkNativePost(`${API}/orb/drop`, { paths });
         setOrbState(r.ok ? 'done' : 'error', 100, r.ok ? `Dropped ${paths.length} file(s)` : 'Drop failed');
       } catch (_) { setOrbState('error', 100, 'Drop error'); }
     });

@@ -227,13 +227,19 @@ def enforce_write_boundary(
         return None
     if verb in {"GET", "HEAD", "OPTIONS"}:
         return None
+    native_expected = os.environ.get("HARK_NATIVE_TOKEN", "").strip()
+    native_supplied = _header_get(headers, "X-Hark-Native-Token")
+    native_ok = bool(len(native_expected) >= 16 and native_supplied and hmac.compare_digest(native_supplied, native_expected))
     origin = _header_get(headers, "origin")
     if origin:
         from urllib.parse import urlsplit
 
         origin_host = (urlsplit(origin).hostname or "").lower()
-        if origin_host not in {"localhost", "127.0.0.1", "::1"}:
+        allowed_hosts = {"localhost", "127.0.0.1", "::1"} | ({"tauri.localhost"} if native_ok else set())
+        if origin_host not in allowed_hosts:
             return 403, "Cross-origin writes are forbidden."
+    if native_ok:
+        return None
     cookie_map = cookies or {}
     session_id = cookie_map.get("hark_ui_session") if hasattr(cookie_map, "get") else None
     ui_token = _header_get(headers, "X-Hark-UI-Token", None)  # type: ignore[arg-type]

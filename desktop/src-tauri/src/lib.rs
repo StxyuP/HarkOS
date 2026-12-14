@@ -1,12 +1,33 @@
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
 use std::net::TcpStream;
 use std::path::PathBuf;
 use std::process::{Child, Command};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Mutex;
-use std::time::Duration;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 static SHUTTING_DOWN: AtomicBool = AtomicBool::new(false);
 static STEALTH_MODE: AtomicBool = AtomicBool::new(false);
+static NATIVE_TOKEN: OnceLock<String> = OnceLock::new();
+
+fn native_token() -> &'static str {
+    NATIVE_TOKEN.get_or_init(|| {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let pid = std::process::id();
+        let addr = (&nanos as *const u128) as usize;
+        let mut h1 = DefaultHasher::new();
+        nanos.hash(&mut h1);
+        pid.hash(&mut h1);
+        let mut h2 = DefaultHasher::new();
+        addr.hash(&mut h2);
+        (nanos ^ 0x9E37_79B9_7F4A_7C15).hash(&mut h2);
+        format!("{:016x}{:016x}", h1.finish(), h2.finish())
+    })
+}
 
 use tauri::{
     menu::{Menu, MenuItem},
@@ -87,6 +108,7 @@ fn spawn_backend() -> Option<Child> {
         cmd.arg("--port")
             .arg(HARK_PORT.to_string())
             .arg("--native-app")
+            .env("HARK_NATIVE_TOKEN", native_token())
             .current_dir(&workdir);
         #[cfg(target_os = "windows")]
         {
@@ -105,6 +127,7 @@ fn spawn_backend() -> Option<Child> {
         .arg("--port")
         .arg(HARK_PORT.to_string())
         .arg("--native-app")
+        .env("HARK_NATIVE_TOKEN", native_token())
         .current_dir(&workdir);
 
     #[cfg(target_os = "windows")]
@@ -280,6 +303,11 @@ fn set_stealth_mode(app: tauri::AppHandle, enabled: Option<bool>) -> bool {
 }
 
 #[tauri::command]
+fn get_native_token() -> String {
+    native_token().to_string()
+}
+
+#[tauri::command]
 fn get_desktop_runtime() -> serde_json::Value {
     serde_json::json!({
         "native": true,
@@ -320,6 +348,7 @@ pub fn run() {
             window_hide,
             set_always_on_top,
             set_stealth_mode,
+            get_native_token,
             get_desktop_runtime,
             get_system_audio_info
         ])

@@ -46,6 +46,7 @@
     <button type="button" class="btn" data-preset="summarize">สรุป</button>
     <button type="button" class="close" id="closeBtn" title="Close (Esc)">&times;</button>
   </div>
+  <script src="native_api.js"></script>
   <script>
     const hidePill = () => window.__TAURI_INTERNALS__?.invoke('toggle_quick_pill', { enabled: false }).catch(() => {});
     document.getElementById('closeBtn').addEventListener('click', hidePill);
@@ -55,11 +56,7 @@
         const preset = btn.dataset.preset;
         hidePill();
         setTimeout(() => {
-          fetch('http://127.0.0.1:7865/api/plugins/hark/tool', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ name: 'act', args: { action: 'system', op: 'transform_selection', value: preset } }),
-          }).catch(() => {});
+          window.harkNativePost('http://127.0.0.1:7865/api/plugins/hark/tool', { name: 'act', args: { action: 'system', op: 'transform_selection', value: preset } }).catch(() => {});
         }, 80);
       });
     });
