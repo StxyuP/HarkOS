@@ -133,7 +133,7 @@ def expand_memory_query(query: str) -> str:
         return base
     try:
         _ensure_pkg_path()
-        from hark.plugins.trinity import expand_phonetic_query
+        from hark.core.memory import expand_phonetic_query
         return expand_phonetic_query(base, pmap)
     except Exception:
         return base
