@@ -432,7 +432,13 @@ def _load_sibling(module_name: str, filename: str):
     path = os.path.join(os.path.dirname(os.path.abspath(__file__)), filename)
     with _SIBLING_LOCK:
         module = sys.modules.get(module_name)
-        if module is not None and getattr(module, "__file__", None) == path:
+        if module is not None and (getattr(sys, "frozen", False) or getattr(module, "__file__", None) == path):
+            if hasattr(module, "bind_core"):
+                module.bind_core(sys.modules[__name__])
+            return module
+        if getattr(sys, "frozen", False) or not os.path.isfile(path):
+            import importlib as _importlib
+            module = _importlib.import_module(module_name)
             if hasattr(module, "bind_core"):
                 module.bind_core(sys.modules[__name__])
             return module

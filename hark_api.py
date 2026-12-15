@@ -49,8 +49,11 @@ _CORE_NAME = "hark_core"
 
 def _core():
     module = sys.modules.get(_CORE_NAME)
-    if module is not None and getattr(module, "__file__", None) == str(_CORE_PATH):
+    if module is not None and (getattr(sys, "frozen", False) or getattr(module, "__file__", None) == str(_CORE_PATH)):
         return module
+    if getattr(sys, "frozen", False) or not _CORE_PATH.is_file():
+        import importlib as _importlib
+        return _importlib.import_module(_CORE_NAME)
     spec = importlib.util.spec_from_file_location(_CORE_NAME, _CORE_PATH)
     if spec is None or spec.loader is None:
         raise ImportError(f"cannot load {_CORE_PATH}")

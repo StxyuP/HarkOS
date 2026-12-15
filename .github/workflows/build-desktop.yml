@@ -23,10 +23,13 @@ jobs:
       - name: Build self-contained hark-engine.exe sidecar
         run: |
           python -m pip install --upgrade pip pyinstaller
-          pyinstaller --onefile --noconsole --name hark-engine `
+          pyinstaller --onefile --name hark-engine `
             --collect-submodules hark `
-            --hidden-import hark_api --hidden-import hark_core --hidden-import hark_tools `
-            --hidden-import hark_memory --hidden-import hark_mcp --hidden-import hark_tts `
+            --hidden-import hark_api --hidden-import hark_core --hidden-import hark_credentials `
+            --hidden-import hark_files --hidden-import hark_host --hidden-import hark_hotkey `
+            --hidden-import hark_mcp --hidden-import hark_mcp_oauth --hidden-import hark_memory `
+            --hidden-import hark_paths --hidden-import hark_pool --hidden-import hark_privacy `
+            --hidden-import hark_shell --hidden-import hark_tools --hidden-import hark_tts `
             --add-data "src/standalone;src/standalone" `
             --add-data "src/engine;src/engine" `
             --add-data "src/ui.css;src" `
@@ -36,9 +39,9 @@ jobs:
       - name: Smoke-test hark-engine.exe sidecar
         shell: pwsh
         run: |
-          $p = Start-Process -FilePath ".\dist\hark-engine.exe" -ArgumentList "--port","17865","--native-app" -PassThru
+          $p = Start-Process -FilePath ".\dist\hark-engine.exe" -ArgumentList "--port","17865","--native-app","--no-hotkey" -PassThru -RedirectStandardOutput "smoke_out.txt" -RedirectStandardError "smoke_err.txt"
           $ok = $false
-          for ($i = 0; $i -lt 20; $i++) {
+          for ($i = 0; $i -lt 30; $i++) {
             Start-Sleep -Milliseconds 500
             if ($p.HasExited) { break }
             try {
@@ -47,7 +50,13 @@ jobs:
             } catch {}
           }
           if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
-          if (-not $ok) { throw "hark-engine.exe failed live HTTP smoke test!" }
+          if (-not $ok) {
+            Write-Host "=== STDOUT ==="
+            Get-Content "smoke_out.txt" -ErrorAction SilentlyContinue
+            Write-Host "=== STDERR ==="
+            Get-Content "smoke_err.txt" -ErrorAction SilentlyContinue
+            throw "hark-engine.exe failed live HTTP smoke test!"
+          }
           Write-Host "hark-engine.exe smoke test PASSED (HTTP 200)"
 
       - name: Set up Node.js
