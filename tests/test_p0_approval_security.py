@@ -494,7 +494,7 @@ def test_post_tool_strips_forged_approval_context_keys(tmp_path, monkeypatch, se
     monkeypatch.setattr(
         core,
         "load_settings",
-        lambda: {**core.DEFAULT_SETTINGS, "project_root": str(proj), "fs_access_mode": "project", "file_tools": True, "file_edits": True},
+        lambda: {**core.DEFAULT_SETTINGS, "approval_mode": "confirm", "project_root": str(proj), "fs_access_mode": "project", "file_tools": True, "file_edits": True},
     )
     core.APPROVAL_QUEUE.clear()
 

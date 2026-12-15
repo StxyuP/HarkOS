@@ -8,6 +8,7 @@ export const VIEW_TITLES = {
   studio: 'Studio',
   dictate: 'Dictate',
   activity: 'Activity',
+  memory: 'Memory',
   tools: 'Keys & Tools',
   settings: 'Settings'
 }

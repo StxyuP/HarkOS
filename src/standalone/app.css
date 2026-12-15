@@ -2668,3 +2668,47 @@ html[data-native-app="true"] .app-shell { height: 100vh !important; min-height: 
 .mem-panel { background: var(--bg-elevated); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; }
 .mem-panel__title { font-size: 12px; font-weight: 600; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 8px; }
 .mem-panel__body { display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; color: var(--text); }
+
+/* ── Wave 6 UI Polish: Unified Button Scale, Generous Spacing & Clean Header ─────────────────── */
+.btn--sm { height: 32px !important; padding: 0 13px !important; font-size: 12.5px !important; border-radius: 8px !important; }
+.ntb-btn {
+  height: 30px !important;
+  padding: 0 11px !important;
+  border-radius: 8px !important;
+  font-size: 12px !important;
+  font-weight: 500 !important;
+}
+.ntb-win {
+  width: 30px !important;
+  height: 30px !important;
+  border-radius: 8px !important;
+  font-size: 14px !important;
+}
+.rail__native-controls {
+  display: flex !important;
+  align-items: center !important;
+  gap: 6px !important;
+}
+@media (min-width: 900px) {
+  .rail {
+    height: 52px !important;
+    padding: 0 18px !important;
+    gap: 14px !important;
+  }
+  .rail__nav {
+    gap: 4px !important;
+    padding: 4px !important;
+  }
+  .rail__nav .nav-item {
+    height: 34px !important;
+    padding: 0 14px !important;
+    font-size: 12.5px !important;
+    gap: 7px !important;
+  }
+  .topbar {
+    height: 44px !important;
+    padding: 0 24px !important;
+  }
+  .ambient-pill--topbar { display: none !important; }
+  .view { padding: 16px 24px 32px !important; }
+}
