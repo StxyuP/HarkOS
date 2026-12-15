@@ -23,7 +23,7 @@ import sys
 import threading
 from typing import Any, Callable, Optional
 
-ROOT = Path(__file__).resolve().parent
+ROOT = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
 DEVDEPS = ROOT / ".devdeps"
 if DEVDEPS.is_dir() and str(DEVDEPS) not in sys.path:
     sys.path.insert(0, str(DEVDEPS))
@@ -32,6 +32,11 @@ if str(ROOT) not in sys.path:
 
 
 def _load_hotkey_mod():
+    try:
+        from hark.tools import hotkey as mod
+        return mod
+    except ImportError:
+        pass
     path = ROOT / "hark" / "tools" / "hotkey.py"
     spec = importlib.util.spec_from_file_location("hark_hotkey", path)
     if spec is None or spec.loader is None:
@@ -46,6 +51,11 @@ COMMAND_BUS = _HOTKEY_MOD.CommandBus()
 
 
 def _load_plugin_api():
+    try:
+        import hark_api as mod
+        return mod
+    except ImportError:
+        pass
     path = ROOT / "hark_api.py"
     spec = importlib.util.spec_from_file_location("hark_standalone_api", path)
     if spec is None or spec.loader is None:

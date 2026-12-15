@@ -330,9 +330,6 @@ fn get_system_audio_info() -> serde_json::Value {
 pub fn run() {
     let app = tauri::Builder::default()
         .manage(BackendChild(Mutex::new(None)))
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            show_main(app);
-        }))
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
             show_main_window,
@@ -415,62 +412,56 @@ pub fn run() {
                 }
             });
 
-            let open_item = MenuItem::with_id(app, "open", "Open HarkOS", true, None::<&str>)?;
-            let hud_item = MenuItem::with_id(app, "hud", "Toggle Mini HUD", true, None::<&str>)?;
-            let orb_item = MenuItem::with_id(app, "orb", "Toggle Floating Orb", true, None::<&str>)?;
-            let dictate_item = MenuItem::with_id(app, "dictate", "Toggle Dictate Pill", true, None::<&str>)?;
-            let quickpill_item = MenuItem::with_id(app, "quickpill", "Quick Actions (Alt+Q)", true, None::<&str>)?;
-            let snip_item = MenuItem::with_id(app, "snip", "Region Snip & OCR (Alt+Shift+S)", true, None::<&str>)?;
-            let stealth_item = MenuItem::with_id(app, "stealth", "Toggle Stealth (Hide from Screen Share)", true, None::<&str>)?;
-            let quit_item = MenuItem::with_id(app, "quit", "Quit HarkOS", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&open_item, &hud_item, &orb_item, &dictate_item, &quickpill_item, &snip_item, &stealth_item, &quit_item])?;
+            if let (Ok(open_item), Ok(hud_item), Ok(orb_item), Ok(dictate_item), Ok(quickpill_item), Ok(snip_item), Ok(stealth_item), Ok(quit_item)) = (
+                MenuItem::with_id(app, "open", "Open HarkOS", true, None::<&str>),
+                MenuItem::with_id(app, "hud", "Toggle Mini HUD", true, None::<&str>),
+                MenuItem::with_id(app, "orb", "Toggle Floating Orb", true, None::<&str>),
+                MenuItem::with_id(app, "dictate", "Toggle Dictate Pill", true, None::<&str>),
+                MenuItem::with_id(app, "quickpill", "Quick Actions (Alt+Q)", true, None::<&str>),
+                MenuItem::with_id(app, "snip", "Region Snip & OCR (Alt+Shift+S)", true, None::<&str>),
+                MenuItem::with_id(app, "stealth", "Toggle Stealth (Hide from Screen Share)", true, None::<&str>),
+                MenuItem::with_id(app, "quit", "Quit HarkOS", true, None::<&str>),
+            ) {
+                if let Ok(menu) = Menu::with_items(app, &[&open_item, &hud_item, &orb_item, &dictate_item, &quickpill_item, &snip_item, &stealth_item, &quit_item]) {
+                    let mut tray_builder = TrayIconBuilder::new()
+                        .tooltip("HarkOS")
+                        .menu(&menu)
+                        .on_menu_event(|app, event| match event.id.as_ref() {
+                            "open" => show_main(app),
+                            "hud" => { let _ = set_window_visible(app, "hud", None, true); }
+                            "orb" => { let _ = set_window_visible(app, "orb", None, false); }
+                            "dictate" => { let _ = set_window_visible(app, "dictate", None, false); }
+                            "quickpill" => { let _ = set_window_visible(app, "quickpill", None, true); }
+                            "snip" => { let _ = start_region_snip(app.clone()); }
+                            "stealth" => {
+                                let next = !STEALTH_MODE.load(Ordering::Relaxed);
+                                apply_stealth(app, next);
+                            }
+                            "quit" => {
+                                SHUTTING_DOWN.store(true, Ordering::Relaxed);
+                                stop_backend(&app.state::<BackendChild>());
+                                app.exit(0);
+                            }
+                            _ => {}
+                        })
+                        .on_tray_icon_event(|tray, event| {
+                            if let TrayIconEvent::Click {
+                                button: MouseButton::Left,
+                                button_state: MouseButtonState::Up,
+                                ..
+                            } = event
+                            {
+                                show_main(tray.app_handle());
+                            }
+                        });
 
-            let mut tray_builder = TrayIconBuilder::new()
-                .tooltip("HarkOS")
-                .menu(&menu)
-                .on_menu_event(|app, event| match event.id.as_ref() {
-                    "open" => show_main(app),
-                    "hud" => {
-                        let _ = set_window_visible(app, "hud", None, true);
+                    if let Some(icon) = app.default_window_icon() {
+                        tray_builder = tray_builder.icon(icon.clone());
                     }
-                    "orb" => {
-                        let _ = set_window_visible(app, "orb", None, false);
-                    }
-                    "dictate" => {
-                        let _ = set_window_visible(app, "dictate", None, false);
-                    }
-                    "quickpill" => {
-                        let _ = set_window_visible(app, "quickpill", None, true);
-                    }
-                    "snip" => {
-                        let _ = start_region_snip(app.clone());
-                    }
-                    "stealth" => {
-                        let next = !STEALTH_MODE.load(Ordering::Relaxed);
-                        apply_stealth(app, next);
-                    }
-                    "quit" => {
-                        SHUTTING_DOWN.store(true, Ordering::Relaxed);
-                        stop_backend(&app.state::<BackendChild>());
-                        app.exit(0);
-                    }
-                    _ => {}
-                })
-                .on_tray_icon_event(|tray, event| {
-                    if let TrayIconEvent::Click {
-                        button: MouseButton::Left,
-                        button_state: MouseButtonState::Up,
-                        ..
-                    } = event
-                    {
-                        show_main(tray.app_handle());
-                    }
-                });
-
-            if let Some(icon) = app.default_window_icon() {
-                tray_builder = tray_builder.icon(icon.clone());
+                    let _ = tray_builder.build(app);
+                }
             }
-            let _ = tray_builder.build(app)?;
+            show_main(app.handle());
             Ok(())
         })
         .on_window_event(|window, event| match event {

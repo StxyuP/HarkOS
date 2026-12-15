@@ -23,7 +23,32 @@ jobs:
       - name: Build self-contained hark-engine.exe sidecar
         run: |
           python -m pip install --upgrade pip pyinstaller
-          pyinstaller --onefile --noconsole --name hark-engine --add-data "src/standalone;src/standalone" --add-data "src/engine;src/engine" hark_serve.py
+          pyinstaller --onefile --noconsole --name hark-engine `
+            --collect-submodules hark `
+            --hidden-import hark_api --hidden-import hark_core --hidden-import hark_tools `
+            --hidden-import hark_memory --hidden-import hark_mcp --hidden-import hark_tts `
+            --add-data "src/standalone;src/standalone" `
+            --add-data "src/engine;src/engine" `
+            --add-data "src/ui.css;src" `
+            --add-data "desktop/dist;desktop/dist" `
+            hark_serve.py
+
+      - name: Smoke-test hark-engine.exe sidecar
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath ".\dist\hark-engine.exe" -ArgumentList "--port","17865","--native-app" -PassThru
+          $ok = $false
+          for ($i = 0; $i -lt 20; $i++) {
+            Start-Sleep -Milliseconds 500
+            if ($p.HasExited) { break }
+            try {
+              $r = Invoke-WebRequest -Uri "http://127.0.0.1:17865/api/plugins/hark/status" -UseBasicParsing -TimeoutSec 2
+              if ($r.StatusCode -eq 200) { $ok = $true; break }
+            } catch {}
+          }
+          if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
+          if (-not $ok) { throw "hark-engine.exe failed live HTTP smoke test!" }
+          Write-Host "hark-engine.exe smoke test PASSED (HTTP 200)"
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
