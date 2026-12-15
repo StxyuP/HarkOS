@@ -439,7 +439,8 @@ pub fn run() {
                 if is_backend_listening() {
                     continue;
                 }
-                let mut guard = match app_handle_wd.state::<BackendChild>().0.lock() {
+                let backend_state = app_handle_wd.state::<BackendChild>();
+                let mut guard = match backend_state.0.lock() {
                     Ok(g) => g,
                     Err(poisoned) => poisoned.into_inner(),
                 };
