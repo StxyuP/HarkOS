@@ -208,9 +208,13 @@ _WIN_TARGET_ALIASES: dict[str, tuple[str, ...]] = {
 
 _WIN_OP_ALIASES: dict[str, str] = {
     "maximize": "max",
+    "map": "max",
     "full": "max",
     "fullscreen": "max",
+    "unmaximize": "restore",
+    "un_maximize": "restore",
     "minimize": "min",
+    "minimise": "min",
     "hide": "min",
     "left": "snap_left",
     "half_left": "snap_left",
@@ -253,7 +257,7 @@ def _resolve_target_window(target: str) -> tuple[Optional[dict[str, Any]], Optio
             if hit:
                 break
         if not hit:
-            avail = [{"title": str(w.get("title") or "")[:60], "process": str(w.get("process") or "")} for w in wins[:10]]
+            avail = [{"title": str(w.get("title") or "")[:60], "process": str(w.get("process") or "")} for w in wins[:30]]
             return None, f"No visible window matched '{target}'.", avail
         return hit, None, []
     fg = desktop.active_window()
@@ -287,6 +291,14 @@ def _current_monitor_index(win_rect: Optional[list[int]], monitors: list[dict[st
     return int(best["index"])
 
 
+def _available_window_titles(limit: int = 30) -> list[str]:
+    try:
+        wins = desktop.list_windows().get("windows", [])
+    except Exception:
+        return []
+    return [str(w.get("title") or "") for w in wins if str(w.get("title") or "").strip()][:limit]
+
+
 def manage_window(op: str, target: str = "", monitor: Optional[int] = None, value: Any = None) -> dict[str, Any]:
     """Snap, tile_pair, opacity, virtual desktop, max/min/restore, pin/unpin, move_monitor, or close."""
     if not _IS_WIN:
@@ -296,7 +308,15 @@ def manage_window(op: str, target: str = "", monitor: Optional[int] = None, valu
         return {"status": "ok", **desktop.list_windows()}
     norm = _WIN_OP_ALIASES.get(raw_op, raw_op)
     if norm not in WINDOW_OPS:
-        return {"error": f"Unknown window op '{op}'. Use snap_left/right/top/bottom, center, max, min, restore, pin, unpin, opacity, tile_pair, desktop_left/right/new, move_monitor, or close."}
+        valid_ops = sorted(set(WINDOW_OPS) | set(_WIN_OP_ALIASES))[:40]
+        return {
+            "error": (
+                f"Unknown window op '{op}'. Valid ops: {', '.join(valid_ops)}. "
+                "To maximize a window use op='max' (or 'map')."
+            ),
+            "code": "invalid_arg",
+            "valid_ops": valid_ops,
+        }
 
     if norm in ("save_workspace", "load_workspace", "list_workspaces"):
         ws_name = str(target or value or "").strip()
@@ -320,10 +340,12 @@ def manage_window(op: str, target: str = "", monitor: Optional[int] = None, valu
             return {"error": "tile_pair requires two window targets separated by a comma, e.g. 'Brave, Code'."}
         w_left, err_l, *_ = _resolve_target_window(parts[0])
         if err_l or w_left is None:
-            return {"error": err_l or f"Left window '{parts[0]}' not found."}
+            return {"error": err_l or f"Left window '{parts[0]}' not found.", "code": "not_found",
+                    "available_windows": _available_window_titles()}
         w_right, err_r, *_ = _resolve_target_window(parts[1])
         if err_r or w_right is None:
-            return {"error": err_r or f"Right window '{parts[1]}' not found."}
+            return {"error": err_r or f"Right window '{parts[1]}' not found.", "code": "not_found",
+                    "available_windows": _available_window_titles()}
         monitors = list_monitors() or [{"index": 1, "primary": True, "bounds": [0, 0, 1920, 1080], "work": [0, 0, 1920, 1040]}]
         target_mon_idx = 1
         if monitor is not None:
@@ -357,9 +379,8 @@ def manage_window(op: str, target: str = "", monitor: Optional[int] = None, valu
     err = resolved[1]
     avail = resolved[2] if len(resolved) > 2 else []
     if err or win is None:
-        out: dict[str, Any] = {"error": err or "Window not found."}
-        if avail:
-            out["available_windows"] = avail
+        out: dict[str, Any] = {"error": err or "Window not found.", "code": "not_found",
+                               "available_windows": _available_window_titles()}
         return out
 
     hwnd = int(win["hwnd"])

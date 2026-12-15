@@ -138,12 +138,14 @@ def focus_window(title_query: str) -> dict[str, Any]:
         return _win_err()
     q = str(title_query or "").strip().lower()
     if not q:
-        return {"error": "title_query is required."}
+        return {"error": "title_query is required.", "code": "missing_arg"}
     wins = list_windows().get("windows", [])
     hit = next((w for pred in (lambda t: t == q, lambda t: t.startswith(q), lambda t: q in t)
                 for w in wins if pred(w["title"].lower())), None)
     if not hit:
-        return {"error": f"No visible window matched '{title_query}'."}
+        available = [str(w.get("title") or "") for w in wins if str(w.get("title") or "").strip()][:30]
+        return {"error": f"No visible window matched '{title_query}'.", "code": "not_found",
+                "available_windows": available}
     hwnd = int(hit["hwnd"])
     if _user32.IsIconic(hwnd):
         _user32.ShowWindow(hwnd, _SW_RESTORE)

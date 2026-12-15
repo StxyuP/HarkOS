@@ -293,6 +293,10 @@ function harkTools(env, store, link, wire) {
                 status: outcome.status,
                 code: outcome.code,
                 detail: outcome.detail,
+                args_keys: Object.keys(args || {}).sort(),
+                ...(name === 'act' && (args.action || args.op)
+                  ? { action: String(args.action || args.op).slice(0, 40) }
+                  : {}),
                 verified: outcome.verified,
                 ms: harkNow() - startedAt
               })
@@ -348,6 +352,10 @@ function harkTools(env, store, link, wire) {
       status: outcome.status,
       code: outcome.code,
       detail: outcome.detail,
+      args_keys: Object.keys(args || {}).sort(),
+      ...(name === 'act' && (args.action || args.op)
+        ? { action: String(args.action || args.op).slice(0, 40) }
+        : {}),
       verified: outcome.verified,
       ms: harkNow() - startedAt
     })

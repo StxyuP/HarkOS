@@ -472,6 +472,172 @@ def test_act_chain_auto_wait_retries_focus_after_open(monkeypatch):
     assert res["status"] == "ok" and res["completed"] == 2 and attempts["n"] == 2
 
 
+def test_act_validate_forgiving_aliases_and_op_verbs():
+    """Lane B: 'n'->visual_click, {op:'map'}->window, unknown op/action self-corrects."""
+    import hark_tools
+
+    args = {"action": "n", "target": "Send button"}
+    assert hark_tools._act_validate(args, {}) is None
+    assert args["action"] == "visual_click"
+
+    for raw, want_action in (
+        ("visualclick", "visual_click"),
+        ("click_visual", "visual_click"),
+        ("point", "visual_point"),
+        ("snap", "window"),
+    ):
+        a = {"action": raw, "target": "Send button"}
+        assert hark_tools._act_validate(a, {}) is None
+        assert a["action"] == want_action
+
+    # 'see' must NOT become visual_point (it means capture, not point).
+    see_args = {"action": "see", "target": "Send button"}
+    see_err = hark_tools._act_validate(see_args, {})
+    assert see_err and "Unknown act action 'see'" in see_err["error"]
+
+    args = {"op": "map", "target": "Brave"}
+    assert hark_tools._act_validate(args, {}) is None
+    assert args["action"] == "window"
+    assert args["op"] == "map"
+
+    # window verb keeps its op for the dispatch branch; close stays window.
+    args = {"op": "close", "target": "Brave"}
+    assert hark_tools._act_validate(args, {}) is None
+    assert args["action"] == "window" and args["op"] == "close"
+
+    args = {"op": "bogusverb"}
+    err = hark_tools._act_validate(args, {})
+    assert err and "Unknown act op 'bogusverb'" in err["error"]
+    assert "Accepted" in err["error"] or "accepted" in err["error"].lower()
+
+    # Unknown non-empty action echoes the raw value plus the valid list.
+    err = hark_tools._act_validate({"action": "frobnicate", "target": "x"}, {})
+    assert err and "Unknown act action 'frobnicate'" in err["error"]
+    assert "visual_click" in err["error"]
+
+
+def test_registry_missing_required_includes_accepted_and_given_keys(home, core, monkeypatch):
+    """registry: missing-arg error carries accepted_keys + given_keys; validate
+    normalization of the {op:'map'} shape now reaches the handler."""
+    tools = core._tools()
+    pipe = tools.REGISTRY.pipeline()
+
+    res = pipe.execute("act", {}, {"settings": {"desktop_tools": True, "approval_mode": "yolo"}})
+    assert res.get("code") == "invalid_arg"
+    assert "requires an action" in res["error"] or "Accepted keys" in res["error"]
+
+    # Direct spec-level missing-required shape (validate-free spec): accepted/given keys.
+    from hark.tools import registry as reg_mod
+
+    spec = reg_mod.ToolSpec(
+        name="act",
+        description="test double mirroring the real act spec",
+        handler=lambda a, c: {"status": "ok"},
+        label="Act",
+        properties={"action": {"type": "STRING"}, "target": {"type": "STRING"}},
+        required=("action",),
+        setting=None,
+    )
+    r2 = reg_mod.ToolRegistry()
+    r2.register(spec)
+    p2 = reg_mod.ToolPipeline(r2, settings_provider=lambda: {})
+    res2 = p2.execute("act", {}, {})
+    assert res2["code"] == "missing_arg"
+    assert "action" in res2["accepted_keys"]
+    assert res2["given_keys"] == []
+    assert "Accepted keys" in res2["error"]
+
+
+def test_focus_window_no_match_lists_available(monkeypatch):
+    """Lane B: a focus miss returns code not_found + the open window titles."""
+    from hark.tools import desktop as desk_mod
+
+    wins = [
+        {"hwnd": 11, "title": "Brave - Hark", "pid": 1, "rect": [0, 0, 100, 100]},
+        {"hwnd": 12, "title": "Visual Studio Code", "pid": 2, "rect": [0, 0, 100, 100]},
+    ]
+    monkeypatch.setattr(desk_mod, "_IS_WIN", True)
+    monkeypatch.setattr(desk_mod, "list_windows", lambda include_empty=False: {"windows": wins, "count": len(wins)})
+
+    res = desk_mod.focus_window("NonexistentApp")
+    assert res["code"] == "not_found"
+    assert "No visible window matched" in res["error"]
+    assert res["available_windows"] == ["Brave - Hark", "Visual Studio Code"]
+
+    res_empty = desk_mod.focus_window("")
+    assert res_empty["code"] == "missing_arg"
+
+
+def test_manage_window_unknown_op_and_not_found_enriched(monkeypatch):
+    """Lane B: unknown op -> invalid_arg + valid_ops; no-match -> not_found + titles."""
+    from hark.tools import desktop as desk_mod
+
+    monkeypatch.setattr(win_windows, "_IS_WIN", True)
+
+    fake_wins = [
+        {"hwnd": 21, "title": "Brave - Hark", "pid": 1, "rect": [0, 0, 100, 100]},
+        {"hwnd": 22, "title": "Visual Studio Code", "pid": 2, "rect": [0, 0, 100, 100]},
+    ]
+    monkeypatch.setattr(
+        desk_mod,
+        "list_windows",
+        lambda include_empty=False: {"windows": [dict(w) for w in fake_wins], "count": len(fake_wins)},
+    )
+    monkeypatch.setattr(win_windows, "_proc_name_by_pid", lambda pid: "")
+
+    bad = win_windows.manage_window("bogusverb", "Brave")
+    assert bad["code"] == "invalid_arg"
+    assert bad["valid_ops"]
+    assert "max" in bad["valid_ops"]
+
+    miss = win_windows.manage_window("max", "NoSuchWindowXYZ")
+    assert miss["code"] == "not_found"
+    assert miss["available_windows"] == ["Brave - Hark", "Visual Studio Code"]
+
+
+def test_v3_act_window_op_map_reaches_manage_window_as_max(monkeypatch):
+    """Lane B: {'action':'window','op':'map'} is normalized to op 'max' in dispatch."""
+    from hark.tools import win_windows as win_mod
+    from hark.tools.tool_dispatch import v3_act
+
+    captured: dict = {}
+
+    def fake_manage(op, target="", monitor=None, value=None):
+        captured.update(op=op, target=target, monitor=monitor, value=value)
+        return {"status": "ok", "op": op, "title": target}
+
+    monkeypatch.setattr(win_mod, "manage_window", fake_manage)
+
+    class DummyGuard:
+        def resume(self):
+            pass
+
+    res = v3_act(
+        {"action": "window", "op": "map", "target": "Brave"},
+        {},
+        desktop_open_fn=lambda a, c: {"status": "ok"},
+        desktop_click_fn=lambda a, c: {"status": "ok"},
+        media_control_fn=lambda a, c: {"status": "ok"},
+        mouse_guard=DummyGuard(),
+    )
+    assert res["status"] == "ok"
+    assert captured["op"] == "max"
+    assert captured["target"] == "Brave"
+
+    # title fallback for the window target
+    res2 = v3_act(
+        {"action": "window", "op": "minimize", "title": "Brave"},
+        {},
+        desktop_open_fn=lambda a, c: {"status": "ok"},
+        desktop_click_fn=lambda a, c: {"status": "ok"},
+        media_control_fn=lambda a, c: {"status": "ok"},
+        mouse_guard=DummyGuard(),
+    )
+    assert res2["status"] == "ok"
+    assert captured["op"] == "min"
+    assert captured["target"] == "Brave"
+
+
 def test_visual_point_screen_lasso_and_non_mutating():
     from hark.tools.tool_dispatch import _act_mutating
     from hark.tools.visual_grounding import bbox_to_screen_rect, visual_point

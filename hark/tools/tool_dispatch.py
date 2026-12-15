@@ -423,10 +423,14 @@ def v3_act(
         res = {"status": "ok", **desk_mod.list_windows(include_empty=False)}
     elif action == "window":
         from hark.tools.win_windows import manage_window
-        op = str(args.get("op") or args.get("direction") or args.get("kind") or "center")
+        op = str(args.get("op") or args.get("direction") or args.get("kind") or "center").strip().lower()
+        # Forgiving aliases: speech/window verbs the model plausibly sends.
+        op = {"map": "max", "maximize": "max", "minimise": "min", "minimize": "min",
+              "unmaximize": "restore", "un_maximize": "restore",
+              "fullscreen": "max"}.get(op, op)
         res = manage_window(
             op=op,
-            target=str(args.get("target") or args.get("name") or ""),
+            target=str(args.get("target") or args.get("name") or args.get("title") or ""),
             monitor=args.get("monitor"),
             value=args["value"] if "value" in args else args.get("amount"),
         )

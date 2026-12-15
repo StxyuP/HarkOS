@@ -4,6 +4,28 @@ from __future__ import annotations
 
 import pytest
 
+from hark.core.policy import error_code
+from hark.tools.registry import ToolPipeline, ToolRegistry, ToolSpec
+
+
+def test_handler_error_without_code_is_stamped_with_a_closed_code():
+    reg = ToolRegistry()
+    reg.register(ToolSpec(
+        name="act",
+        label="Desktop action",
+        description="Desktop action",
+        mutating=False,
+        handler=lambda args, ctx: {"error": 'Unknown window op "map"'},
+    ))
+    pipe = ToolPipeline(reg, settings_provider={"approval_mode": "yolo"})
+    result = pipe.execute("act", {"op": "map", "target": "Notepad"})
+    assert result["error"] == 'Unknown window op "map"'
+    assert result["code"] == "invalid_arg"
+
+
+def test_policy_error_code_classifies_act_requires_as_missing_arg():
+    assert error_code("act requires: action") == "missing_arg"
+
 
 def test_universal_desktop_tools_in_catalog_and_routes_with_labels_and_async(home, core):
     _, routes = core.build_setup(

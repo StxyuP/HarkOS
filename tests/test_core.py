@@ -222,25 +222,54 @@ def test_run_readonly_is_offered_only_where_the_sandbox_can_run(home, core, monk
 def test_recall_memory_reads_memcore_directly(home, core, monkeypatch):
     """One hop, not a Hermes turn: the voice asks memcore and gets its memories back."""
     monkeypatch.setattr(core, "_active_memory_provider_name", lambda: "memcore")
-    monkeypatch.setattr(core, "_memcore_cli", lambda *a: subprocess.CompletedProcess(
-        a, 0, stdout="[mem-abc123abc123] (SHARED, accepted) hark saves memory through memcore" + chr(10) + "    rank=-1.2" + chr(10), stderr=""))
+    payload = json.dumps({
+        "mode": "search", "query": "hark", "count": 1,
+        "results": [{
+            "rel_path": "projects/hark-mem/hark-saves-memory.md", "slug": "hark-saves-memory",
+            "project": "hark-mem", "type": "fact",
+            "title": "hark saves memory through memcore",
+            "content": "hark saves memory through memcore",
+        }],
+    })
+    seen = []
+
+    def fake(*a):
+        seen.append(a)
+        return subprocess.CompletedProcess(a, 0, stdout=payload, stderr="")
+
+    monkeypatch.setattr(core, "_memcore_cli", fake)
     out = core.recall_memory("hark")
-    assert out["memcore"] == ["[mem-abc123abc123] (SHARED, accepted) hark saves memory through memcore"]
+    assert out["memcore"] == ["[fact] hark saves memory through memcore"]
     assert "note" not in out
+    read_call = next(a for a in seen if "read" in a)
+    assert read_call[read_call.index("read") + 1:read_call.index("read") + 3] == ("--project", "hark-mem") or "--project" in read_call
+    assert "--agent" not in read_call and "--db" not in read_call and "search" not in read_call
 
 
 def test_remember_saves_through_memcore(home, core, monkeypatch):
     monkeypatch.setattr(core, "_active_memory_provider_name", lambda: "memcore")
-    seen = {}
+    seen = []
 
     def fake(*args):
-        seen["args"] = args
-        return subprocess.CompletedProcess(args, 0, stdout="saved mem-0123456789ab" + chr(10), stderr="")
+        seen.append(args)
+        if "save" in args:
+            slug = args[args.index("--slug") + 1]
+            return subprocess.CompletedProcess(args, 0, stdout=json.dumps({
+                "action": "created", "rel_path": f"projects/hark-mem/{slug}.md",
+                "slug": slug, "project": "hark-mem", "type": "preference",
+            }), stderr="")
+        return subprocess.CompletedProcess(args, 0, stdout=json.dumps({
+            "mode": "index", "loaded_scopes": [], "available_projects": [], "index": {},
+        }), stderr="")
 
     monkeypatch.setattr(core, "_memcore_cli", fake)
-    out = core.remember("ผู้ใช้ชอบฟอนต์ Sarabun", "preference")
-    assert out["status"] == "saved" and out["id"] == "mem-0123456789ab"
-    assert seen["args"][0] == "remember" and "--type" in seen["args"] and "--project" in seen["args"]
+    out = core.remember("ผู้ใช้ชอบฟอนต์ Sarabun ทุกงาน", "preference")
+    assert out["status"] == "saved" and out["provider"] == "memcore"
+    assert out["id"] and out["id"] != "mem-0123456789ab"  # slug/rel_path now, not mem- ids
+    save = next(a for a in seen if "save" in a)
+    assert save[save.index("--type") + 1] == "preference"
+    assert "--project" in save and "--slug" in save and "--content" in save
+    assert "--agent" not in save and "--db" not in save and "remember" not in save
 
 
 def test_remember_refuses_a_provider_it_cannot_write(home, core, monkeypatch):
@@ -359,43 +388,71 @@ def test_the_event_log_is_trimmed_when_it_grows(home, core):
     assert json.loads(kept[-1])["n"] == 199
 
 
+def _journal_index_payload():
+    return json.dumps({"mode": "index", "loaded_scopes": [], "available_projects": [], "index": {}})
+
+
+def _journal_save_payload(args):
+    slug = args[args.index("--slug") + 1] if "--slug" in args else "slug"
+    return json.dumps({
+        "action": "created", "rel_path": f"journal/{slug}.md",
+        "slug": slug, "project": "hark", "type": "fact",
+    })
+
+
 def test_the_journal_note_goes_to_its_own_project(home, core, monkeypatch):
     seen = []
 
     def fake(*args):
         seen.append(args)
-        return type("Done", (), {"returncode": 0, "stdout": "", "stderr": ""})()
+        if "save" in args:
+            return subprocess.CompletedProcess(args, 0, stdout=_journal_save_payload(args), stderr="")
+        return subprocess.CompletedProcess(args, 0, stdout=_journal_index_payload(), stderr="")
 
     monkeypatch.setattr(core, "_memcore_cli", fake)
     out = core.journal_note({"asked": ["check the build"], "running": ["build it"]})
     assert out["status"] == "saved"
-    saved = next(args for args in seen if args[0] == "remember")
+    saved = next(args for args in seen if "save" in args)
     assert saved[saved.index("--project") + 1] == "hark"
+    assert saved[saved.index("--type") + 1] == "fact"
+    assert "--agent" not in saved and "--db" not in saved and "remember" not in saved
+    assert all(sub == "read" or sub == "save" for sub in (
+        next((a[i] for i in range(len(a)) if a[i] in ("read", "save")), "") for a in seen))
 
 
 def test_a_missing_journal_project_is_created_before_the_note(home, core, monkeypatch):
+    """No provisioning exists in the installed CLI: ensure_project probes
+    with an index-mode read, then the note is saved with ``save``."""
     memory = core._memory()
     monkeypatch.setattr(memory, "_READY_PROJECTS", set())
+    monkeypatch.setattr(memory, "_PROBE_CACHE", {})
     seen = []
 
     def fake(*args):
         seen.append(args)
-        return type("Done", (), {"returncode": 0, "stdout": "", "stderr": ""})()
+        if "save" in args:
+            return subprocess.CompletedProcess(args, 0, stdout=_journal_save_payload(args), stderr="")
+        return subprocess.CompletedProcess(args, 0, stdout=_journal_index_payload(), stderr="")
 
     monkeypatch.setattr(core, "_memcore_cli", fake)
-    core.journal_note({"asked": ["note it"]})
-    assert seen[0][:3] == ("project", "add", "hark")
-    assert seen[1][:2] == ("agent", "add")
-    assert seen[2][:3] == ("member", "add", "hark")
-    assert seen[3][0] == "remember"
+    core.journal_note({"asked": ["note it"], "running": ["still working"]})
+    assert "read" in seen[0] and "--project" in seen[0] and "--limit" in seen[0]
+    assert "--query" not in seen[0]
+    assert "save" in seen[1]
+    assert not any(a and a[0] in ("project", "agent", "member") for a in seen)
 
 
 def test_an_error_line_on_stdout_is_not_a_saved_note(home, core, monkeypatch):
     memory = core._memory()
     monkeypatch.setattr(memory, "ensure_project", lambda *a, **kw: True)
-    monkeypatch.setattr(core, "_memcore_cli", lambda *a: type(
-        "Done", (), {"returncode": 0, "stdout": "error: missing_project:hark\n", "stderr": ""})())
-    out = core.journal_note({"asked": ["note it"]})
+
+    def fake(*args):
+        if "save" in args:
+            return subprocess.CompletedProcess(args, 1, stdout="", stderr="error: missing_project:hark\n")
+        return subprocess.CompletedProcess(args, 0, stdout=_journal_index_payload(), stderr="")
+
+    monkeypatch.setattr(core, "_memcore_cli", fake)
+    out = core.journal_note({"asked": ["note it and keep going"], "running": ["job"]})
     assert out["status"] == "refused" and "missing_project" in out["detail"]
 
 

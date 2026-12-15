@@ -504,6 +504,23 @@ test('a failed tool says why in the event log', async () => {
   const end = t.loggedEvents().filter(row => row.event === 'tool.end' && row.tool === 'files').at(-1)
   assert.equal(end.status, 'error')
   assert.match(end.detail, /does not exist/)
+  assert.deepEqual(end.args_keys, ['action', 'path'])
+  assert.equal('action' in end, false)
+  await t.engine.stop()
+})
+
+test('tool.end carries arg names, and the act action/op enum only for act', async () => {
+  installBrowserFakes()
+  const t = makeEngine({ sessionExtras: { tools: [{ name: 'act', where: 'server' }] } })
+  await t.engine.start({})
+  const { runTool } = t.engine._test
+  await runTool({ id: 'a1', name: 'act', args: { op: 'map', target: 'Notepad' } })
+  t.engine._test.flushEvents()
+  await tick(10)
+  const end = t.loggedEvents().filter(row => row.event === 'tool.end' && row.tool === 'act').at(-1)
+  assert.deepEqual(end.args_keys, ['op', 'target'])
+  assert.equal(end.action, 'map')
+  assert.equal(JSON.stringify(end).includes('Notepad'), false)
   await t.engine.stop()
 })
 

@@ -65,6 +65,45 @@ def test_log_keeps_a_reason_code_but_never_the_text(home, api_client):
     assert row["code"] == "path_refused"
 
 
+def test_log_persists_arg_names_and_act_action_never_values(home, api_client):
+    c = api_client
+    c.post("/api/plugins/hark/log", json={
+        "event": "tool.end", "tool": "act", "status": "error", "code": "missing_arg",
+        "args_keys": ["op", "target"], "action": "map",
+        "args": {"op": "map", "target": "secret-window-title"},
+    })
+    raw = (home.path / "hark" / "events.jsonl").read_text(encoding="utf-8")
+    row = json.loads(raw.splitlines()[-1])
+    assert row["args_keys"] == ["op", "target"]
+    assert row["action"] == "map"
+    assert "args" not in row
+    assert "secret-window-title" not in raw
+    # a later append must not strip args_keys/action back out (sanitizer round-trip)
+    c.post("/api/plugins/hark/log", json={"event": "turn.end", "ms": 1200})
+    row = json.loads((home.path / "hark" / "events.jsonl").read_text(encoding="utf-8").splitlines()[-2])
+    assert row["args_keys"] == ["op", "target"]
+    assert row["action"] == "map"
+
+
+def test_log_clips_arg_keys_and_drops_action_for_other_tools(home, api_client):
+    c = api_client
+    long_key = "k" * 100
+    c.post("/api/plugins/hark/log", json={
+        "event": "tool.end", "tool": "act", "status": "error", "code": "invalid_arg",
+        "args_keys": [long_key, "op"],
+    })
+    row = json.loads((home.path / "hark" / "events.jsonl").read_text(encoding="utf-8").splitlines()[-1])
+    assert row["args_keys"] == ["k" * 40, "op"]
+
+    c.post("/api/plugins/hark/log", json={
+        "event": "tool.end", "tool": "files", "status": "error", "code": "missing_arg",
+        "args_keys": ["path"], "action": "map",
+    })
+    row = json.loads((home.path / "hark" / "events.jsonl").read_text(encoding="utf-8").splitlines()[-1])
+    assert row["args_keys"] == ["path"]
+    assert "action" not in row
+
+
 def test_status_without_key(home, api_client):
     body = api_client.get("/api/plugins/hark/status").json()
     assert body["configured"] is False and body["model"] == "gemini-4-live"

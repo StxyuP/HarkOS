@@ -18,9 +18,9 @@ from typing import Any, Optional
 
 _ERROR_CODES: tuple[tuple[str, str], ...] = (
     ("path_refused", r"outside the (allowed|project|workspace|perimeter)|refused|not permitted|denied|blocked path"),
-    ("missing_arg", r"is required|needs |must be provided|missing |pass a "),
-    ("invalid_arg", r"must be a whole number|must be an integer|must be a number|must be one of|must be a time|choose one of|unknown .*action"),
-    ("not_found", r"no such file|not found|no visible window|does not exist|unknown or stale|not in the file|no match"),
+    ("missing_arg", r"is required|needs |must be provided|missing |pass a |requires:|needs (target|text|keys)|is empty"),
+    ("invalid_arg", r"must be a whole number|must be an integer|must be a number|must be one of|must be a time|choose one of|unknown .*action|unknown .*op|invalid.*(action|op|direction)|requires.*(numbers|integer)|must be a number"),
+    ("not_found", r"no such file|not found|no visible window|does not exist|unknown or stale|not in the file|no match|no window matched"),
     ("unavailable", r"requires live browser|not available|no local tts|no api key|unavailable|no engine"),
     ("timeout", r"timed out|timeout|took too long"),
     ("needs_approval", r"needs_approval|requires approval|ui click"),

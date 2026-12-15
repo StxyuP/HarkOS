@@ -26,6 +26,19 @@ def _event_ms(value: Any) -> Optional[int]:
         return None
 
 
+def _event_args_keys(value: Any) -> Optional[list[str]]:
+    if not isinstance(value, list):
+        return None
+    keys = [str(k)[:40] for k in value[:20]]
+    return keys or None
+
+
+def _event_action(value: Any, tool: str) -> str:
+    if tool != "act" or not isinstance(value, str):
+        return ""
+    return value[:40]
+
+
 def _event_code(code: Any, detail: Any, status: str) -> str:
     """A closed-set failure code. Caller text is classified and dropped, never stored."""
     explicit = str(code or "").strip()
@@ -75,12 +88,15 @@ def _read_recent_events(core: Any, limit: int) -> list[dict[str, Any]]:
             continue
         status = str(row.get("status") or "")[:40]
         code = _event_code(row.get("code"), "", status)
+        tool = str(row.get("tool") or "")[:60]
         event = {
             "ts": str(row.get("ts") or "")[:64],
             "event": str(row.get("event") or "")[:40],
-            "tool": str(row.get("tool") or "")[:60],
+            "tool": tool,
             "status": status,
             "code": code,
+            "args_keys": _event_args_keys(row.get("args_keys")),
+            "action": _event_action(row.get("action"), tool),
             "detail": "" if status == "ok" else policy_mod.ERROR_CODE_LABELS.get(code, "error"),
             "ms": _event_ms(row.get("ms")),
             "first_audio_ms": _event_ms(row.get("first_audio_ms")),
@@ -197,6 +213,8 @@ def build_telemetry_router(core_fn: Callable[[], Any]) -> Router:
                 "tool": name,
                 "status": status,
                 "code": row_code,
+                "args_keys": _event_args_keys(row.get("args_keys")),
+                "action": _event_action(row.get("action"), name) or None,
                 "detail": _event_detail(row.get("detail"), status, row_code),
                 "verified": row.get("verified") if isinstance(row.get("verified"), bool) else None,
                 "ms": _event_ms(row.get("ms")),

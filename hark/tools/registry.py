@@ -17,6 +17,7 @@ import time
 import uuid
 from typing import Any, Callable, Optional, Union
 
+from hark.core import policy as policy_mod
 from hark.core.policy import secret_block_reason as _policy_secret_reason
 
 MutatingResolver = Union[bool, Callable[[dict[str, Any], dict[str, Any]], bool]]
@@ -386,13 +387,9 @@ class ToolPipeline:
             self._notify_incident(spec.name, secret_reason, call_args, call_ctx)
             return {"error": secret_reason, "code": "secret_blocked", "tool": spec.name}
 
-        missing = [key for key in spec.required if call_args.get(key) in (None, "")]
-        if missing:
-            err = f"{spec.name} requires: {', '.join(missing)}."
-            self._notify_incident(spec.name, err, call_args, call_ctx)
-            return {"error": err, "code": "missing_arg", "tool": spec.name}
-
-        mutating = spec.resolve_mutating(call_args, call_ctx)
+        # Validate runs before the missing-required check so validators can
+        # normalize a forgiving alternate shape (e.g. act's {op:'map'} form,
+        # which fills in the required 'action') instead of dying as missing_arg.
         if spec.validate is not None:
             try:
                 verr = spec.validate(call_args, call_ctx)
@@ -401,6 +398,19 @@ class ToolPipeline:
             if isinstance(verr, dict) and verr.get("error"):
                 self._notify_incident(spec.name, str(verr["error"]), call_args, call_ctx)
                 return verr
+
+        missing = [key for key in spec.required if call_args.get(key) in (None, "")]
+        if missing:
+            accepted_keys = sorted(spec.properties.keys()) if spec.properties else []
+            given_keys = sorted(call_args.keys())
+            err = f"{spec.name} requires: {', '.join(missing)}."
+            if accepted_keys:
+                err += f" Accepted keys: {', '.join(accepted_keys)}."
+            self._notify_incident(spec.name, err, call_args, call_ctx)
+            return {"error": err, "code": "missing_arg", "tool": spec.name,
+                    "accepted_keys": accepted_keys, "given_keys": given_keys}
+
+        mutating = spec.resolve_mutating(call_args, call_ctx)
         approval_mode = str(self._load_settings(call_ctx).get("approval_mode") or "confirm").strip().lower()
         if approval_mode not in ("confirm", "yolo"):
             approval_mode = "confirm"
@@ -505,6 +515,8 @@ class ToolPipeline:
             ) or "tool returned ok=False")
             _emit(self.progress_bus, "tool", step, err_msg[:200], status="error",
                   meta={"tool": spec.name, "mutating": mutating, "elapsed_ms": elapsed_ms})
+            if not result.get("code"):
+                result["code"] = policy_mod.error_code(err_msg)
             self._notify_incident(spec.name, err_msg, call_args, call_ctx)
         else:
             _emit(self.progress_bus, "tool", step, f"Finished {spec.name}", status="done", pct=100,

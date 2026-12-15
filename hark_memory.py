@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as _dt
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -365,77 +366,172 @@ def _memcore_plugin_settings() -> dict[str, Any]:
 
 
 def memcore_agent_name() -> str:
+    """Legacy identity kept for cache-key compat; the installed CLI has no per-agent scoping."""
     return os.environ.get("MEMCORE_AGENT", "").strip() or "hark"
 
 
 def memcore_store_path() -> str:
-    """Optional explicit store binding; never infer a machine-specific path."""
-    raw = os.environ.get("MEMCORE_DB", "").strip()
+    """Return the MemCore brain directory.
+
+    The installed memcore CLI binds its brain with the global ``--brain``
+    flag (``MEMCORE_BRAIN_DIR`` else ``~/.memcore/brain``). Hark always passes
+    the resolved brain explicitly before the subcommand so the value is
+    visible in the process args and stable across cache keys.
+    """
+    raw = os.environ.get("MEMCORE_BRAIN_DIR", "").strip()
     if raw:
         return str(Path(raw).expanduser().resolve())
-    configured = str(_memcore_plugin_settings().get("store_path") or "").strip()
-    return str(Path(configured).expanduser().resolve()) if configured else ""
+    configured = str(_memcore_plugin_settings().get("brain_dir") or "").strip()
+    if configured:
+        return str(Path(configured).expanduser().resolve())
+    return str(Path.home() / ".memcore" / "brain")
 
 
 def _memcore_cli(*args: str) -> Optional[subprocess.CompletedProcess]:
-    """Run MemCore against the selected store, preserving its default when unset."""
+    """Run MemCore against the selected brain, passed before the subcommand.
+
+    The installed CLI accepts only the global ``--brain DIR`` flag before
+    the subcommand; there is no ``--db`` and no ``--agent`` flag.
+    """
     core = _core()
-    db_path = memcore_store_path()
-    prefix = ("--db", db_path) if db_path else ()
+    brain_dir = memcore_store_path()
+    prefix = ("--brain", brain_dir) if brain_dir else ()
     return core._memcore_cli(*prefix, *args)
 
 
-_READY_PROJECTS: set[tuple[str, str, str]] = set()
+_READY_PROJECTS: set[tuple[str, str]] = set()
 
 
-def ensure_project(name: str) -> bool:
-    """Provision project, agent, and membership; cache readiness only after all succeed."""
-    name = str(name or "").strip()
-    if not name:
-        return False
-    agent = memcore_agent_name()
-    store = memcore_store_path()
-    key = (store, name, agent)
-    if key in _READY_PROJECTS:
+def _normalize_project(name: str) -> str:
+    """Mirror memcore's gate.normalize_project without importing memcore."""
+    raw = str(name or "").strip().lower()
+    if not raw:
+        return "core"
+    cleaned = re.sub(r"[^a-z0-9-]+", "-", raw).strip("-")
+    cleaned = re.sub(r"-{2,}", "-", cleaned)
+    if not cleaned:
+        return "core"
+    return cleaned[:48].rstrip("-") or "core"
+
+
+def _normalize_slug(text: str) -> str:
+    """Derive a memcore slug (ASCII [a-z0-9-], 2..48 chars) from memory text.
+
+    Pure non-ASCII text (e.g. Thai) cleans to nothing; fall back to a
+    deterministic ``hark-<sha1>`` slug so the same text always maps to the
+    same card while different texts stay distinct.
+    """
+    cleaned = re.sub(r"[^a-z0-9]+", "-", str(text or "").strip().lower()).strip("-")
+    cleaned = re.sub(r"-{2,}", "-", cleaned)
+    if len(cleaned) >= 2:
+        return cleaned[:48].rstrip("-") or cleaned
+    digest = hashlib.sha1(str(text or "").strip().encode("utf-8")).hexdigest()[:10]
+    return f"hark-{digest}"
+
+
+def _memcore_type_for(kind: str) -> str:
+    """Map a remember kind onto the installed gate's VALID_TYPES (no 'note')."""
+    k = str(kind or "").strip().lower()
+    if k in ("fact", "decision", "preference", "lesson", "rule"):
+        return k
+    return "fact"
+
+
+_PROBE_CACHE: dict[tuple[str, str], float] = {}
+_PROBE_TTL = 30.0
+
+
+def _probe_ok(brain_dir: str, project: str) -> bool:
+    """Cheap index-mode probe: True when ``read --project P --limit 1``
+    exits 0 with parseable JSON. Result is cached for _PROBE_TTL so the
+    failure path in memcore_search does not hammer a broken CLI."""
+    key = (brain_dir, project)
+    stamp = _PROBE_CACHE.get(key)
+    if stamp is not None and time.time() - stamp < _PROBE_TTL:
         return True
-    created = _memcore_cli("project", "add", name)
-    if memcore_error(created):
+    done = _memcore_cli("read", "--project", project, "--limit", "1")
+    ok = _cli_json_ok(done)
+    if ok:
+        _PROBE_CACHE[key] = time.time()
+    return ok
+
+
+def _cli_json_ok(done: Optional[subprocess.CompletedProcess]) -> bool:
+    """True when the CLI ran and its stdout parses as JSON."""
+    if done is None or done.returncode != 0:
         return False
-    registered = _memcore_cli("agent", "add", agent)
-    if memcore_error(registered):
+    out = (done.stdout or "").strip()
+    if not out:
         return False
-    member = _memcore_cli("member", "add", name, agent)
-    if memcore_error(member):
+    try:
+        json.loads(out)
+    except (ValueError, TypeError):
         return False
-    _READY_PROJECTS.add(key)
     return True
 
 
-_MEMCORE_CACHE: dict[tuple[str, str, str, str, int], tuple[float, list[str]]] = {}
+def ensure_project(name: str) -> bool:
+    """Capability probe: the installed CLI auto-creates scope dirs on save,
+    so no provisioning exists. A successful index-mode read means the CLI
+    and brain are healthy; cache that per (brain, normalized project)."""
+    project = _normalize_project(name)
+    brain_dir = memcore_store_path()
+    key = (brain_dir, project)
+    if key in _READY_PROJECTS:
+        return True
+    if _probe_ok(brain_dir, project):
+        _READY_PROJECTS.add(key)
+        return True
+    return False
+
+
+_MEMCORE_CACHE: dict[tuple[str, str, str, int], tuple[float, list[str]]] = {}
 _MEMCORE_TTL = 30.0
 
 
 def memcore_search(query: str, limit: int = 5, project: str = "") -> Optional[list[str]]:
-    """Matching memories straight from the profile's MemCore store, or None when unavailable."""
+    """Matching memories straight from the profile's MemCore store, or None when unavailable.
+
+    None means the CLI itself is unavailable/broken (recall_memory uses it
+    to flag the provider); a healthy CLI with no hits returns []. Results
+    are cached 30s per (brain, project, expanded query, limit) — the
+    installed CLI records recall but has no per-agent scoping, so the
+    agent is not part of the key.
+    """
     core = _core()
     project = project or str(core.load_settings().get("memory_project") or "default")
     expanded = expand_memory_query(query)
-    agent = memcore_agent_name()
-    store = memcore_store_path()
+    brain_dir = memcore_store_path()
     safe_limit = max(1, int(limit))
-    key = (store, project, agent, expanded.strip().lower(), safe_limit)
+    key = (brain_dir, project, expanded.strip().lower(), safe_limit)
     hit = _MEMCORE_CACHE.get(key)
     if hit and time.time() - hit[0] < _MEMCORE_TTL:
         return hit[1]
     done = _memcore_cli(
-        "search", expanded, "--project", project, "--limit", str(safe_limit), "--agent", agent
+        "read", "--project", project, "--query", expanded, "--limit", str(safe_limit)
     )
     if done is None:
         return None
     if memcore_error(done):
-        return []
-    rows = [line.strip() for line in (done.stdout or "").splitlines() if line.strip()]
-    found = [row for row in rows if not row.startswith("rank=")][:safe_limit]
+        return [] if _probe_ok(brain_dir, _normalize_project(project)) else None
+    try:
+        payload = json.loads((done.stdout or "").strip())
+    except (ValueError, TypeError):
+        return [] if _probe_ok(brain_dir, _normalize_project(project)) else None
+    if not isinstance(payload, dict):
+        return [] if _probe_ok(brain_dir, _normalize_project(project)) else None
+    results = payload.get("results")
+    if not isinstance(results, list):
+        return [] if _probe_ok(brain_dir, _normalize_project(project)) else None
+    found: list[str] = []
+    for row in results[:safe_limit]:
+        if not isinstance(row, dict):
+            continue
+        content = str(row.get("content") or row.get("title") or "").strip()
+        if not content:
+            continue
+        ctype = str(row.get("type") or "fact").strip().lower()
+        found.append(f"[{ctype}] {content}"[:800])
     _MEMCORE_CACHE[key] = (time.time(), found)
     return found
 
@@ -469,20 +565,34 @@ def remember(text: str, kind: str = "") -> dict[str, Any]:
         return _remember_native(core, text, kind)
     if name != "memcore":
         return {"error": f"Memory is set to {name}; switch it to memcore or native to save memories."}
+    if len(text) < 12:
+        return {
+            "error": "Memory text is too short to save (MemCore requires at least 12 characters).",
+            "code": "content_too_short",
+        }
     project = str(core.load_settings().get("memory_project") or "default")
-    agent = memcore_agent_name()
-    args = ["remember", text, "--project", project, "--agent", agent]
-    if kind in ("fact", "decision", "preference", "note", "lesson"):
-        args += ["--type", kind]
     if not ensure_project(project):
-        return {"error": "MemCore project or agent membership could not be provisioned; retry later."}
-    done = _memcore_cli(*args)
+        return {"error": "MemCore could not be reached; retry later."}
+    ctype = _memcore_type_for(kind)
+    slug = _normalize_slug(text)
+    when = f"when recalling {kind or 'fact'} knowledge"
+    done = _memcore_cli(
+        "save", "--project", project, "--slug", slug, "--type", ctype,
+        "--when", when, "--content", text,
+    )
     failed = memcore_error(done)
     if failed:
         return {"error": core._clip(failed, 300)}
     clear_memcore_cache()
-    found = re.search(r"mem-[0-9a-f]{12}", done.stdout or "")
-    return {"status": "saved", "id": found.group(0) if found else "", "provider": "memcore"}
+    saved_id = slug
+    if done is not None:
+        try:
+            payload = json.loads((done.stdout or "").strip())
+            if isinstance(payload, dict):
+                saved_id = str(payload.get("slug") or payload.get("rel_path") or slug)
+        except (ValueError, TypeError):
+            pass
+    return {"status": "saved", "id": saved_id, "provider": "memcore"}
 
 
 def memcore_cli(*args: str) -> Optional[subprocess.CompletedProcess]:
@@ -491,7 +601,7 @@ def memcore_cli(*args: str) -> Optional[subprocess.CompletedProcess]:
         return None
     creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000) if os.name == "nt" else 0
     try:
-        return subprocess.run([exe, *args], capture_output=True, text=True, timeout=8,
+        return subprocess.run([exe, *args], capture_output=True, text=True, timeout=20,
                               stdin=subprocess.DEVNULL, encoding="utf-8", errors="replace",
                               creationflags=creationflags)
     except (OSError, subprocess.SubprocessError):
@@ -608,8 +718,12 @@ def journal_note(payload: dict[str, Any]) -> dict[str, Any]:
         pass
     project = str(settings.get("journal_project") or "hark")
     if not ensure_project(project):
-        return {"status": "refused", "detail": "MemCore project or agent membership could not be provisioned."}
-    done = _memcore_cli("remember", text, "--project", project, "--agent", memcore_agent_name(), "--type", "note")
+        return {"status": "refused", "detail": "MemCore could not be reached."}
+    done = _memcore_cli(
+        "save", "--project", project, "--slug", _normalize_slug(text),
+        "--type", "fact", "--when", "when recalling hark call knowledge",
+        "--content", text,
+    )
     failed = memcore_error(done)
     if failed:
         return {"status": "refused", "detail": core._clip(failed, 200)}

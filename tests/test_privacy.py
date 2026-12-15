@@ -21,6 +21,8 @@ def test_sanitize_event_log_removes_payloads_and_unknown_fields_atomically(tmp_p
             "args": {"content": "private-value"},
             "detail": "also-private",
             "unexpected": "must-not-survive",
+            "args_keys": ["path", "content"],
+            "action": "map",
             "ms": 12,
         }) + "\n",
         encoding="utf-8",
@@ -33,8 +35,12 @@ def test_sanitize_event_log_removes_payloads_and_unknown_fields_atomically(tmp_p
         "event": "tool.call",
         "tool": "write_file",
         "ms": 12,
+        "args_keys": ["path", "content"],
+        "action": "map",
     }
     assert "private-value" not in path.read_text(encoding="utf-8")
+    assert "also-private" not in path.read_text(encoding="utf-8")
+    assert "must-not-survive" not in path.read_text(encoding="utf-8")
 
 
 def test_sanitize_event_log_drops_malformed_rows(tmp_path):

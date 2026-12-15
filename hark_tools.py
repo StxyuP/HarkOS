@@ -226,10 +226,64 @@ _ACT_ACTION_ALIASES = {
     "tabs": "tab",
     "launch": "open",
     "start": "open",
+    # Visual grounding shortcuts the model plausibly sends (prompt rule 5).
+    # 'see' is deliberately NOT an alias: it means capture, not visual_point.
+    "n": "visual_click",
+    "visualclick": "visual_click",
+    "click_visual": "visual_click",
+    "point": "visual_point",
+    "snap": "window",
+}
+
+# op-as-verb shape: {"op": "map", "target": "Brave"} with no action key.
+# Window verbs keep args['op'] for the dispatch window branch.
+_ACT_OP_AS_ACTION = {
+    "map": "window",
+    "maximize": "window",
+    "minimize": "window",
+    "snap_left": "window",
+    "snap_right": "window",
+    "snap_top": "window",
+    "snap_bottom": "window",
+    "center": "window",
+    "close": "window",
+    "focus": "focus",
+    "tab": "tab",
+    "open": "open",
+    "click": "click",
+    "visual_click": "visual_click",
+    "n": "visual_click",
 }
 
 def _act_validate(args: dict[str, Any], _ctx: Any) -> Optional[dict[str, Any]]:
     raw_action = str((args or {}).get("action") or "").strip().lower()
+    if not raw_action:
+        # Forgiving {op: <verb>} form: derive the action from the verb.
+        raw_op = str((args or {}).get("op") or "").strip().lower()
+        verb_action = _ACT_OP_AS_ACTION.get(raw_op)
+        if verb_action is None:
+            if raw_op:
+                return _invalid(
+                    "act",
+                    f"Unknown act op '{raw_op}'. Accepted actions: click, close, center, "
+                    f"focus, map, maximize, minimize, open, snap_left, snap_right, tab, "
+                    f"visual_click. To maximize a window use {{'action': 'window', "
+                    f"'op': 'max', 'target': ...}} or {{'op': 'map', 'target': ...}}.",
+                )
+            return _invalid(
+                "act",
+                "act requires an action (or an op verb such as 'map'). "
+                "Accepted keys: action, actions, amount, browser, direction, id, "
+                "keys, media_action, monitor, name, op, steps, target, text, "
+                "value, x, y, x1, x2, y1, y2. Valid actions are listed in the "
+                "tool schema, for example {'action': 'window', 'op': 'max', "
+                "'target': 'Brave'}.",
+            )
+        if isinstance(args, dict):
+            args["action"] = verb_action
+            if verb_action == "window":
+                args.setdefault("op", raw_op)
+        raw_action = verb_action
     if raw_action in ("volume", "brightness"):
         args["action"] = "system"
         args.setdefault("op", raw_action)
@@ -240,6 +294,11 @@ def _act_validate(args: dict[str, Any], _ctx: Any) -> Optional[dict[str, Any]]:
             args["action"] = action
     valid = {"open", "apps", "focus", "click", "double_click", "right_click", "drag", "scroll", "type", "hotkey", "media", "window", "windows", "tab", "system", "visual_click", "visual_point", "chain"}
     if action not in valid:
+        if raw_action:
+            return _invalid(
+                "act",
+                f"Unknown act action '{raw_action}'. Valid actions: {', '.join(sorted(valid))}.",
+            )
         return _invalid("act", f"act action must be one of: {', '.join(sorted(valid))}.")
     if action in ("click", "double_click", "right_click"):
         has_label = bool(str(args.get("name") or args.get("target") or args.get("id") or "").strip())
