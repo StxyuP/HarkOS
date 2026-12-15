@@ -79,24 +79,37 @@ export function bootApp(deps = {}) {
 
   const isNativeApp = () => Boolean(window.__TAURI_INTERNALS__ && typeof window.__TAURI_INTERNALS__.invoke === 'function')
   const nativeInvoke = (cmd, args = {}) => window.__TAURI_INTERNALS__.invoke(cmd, args)
+  const tauriWin = () => window.__TAURI__?.window?.getCurrentWindow?.() || null
+  const errMsg = (err, fallback) => (typeof err === 'string' && err) || (err && err.message) || fallback
 
   if (isNativeApp()) {
     document.documentElement.dataset.nativeApp = 'true'
     let pinned = false
     const byId = id => document.getElementById(id)
-    byId('ntbMin')?.addEventListener('click', () => nativeInvoke('window_minimize').catch(err => toast((err && err.message) || 'Minimize failed')))
-    byId('ntbMax')?.addEventListener('click', () => nativeInvoke('window_toggle_maximize').catch(err => toast((err && err.message) || 'Maximize failed')))
-    byId('ntbClose')?.addEventListener('click', () => nativeInvoke('window_hide').catch(err => toast((err && err.message) || 'Hide to tray failed')))
+    byId('ntbMin')?.addEventListener('click', () => {
+      const w = tauriWin()
+      ;(w ? w.minimize() : nativeInvoke('window_minimize')).catch(err => toast(errMsg(err, 'Minimize failed')))
+    })
+    byId('ntbMax')?.addEventListener('click', () => {
+      const w = tauriWin()
+      ;(w ? w.toggleMaximize() : nativeInvoke('window_toggle_maximize')).catch(err => toast(errMsg(err, 'Maximize failed')))
+    })
+    byId('ntbClose')?.addEventListener('click', () => {
+      const w = tauriWin()
+      ;(w ? w.hide() : nativeInvoke('window_hide')).catch(err => toast(errMsg(err, 'Hide to tray failed')))
+    })
     byId('ntbPin')?.addEventListener('click', async e => {
       const btn = e.currentTarget
       const nextPin = !pinned
       try {
-        await nativeInvoke('set_always_on_top', { enabled: nextPin })
+        const w = tauriWin()
+        if (w) await w.setAlwaysOnTop(nextPin)
+        else await nativeInvoke('set_always_on_top', { enabled: nextPin })
         pinned = nextPin
         btn.classList.toggle('is-active', pinned)
         toast(pinned ? 'Pinned on top' : 'Unpinned')
       } catch (err) {
-        toast((err && err.message) || 'Pin failed')
+        toast(errMsg(err, 'Pin failed'))
       }
     })
     byId('ntbOrb')?.addEventListener('click', async e => {
@@ -115,7 +128,7 @@ export function bootApp(deps = {}) {
         const vis = await nativeInvoke('toggle_native_dictate', { enabled: null })
         if (typeof vis === 'boolean') btn.classList.toggle('is-active', vis)
       } catch (err) {
-        toast((err && err.message) || 'Dictate pill toggle failed')
+        toast(errMsg(err, 'Dictate pill toggle failed'))
       }
     })
     window.addEventListener('hark:native-drop', async ev => {

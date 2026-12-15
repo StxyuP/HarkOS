@@ -3,8 +3,16 @@
   "identifier": "default",
   "description": "Default window, tray, HUD, and native orb permissions for HarkOS",
   "windows": ["main", "orb", "hud", "dictate", "lasso", "quickpill"],
+  "local": true,
   "remote": {
-    "urls": ["http://127.0.0.1:7865/*", "http://localhost:7865/*"]
+    "urls": [
+      "http://127.0.0.1:7865",
+      "http://127.0.0.1:7865/*",
+      "http://127.0.0.1:*",
+      "http://localhost:7865",
+      "http://localhost:7865/*",
+      "http://localhost:*"
+    ]
   },
   "permissions": [
     "core:default",
