@@ -31,9 +31,24 @@ def active_memory_provider_name() -> str:
     return "memcore" if shutil.which("memcore") else ""
 
 
+def native_memory_store():
+    """Return HarkOS's own 100% local SQLite FTS5 NativeMemoryStore."""
+    _ensure_pkg_path()
+    from hark.core.memory import NativeMemoryStore
+    core = _core()
+    db_path = Path(core._home()) / "memory.db" if core is not None else None
+    return NativeMemoryStore(db_path=db_path)
+
+
 def builtin_memory(query: str) -> list[str]:
-    words = {w for w in re.findall(r"[\u0E00-\u0E7F]{2,}|[a-z0-9]{3,}", query.lower())}
     hits: list[str] = []
+    try:
+        pmap = _personal_phonetic_map()
+        for row in native_memory_store().search(query, limit=8, dictionary=pmap):
+            hits.append(f"[{row['type']}] {row['content']}"[:800])
+    except Exception:
+        pass
+    words = {w for w in re.findall(r"[\u0E00-\u0E7F]{2,}|[a-z0-9]{3,}", query.lower())}
     for fname in ("USER.md", "MEMORY.md"):
         path = _core()._home() / "memories" / fname
         try:

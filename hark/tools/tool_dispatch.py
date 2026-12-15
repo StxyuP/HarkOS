@@ -261,15 +261,13 @@ def v3_shell(
 
     res = shell_mod.win_run(cmd, cwd=cwd, shell=sh_name, timeout=timeout, ctx=ctx)
 
-    if core is not None and res.get("output"):
+    if res.get("output"):
         try:
-            trinity = core.get_trinity()
-            tt = trinity.get("trimtok")
-            if tt is not None and tt.enabled and tt.available():
-                folded = tt.compress_output(str(res["output"]), kind="terminal")
-                if folded.get("compressed"):
-                    res["output"] = folded["text"]
-                    res["trimtok_compressed"] = True
+            from hark.core.compactor import compact_output
+            folded = compact_output(str(res["output"]), kind="terminal")
+            if folded.get("compressed"):
+                res["output"] = folded["text"]
+                res["compacted"] = True
         except Exception:
             pass
 

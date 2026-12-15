@@ -789,7 +789,13 @@ def trinity_info(settings: Optional[dict[str, Any]] = None) -> dict[str, Any]:
         }
     )
     any_avail = bool(raw.pop("any_available", False))
-    return {"plugins": raw, "any_available": any_avail}
+    return {
+        "plugins": raw,
+        "any_available": any_avail,
+        "native_memory": True,
+        "native_compactor": True,
+        "external_clis_required": False,
+    }
 
 
 def list_agents() -> list[dict[str, Any]]:
@@ -806,16 +812,12 @@ def start_mission(
     steps = max(5, min(int(max_steps if max_steps is not None else settings.get("mission_max_steps", 20)), 40))
     use_brain = brain or get_brain_client(settings)
     agent = route_agent(goal, requested_id=agent_id)
-    trinity = get_trinity(settings)
 
     def _exec_tool(name: str, args: dict[str, Any], approved: bool = False) -> dict[str, Any]:
         ctx: dict[str, Any] = {"approved": bool(approved), "mission": True}
         return run_server_tool(name, args, ctx)
 
-    def _load_skill(mission_goal: str) -> Any:
-        sp = trinity["skill_proof"]
-        if sp.enabled and sp.available():
-            return sp.select_skill(mission_goal)
+    def _load_skill(_mission_goal: str) -> Any:
         return None
 
     def _mission_tool_schemas(
