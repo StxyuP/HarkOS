@@ -229,7 +229,7 @@ export function createDictateView(ctx) {
       `<div class="timeline-row">` +
       `  <div class="timeline-row__body">` +
       `    <span class="timeline-row__title"><span class="mono">${esc(spoken)}</span> → <strong>${esc(canonical)}</strong></span>` +
-      `    <span class="timeline-row__detail">Auto-replaced in Dictate &amp; MemCore search</span>` +
+      `    <span class="timeline-row__detail">Auto-replaced in Dictate &amp; Native Memory search</span>` +
       `  </div>` +
       `  <button type="button" class="btn btn--sm btn--ghost" data-dict-del="${esc(spoken)}">Remove</button>` +
       `</div>`
@@ -320,14 +320,19 @@ export function createDictateView(ctx) {
     state.activeDictateTab = b.dataset.dtab
     render()
   })
-  el.historySearch.addEventListener('input', () => refresh())
+  let historySearchTimer = 0
+  el.historySearch.addEventListener('input', () => {
+    clearTimeout(historySearchTimer)
+    historySearchTimer = window.setTimeout(() => refresh(), 180)
+  })
   el.historyList.addEventListener('click', async e => {
     const b = e.target.closest('[data-hcopy]')
     if (!b) return
     const item = state.dictate.history[Number(b.dataset.hcopy)]
     const txt = item && (item.final_text || item.text || item.raw_text)
     if (txt) {
-      try { await navigator.clipboard.writeText(txt); toast('Copied') } catch {}
+      try { await navigator.clipboard.writeText(txt); toast('Copied') }
+      catch { toast('Copy blocked by browser') }
     }
   })
   el.dictAddBtn.addEventListener('click', async () => {

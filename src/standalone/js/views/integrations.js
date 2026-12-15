@@ -1,29 +1,29 @@
-/* hark v3 — View 4: Integrations (4-stat Health Banner, Trinity Cards, MCP Manager, Forge & Capabilities) */
+/* hark v3 — View 4: Keys & Tools (Health Banner, Key Vault, MCP Manager, Native Engine & Capabilities) */
 
 import { api } from '../api.js'
 import { esc, state, toast } from '../state.js'
 
-const TRINITY_META = [
+const ENGINE_MODULES = [
   {
     key: 'memcore',
     settingKey: 'trinity_memcore',
-    title: 'MemCore',
-    desc: 'Long-term memory that understands Thai/English terms and remembers past lessons before running tools.',
-    tag: 'memcore'
+    title: 'Native Memory',
+    desc: 'Long-term local memory that understands Thai/English terms and recalls past lessons before running tools.',
+    tag: 'memory'
   },
   {
     key: 'skill_proof',
     settingKey: 'trinity_skill_proof',
-    title: 'Skill Proof',
+    title: 'Skill Router',
     desc: 'Selects matching guides automatically when running background tasks.',
-    tag: 'skill-proof'
+    tag: 'skills'
   },
   {
     key: 'trimtok',
     settingKey: 'trinity_trimtok',
-    title: 'Trimtok',
+    title: 'Output Compactor',
     desc: 'Trims huge command output while keeping every error line intact.',
-    tag: 'trimtok'
+    tag: 'compactor'
   }
 ]
 
@@ -164,7 +164,7 @@ export function createIntegrationsView(ctx) {
     const s = st.settings || {}
     const tr = state.trinity || (st.trinity && (st.trinity.plugins || st.trinity)) || {}
 
-    el.trinityGrid.innerHTML = TRINITY_META.map(meta => {
+    el.trinityGrid.innerHTML = ENGINE_MODULES.map(meta => {
       const info = tr[meta.key] || {}
       const avail = Boolean(info.available)
       const on = s[meta.settingKey] !== false
@@ -329,7 +329,7 @@ export function createIntegrationsView(ctx) {
         (credOk ? `<button type="button" class="btn btn--sm btn--ghost" id="kvDelLiveBtn">Remove</button>` : '') +
         `  </div>` +
         `</div>` +
-        (keyTestMsg ? `<span class="setting-row__hint mono">${esc(keyTestMsg)}</span>` : '') +
+        `<span class="setting-row__hint mono${keyTestMsg ? '' : ' hidden'}" id="kvLiveTestStatus">${esc(keyTestMsg)}</span>` +
         `<div class="inline-form">` +
         `  <input type="password" class="field-input mono" id="kvLiveInput" placeholder="Paste new Gemini key to set or replace…" autocomplete="new-password" />` +
         `  <button type="button" class="btn btn--primary btn--sm" id="kvSaveLiveBtn">Save / Swap</button>` +
@@ -340,23 +340,23 @@ export function createIntegrationsView(ctx) {
       const bMode = s.brain_mode || 'auto'
       el.brainProviderCard.innerHTML =
         `<div class="card__top">` +
-        `  <span class="card__title">Thinking Brain / 9router</span>` +
+        `  <span class="card__title">Thinking Brain (OpenAI-Compatible / 9router)</span>` +
         `  <span class="badge mono">${esc(bMode)}</span>` +
         `</div>` +
-        `<select class="field-select" id="kvBrainMode">` +
+        `<select class="field-select field-select--full" id="kvBrainMode" aria-label="Thinking brain mode">` +
         `  <option value="auto"${bMode === 'auto' ? ' selected' : ''}>Auto (Gemini API Keys)</option>` +
-        `  <option value="openai_compat"${bMode === 'openai_compat' ? ' selected' : ''}>9router / OpenAI-Compatible API</option>` +
+        `  <option value="openai_compat"${bMode === 'openai_compat' ? ' selected' : ''}>Custom OpenAI-Compatible / 9router</option>` +
         `  <option value="gemini"${bMode === 'gemini' ? ' selected' : ''}>Gemini API Keys Only</option>` +
         `</select>` +
-        `<input type="text" class="field-input mono" id="kvBrainUrl" value="${esc(s.brain_base_url || '')}" placeholder="Base URL (e.g. http://127.0.0.1:20128/v1)" />` +
+        `<input type="text" class="field-input mono" id="kvBrainUrl" value="${esc(s.brain_base_url || '')}" placeholder="Base URL (e.g. http://127.0.0.1:20128/v1 or https://openrouter.ai/api/v1)" />` +
         `<div class="inline-form">` +
         `  <input type="text" class="field-input mono" id="kvBrainModel" value="${esc(s.brain_model || '')}" placeholder="Model ID (optional)" />` +
-        `  <input type="password" class="field-input mono" id="kvBrainKey" value="${esc(s.brain_api_key || '')}" placeholder="Provider key (optional)" autocomplete="new-password" />` +
+        `  <input type="password" class="field-input mono" id="kvBrainKey" value="${esc(s.brain_api_key || '')}" placeholder="Provider API key (optional)" autocomplete="new-password" />` +
         `</div>` +
         `<div class="key-actions">` +
         `  <button type="button" class="btn btn--primary btn--sm" id="kvBrainSaveBtn">Save Brain</button>` +
         `  <button type="button" class="btn btn--sm" id="kvBrainTestBtn">Test Connection</button>` +
-        (brainTestMsg ? `  <span class="setting-row__hint mono">${esc(brainTestMsg)}</span>` : '') +
+        `  <span class="setting-row__hint mono${brainTestMsg ? '' : ' hidden'}" id="kvBrainTestStatus">${esc(brainTestMsg)}</span>` +
         `</div>`
     }
 
@@ -368,9 +368,10 @@ export function createIntegrationsView(ctx) {
             const badge = cooling
               ? `<span class="badge badge--warn mono">Cooling (${esc(row.cooling.length)})</span>`
               : `<span class="badge ${row.primary ? 'badge--ok' : ''} mono">${row.primary ? 'Primary' : 'Ready'}</span>`
+            const srcLabel = row.source === 'pool' ? 'vault' : (row.source || 'vault')
             return (
               `<div class="key-row${row.primary ? ' key-row--primary' : ''}">` +
-              `  <div><div class="key-mask">${esc(row.masked)} <span class="muted-ts">${esc(row.label || '')}</span></div><span class="setting-row__hint">Source: ${esc(row.source || 'pool')} · ID ${esc(row.id)}</span></div>` +
+              `  <div class="key-row__meta"><div class="key-mask">${esc(row.masked)} <span class="muted-ts">${esc(row.label || '')}</span></div><span class="setting-row__hint">Source: ${esc(srcLabel)} · ID ${esc(row.id)}</span></div>` +
               `  <div class="key-actions">${badge}` +
               (row.source === 'pool' && !row.primary ? `<button type="button" class="btn btn--sm" data-pool-promote="${esc(row.id)}">Use First</button>` : '') +
               (row.source === 'pool' ? `<button type="button" class="btn btn--sm btn--ghost" data-pool-del="${esc(row.id)}">Remove</button>` : '') +
@@ -378,7 +379,7 @@ export function createIntegrationsView(ctx) {
               `</div>`
             )
           }).join('')
-        : '<div class="empty-state empty-state--compact">No pool keys added yet. Add multiple Gemini keys below so HarkOS rotates around rate limits automatically.</div>'
+        : '<div class="empty-state empty-state--compact">No extra API keys added yet. Add unlimited Gemini keys below for automatic rate-limit rotation.</div>'
       el.poolKeysCard.innerHTML =
         `<div class="card__top">` +
         `  <span class="card__title">API Keys (Unlimited BYOK)</span>` +
@@ -387,7 +388,7 @@ export function createIntegrationsView(ctx) {
         rowsHtml +
         `<div class="inline-form">` +
         `  <input type="text" class="field-input" id="kvPoolLabel" placeholder="Label (e.g. Work / Personal)" />` +
-        `  <input type="password" class="field-input mono" id="kvPoolKey" placeholder="Paste Gemini API key to add to pool…" autocomplete="new-password" />` +
+        `  <input type="password" class="field-input mono" id="kvPoolKey" placeholder="Paste Gemini API key to add…" autocomplete="new-password" />` +
         `  <button type="button" class="btn btn--primary btn--sm" id="kvPoolAddBtn">+ Add Key</button>` +
         `</div>`
     }
@@ -404,13 +405,29 @@ export function createIntegrationsView(ctx) {
   }
 
   // Events
+  function setStatusText(id, msg) {
+    const node = $(id)
+    if (!node) return
+    node.textContent = msg
+    node.classList.toggle('hidden', !msg)
+  }
+
   const vaultSec = $('keyVaultSection')
   if (vaultSec) {
+    vaultSec.addEventListener('keydown', e => {
+      if (e.key !== 'Enter') return
+      const id = e.target && e.target.id
+      if (id === 'kvLiveInput') { e.preventDefault(); $('kvSaveLiveBtn')?.click() }
+      else if (id === 'kvPoolKey' || id === 'kvPoolLabel') { e.preventDefault(); $('kvPoolAddBtn')?.click() }
+      else if (id === 'kvBrainUrl' || id === 'kvBrainModel' || id === 'kvBrainKey') { e.preventDefault(); $('kvBrainSaveBtn')?.click() }
+    })
     vaultSec.addEventListener('click', async e => {
-      if (e.target.id === 'kvSaveLiveBtn') {
+      const saveLiveBtn = e.target.closest('#kvSaveLiveBtn')
+      if (saveLiveBtn) {
         const inp = $('kvLiveInput')
         const val = (inp && inp.value || '').trim()
         if (!val) return toast('Paste a Gemini key first')
+        saveLiveBtn.disabled = true
         try {
           await api.saveLiveKey(val)
           if (inp) inp.value = ''
@@ -418,102 +435,149 @@ export function createIntegrationsView(ctx) {
           toast('Gemini Voice Key updated')
           await ctx.loadStatus()
           await refresh()
-        } catch (err) { toast(err.message || 'Could not save key') }
+        } catch (err) {
+          saveLiveBtn.disabled = false
+          toast(err.message || 'Could not save key')
+        }
         return
       }
-      if (e.target.id === 'kvDelLiveBtn') {
+      const delLiveBtn = e.target.closest('#kvDelLiveBtn')
+      if (delLiveBtn) {
+        delLiveBtn.disabled = true
         try {
           await api.deleteLiveKey()
           keyTestMsg = 'Removed stored live key.'
           toast('Removed stored live key')
           await ctx.loadStatus()
           await refresh()
-        } catch (err) { toast(err.message || 'Could not remove key') }
+        } catch (err) {
+          delLiveBtn.disabled = false
+          toast(err.message || 'Could not remove key')
+        }
         return
       }
-      if (e.target.id === 'kvTestLiveBtn') {
+      const testLiveBtn = e.target.closest('#kvTestLiveBtn')
+      if (testLiveBtn) {
+        testLiveBtn.disabled = true
         keyTestMsg = 'Checking Gemini access…'
-        renderKeyVault()
+        setStatusText('kvLiveTestStatus', keyTestMsg)
         try {
           const r = await api.models()
           const n = Array.isArray(r && r.models) ? r.models.length : 0
           keyTestMsg = r && r.ok === false ? (r.reason || 'Key check failed') : `Connected · ${n} models ready`
-        } catch (err) { keyTestMsg = err.message || 'Connection failed' }
-        renderKeyVault()
+          toast(keyTestMsg)
+        } catch (err) {
+          keyTestMsg = err.message || 'Connection failed'
+          toast(keyTestMsg)
+        } finally {
+          testLiveBtn.disabled = false
+          setStatusText('kvLiveTestStatus', keyTestMsg)
+        }
         return
       }
-      if (e.target.id === 'kvPoolAddBtn') {
+      const addPoolBtn = e.target.closest('#kvPoolAddBtn')
+      if (addPoolBtn) {
         const keyInp = $('kvPoolKey')
         const lblInp = $('kvPoolLabel')
         const k = (keyInp && keyInp.value || '').trim()
         const lbl = (lblInp && lblInp.value || '').trim()
         if (!k) return toast('Paste an API key to add')
+        addPoolBtn.disabled = true
         try {
           await api.addPoolKey(k, lbl)
           if (keyInp) keyInp.value = ''
           if (lblInp) lblInp.value = ''
-          toast('Added key to pool')
+          toast('API key added')
           await ctx.loadStatus()
           await refresh()
-        } catch (err) { toast(err.message || 'Could not add pool key') }
+        } catch (err) {
+          addPoolBtn.disabled = false
+          toast(err.message || 'Could not add API key')
+        }
         return
       }
       const promBtn = e.target.closest('[data-pool-promote]')
       if (promBtn) {
+        promBtn.disabled = true
         try {
           await api.promotePoolKey(promBtn.dataset.poolPromote)
           toast('Key moved to Primary')
+          await ctx.loadStatus()
           await refresh()
-        } catch (err) { toast(err.message || 'Could not promote key') }
+        } catch (err) {
+          promBtn.disabled = false
+          toast(err.message || 'Could not promote key')
+        }
         return
       }
       const delPoolBtn = e.target.closest('[data-pool-del]')
       if (delPoolBtn) {
+        delPoolBtn.disabled = true
         try {
           await api.removePoolKey(delPoolBtn.dataset.poolDel)
-          toast('Removed key from pool')
+          toast('API key removed')
           await ctx.loadStatus()
           await refresh()
-        } catch (err) { toast(err.message || 'Could not remove pool key') }
+        } catch (err) {
+          delPoolBtn.disabled = false
+          toast(err.message || 'Could not remove API key')
+        }
         return
       }
-      if (e.target.id === 'kvBrainSaveBtn') {
+      const saveBrainBtn = e.target.closest('#kvBrainSaveBtn')
+      if (saveBrainBtn) {
         const patch = {
           brain_mode: ($('kvBrainMode') && $('kvBrainMode').value) || 'auto',
           brain_base_url: ($('kvBrainUrl') && $('kvBrainUrl').value.trim()) || '',
           brain_model: ($('kvBrainModel') && $('kvBrainModel').value.trim()) || '',
           brain_api_key: ($('kvBrainKey') && $('kvBrainKey').value.trim()) || ''
         }
-        await ctx.saveSettings(patch, 'Saved Brain settings')
-        await refresh()
+        saveBrainBtn.disabled = true
+        try {
+          await ctx.saveSettings(patch, 'Saved Brain settings')
+          await refresh()
+        } finally {
+          saveBrainBtn.disabled = false
+        }
         return
       }
-      if (e.target.id === 'kvBrainTestBtn') {
+      const testBrainBtn = e.target.closest('#kvBrainTestBtn')
+      if (testBrainBtn) {
+        const draft = {
+          mode: ($('kvBrainMode') && $('kvBrainMode').value) || 'auto',
+          base_url: ($('kvBrainUrl') && $('kvBrainUrl').value.trim()) || '',
+          model: ($('kvBrainModel') && $('kvBrainModel').value.trim()) || '',
+          api_key: ($('kvBrainKey') && $('kvBrainKey').value.trim()) || ''
+        }
+        testBrainBtn.disabled = true
         brainTestMsg = 'Testing…'
-        renderKeyVault()
+        setStatusText('kvBrainTestStatus', brainTestMsg)
         try {
-          const res = await api.testBrain({
-            mode: ($('kvBrainMode') && $('kvBrainMode').value) || 'auto',
-            base_url: ($('kvBrainUrl') && $('kvBrainUrl').value.trim()) || '',
-            model: ($('kvBrainModel') && $('kvBrainModel').value.trim()) || '',
-            api_key: ($('kvBrainKey') && $('kvBrainKey').value.trim()) || ''
-          })
+          const res = await api.testBrain(draft)
           brainTestMsg = res.ok !== false ? `OK · ${res.model || res.provider || 'ready'}` : (res.error || 'Failed')
-        } catch (err) { brainTestMsg = err.message || 'Failed' }
-        renderKeyVault()
+          toast(brainTestMsg)
+        } catch (err) {
+          brainTestMsg = err.message || 'Connection failed'
+          toast(brainTestMsg)
+        } finally {
+          testBrainBtn.disabled = false
+          setStatusText('kvBrainTestStatus', brainTestMsg)
+        }
       }
     })
   }
   el.refreshBtn.addEventListener('click', async () => {
     await ctx.loadStatus()
     await refresh()
-    toast('Plugins & Pool refreshed')
+    toast('Keys & Tools refreshed')
   })
 
   el.trinityGrid.addEventListener('change', e => {
     const sw = e.target.closest('input[data-trinity-key]')
     if (!sw) return
-    ctx.saveSettings({ [sw.dataset.trinityKey]: sw.checked }, `${sw.dataset.trinityKey} ${sw.checked ? 'enabled' : 'disabled'}`)
+    const meta = ENGINE_MODULES.find(m => m.settingKey === sw.dataset.trinityKey)
+    const label = (meta && meta.title) || 'Module'
+    ctx.saveSettings({ [sw.dataset.trinityKey]: sw.checked }, `${label} ${sw.checked ? 'enabled' : 'disabled'}`)
       .then(() => refresh())
   })
 
@@ -554,6 +618,11 @@ export function createIntegrationsView(ctx) {
     return env
   }
 
+  ;[el.mcpName, el.mcpCmd, el.mcpArgs, el.mcpEnv].forEach(inp => {
+    if (inp) inp.addEventListener('keydown', e => {
+      if (e.key === 'Enter') { e.preventDefault(); el.mcpAddBtn.click() }
+    })
+  })
   el.mcpAddBtn.addEventListener('click', async () => {
     const name = (el.mcpName.value || '').trim()
     const command = (el.mcpCmd.value || '').trim()

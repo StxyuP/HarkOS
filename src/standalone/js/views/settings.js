@@ -1,7 +1,7 @@
 /* hark v3 — View 5: Settings (3 Presets + 4 Clean Categories, Live Key Recorder, HUD & Tray) */
 
 import { api } from '../api.js'
-import { t } from '../i18n.js'
+import { getLang, t } from '../i18n.js'
 import { DICTATE_MODES, ORB_SKINS, PRESETS, TRANSLATE_LANGUAGES, esc, state, toast } from '../state.js'
 
 const TABS = [
@@ -251,13 +251,28 @@ export function createSettingsView(ctx) {
     const targetLang = s.translate_target_lang || 'English'
     const langChoices = TRANSLATE_LANGUAGES.map(l => ({ id: l, label: l }))
     if (!TRANSLATE_LANGUAGES.includes(targetLang)) langChoices.unshift({ id: targetLang, label: targetLang })
+    const voices = ((state.status && state.status.voices) || ['Callirrhoe', 'Aoede']).map(v => ({ id: v, label: v }))
+    const personas = ((state.status && state.status.personas) || [{ id: 'mika', label: 'Mika' }]).map(p => ({ id: p.id, label: p.label }))
+    const curVoice = s.voice || (state.status && state.status.voice) || 'Callirrhoe'
+    const curPersona = s.persona || (state.status && state.status.persona) || 'mika'
+    const curUiLang = s.ui_language || getLang()
 
     return (
       `<h2 class="settings-section-title">Voice &amp; Style</h2>` +
       `<div class="setting-card">` +
       textRow('user_name', 'Your Name', 'How HarkOS calls you in conversation (e.g. พี่โชค or Alex).', s.user_name, 'e.g. พี่โชค / Alex', 'text', false) +
+      selectRow('persona', 'Assistant Persona', 'Active personality profile for voice calls.', curPersona, personas) +
+      selectRow('voice', 'Live Voice', 'Gemini Live speaker voice used in conversation.', curVoice, voices) +
       selectRow('primary_language', 'Spoken Language', 'Preferred language when talking to the voice assistant.', s.primary_language || 'auto', LANGUAGE_CHOICES) +
+      selectRow('ui_language', 'Interface Language', 'Switch app menus and labels between Thai and English.', curUiLang, [
+        { id: 'th', label: 'ภาษาไทย (TH)' },
+        { id: 'en', label: 'English (EN)' }
+      ]) +
       textareaRow('custom_instructions', 'Extra Instructions', 'Personal rules added to every voice call.', s.custom_instructions, 'e.g. Keep answers short and natural…', 3) +
+      `<div class="setting-row">` +
+      `  <div class="setting-row__info"><span class="setting-row__label">API Keys &amp; Thinking Brain</span><span class="setting-row__hint">Manage unlimited Gemini API keys, custom OpenAI-compatible URLs, and 9router.</span></div>` +
+      `  <button type="button" class="btn btn--sm" id="openKeysToolsBtn">Open Keys &amp; Tools &rarr;</button>` +
+      `</div>` +
       `</div>` +
       `<div class="mika-card">` +
       `  <div class="mika-card__info">` +
@@ -512,11 +527,17 @@ export function createSettingsView(ctx) {
       const st = state.status
       const badge = (label, value) =>
         `<span class="sys-badge">${esc(label)} <b>${esc(value)}</b></span>`
+      const memLabel = (st.memory && typeof st.memory === 'object')
+        ? (st.memory.effective || st.memory.choice || 'local')
+        : (st.memory_provider || st.memory || s.memory_provider || 'local')
+      const poolTotal = Number((st.pool && st.pool.keys) || 0)
+      const poolAvail = Number((st.pool && st.pool.available != null) ? st.pool.available : poolTotal)
+      const keysLabel = poolTotal > 0 ? `${poolAvail}/${poolTotal}` : (st.configured ? '1/1' : '0')
       el.sysBadges.innerHTML = [
         badge('Persona', st.persona || s.persona || '—'),
         badge('Model', st.model || '—'),
-        badge('Memory', st.memory_provider || st.memory || s.memory_provider || '—'),
-        badge('Keys', `${st.pool?.available ?? '—'}/${st.pool?.keys ?? '—'}`),
+        badge('Memory', memLabel),
+        badge('Keys', keysLabel),
         badge('Translate', s.translate_target_lang || 'English'),
         badge('Hotkeys', `${Object.keys(state.hotkeys?.registered || {}).length}/${HOTKEY_ROWS.length}`)
       ].join('')
@@ -648,16 +669,35 @@ export function createSettingsView(ctx) {
       const s = (state.status && state.status.settings) || {}
       ctx.engine.switchModel(val ? 'gemini-3.8-live-extended-thinking' : (s.model || 'gemini-4-live'))
     }
+    if (key === 'voice' && ctx.engine && typeof ctx.engine.switchVoice === 'function') {
+      ctx.engine.switchVoice(val)
+    }
+    if (key === 'persona' && ctx.engine && typeof ctx.engine.switchPersona === 'function') {
+      ctx.engine.switchPersona(val)
+    }
+    if (key === 'ui_language' && typeof ctx.applyLang === 'function') {
+      ctx.applyLang(val, true)
+      toast(val === 'th' ? 'ภาษาไทย' : 'English')
+      return
+    }
+    if (key === 'app_mode' && typeof ctx.setAppMode === 'function') {
+      ctx.setAppMode(val, { persist: true, silent: false })
+      return
+    }
     ctx.saveSettings({ [key]: val }, 'Saved')
   })
 
   el.body.addEventListener('click', async e => {
-    if (e.target.id === 'refreshMemoryInventoryBtn') return refreshMemoryInventory()
+    if (e.target.closest('#refreshMemoryInventoryBtn')) return refreshMemoryInventory()
+    if (e.target.closest('#openKeysToolsBtn')) {
+      if (ctx.switchView) ctx.switchView('tools')
+      return
+    }
 
     const skinBtn = e.target.closest('[data-skin-pick]')
     if (skinBtn) return ctx.setOrbSkin(skinBtn.dataset.skinPick)
 
-    if (e.target.id === 'loadMikaBtn') {
+    if (e.target.closest('#loadMikaBtn')) {
       if (ctx.activateMika) await ctx.activateMika()
       render()
       return
@@ -679,20 +719,24 @@ export function createSettingsView(ctx) {
       return
     }
 
-    if (e.target.id === 'toggleMiniHudBtn') {
-      try {
-        const res = await api.toggleHud()
-        toast(res && res.visible ? 'Mini System HUD opened' : 'Mini System HUD hidden')
-      } catch (err) { toast(err.message || 'Mini HUD unavailable') }
+    if (e.target.closest('#toggleMiniHudBtn')) {
+      if (ctx.toggleMiniHud) {
+        await ctx.toggleMiniHud()
+      } else {
+        try {
+          const res = await api.toggleHud()
+          toast(res && res.visible ? 'Mini System HUD opened' : 'Mini System HUD hidden')
+        } catch (err) { toast(err.message || 'Mini HUD unavailable') }
+      }
       return
     }
 
-    if (e.target.id === 'toggleFloatingOrbBtn') {
+    if (e.target.closest('#toggleFloatingOrbBtn')) {
       if (ctx.toggleFloatingOrb) await ctx.toggleFloatingOrb()
       return
     }
 
-    if (e.target.id === 'copyOverlayUrlBtn') {
+    if (e.target.closest('#copyOverlayUrlBtn')) {
       const url = overlayUrl()
       try {
         await navigator.clipboard.writeText(url)
@@ -703,7 +747,7 @@ export function createSettingsView(ctx) {
       return
     }
 
-    if (e.target.id === 'exportActivityBtn') {
+    if (e.target.closest('#exportActivityBtn')) {
       try {
         const blob = await api.exportActivity()
         const url = URL.createObjectURL(blob)
@@ -714,15 +758,15 @@ export function createSettingsView(ctx) {
         a.click()
         a.remove()
         URL.revokeObjectURL(url)
-        toast('Exported HARK activity data')
+        toast('Exported HarkOS activity data')
       } catch (err) {
         toast(err.message || 'Activity export failed')
       }
       return
     }
 
-    if (e.target.id === 'clearActivityBtn') {
-      const confirmed = window.confirm('Clear HARK local event metadata and Call Continuity files? This will not delete MemCore journal copies.')
+    if (e.target.closest('#clearActivityBtn')) {
+      const confirmed = window.confirm('Clear HarkOS local event logs and Call Continuity files? Your saved Native Memory entries will not be deleted.')
       if (!confirmed) return
       try {
         const result = await api.clearActivity()
@@ -732,7 +776,7 @@ export function createSettingsView(ctx) {
       }
       return
     }
-    if (e.target.id === 'exportSettingsBtn') {
+    if (e.target.closest('#exportSettingsBtn')) {
       try {
         const res = await api.exportSettings()
         const json = JSON.stringify((res && res.settings) || res || {}, null, 2)
@@ -752,26 +796,9 @@ export function createSettingsView(ctx) {
       return
     }
 
-    if (e.target.id === 'importSettingsBtn') {
+    if (e.target.closest('#importSettingsBtn')) {
       const picker = $('importSettingsFile')
       if (picker) picker.click()
-      return
-    }
-
-    if (e.target.id === 'brainTestBtn') {
-      const s = (state.status && state.status.settings) || {}
-      e.target.disabled = true
-      e.target.textContent = 'Testing…'
-      try {
-        const res = await api.testBrain({
-          mode: s.brain_mode || 'auto', base_url: s.brain_base_url || '',
-          model: s.brain_model || '', api_key: s.brain_api_key || '', api_key_env: s.brain_api_key_env || ''
-        })
-        brainTestResult = { ok: res.ok !== false, msg: res.ok !== false ? `OK · ${res.model || res.provider || 'ready'}${res.latency_ms ? ` (${res.latency_ms}ms)` : ''}` : (res.error || 'Failed') }
-      } catch (err) {
-        brainTestResult = { ok: false, msg: err.message || 'Connection failed' }
-      }
-      render()
       return
     }
 
@@ -791,9 +818,9 @@ export function createSettingsView(ctx) {
       return
     }
 
-    if (e.target.id === 'pCancel') { state.editingPersona = null; return render() }
+    if (e.target.closest('#pCancel')) { state.editingPersona = null; return render() }
 
-    if (e.target.id === 'pSave') {
+    if (e.target.closest('#pSave')) {
       const name = ($('pId').value || '').trim().toLowerCase()
       const label = ($('pLabel').value || '').trim() || name
       const self_name = ($('pSelfName').value || '').trim()

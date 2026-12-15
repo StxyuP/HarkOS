@@ -118,7 +118,6 @@ export const api = {
   addPoolKey: (api_key, label = '') => rest('/keys/pool', { method: 'POST', body: { api_key, label } }),
   removePoolKey: id => rest(`/keys/pool/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   promotePoolKey: id => rest(`/keys/pool/${encodeURIComponent(id)}/promote`, { method: 'POST' }),
-  deleteLiveKey: () => rest('/setup/credentials', { method: 'DELETE' }),
   toggleHud: enabled => rest('/hud/toggle', { method: 'POST', body: enabled === undefined ? {} : { enabled: Boolean(enabled) } }),
   autostartStatus: () => rest('/desktop/autostart'),
   setAutostart: enabled => rest('/desktop/autostart', { method: 'POST', body: { enabled: Boolean(enabled) } }),
@@ -142,6 +141,10 @@ export const api = {
   deleteLiveKey: () => rest('/setup/credentials', { method: 'DELETE' }),
   privacyData: () => rest('/privacy/data'),
   memoryInventory: () => rest('/memory/inventory'),
+  memoryList: (q = '', memType = '', limit = 60) =>
+    rest(`/memory?q=${encodeURIComponent(q)}&mem_type=${encodeURIComponent(memType)}&limit=${Number(limit) || 60}`),
+  memorySave: payload => rest('/memory', { method: 'POST', body: payload }),
+  memoryDelete: id => rest(`/memory/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   exportActivity: async () => {
     const response = await fetch(API_BASE + '/privacy/export')
     if (!response.ok) {

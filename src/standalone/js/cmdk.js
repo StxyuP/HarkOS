@@ -24,12 +24,13 @@ export function createCmdk(ctx) {
       { label: 'Dictate · Translate to English', hint: s.hotkey_translate || 'Alt+Shift+T', run: () => { ctx.switchView('dictate'); ctx.toggleDictate('translate_en') } },
       { label: 'Toggle Floating Desktop Orb', hint: s.hotkey_orb || 'Alt+Shift+O', run: ctx.toggleFloatingOrb },
       { label: 'Point & Ask (Cursor Crop)', hint: s.hotkey_point_ask || 'Alt+Shift+A', run: ctx.runPointAsk },
-      { label: 'Toggle Floating Orb', hint: 'Alt+Shift+O', run: ctx.openObsOverlay },
+      { label: 'Open OBS Broadcast Overlay', hint: 'Overlay', run: ctx.openObsOverlay },
       { label: 'Switch to Mika Persona', hint: 'Mika · Callirrhoe', run: ctx.activateMika },
       { label: 'Go to Studio', hint: 'View', run: () => ctx.switchView('studio') },
       { label: 'Go to Dictate', hint: 'View', run: () => ctx.switchView('dictate') },
-      { label: 'Go to Activity (Missions & Evolution)', hint: 'View', run: () => ctx.switchView('activity') },
-      { label: 'Go to Plugins & MCP', hint: 'View', run: () => ctx.switchView('tools') },
+      { label: 'Go to Activity', hint: 'View', run: () => ctx.switchView('activity') },
+      { label: 'Go to Memory', hint: 'View', run: () => ctx.switchView('memory') },
+      { label: 'Go to Keys & Tools', hint: 'View', run: () => ctx.switchView('tools') },
       { label: 'Go to Settings', hint: 'View', run: () => ctx.switchView('settings') },
       { label: state.focusMode ? 'Show Transcript drawer' : 'Enter Focus mode', hint: 'Studio', run: () => { ctx.switchView('studio'); ctx.applyFocusMode(!state.focusMode) } },
       { label: 'Toggle Light / Dark theme', hint: 'Appearance', run: ctx.toggleTheme }
@@ -55,9 +56,9 @@ export function createCmdk(ctx) {
       { label: `Vision: ${s.screen_look ? 'Turn OFF' : 'Turn ON'}`, hint: 'Capability', run: () => ctx.saveSettings({ screen_look: !s.screen_look }, `Vision ${!s.screen_look ? 'ON' : 'OFF'}`) },
       { label: `Desktop & Media: ${s.desktop_tools !== false ? 'Turn OFF' : 'Turn ON'}`, hint: 'Capability', run: () => ctx.saveSettings({ desktop_tools: s.desktop_tools === false }, `Desktop ${s.desktop_tools === false ? 'ON' : 'OFF'}`) },
       { label: `Voice Approval: ${s.voice_approval !== false ? 'Turn OFF' : 'Turn ON'}`, hint: 'Safety', run: () => ctx.saveSettings({ voice_approval: s.voice_approval === false }, `Voice approval ${s.voice_approval === false ? 'ON' : 'OFF'}`) },
-      { label: 'Brain: Auto (Gemini Pool)', hint: 'Brain', run: () => ctx.saveSettings({ brain_mode: 'auto' }, 'Brain · Auto') },
-      { label: 'Brain: 9router / OpenAI-Compat', hint: 'Brain', run: () => ctx.saveSettings({ brain_mode: 'openai_compat' }, 'Brain · OpenAI-Compat') },
-      { label: 'Brain: Gemini Free Pool', hint: 'Brain', run: () => ctx.saveSettings({ brain_mode: 'gemini' }, 'Brain · Gemini Pool') }
+      { label: 'Brain: Auto (Gemini API Keys)', hint: 'Brain', run: () => ctx.saveSettings({ brain_mode: 'auto' }, 'Brain · Auto') },
+      { label: 'Brain: Custom OpenAI-Compatible / 9router', hint: 'Brain', run: () => ctx.saveSettings({ brain_mode: 'openai_compat' }, 'Brain · OpenAI-Compatible') },
+      { label: 'Brain: Gemini API Keys Only', hint: 'Brain', run: () => ctx.saveSettings({ brain_mode: 'gemini' }, 'Brain · Gemini API Keys') }
     )
 
     for (const preset of Object.values(PRESETS)) {

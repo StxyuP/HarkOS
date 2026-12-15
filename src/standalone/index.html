@@ -184,7 +184,7 @@
         </div>
         <div class="qd-group">
           <span class="qd-label">Voice &amp; Persona</span>
-          <div class="qd-box"><span id="qdVoice">Mika · Callirrhoe</span><span class="mono qd-muted">Live</span></div>
+          <button type="button" class="qd-box qd-box--btn" id="qdVoiceBox" title="Open Voice &amp; Style settings"><span id="qdVoice">Mika · Callirrhoe</span><span class="mono qd-muted">Edit &rarr;</span></button>
         </div>
         <div class="qd-group">
           <span class="qd-label">Execution Mode</span>
@@ -194,15 +194,22 @@
           </div>
         </div>
         <div class="qd-group">
+          <span class="qd-label">Appearance &amp; Language</span>
+          <div class="qd-quick-row">
+            <button type="button" class="btn btn--sm" id="qdThemeBtn" title="Toggle Dark / Light theme">Dark</button>
+            <button type="button" class="btn btn--sm mono" id="qdLangBtn" title="Switch UI language (TH / EN)">TH</button>
+          </div>
+        </div>
+        <div class="qd-group">
           <span class="qd-label">Translate Target</span>
           <div class="qd-box"><span id="qdLang">Thai → English</span><span class="mono qd-muted">STT</span></div>
         </div>
         <div class="qd-group">
           <span class="qd-label">API Keys</span>
-          <div class="qd-box"><span>Active Keys</span><span class="mono qd-ok" id="qdPool">—</span></div>
+          <button type="button" class="qd-box qd-box--btn" id="qdKeysBox" title="Open Keys &amp; Tools"><span>Active Keys</span><span class="mono qd-ok" id="qdPool">—</span></button>
         </div>
         <div class="qd-group">
-          <span class="qd-label">Global Hotkeys (Native Rust)</span>
+          <span class="qd-label">Global Hotkeys</span>
           <div class="qd-hk"><span>Show / Hide App</span><kbd class="kbd">Ctrl+Shift+H</kbd></div>
           <div class="qd-hk"><span>Mini Glass HUD</span><kbd class="kbd">Alt+Space</kbd></div>
           <div class="qd-hk"><span>Floating Orb</span><kbd class="kbd">Alt+Shift+O</kbd></div>
@@ -296,7 +303,7 @@
                   <span class="mic-test-label" data-i18n="mic_test">ทดสอบไมค์</span>
                 </button>
 
-                <input type="text" class="dock__input" id="sayInput" placeholder="Ask or type… (Enter)" autocomplete="off" />
+                <input type="text" class="dock__input" id="sayInput" placeholder="Ask or type… (Enter)" data-i18n-placeholder="say_placeholder" autocomplete="off" />
 
                 <button type="button" class="btn btn--icon btn--ghost" id="sendBtn" title="Send message" aria-label="Send message">
                   <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
@@ -459,46 +466,54 @@
 
       <!-- View 3b: Native Memory -->
       <section class="view" id="view-memory" aria-label="HarkOS Native Memory">
-        <div class="mem-shell">
-          <div class="mem-head">
-            <div>
-              <h2 class="mem-title">HarkOS Native Memory</h2>
-              <p class="mem-sub mono" id="memStatsBar">100% Local SQLite FTS5 · Loading…</p>
+        <div class="page-scroll">
+          <div class="page-container">
+            <div class="page-header">
+              <div>
+                <h1 class="page-title" data-i18n="memory_title">HarkOS Native Memory</h1>
+                <p class="page-desc" data-i18n="memory_desc">100% local SQLite FTS5 memory — teach facts, preferences, decisions, and lessons across calls.</p>
+                <p class="mem-sub mono" id="memStatsBar">100% Local SQLite FTS5 · Loading…</p>
+              </div>
+              <div class="inline-badges">
+                <button type="button" class="btn btn--sm" id="memRefreshBtn" data-i18n="btn_refresh">Refresh</button>
+              </div>
             </div>
-            <div class="mem-filters" id="memFilters">
+
+            <div class="mem-filters" id="memFilters" role="group" aria-label="Filter memory by type">
               <button type="button" class="btn btn--ghost btn--sm mem-filter mem-filter--active" data-type="">All</button>
               <button type="button" class="btn btn--ghost btn--sm mem-filter" data-type="fact">Fact</button>
               <button type="button" class="btn btn--ghost btn--sm mem-filter" data-type="preference">Preference</button>
               <button type="button" class="btn btn--ghost btn--sm mem-filter" data-type="decision">Decision</button>
               <button type="button" class="btn btn--ghost btn--sm mem-filter" data-type="lesson">Lesson</button>
             </div>
-          </div>
 
-          <form class="mem-add" id="memAddForm">
-            <select id="memTypeInput" class="mem-select" aria-label="Memory type">
-              <option value="fact">Fact</option>
-              <option value="preference">Preference</option>
-              <option value="decision">Decision</option>
-              <option value="lesson">Lesson</option>
-            </select>
-            <input type="text" id="memContentInput" class="mem-input" placeholder="สอนให้ HarkOS จำเรื่องใหม่ (เช่น ชอบให้สรุปสั้นๆ 3 ข้อ)..." autocomplete="off" />
-            <button type="submit" class="btn btn--primary btn--sm" id="memSaveBtn">Remember</button>
-          </form>
+            <form class="mem-add" id="memAddForm">
+              <select id="memTypeInput" class="field-select mem-select" aria-label="Memory type">
+                <option value="fact">Fact</option>
+                <option value="preference">Preference</option>
+                <option value="decision">Decision</option>
+                <option value="lesson">Lesson</option>
+              </select>
+              <input type="text" id="memContentInput" class="field-input mem-input" placeholder="สอนให้ HarkOS จำเรื่องใหม่ (เช่น ชอบให้สรุปสั้นๆ 3 ข้อ)…" data-i18n-placeholder="memory_add_placeholder" autocomplete="off" />
+              <button type="button" class="btn btn--ghost btn--sm hidden" id="memCancelUpdateBtn">Cancel</button>
+              <button type="submit" class="btn btn--primary btn--sm" id="memSaveBtn" data-i18n="memory_remember">Remember</button>
+            </form>
 
-          <div class="mem-search-row">
-            <input type="search" id="memSearchInput" class="mem-input" placeholder="ค้นหาความจำ (ไทย / อังกฤษ)..." autocomplete="off" />
-          </div>
-
-          <div class="mem-list" id="memList"></div>
-
-          <div class="mem-extra-grid">
-            <div class="mem-panel">
-              <h3 class="mem-panel__title">Recent Call Digests</h3>
-              <div class="mem-panel__body" id="memDigests"></div>
+            <div class="mem-search-row">
+              <input type="search" id="memSearchInput" class="field-input mem-input" placeholder="ค้นหาความจำ (ไทย / อังกฤษ)…" data-i18n-placeholder="memory_search_placeholder" autocomplete="off" />
             </div>
-            <div class="mem-panel">
-              <h3 class="mem-panel__title">Quick Captures (captures.md)</h3>
-              <div class="mem-panel__body" id="memCaptures"></div>
+
+            <div class="mem-list" id="memList"></div>
+
+            <div class="mem-extra-grid">
+              <div class="mem-panel">
+                <h3 class="mem-panel__title">Recent Call Digests</h3>
+                <div class="mem-panel__body" id="memDigests"></div>
+              </div>
+              <div class="mem-panel">
+                <h3 class="mem-panel__title">Quick Captures (captures.md)</h3>
+                <div class="mem-panel__body" id="memCaptures"></div>
+              </div>
             </div>
           </div>
         </div>
@@ -649,7 +664,7 @@
 
       <div class="setup-fallback hidden" id="setupFallback" role="note">
         <strong>Secure credential storage isn't available yet.</strong>
-        <p id="setupFallbackReason">HARK will not save your key as plain text. Install the optional keyring support and use an OS-managed keychain, or configure an existing environment variable / key pool.</p>
+        <p id="setupFallbackReason">HARK will not save your key as plain text. Install the optional keyring support and use an OS-managed keychain, or configure an existing environment variable / API keys.</p>
         <p class="mono setup-fallback__command">python -m pip install -r requirements-standalone.txt</p>
         <a href="https://github.com/Stxyu-p/hark/blob/master/docs/FIRST_RUN_SETUP.md" target="_blank" rel="noopener noreferrer">Setup guide</a>
       </div>

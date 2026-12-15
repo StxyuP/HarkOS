@@ -43,6 +43,7 @@ export function bootApp(deps = {}) {
     document.documentElement.setAttribute('data-theme', next)
     el.themeLabel.textContent = next === 'dark' ? t('theme_light') : t('theme_dark')
     try { localStorage.setItem(THEME_KEY, next) } catch {}
+    if (typeof syncQuickDrawer === 'function') syncQuickDrawer()
     if (showToast) toast(next === 'dark' ? 'Dark theme' : 'Light theme')
   }
 
@@ -52,11 +53,14 @@ export function bootApp(deps = {}) {
     applyI18n(document)
     if (el.themeLabel) el.themeLabel.textContent = state.theme === 'dark' ? t('theme_light') : t('theme_dark')
     if (el.focusLabel) el.focusLabel.textContent = state.focusMode ? t('btn_transcript') : t('btn_hide_transcript')
+    if (el.railMode) el.railMode.textContent = t('rail_keys')
     if (el.topbarHeading && VIEW_TITLES[state.activeView]) el.topbarHeading.textContent = t(`nav_${state.activeView === 'tools' ? 'plugins' : state.activeView}`)
     if (typeof studio !== 'undefined' && studio) studio.render(engine.snapshot())
     if (typeof dictate !== 'undefined' && dictate && state.activeView === 'dictate') dictate.render()
     if (typeof settings !== 'undefined' && settings && state.activeView === 'settings') settings.render()
     if (typeof approvalPill !== 'undefined' && approvalPill) approvalPill.render(engine.snapshot())
+    if (typeof deps.onLangChange === 'function') deps.onLangChange(next)
+    if (typeof syncQuickDrawer === 'function') syncQuickDrawer()
     if (persist) api.saveSettings({ ui_language: next }).catch(() => {})
   }
 
@@ -80,28 +84,39 @@ export function bootApp(deps = {}) {
     document.documentElement.dataset.nativeApp = 'true'
     let pinned = false
     const byId = id => document.getElementById(id)
-    byId('ntbMin')?.addEventListener('click', () => nativeInvoke('window_minimize').catch(() => {}))
-    byId('ntbMax')?.addEventListener('click', () => nativeInvoke('window_toggle_maximize').catch(() => {}))
-    byId('ntbClose')?.addEventListener('click', () => nativeInvoke('window_hide').catch(() => {}))
+    byId('ntbMin')?.addEventListener('click', () => nativeInvoke('window_minimize').catch(err => toast((err && err.message) || 'Minimize failed')))
+    byId('ntbMax')?.addEventListener('click', () => nativeInvoke('window_toggle_maximize').catch(err => toast((err && err.message) || 'Maximize failed')))
+    byId('ntbClose')?.addEventListener('click', () => nativeInvoke('window_hide').catch(err => toast((err && err.message) || 'Hide to tray failed')))
     byId('ntbPin')?.addEventListener('click', async e => {
-      pinned = !pinned
-      await nativeInvoke('set_always_on_top', { enabled: pinned }).catch(() => {})
-      e.currentTarget.classList.toggle('is-active', pinned)
+      const btn = e.currentTarget
+      const nextPin = !pinned
+      try {
+        await nativeInvoke('set_always_on_top', { enabled: nextPin })
+        pinned = nextPin
+        btn.classList.toggle('is-active', pinned)
+        toast(pinned ? 'Pinned on top' : 'Unpinned')
+      } catch (err) {
+        toast((err && err.message) || 'Pin failed')
+      }
     })
     byId('ntbOrb')?.addEventListener('click', async e => {
       const btn = e.currentTarget
-      await toggleFloatingOrb()
-      btn.classList.toggle('is-active')
+      const res = await toggleFloatingOrb()
+      if (res) btn.classList.toggle('is-active', Boolean(res.running))
     })
     byId('ntbHud')?.addEventListener('click', async e => {
       const btn = e.currentTarget
-      const vis = await nativeInvoke('toggle_native_hud', { enabled: null }).catch(() => null)
-      if (typeof vis === 'boolean') btn.classList.toggle('is-active', vis)
+      const res = await toggleMiniHud()
+      if (res && typeof res.visible === 'boolean') btn.classList.toggle('is-active', res.visible)
     })
     byId('ntbDictate')?.addEventListener('click', async e => {
       const btn = e.currentTarget
-      const vis = await nativeInvoke('toggle_native_dictate', { enabled: null }).catch(() => null)
-      if (typeof vis === 'boolean') btn.classList.toggle('is-active', vis)
+      try {
+        const vis = await nativeInvoke('toggle_native_dictate', { enabled: null })
+        if (typeof vis === 'boolean') btn.classList.toggle('is-active', vis)
+      } catch (err) {
+        toast((err && err.message) || 'Dictate pill toggle failed')
+      }
     })
     window.addEventListener('hark:native-drop', async ev => {
       const paths = Array.isArray(ev.detail) ? ev.detail.filter(Boolean) : []
@@ -119,13 +134,21 @@ export function bootApp(deps = {}) {
   const qdEl = document.getElementById('quickDrawer')
   const qdBg = document.getElementById('quickDrawerBackdrop')
   function syncQuickDrawer() {
-    const s = state.settings || {}
+    const st = state.status || {}
+    const s = st.settings || {}
+    const personas = Array.isArray(st.personas) ? st.personas : []
+    const pId = s.persona || st.persona || 'mika'
+    const pObj = personas.find(p => p.id === pId)
     const vEl = document.getElementById('qdVoice')
-    if (vEl) vEl.textContent = `${s.persona || 'mika'} · ${s.voice || 'Callirrhoe'}`
+    if (vEl) vEl.textContent = `${(pObj && pObj.label) || pId} · ${s.voice || st.voice || 'Callirrhoe'}`
     const lEl = document.getElementById('qdLang')
     if (lEl) lEl.textContent = `Thai → ${s.translate_target_lang || 'English'}`
     const pEl = document.getElementById('qdPool')
     if (pEl && el.railPool) pEl.textContent = el.railPool.textContent || '—'
+    const tBtn = document.getElementById('qdThemeBtn')
+    if (tBtn) tBtn.textContent = state.theme === 'dark' ? 'Dark' : 'Light'
+    const lgBtn = document.getElementById('qdLangBtn')
+    if (lgBtn) lgBtn.textContent = getLang().toUpperCase()
     const mode = String(s.approval_mode || 'confirm').toLowerCase()
     document.querySelectorAll('[data-qd-mode]').forEach(btn => {
       btn.classList.toggle('is-active', btn.dataset.qdMode === mode)
@@ -139,9 +162,12 @@ export function bootApp(deps = {}) {
     qdBg.classList.toggle('is-open', next)
   }
   document.getElementById('quickDrawerBtn')?.addEventListener('click', () => setQuickDrawer())
-  document.getElementById('topbarControlsBtn')?.addEventListener('click', () => setQuickDrawer())
   document.getElementById('quickDrawerClose')?.addEventListener('click', () => setQuickDrawer(false))
   qdBg?.addEventListener('click', () => setQuickDrawer(false))
+  document.getElementById('qdThemeBtn')?.addEventListener('click', () => toggleTheme())
+  document.getElementById('qdLangBtn')?.addEventListener('click', () => applyLang(getLang() === 'th' ? 'en' : 'th', true))
+  document.getElementById('qdVoiceBox')?.addEventListener('click', () => { setQuickDrawer(false); switchView('settings') })
+  document.getElementById('qdKeysBox')?.addEventListener('click', () => { setQuickDrawer(false); switchView('tools') })
   document.querySelectorAll('[data-qd-mode]').forEach(btn => {
     btn.addEventListener('click', async () => {
       const m = btn.dataset.qdMode
@@ -157,6 +183,22 @@ export function bootApp(deps = {}) {
     if (e.key === 'Escape' && qdEl?.classList.contains('is-open')) setQuickDrawer(false)
     if ((e.ctrlKey || e.metaKey) && e.key === ',') { e.preventDefault(); setQuickDrawer() }
   })
+
+  async function toggleMiniHud(explicitEnabled) {
+    try {
+      if (isNativeApp()) {
+        const vis = await nativeInvoke('toggle_native_hud', { enabled: typeof explicitEnabled === 'boolean' ? explicitEnabled : null })
+        toast(vis ? 'Mini System HUD opened' : 'Mini System HUD hidden')
+        return { visible: Boolean(vis), native: true }
+      }
+      const res = await api.toggleHud(explicitEnabled)
+      toast(res && res.visible ? 'Mini System HUD opened' : 'Mini System HUD hidden')
+      return res
+    } catch (err) {
+      toast((err && err.message) || 'Mini HUD unavailable')
+      return null
+    }
+  }
 
   function pulseGesture(kind, ms = 900) {
     state.orbGesture = kind
@@ -252,6 +294,7 @@ export function bootApp(deps = {}) {
     el.topbarCallBtn.classList.toggle('hidden', view === 'studio')
     if (view === 'dictate') dictate.refresh()
     if (view === 'activity') activity.refresh()
+    if (view === 'memory' && typeof deps.onMemoryView === 'function') deps.onMemoryView()
     if (view === 'tools') plugins.refresh()
     if (view === 'settings') {
       settings.render()
@@ -392,7 +435,8 @@ export function bootApp(deps = {}) {
     const pool = st.pool || {}
     const total = Number(pool.keys || 0)
     const avail = Number(pool.available != null ? pool.available : total)
-    el.railPool.textContent = total > 0 ? `${avail}/${total}` : (st.configured ? '1/1' : '0')
+    el.railPool.textContent = total > 0 ? `${avail}/${total}` : (st.configured ? '1/1' : 'No key')
+    syncQuickDrawer()
 
     studio.renderPickers()
     studio.renderCapPills()
@@ -496,8 +540,8 @@ export function bootApp(deps = {}) {
 
   const ctx = {
     engine, switchView, toggleCall, submitSay, saveSettings, loadStatus,
-    applyTheme, toggleTheme, applyFocusMode, setOrbSkin, answerQueueApproval,
-    pulseGesture, toggleFloatingOrb, runPointAsk, openObsOverlay, activateMika,
+    applyTheme, toggleTheme, applyLang, applyFocusMode, setOrbSkin, answerQueueApproval,
+    pulseGesture, toggleFloatingOrb, toggleMiniHud, runPointAsk, openObsOverlay, activateMika,
     restoreLiveMicAfterDictate,
     refreshAmbient: () => stream.refreshNow(),
     refreshMissions: () => activity.refresh(),

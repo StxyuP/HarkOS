@@ -57,7 +57,15 @@ const DICT = {
     approval_mode_yolo: 'YOLO (รันเลย)',
     approval_more: '+{n} รายการรออนุมัติ',
     settings_quick: 'ตั้งค่าหลัก',
-    settings_advanced: 'หน้าตา & ความจำ'
+    settings_advanced: 'หน้าตา & ความจำ',
+    memory_title: 'ความจำของ HarkOS',
+    memory_desc: 'ความจำในเครื่อง 100% (SQLite FTS5) — สอนข้อเท็จจริง ความชอบ หรือบทเรียนให้จำข้ามสาย',
+    memory_add_placeholder: 'สอนให้ HarkOS จำเรื่องใหม่ (เช่น ชอบให้สรุปสั้นๆ 3 ข้อ)…',
+    memory_search_placeholder: 'ค้นหาความจำ (ไทย / อังกฤษ)…',
+    memory_remember: 'บันทึกความจำ',
+    memory_update: 'อัปเดตความจำ',
+    memory_empty: 'ยังไม่มีความจำในหมวดนี้ — พิมพ์ด้านบนเพื่อสอน HarkOS ได้เลย',
+    btn_refresh: 'รีเฟรช'
   },
   en: {
     brand_sub: 'Voice Secretary',
@@ -113,7 +121,15 @@ const DICT = {
     approval_mode_yolo: 'YOLO (run everything)',
     approval_more: '+{n} more pending',
     settings_quick: 'Core Settings',
-    settings_advanced: 'Look & Memory'
+    settings_advanced: 'Look & Memory',
+    memory_title: 'HarkOS Native Memory',
+    memory_desc: '100% local SQLite FTS5 memory — teach facts, preferences, decisions, and lessons across calls.',
+    memory_add_placeholder: 'Teach HarkOS something new (e.g. Always summarize in 3 short bullets)…',
+    memory_search_placeholder: 'Search memory (Thai / English)…',
+    memory_remember: 'Remember',
+    memory_update: 'Update Memory',
+    memory_empty: 'No memories in this category yet — type above to teach HarkOS.',
+    btn_refresh: 'Refresh'
   }
 }
 
