@@ -65,7 +65,14 @@ def _get_clipboard_text() -> str:
         kernel32.GlobalLock.argtypes = [ctypes.c_void_p]
         kernel32.GlobalUnlock.argtypes = [ctypes.c_void_p]
         user32.GetClipboardData.restype = ctypes.c_void_p
-        if not user32.OpenClipboard(0):
+        opened = False
+        for attempt in range(4):
+            if user32.OpenClipboard(0):
+                opened = True
+                break
+            if attempt < 3:
+                time.sleep(0.02)
+        if not opened:
             raise RuntimeError("Clipboard is busy.")
         try:
             handle = user32.GetClipboardData(CF_UNICODETEXT)
@@ -296,7 +303,10 @@ def set_timer(args: dict[str, Any], _context: Optional[dict[str, Any]] = None, t
         from hark.tools.win_system import watch_target
         watch_kind = str(args.get("watch") or args.get("kind") or "process").strip().lower()
         target_name = str(args.get("target") or "").strip()
-        raw_secs = float(args.get("seconds") or 0) + float(args.get("minutes") or 0) * 60.0
+        try:
+            raw_secs = float(args.get("seconds") or 0) + float(args.get("minutes") or 0) * 60.0
+        except (TypeError, ValueError):
+            raw_secs = 0.0
         timeout_sec = raw_secs if raw_secs >= 1 else 3600.0
         label = str(args.get("label") or "").strip()[:120]
         return watch_target(

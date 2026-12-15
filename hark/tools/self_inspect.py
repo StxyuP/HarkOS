@@ -206,7 +206,6 @@ def self_inspect_mutating(args: dict[str, Any], _ctx: dict[str, Any]) -> bool:
     if action == "status":
         return False
     if action == "configure":
-        key = str((args or {}).get("key") or "").strip()
         return True
     return False
 

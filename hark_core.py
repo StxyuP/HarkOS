@@ -42,9 +42,9 @@ if _existing_hark is not None and hasattr(_existing_hark, "__path__") and _HARK_
     _existing_hark.__path__.append(_HARK_SUBPKG)
 
 from hark.core.events import PROGRESS_BUS  # noqa: E402
-from hark.core.approvals import APPROVAL_QUEUE, APPROVAL_SCOPES, UI_SESSIONS  # noqa: E402
+from hark.core.approvals import APPROVAL_QUEUE, APPROVAL_SCOPES, UI_SESSIONS  # noqa: E402,F401
 from hark.agent.runner import MissionRunner  # noqa: E402
-from hark.agent.incidents import EvolutionEngine, IncidentStore  # noqa: E402
+from hark.agent.incidents import EvolutionEngine  # noqa: E402
 from hark.agent.specialists import (  # noqa: E402
     list_agents as _list_specialists, route_agent, restrict_tool_parameters,
 )
@@ -532,9 +532,14 @@ def capture_screen(max_width: int = 1280, mode: Optional[str] = None) -> dict[st
 def _run(argv: list[str], cwd: Optional[str] = None) -> str:
     if not shutil.which(argv[0]):
         return f"{argv[0]} is not available on this machine."
-    proc = subprocess.run(argv, capture_output=True, text=True, timeout=8, cwd=cwd, stdin=subprocess.DEVNULL,
-                          env={"PATH": os.environ.get("PATH", os.defpath),
-                               "LC_ALL": "C", "LANG": "C"})
+    creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000) if os.name == "nt" else 0
+    try:
+        proc = subprocess.run(argv, capture_output=True, text=True, timeout=8, cwd=cwd, stdin=subprocess.DEVNULL,
+                              env={"PATH": os.environ.get("PATH", os.defpath),
+                                   "LC_ALL": "C", "LANG": "C"},
+                              creationflags=creationflags)
+    except OSError as exc:
+        return f"{argv[0]} failed: {exc}"
     return _clip((proc.stdout or proc.stderr or "").strip(), 3000)
 
 

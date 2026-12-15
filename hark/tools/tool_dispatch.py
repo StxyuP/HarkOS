@@ -14,6 +14,19 @@ def _resolve_core(core_resolver: Optional[Callable[[], Any]]) -> Any:
     return core_resolver() if callable(core_resolver) else sys.modules.get("hark_core")
 
 
+def _safe_int(val: Any, default: int) -> int:
+    if val is None or isinstance(val, bool) or val == "":
+        return default
+    try:
+        return int(val)
+    except (TypeError, ValueError):
+        return default
+
+
+def _is_number(val: Any) -> bool:
+    return isinstance(val, (int, float)) and not isinstance(val, bool)
+
+
 def _verify_written(_args: dict[str, Any], result: dict[str, Any], _ctx: dict[str, Any]) -> Optional[dict[str, Any]]:
     if result.get("status") != "applied" or not result.get("digest"):
         return None
@@ -148,25 +161,25 @@ def v3_files(
     if action == "list":
         res = fs_mod.fs_list(
             path=raw_path,
-            depth=int(args.get("depth") or 2),
+            depth=_safe_int(args.get("depth"), 2),
             include_hidden=bool(args.get("include_hidden", False)),
             ctx=ctx,
-            offset=int(args.get("offset") or 0),
+            offset=_safe_int(args.get("offset"), 0),
         )
     elif action == "find":
         pat = str(args.get("pattern") or args.get("glob") or "")
         res = fs_mod.fs_find(
             pattern=pat,
             root=str(raw_path or args.get("root") or ""),
-            limit=int(args.get("limit") or 40),
+            limit=_safe_int(args.get("limit"), 40),
             ctx=ctx,
             content=bool(args.get("content", True)),
         )
     elif action == "read":
         res = fs_mod.fs_read(
             path=raw_path,
-            offset=int(args.get("offset") or 1),
-            limit=int(args.get("limit") or 400),
+            offset=_safe_int(args.get("offset"), 1),
+            limit=_safe_int(args.get("limit"), 400),
             ctx=ctx,
         )
     elif action == "grep":
@@ -175,7 +188,7 @@ def v3_files(
             root=str(raw_path or args.get("root") or ""),
             glob=str(args.get("glob") or "*"),
             ignore_case=bool(args.get("ignore_case", True)),
-            limit=int(args.get("limit") or 30),
+            limit=_safe_int(args.get("limit"), 30),
             ctx=ctx,
         )
     elif action == "write":
@@ -374,7 +387,7 @@ def v3_act(
         res = desk_mod.focus_window(query)
     elif action in ("click", "double_click", "right_click"):
         x, y = args.get("x"), args.get("y")
-        if isinstance(x, (int, float)) and isinstance(y, (int, float)):
+        if _is_number(x) and _is_number(y):
             btn = "right" if action == "right_click" else "left"
             clicks = 2 if action == "double_click" else 1
             mouse_guard.resume()
@@ -391,8 +404,8 @@ def v3_act(
         except (KeyError, TypeError, ValueError):
             res = {"error": "drag requires integer x1, y1, x2, y2."}
     elif action == "scroll":
-        x = int(args["x"]) if isinstance(args.get("x"), (int, float)) else None
-        y = int(args["y"]) if isinstance(args.get("y"), (int, float)) else None
+        x = int(args["x"]) if _is_number(args.get("x")) else None
+        y = int(args["y"]) if _is_number(args.get("y")) else None
         try:
             amount = int(float(args.get("amount") or 3))
         except (TypeError, ValueError):
@@ -420,7 +433,7 @@ def v3_act(
     elif action == "tab":
         from hark.tools.win_windows import real_browser_tab
         op = str(args.get("op") or "list")
-        idx = int(args["amount"]) if isinstance(args.get("amount"), (int, float)) else None
+        idx = int(args["amount"]) if _is_number(args.get("amount")) else None
         res = real_browser_tab(
             op=op,
             query=str(args.get("target") or args.get("name") or args.get("text") or ""),
@@ -497,7 +510,10 @@ def v3_act(
                 and isinstance(sub_res, dict)
                 and "error" in sub_res
             ):
-                wait_s = float(step.get("retry_wait_s", 0.25))
+                try:
+                    wait_s = float(step.get("retry_wait_s", 0.25))
+                except (TypeError, ValueError):
+                    wait_s = 0.25
                 for _ in range(8):
                     if wait_s > 0:
                         _time.sleep(min(wait_s, 0.5))
@@ -523,7 +539,7 @@ def v3_act(
         status = "ok" if completed == len(raw_steps) else "partial"
         res = {"status": status, "completed": completed, "total": len(raw_steps), "results": results}
     else:
-        return {"error": "act action must be open, apps, focus, click, double_click, right_click, drag, scroll, type, hotkey, media, window, tab, system, or chain."}
+        return {"error": "act action must be open, apps, focus, click, double_click, right_click, drag, scroll, type, hotkey, media, windows, window, tab, system, visual_click, visual_point, or chain."}
 
     emit("act", f"act.{action}", "done", pct=100, status="error" if "error" in res else "done")
     return res
@@ -555,13 +571,13 @@ def v3_screen(
         return desktop_context_fn({"what": "time"}, context)
     if action == "downloads":
         from hark.tools.win_system import recent_downloads
-        return recent_downloads(limit=int(args.get("limit") or 10), query=str(args.get("query") or ""))
+        return recent_downloads(limit=_safe_int(args.get("limit"), 10), query=str(args.get("query") or ""))
     if action == "system":
         from hark.tools.win_system import system_doctor
-        return system_doctor(limit=int(args.get("limit") or 8))
+        return system_doctor(limit=_safe_int(args.get("limit"), 8))
     if action == "clip_history":
         from hark.tools.win_system import get_clip_history
-        return get_clip_history(limit=int(args.get("limit") or 10))
+        return get_clip_history(limit=_safe_int(args.get("limit"), 10))
     if action == "capture":
         core = _resolve_core(core_resolver)
         settings = core.load_settings() if core is not None else {}

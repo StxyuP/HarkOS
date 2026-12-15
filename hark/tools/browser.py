@@ -432,7 +432,7 @@ class BrowserSession:
             page.evaluate("() => window.scrollTo(0, document.body.scrollHeight)")
         else:
             dy = -abs(int(amount or 600)) if d == "up" else abs(int(amount or 600))
-            page.evaluate(f"(dy) => window.scrollBy(0, dy)", dy)
+            page.evaluate("(dy) => window.scrollBy(0, dy)", dy)
         return {"status": "scrolled", "direction": d, "url": page.url}
 
     @_serialized
@@ -1275,7 +1275,7 @@ class BrowserSession:
         t = str(target or "").strip()
         if not t:
             return {"error": "tab id or title/domain keyword is required."}
-        page = self._ensure()
+        self._ensure()
         listed = self.tabs()
         rows = [row for row in (listed.get("tabs") or []) if isinstance(row, dict)]
         pages = self._pages()

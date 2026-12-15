@@ -39,6 +39,15 @@ TAB_OPS = frozenset({"list", "switch", "close", "new", "detach"})
 if _IS_WIN:
     _user32 = ctypes.windll.user32
     _kernel32 = ctypes.windll.kernel32
+    _user32.GetForegroundWindow.restype = wintypes.HWND
+    _kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    _kernel32.OpenProcess.restype = wintypes.HANDLE
+    _kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    _kernel32.CloseHandle.restype = wintypes.BOOL
+    _kernel32.QueryFullProcessImageNameW.argtypes = [
+        wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD),
+    ]
+    _kernel32.QueryFullProcessImageNameW.restype = wintypes.BOOL
 
     class _MONITORINFO(ctypes.Structure):
         _fields_ = [
@@ -235,9 +244,9 @@ def _resolve_target_window(target: str) -> tuple[Optional[dict[str, Any]], Optio
         for cand in queries:
             hit = next(
                 (w for pred in (
-                    lambda w: w["title"].lower() == cand or w["process"].lower().removesuffix(".exe") == cand.removesuffix(".exe"),
-                    lambda w: w["title"].lower().startswith(cand) or w["process"].lower().startswith(cand),
-                    lambda w: cand in w["title"].lower() or cand in w["process"].lower(),
+                    lambda w, c=cand: w["title"].lower() == c or w["process"].lower().removesuffix(".exe") == c.removesuffix(".exe"),
+                    lambda w, c=cand: w["title"].lower().startswith(c) or w["process"].lower().startswith(c),
+                    lambda w, c=cand: c in w["title"].lower() or c in w["process"].lower(),
                 ) for w in wins if pred(w)),
                 None,
             )
@@ -635,9 +644,15 @@ def load_workspace(name: str, *, store_path: Any = None) -> dict[str, Any]:
         if hit is None:
             missing.append(str(item.get("process") or item.get("title") or "unknown"))
             continue
+        raw_rect = item.get("rect")
+        if not isinstance(raw_rect, list) or len(raw_rect) != 4:
+            continue
+        try:
+            l, t, r, b = (int(v) for v in raw_rect)
+        except (TypeError, ValueError):
+            continue
         hwnd = int(hit["hwnd"])
         used_hwnds.add(hwnd)
-        l, t, r, b = (int(v) for v in item["rect"])
         if _IS_WIN and _user32 is not None:
             _user32.ShowWindow(hwnd, _SW_RESTORE)
             _user32.MoveWindow(hwnd, l, t, max(200, r - l), max(150, b - t), True)

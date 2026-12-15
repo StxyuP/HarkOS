@@ -489,9 +489,11 @@ def memcore_cli(*args: str) -> Optional[subprocess.CompletedProcess]:
     exe = shutil.which("memcore")
     if not exe:
         return None
+    creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000) if os.name == "nt" else 0
     try:
         return subprocess.run([exe, *args], capture_output=True, text=True, timeout=8,
-                              stdin=subprocess.DEVNULL, encoding="utf-8", errors="replace")
+                              stdin=subprocess.DEVNULL, encoding="utf-8", errors="replace",
+                              creationflags=creationflags)
     except (OSError, subprocess.SubprocessError):
         return None
 
@@ -541,7 +543,11 @@ def journal_state(limit: int = 6) -> dict[str, Any]:
     if not path.exists():
         return {"window_minutes": window, "running": [], "finished": []}
     jobs: dict[str, dict[str, Any]] = {}
-    for line in path.read_text(encoding="utf-8", errors="replace").splitlines()[-500:]:
+    try:
+        raw_lines = path.read_text(encoding="utf-8", errors="replace").splitlines()[-500:]
+    except OSError:
+        return {"window_minutes": window, "running": [], "finished": []}
+    for line in raw_lines:
         try:
             row = json.loads(line)
         except ValueError:
@@ -563,7 +569,7 @@ def journal_state(limit: int = 6) -> dict[str, Any]:
     for entry in jobs.values():
         try:
             minutes = (now - _dt.datetime.fromisoformat(entry["started"])).total_seconds() / 60
-        except ValueError:
+        except (ValueError, TypeError):
             continue
         if minutes > window:
             continue

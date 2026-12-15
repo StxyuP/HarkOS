@@ -172,11 +172,13 @@ def _ps_file(script_body: str, payload: dict[str, Any], timeout: float = 15.0) -
             body = utf8 + body
         ps1.write_text(body, encoding="utf-8-sig")
         argf.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000) if os.name == "nt" else 0
         proc = subprocess.run(
             ["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
              "-File", str(ps1), str(argf)],
             capture_output=True, text=True, timeout=timeout,
             stdin=subprocess.DEVNULL, encoding="utf-8", errors="replace",
+            creationflags=creationflags,
         )
         raw = (proc.stdout or "").strip()
         if not raw:
@@ -187,6 +189,8 @@ def _ps_file(script_body: str, payload: dict[str, Any], timeout: float = 15.0) -
             return {"error": raw[:400]}
     except subprocess.TimeoutExpired:
         return {"error": f"PowerShell timed out after {timeout:.0f}s"}
+    except OSError as exc:
+        return {"error": f"PowerShell launch failed: {exc}"}
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -317,7 +321,10 @@ def desktop_click(args: dict[str, Any], _context: Optional[dict[str, Any]] = Non
     role = str(args.get("role") or "").strip()[:30]
     element_id = str(args.get("id") or "").strip()[:80]
     x, y = args.get("x"), args.get("y")
-    has_point = isinstance(x, (int, float)) and isinstance(y, (int, float))
+    has_point = (
+        isinstance(x, (int, float)) and not isinstance(x, bool)
+        and isinstance(y, (int, float)) and not isinstance(y, bool)
+    )
     if not name and not has_point and not element_id:
         return {"error": "Give the control's visible name or id, or x and y to click a point."}
     try:
@@ -364,7 +371,10 @@ def desktop_scroll(args: dict[str, Any], _context: Optional[dict[str, Any]] = No
         amount = 3
     payload: dict[str, Any] = {"direction": direction, "amount": amount}
     x, y = args.get("x"), args.get("y")
-    if isinstance(x, (int, float)) and isinstance(y, (int, float)):
+    if (
+        isinstance(x, (int, float)) and not isinstance(x, bool)
+        and isinstance(y, (int, float)) and not isinstance(y, bool)
+    ):
         payload.update({"x": int(x), "y": int(y)})
     return ps_file(_SCROLL_PS, payload)
 

@@ -25,6 +25,21 @@ Rect = tuple[int, int, int, int]  # (left, top, right, bottom)
 
 if _IS_WIN:
     _user32, _gdi32 = ctypes.windll.user32, ctypes.windll.gdi32
+    _user32.GetForegroundWindow.restype = wintypes.HWND
+    _user32.GetDC.argtypes = [wintypes.HWND]
+    _user32.GetDC.restype = wintypes.HDC
+    _user32.ReleaseDC.argtypes = [wintypes.HWND, wintypes.HDC]
+    _user32.ReleaseDC.restype = ctypes.c_int
+    _gdi32.CreateCompatibleDC.argtypes = [wintypes.HDC]
+    _gdi32.CreateCompatibleDC.restype = wintypes.HDC
+    _gdi32.CreateCompatibleBitmap.argtypes = [wintypes.HDC, ctypes.c_int, ctypes.c_int]
+    _gdi32.CreateCompatibleBitmap.restype = wintypes.HBITMAP
+    _gdi32.SelectObject.argtypes = [wintypes.HDC, wintypes.HGDIOBJ]
+    _gdi32.SelectObject.restype = wintypes.HGDIOBJ
+    _gdi32.DeleteObject.argtypes = [wintypes.HGDIOBJ]
+    _gdi32.DeleteObject.restype = wintypes.BOOL
+    _gdi32.DeleteDC.argtypes = [wintypes.HDC]
+    _gdi32.DeleteDC.restype = wintypes.BOOL
 
     class _BIH(ctypes.Structure):
         _fields_ = [
@@ -133,10 +148,17 @@ def capture_rect_bmp(rect: Rect) -> bytes:
     hdc_scr = _user32.GetDC(0)
     if not hdc_scr:
         raise RuntimeError("GetDC(0) failed.")
-    hdc_mem = _gdi32.CreateCompatibleDC(hdc_scr)
-    hbmp = _gdi32.CreateCompatibleBitmap(hdc_scr, w, h)
-    old = _gdi32.SelectObject(hdc_mem, hbmp)
+    hdc_mem = None
+    hbmp = None
+    old = None
     try:
+        hdc_mem = _gdi32.CreateCompatibleDC(hdc_scr)
+        if not hdc_mem:
+            raise RuntimeError("CreateCompatibleDC failed.")
+        hbmp = _gdi32.CreateCompatibleBitmap(hdc_scr, w, h)
+        if not hbmp:
+            raise RuntimeError("CreateCompatibleBitmap failed.")
+        old = _gdi32.SelectObject(hdc_mem, hbmp)
         if not _gdi32.BitBlt(hdc_mem, 0, 0, w, h, hdc_scr, int(left), int(top), _SRCCOPY):
             raise RuntimeError("Win32 BitBlt failed.")
         stride = ((w * 3 + 3) // 4) * 4
@@ -148,9 +170,12 @@ def capture_rect_bmp(rect: Rect) -> bytes:
             raise RuntimeError("GetDIBits returned 0 scanlines.")
         return encode_rgb_bmp(w, h, buf.raw)
     finally:
-        _gdi32.SelectObject(hdc_mem, old)
-        _gdi32.DeleteObject(hbmp)
-        _gdi32.DeleteDC(hdc_mem)
+        if hdc_mem and old:
+            _gdi32.SelectObject(hdc_mem, old)
+        if hbmp:
+            _gdi32.DeleteObject(hbmp)
+        if hdc_mem:
+            _gdi32.DeleteDC(hdc_mem)
         _user32.ReleaseDC(0, hdc_scr)
 
 
@@ -160,7 +185,10 @@ def capture_rect_jpeg(rect: Rect, *, quality: int = 75, max_width: int = 1280) -
     w, h = max(1, int(right - left)), max(1, int(bottom - top))
     try:
         from PIL import ImageGrab  # type: ignore[import-not-found]
-        img = ImageGrab.grab(bbox=(left, top, right, bottom))
+        try:
+            img = ImageGrab.grab(bbox=(left, top, right, bottom), all_screens=True)
+        except TypeError:
+            img = ImageGrab.grab(bbox=(left, top, right, bottom))
         if img.width > max_width:
             img = img.resize((int(max_width), max(1, int(img.height * (max_width / float(img.width))))))
         out = io.BytesIO()

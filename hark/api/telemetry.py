@@ -231,7 +231,7 @@ def build_telemetry_router(core_fn: Callable[[], Any]) -> Router:
         try:
             ms = float(body.get("ms"))
         except (TypeError, ValueError):
-            raise HttpError(400, "ms must be a number")
+            raise HttpError(400, "ms must be a number") from None
         row = await asyncio.to_thread(
             record_metric, kind, ms, meta=body.get("meta") if isinstance(body.get("meta"), dict) else None,
         )

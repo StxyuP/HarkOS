@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import closing
 import sqlite3
 import threading
 import uuid
@@ -44,7 +45,7 @@ class NativeMemoryStore:
         return conn
 
     def _init_db(self) -> None:
-        with self._lock, self._connect() as conn:
+        with self._lock, closing(self._connect()) as conn, conn:
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS memories (
@@ -89,7 +90,7 @@ class NativeMemoryStore:
         sup = str(supersede_id or "").strip()
         ts = now_iso()
 
-        with self._lock, self._connect() as conn:
+        with self._lock, closing(self._connect()) as conn, conn:
             if not sup:
                 dup = conn.execute(
                     "SELECT id, type, content, tags, created_at FROM memories WHERE content = ? AND superseded_by = '' LIMIT 1",
@@ -151,7 +152,7 @@ class NativeMemoryStore:
             sql += " WHERE " + " AND ".join(clauses)
         sql += " ORDER BY updated_at DESC LIMIT 500"
 
-        with self._lock, self._connect() as conn:
+        with self._lock, closing(self._connect()) as conn:
             rows = [dict(r) for r in conn.execute(sql, params).fetchall()]
 
         if not expanded:
@@ -171,7 +172,7 @@ class NativeMemoryStore:
         mid = str(mem_id or "").strip()
         if not mid:
             return False
-        with self._lock, self._connect() as conn:
+        with self._lock, closing(self._connect()) as conn, conn:
             cur = conn.execute("DELETE FROM memories WHERE id = ?", (mid,))
             if self._fts_ready:
                 conn.execute("DELETE FROM memories_fts WHERE id = ?", (mid,))
@@ -181,11 +182,13 @@ class NativeMemoryStore:
         """Return active/superseded counts and per-type breakdown."""
         by_type = {t: 0 for t in sorted(MEMORY_TYPES)}
         total = active = superseded = 0
-        with self._lock, self._connect() as conn:
-            for row in conn.execute("SELECT type, superseded_by, COUNT(*) AS c FROM memories GROUP BY type, (superseded_by != '')"):
+        with self._lock, closing(self._connect()) as conn:
+            for row in conn.execute(
+                "SELECT type, (superseded_by != '') AS is_sup, COUNT(*) AS c FROM memories GROUP BY type, is_sup"
+            ):
                 c = int(row["c"])
                 total += c
-                if row["superseded_by"]:
+                if row["is_sup"]:
                     superseded += c
                 else:
                     active += c
@@ -202,6 +205,7 @@ class NativeMemoryStore:
 
 
 _DEFAULT_STORE: Optional[NativeMemoryStore] = None
+_DEFAULT_STORE_LOCK = threading.Lock()
 
 
 def get_native_memory(db_path: Optional[Path] = None) -> NativeMemoryStore:
@@ -210,5 +214,7 @@ def get_native_memory(db_path: Optional[Path] = None) -> NativeMemoryStore:
     if db_path is not None:
         return NativeMemoryStore(db_path=db_path)
     if _DEFAULT_STORE is None:
-        _DEFAULT_STORE = NativeMemoryStore()
+        with _DEFAULT_STORE_LOCK:
+            if _DEFAULT_STORE is None:
+                _DEFAULT_STORE = NativeMemoryStore()
     return _DEFAULT_STORE

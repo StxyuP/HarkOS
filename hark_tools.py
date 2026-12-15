@@ -9,38 +9,23 @@ new server tool does not require editing five files or risking a forgotten setti
 
 from __future__ import annotations
 
-import ctypes
-import html as _html
-import http.client
-import ipaddress
-from html.parser import HTMLParser
-from functools import wraps
 import json
 import os
 from pathlib import Path
-import re
-import shutil
-import socket
-import ssl
-import subprocess
+import socket  # noqa: F401 (re-exported for tests)
+import subprocess  # noqa: F401 (re-exported for tests)
 import sys
-import tempfile
 import threading
-import time
-from dataclasses import dataclass, field
-from collections import deque
-from typing import Any, Callable, Optional
+from typing import Any, Optional
 import urllib.error
 import urllib.parse
-import urllib.request
-import webbrowser
+import urllib.request  # noqa: F401 (re-exported for tests)
 
 _HARK_ROOT = str(Path(__file__).resolve().parent)
 if _HARK_ROOT not in sys.path:
     sys.path.insert(0, _HARK_ROOT)
 
 from hark.tools.registry import ToolPipeline, ToolRegistry as _BaseToolRegistry, ToolSpec  # noqa: E402,F401
-from hark_paths import resolve_user_paths
 
 
 _S = {"type": "STRING"}

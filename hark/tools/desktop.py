@@ -45,6 +45,12 @@ if _IS_WIN:
     _kernel32.GlobalAlloc.argtypes, _kernel32.GlobalAlloc.restype = [wintypes.UINT, ctypes.c_size_t], ctypes.c_void_p
     _kernel32.GlobalLock.argtypes, _kernel32.GlobalLock.restype = [ctypes.c_void_p], ctypes.c_void_p
     _kernel32.GlobalUnlock.argtypes, _kernel32.GlobalUnlock.restype = [ctypes.c_void_p], wintypes.BOOL
+    _kernel32.GlobalFree.argtypes, _kernel32.GlobalFree.restype = [ctypes.c_void_p], ctypes.c_void_p
+    _kernel32.OpenProcess.argtypes, _kernel32.OpenProcess.restype = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD], wintypes.HANDLE
+    _kernel32.CloseHandle.argtypes, _kernel32.CloseHandle.restype = [wintypes.HANDLE], wintypes.BOOL
+    _kernel32.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD)]
+    _kernel32.QueryFullProcessImageNameW.restype = wintypes.BOOL
+    _user32.GetForegroundWindow.restype = wintypes.HWND
     _user32.GetClipboardData.argtypes, _user32.GetClipboardData.restype = [wintypes.UINT], ctypes.c_void_p
     _user32.SetClipboardData.argtypes, _user32.SetClipboardData.restype = [wintypes.UINT, ctypes.c_void_p], ctypes.c_void_p
 
@@ -233,11 +239,20 @@ def _clipboard_set_text(text: str) -> bool:
         _user32.EmptyClipboard()
         data = (text + "\x00").encode("utf-16-le")
         hmem = _kernel32.GlobalAlloc(_GMEM_MOVEABLE, len(data))
-        ptr = _kernel32.GlobalLock(hmem) if hmem else None
-        if not ptr: return False
-        try: ctypes.memmove(ptr, data, len(data))
-        finally: _kernel32.GlobalUnlock(hmem)
-        return bool(_user32.SetClipboardData(_CF_UNICODETEXT, hmem))
+        if not hmem:
+            return False
+        ptr = _kernel32.GlobalLock(hmem)
+        if not ptr:
+            _kernel32.GlobalFree(hmem)
+            return False
+        try:
+            ctypes.memmove(ptr, data, len(data))
+        finally:
+            _kernel32.GlobalUnlock(hmem)
+        if not _user32.SetClipboardData(_CF_UNICODETEXT, hmem):
+            _kernel32.GlobalFree(hmem)
+            return False
+        return True
     finally:
         _user32.CloseClipboard()
 

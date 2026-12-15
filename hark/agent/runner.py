@@ -21,13 +21,9 @@ from hark.agent.mission_state import (
     MissionSnapshot,
     MissionState,
     TERMINAL_STATES,
-    _PERSIST_OUTPUT_CHARS,
-    _atomic_write,
     _canonical_digest,
     _default_hark_home,
-    _default_snapshot_root,
-    _persist_step,
-    _sha256,
+    _default_snapshot_root,  # noqa: F401 (re-exported for tests)
     _verification_status,
 )
 
@@ -498,7 +494,7 @@ class MissionRunner:
                 except Exception:
                     pass
             messages: list[dict[str, Any]] = [{"role": "user", "content": rec.goal}]
-            last_fail_tool, fail_streak = "", 0
+            fail_streak = 0
             self._set_state(rec, MissionState.EXECUTING, bus, "Executing mission steps", pct=15)
             for step_idx in range(1, max_steps + 1):
                 if rec._cancel_flag:
@@ -673,7 +669,6 @@ class MissionRunner:
                     if isinstance(out, dict) and (out.get("error") or out.get("ok") is False):
                         err_msg = err_msg or str(out.get("error") or "tool returned ok=False")
                     fail_streak = (fail_streak + 1) if err_msg else 0
-                    last_fail_tool = t_name if err_msg else ""
                     rec.steps.append({"step": step_idx, "tool": t_name, "args": t_args, "output": out, "error": err_msg})
                     self._persist(rec)
                     tool_content = json.dumps(out, ensure_ascii=False, default=str) if isinstance(out, (dict, list)) else str(out)

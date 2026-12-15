@@ -198,9 +198,20 @@ def _send_media_key(action: str, steps: int = 1) -> None:
     raise RuntimeError(f"media_control '{action}' is not available on this OS.")
 
 
+_MEDIA_ACTION_ALIASES: dict[str, str] = {
+    "play": "play_pause",
+    "pause": "play_pause",
+    "toggle": "play_pause",
+    "prev": "previous",
+    "vol_up": "volume_up",
+    "vol_down": "volume_down",
+}
+
+
 def media_control(args: dict[str, Any], _context: Optional[dict[str, Any]] = None, send_media_key_fn=None) -> dict[str, Any]:
     """Send a media playback or volume key to the OS."""
-    action = str(args.get("action") or "").strip().lower()
+    raw_action = str(args.get("action") or "").strip().lower()
+    action = _MEDIA_ACTION_ALIASES.get(raw_action, raw_action)
     send_media_key = send_media_key_fn if callable(send_media_key_fn) else _send_media_key
     if action not in _WIN_MEDIA_KEYS:
         return {"error": f"Unknown action. Choose one of: {', '.join(sorted(_WIN_MEDIA_KEYS))}.", "code": "invalid_arg"}

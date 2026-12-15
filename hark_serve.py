@@ -113,25 +113,6 @@ _FAVICON_SVG = (
 )
 
 
-def _windows_browser_candidates(*relative_parts: str) -> tuple[Path, ...]:
-    """Build Edge/Chrome fallback paths from Windows install-dir env vars.
-
-    This avoids assuming that Windows or the browsers live on drive ``C:``.
-    """
-    candidates: list[Path] = []
-    seen: set[str] = set()
-    for env_name in ("PROGRAMFILES", "PROGRAMFILES(X86)", "PROGRAMW6432", "LOCALAPPDATA"):
-        base = os.environ.get(env_name, "").strip()
-        if not base:
-            continue
-        candidate = Path(base).joinpath(*relative_parts)
-        key = str(candidate).lower()
-        if key not in seen:
-            seen.add(key)
-            candidates.append(candidate)
-    return tuple(candidates)
-
-
 # ---------------------------------------------------------------------------
 # Shared write-boundary auth (stdlib adapter + FastAPI middleware)
 #

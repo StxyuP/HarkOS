@@ -9,9 +9,11 @@ gets a single-use ephemeral token whose constraints lock the whole voice session
 from __future__ import annotations
 
 import asyncio
+import hmac
 import ipaddress
 import importlib.util
 import json
+import os
 import sys
 import time
 from pathlib import Path
@@ -126,7 +128,15 @@ def _require_loopback_credential_write(request: Request) -> None:
     if origin:
         from urllib.parse import urlsplit
         origin_host = (urlsplit(origin).hostname or "").lower()
-        if origin_host not in {"localhost", "127.0.0.1", "::1"}:
+        native_expected = os.environ.get("HARK_NATIVE_TOKEN", "").strip()
+        native_supplied = str(request.headers.get("X-Hark-Native-Token") or "").strip()
+        native_ok = bool(
+            len(native_expected) >= 16
+            and native_supplied
+            and hmac.compare_digest(native_supplied, native_expected)
+        )
+        allowed_hosts = {"localhost", "127.0.0.1", "::1"} | ({"tauri.localhost"} if native_ok else set())
+        if origin_host not in allowed_hosts:
             raise HttpError(403, "Credential changes require a localhost origin.")
 
 
@@ -556,6 +566,8 @@ _AUTOSTART_VALUE_NAME = "HarkOS"
 
 def _default_autostart_command() -> str:
     exe = Path(sys.executable).resolve()
+    if getattr(sys, "frozen", False):
+        return f'"{exe}" --native-app'
     serve = Path(__file__).resolve().parent / "hark_serve.py"
     return f'"{exe}" "{serve}" --native-app'
 

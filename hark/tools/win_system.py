@@ -386,7 +386,10 @@ def _audio_control(op: str, value: Any, target: str) -> dict[str, Any]:
     ok, out = _run_ps(ps, timeout=10.0)
     if not ok:
         return {"error": f"Audio control failed: {out}"}
-    parts = out.splitlines()[-1].strip().split("|")
+    lines = [ln.strip() for ln in (out or "").splitlines() if ln.strip()]
+    if not lines:
+        return {"error": "Unexpected empty audio output."}
+    parts = lines[-1].split("|")
     if app:
         try:
             matched, level, muted = int(parts[0]), int(parts[1]), parts[2] == "1"
@@ -510,7 +513,10 @@ def os_control(op: str, value: Any = None, target: str = "") -> dict[str, Any]:
         if not _IS_WIN:
             return {"status": "ok", "op": "reveal", "path": str(p)}
         cmd = ["explorer.exe", f"/select,{p.resolve()}"] if p.is_file() else ["explorer.exe", str(p.resolve())]
-        subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except OSError as exc:
+            return {"error": f"Could not open Explorer: {exc}"}
         return {"status": "ok", "op": "reveal", "path": str(p.resolve())}
 
     if norm == "paste":
@@ -545,11 +551,14 @@ def os_control(op: str, value: Any = None, target: str = "") -> dict[str, Any]:
             "Start-Sleep -Milliseconds 300;$n.Dispose()"
         )
         encoded = base64.b64encode(ps.encode("utf-16-le")).decode("ascii")
-        subprocess.Popen(
-            ["powershell.exe", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-EncodedCommand", encoded],
-            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            creationflags=_CREATE_NO_WINDOW,
-        )
+        try:
+            subprocess.Popen(
+                ["powershell.exe", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-EncodedCommand", encoded],
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                creationflags=_CREATE_NO_WINDOW,
+            )
+        except OSError as exc:
+            return {"error": f"Could not show notification: {exc}"}
         return {"status": "ok", "op": "notify", "title": title, "message": msg}
 
     if norm == "copy":
@@ -625,8 +634,11 @@ def os_control(op: str, value: Any = None, target: str = "") -> dict[str, Any]:
         cmd = ["taskkill", "/F", "/PID", raw_t] if raw_t.isdigit() else [
             "taskkill", "/F", "/IM", raw_t if raw_t.lower().endswith(".exe") else f"{raw_t}.exe"
         ]
-        proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
-                              stdin=subprocess.DEVNULL, timeout=8, creationflags=_CREATE_NO_WINDOW)
+        try:
+            proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                                  stdin=subprocess.DEVNULL, timeout=8, creationflags=_CREATE_NO_WINDOW)
+        except (OSError, subprocess.SubprocessError) as exc:
+            return {"error": f"taskkill failed: {exc}"}
         if proc.returncode != 0:
             return {"error": (proc.stderr or proc.stdout or f"taskkill failed ({proc.returncode})").strip()}
         return {"status": "ok", "op": "kill", "target": raw_t, "detail": (proc.stdout or "terminated").strip()}
@@ -643,7 +655,12 @@ def os_control(op: str, value: Any = None, target: str = "") -> dict[str, Any]:
                               "Write-Output ([int]($b|Select-Object -First 1).CurrentBrightness)")
             if not ok:
                 return {"error": f"Brightness read unavailable (external monitors may not support WMI): {out}"}
-            return {"status": "ok", "op": "brightness", "brightness": int(out.splitlines()[-1])}
+            lines = [ln.strip() for ln in (out or "").splitlines() if ln.strip()]
+            try:
+                cur_b = int(lines[-1])
+            except (IndexError, ValueError):
+                return {"error": f"Unexpected brightness output: {out}"}
+            return {"status": "ok", "op": "brightness", "brightness": cur_b}
         pct = _clamp_pct(value)
         if pct is None:
             return {"error": "brightness requires a percentage 0-100."}
@@ -892,27 +909,34 @@ def capture_clipboard_image(max_width: int = 1280) -> dict[str, Any]:
 
         clip = ImageGrab.grabclipboard()
         img = None
+        owned_img = False
         if isinstance(clip, Image.Image):
             img = clip
         elif isinstance(clip, list) and clip:
             first = Path(str(clip[0]))
             if first.is_file() and first.suffix.lower() in _IMAGE_SUFFIXES:
                 img = Image.open(first)
+                owned_img = True
         if img is not None:
-            if img.width > limit:
-                ratio = limit / float(img.width)
-                img = img.resize((limit, max(1, int(img.height * ratio))))
-            buf = io.BytesIO()
-            img.convert("RGB").save(buf, format="JPEG", quality=80)
-            raw = buf.getvalue()
-            return {
-                "image": base64.b64encode(raw).decode("ascii"),
-                "mime": "image/jpeg",
-                "bytes": len(raw),
-                "width": img.width,
-                "height": img.height,
-                "mode": "clipboard",
-            }
+            try:
+                work = img
+                if work.width > limit:
+                    ratio = limit / float(work.width)
+                    work = work.resize((limit, max(1, int(work.height * ratio))))
+                buf = io.BytesIO()
+                work.convert("RGB").save(buf, format="JPEG", quality=80)
+                raw = buf.getvalue()
+                return {
+                    "image": base64.b64encode(raw).decode("ascii"),
+                    "mime": "image/jpeg",
+                    "bytes": len(raw),
+                    "width": work.width,
+                    "height": work.height,
+                    "mode": "clipboard",
+                }
+            finally:
+                if owned_img:
+                    img.close()
         return {"error": "No image found in the clipboard."}
     except ImportError:
         pass
@@ -1076,7 +1100,9 @@ def _win_memory_and_disk() -> dict[str, float]:
     except OSError:
         pass
     try:
-        ms_up = ctypes.windll.kernel32.GetTickCount64()
+        get_tick = ctypes.windll.kernel32.GetTickCount64
+        get_tick.restype = ctypes.c_uint64
+        ms_up = int(get_tick())
         out["uptime_hours"] = round(ms_up / 3_600_000.0, 1)
     except Exception:
         pass
@@ -1134,11 +1160,14 @@ def _process_running(target: str) -> bool:
     raw = str(target or "").strip()
     if not raw:
         return False
-    proc = subprocess.run(
-        ["tasklist", "/FO", "CSV", "/NH"],
-        capture_output=True, text=True, encoding="utf-8", errors="replace",
-        stdin=subprocess.DEVNULL, timeout=5, creationflags=_CREATE_NO_WINDOW,
-    )
+    try:
+        proc = subprocess.run(
+            ["tasklist", "/FO", "CSV", "/NH"],
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+            stdin=subprocess.DEVNULL, timeout=5, creationflags=_CREATE_NO_WINDOW,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
     if proc.returncode != 0:
         return False
     needle = raw.lower().removesuffix(".exe")
