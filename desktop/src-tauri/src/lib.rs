@@ -89,9 +89,38 @@ fn find_hark_serve() -> Option<PathBuf> {
 fn find_bundled_engine() -> Option<PathBuf> {
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
-            let sidecar = dir.join("hark-engine.exe");
-            if sidecar.is_file() {
-                return Some(sidecar);
+            for candidate in [
+                dir.join("hark-engine.exe"),
+                dir.join("resources").join("hark-engine.exe"),
+            ] {
+                if candidate.is_file() {
+                    return Some(candidate);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn ensure_writable_data_dir() -> Option<PathBuf> {
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Ok(local) = std::env::var("LOCALAPPDATA") {
+        if !local.trim().is_empty() {
+            candidates.push(PathBuf::from(local).join("HarkOS"));
+        }
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            candidates.push(dir.join("data"));
+        }
+    }
+    for dir in candidates {
+        let wv2 = dir.join("wv2");
+        if std::fs::create_dir_all(&wv2).is_ok() {
+            let probe = wv2.join(".write_probe");
+            if std::fs::write(&probe, b"ok").is_ok() {
+                let _ = std::fs::remove_file(&probe);
+                return Some(dir);
             }
         }
     }
@@ -110,6 +139,9 @@ fn spawn_backend() -> Option<Child> {
             .arg("--native-app")
             .env("HARK_NATIVE_TOKEN", native_token())
             .current_dir(&workdir);
+        if let Some(data_dir) = ensure_writable_data_dir() {
+            cmd.env("TEMP", &data_dir).env("TMP", &data_dir);
+        }
         #[cfg(target_os = "windows")]
         {
             use std::os::windows::process::CommandExt;
@@ -328,6 +360,11 @@ fn get_system_audio_info() -> serde_json::Value {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    if std::env::var_os("WEBVIEW2_USER_DATA_FOLDER").is_none() {
+        if let Some(data_dir) = ensure_writable_data_dir() {
+            std::env::set_var("WEBVIEW2_USER_DATA_FOLDER", data_dir.join("wv2"));
+        }
+    }
     let app = tauri::Builder::default()
         .manage(BackendChild(Mutex::new(None)))
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())

@@ -58,6 +58,8 @@ jobs:
             throw "hark-engine.exe failed live HTTP smoke test!"
           }
           Write-Host "hark-engine.exe smoke test PASSED (HTTP 200)"
+          New-Item -ItemType Directory -Force -Path "desktop/src-tauri/resources" | Out-Null
+          Copy-Item -Path "dist/hark-engine.exe" -Destination "desktop/src-tauri/resources/hark-engine.exe" -Force
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -81,7 +83,4 @@ jobs:
           name: HarkOS-Windows-Installer
           path: |
             desktop/src-tauri/target/release/bundle/nsis/*.exe
-            desktop/src-tauri/target/release/bundle/msi/*.msi
-            desktop/src-tauri/target/release/harkos-desktop.exe
-            dist/hark-engine.exe
-          if-no-files-found: warn
+          if-no-files-found: error
