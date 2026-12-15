@@ -29,6 +29,7 @@ EXPECTED_ROUTES = [
     ("DELETE", "/dictate/dictionary/{spoken}"),
     ("DELETE", "/keys/pool/{key_id}"),
     ("DELETE", "/mcp/{name}"),
+    ("DELETE", "/memory/{mem_id}"),
     ("DELETE", "/persona/{name}"),
     ("DELETE", "/privacy/activity"),
     ("DELETE", "/setup/credentials"),
@@ -80,6 +81,7 @@ EXPECTED_ROUTES = [
     ("POST", "/mcp/{name}/authorize"),
     ("POST", "/mcp/{name}/enable"),
     ("POST", "/mcp/{name}/revoke"),
+    ("POST", "/memory"),
     ("POST", "/missions"),
     ("POST", "/missions/{mission_id}/cancel"),
     ("POST", "/missions/{mission_id}/rollback"),
@@ -124,7 +126,7 @@ def test_hark_api_route_surface_is_pinned():
         "If this is an intentional route change, update EXPECTED_ROUTES "
         "in tests/test_api_routes_snapshot.py in the same commit."
     )
-    assert len(actual) == 69
+    assert len(actual) == 71
 
 
 @pytest.mark.parametrize("method,path", EXPECTED_ROUTES)

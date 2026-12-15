@@ -63,6 +63,14 @@
           <span class="nav-item__badge mono hidden" id="activityBadge">0</span>
         </button>
 
+        <button type="button" class="nav-item" data-view="memory">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M12 2a7 7 0 0 0-7 7c0 2.6 1.4 4.8 3.5 6v2.5A1.5 1.5 0 0 0 10 19h4a1.5 1.5 0 0 0 1.5-1.5V15c2.1-1.2 3.5-3.4 3.5-6a7 7 0 0 0-7-7Z" />
+            <line x1="10" y1="22" x2="14" y2="22" />
+          </svg>
+          <span data-i18n="nav_memory">Memory</span>
+        </button>
+
         <button type="button" class="nav-item" data-view="tools">
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
             <rect x="3" y="3" width="7" height="7" rx="1.5" />
@@ -444,6 +452,53 @@
                 <h2 class="section-title">Recent Incidents</h2>
                 <div class="timeline" id="evolutionIncidentsList"></div>
               </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- View 3b: Native Memory -->
+      <section class="view" id="view-memory" aria-label="HarkOS Native Memory">
+        <div class="mem-shell">
+          <div class="mem-head">
+            <div>
+              <h2 class="mem-title">HarkOS Native Memory</h2>
+              <p class="mem-sub mono" id="memStatsBar">100% Local SQLite FTS5 · Loading…</p>
+            </div>
+            <div class="mem-filters" id="memFilters">
+              <button type="button" class="btn btn--ghost btn--sm mem-filter mem-filter--active" data-type="">All</button>
+              <button type="button" class="btn btn--ghost btn--sm mem-filter" data-type="fact">Fact</button>
+              <button type="button" class="btn btn--ghost btn--sm mem-filter" data-type="preference">Preference</button>
+              <button type="button" class="btn btn--ghost btn--sm mem-filter" data-type="decision">Decision</button>
+              <button type="button" class="btn btn--ghost btn--sm mem-filter" data-type="lesson">Lesson</button>
+            </div>
+          </div>
+
+          <form class="mem-add" id="memAddForm">
+            <select id="memTypeInput" class="mem-select" aria-label="Memory type">
+              <option value="fact">Fact</option>
+              <option value="preference">Preference</option>
+              <option value="decision">Decision</option>
+              <option value="lesson">Lesson</option>
+            </select>
+            <input type="text" id="memContentInput" class="mem-input" placeholder="สอนให้ HarkOS จำเรื่องใหม่ (เช่น ชอบให้สรุปสั้นๆ 3 ข้อ)..." autocomplete="off" />
+            <button type="submit" class="btn btn--primary btn--sm" id="memSaveBtn">Remember</button>
+          </form>
+
+          <div class="mem-search-row">
+            <input type="search" id="memSearchInput" class="mem-input" placeholder="ค้นหาความจำ (ไทย / อังกฤษ)..." autocomplete="off" />
+          </div>
+
+          <div class="mem-list" id="memList"></div>
+
+          <div class="mem-extra-grid">
+            <div class="mem-panel">
+              <h3 class="mem-panel__title">Recent Call Digests</h3>
+              <div class="mem-panel__body" id="memDigests"></div>
+            </div>
+            <div class="mem-panel">
+              <h3 class="mem-panel__title">Quick Captures (captures.md)</h3>
+              <div class="mem-panel__body" id="memCaptures"></div>
             </div>
           </div>
         </div>

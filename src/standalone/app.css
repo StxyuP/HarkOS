@@ -2629,3 +2629,42 @@ html[data-native-app="true"] .app-shell { height: 100vh !important; min-height: 
   border: 1px solid rgba(255, 210, 138, 0.22);
   border-radius: 50%;
 }
+
+/* ── Native Memory Page ──────────────────────────────────────────────────────────────────────── */
+.mem-shell { max-width: 920px; margin: 0 auto; padding: 20px 24px 48px; display: flex; flex-direction: column; gap: 14px; }
+.mem-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+.mem-title { font-size: 18px; font-weight: 600; color: var(--text); }
+.mem-sub { font-size: 11.5px; color: var(--text-muted); margin-top: 2px; }
+.mem-filters { display: flex; flex-wrap: wrap; gap: 6px; }
+.mem-filter--active { background: rgba(242, 159, 61, 0.18) !important; color: #f29f3d !important; border-color: rgba(242, 159, 61, 0.45) !important; }
+.mem-add { display: flex; gap: 8px; align-items: center; }
+.mem-select {
+  height: 36px; padding: 0 10px; border-radius: 8px;
+  background: var(--bg-elevated); border: 1px solid var(--border-strong); color: var(--text); font-size: 12.5px;
+}
+.mem-input {
+  flex: 1; width: 100%; height: 36px; padding: 0 12px; border-radius: 8px;
+  background: var(--bg-elevated); border: 1px solid var(--border-strong); color: var(--text); font-size: 13px;
+}
+.mem-input:focus { outline: none; border-color: #f29f3d; }
+.mem-list { display: flex; flex-direction: column; gap: 8px; }
+.mem-card {
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 12px;
+  padding: 12px 14px; border-radius: 10px;
+  background: var(--bg-elevated); border: 1px solid var(--border);
+}
+.mem-card__main { flex: 1; min-width: 0; }
+.mem-card__top { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
+.mem-badge {
+  font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em;
+  padding: 2px 7px; border-radius: 999px; background: rgba(91, 168, 247, 0.16); color: #5ba8f7;
+}
+.mem-badge[data-type="preference"] { background: rgba(242, 159, 61, 0.18); color: #f29f3d; }
+.mem-badge[data-type="decision"] { background: rgba(61, 214, 140, 0.18); color: #3dd68c; }
+.mem-badge[data-type="lesson"] { background: rgba(186, 139, 255, 0.18); color: #c79cff; }
+.mem-card__text { font-size: 13.5px; color: var(--text); line-height: 1.45; word-break: break-word; }
+.mem-card__actions { display: flex; gap: 6px; flex-shrink: 0; }
+.mem-extra-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; margin-top: 6px; }
+.mem-panel { background: var(--bg-elevated); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; }
+.mem-panel__title { font-size: 12px; font-weight: 600; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 8px; }
+.mem-panel__body { display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; color: var(--text); }

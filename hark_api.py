@@ -219,8 +219,55 @@ async def create_session(body: dict[str, Any]) -> dict[str, Any]:
 
 
 @router.get("/memory")
-async def get_memory() -> dict[str, Any]:
-    return await asyncio.to_thread(_core().memory_state)
+async def get_memory(q: str = "", mem_type: str = "", limit: int = 50) -> dict[str, Any]:
+    """Return HarkOS native SQLite memory items, stats, call digests, and quick captures."""
+    core = _core()
+    base = await asyncio.to_thread(core.memory_state)
+    store = core._memory().native_memory_store()
+    pmap = await asyncio.to_thread(core._memory()._personal_phonetic_map)
+    items = await asyncio.to_thread(store.search, q, mem_type=mem_type, limit=limit, dictionary=pmap)
+    stats = await asyncio.to_thread(store.stats)
+    digests = await asyncio.to_thread(core._memory().recent_call_digests, 8)
+    try:
+        from hark.tools.win_system import _quick_capture
+        captures = (await asyncio.to_thread(_quick_capture, "list")).get("items", [])
+    except Exception:
+        captures = []
+    return {
+        "ok": True,
+        **base,
+        "provider": "native",
+        "native_stats": stats,
+        "items": items,
+        "digests": digests,
+        "captures": captures,
+    }
+
+
+@router.post("/memory")
+async def post_memory(body: dict[str, Any]) -> dict[str, Any]:
+    """Save or supersede a typed record in HarkOS's native SQLite memory."""
+    payload = body if isinstance(body, dict) else {}
+    store = _core()._memory().native_memory_store()
+    res = await asyncio.to_thread(
+        store.remember,
+        str(payload.get("content") or ""),
+        mem_type=str(payload.get("type") or "fact"),
+        tags=str(payload.get("tags") or ""),
+        source=str(payload.get("source") or "ui"),
+        supersede_id=str(payload.get("supersede_id") or "") or None,
+    )
+    if res.get("refused") or "error" in res:
+        raise HttpError(400, str(res.get("reason") or res.get("error") or "Invalid memory"))
+    return {"ok": True, **res, "stats": await asyncio.to_thread(store.stats)}
+
+
+@router.delete("/memory/{mem_id}")
+async def delete_memory(mem_id: str) -> dict[str, Any]:
+    """Delete a record from HarkOS's native SQLite memory."""
+    store = _core()._memory().native_memory_store()
+    deleted = await asyncio.to_thread(store.forget, mem_id)
+    return {"ok": True, "deleted": bool(deleted), "id": mem_id, "stats": await asyncio.to_thread(store.stats)}
 
 
 @router.get("/memory/inventory")
