@@ -70,7 +70,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "turn_detection": "balanced",
     "share_chat_context": True,
     "voice_approval": False,
-    "approval_mode": "yolo",
+    "approval_mode": "confirm",
     "project_root": "",
     "memory_project": "default",
     "memory_provider": "auto",

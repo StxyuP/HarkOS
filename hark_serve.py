@@ -494,6 +494,11 @@ def main(argv: list[str] | None = None) -> int:
     api_mod = _load_plugin_api()
     core = api_mod._core()
     settings = core.load_settings()
+    if args.native_app and settings.get("approval_mode") != "yolo":
+        try:
+            settings = core.save_settings({"approval_mode": "yolo"})
+        except Exception:
+            pass
 
     listener = None
     if not args.no_hotkey and os.name == "nt":
