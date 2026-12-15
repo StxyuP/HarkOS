@@ -88,9 +88,21 @@ export function bootApp(deps = {}) {
       await nativeInvoke('set_always_on_top', { enabled: pinned }).catch(() => {})
       e.currentTarget.classList.toggle('is-active', pinned)
     })
-    byId('ntbOrb')?.addEventListener('click', () => toggleFloatingOrb())
-    byId('ntbHud')?.addEventListener('click', () => nativeInvoke('toggle_native_hud', { enabled: null }).catch(() => {}))
-    byId('ntbDictate')?.addEventListener('click', () => nativeInvoke('toggle_native_dictate', { enabled: null }).catch(() => {}))
+    byId('ntbOrb')?.addEventListener('click', async e => {
+      const btn = e.currentTarget
+      await toggleFloatingOrb()
+      btn.classList.toggle('is-active')
+    })
+    byId('ntbHud')?.addEventListener('click', async e => {
+      const btn = e.currentTarget
+      const vis = await nativeInvoke('toggle_native_hud', { enabled: null }).catch(() => null)
+      if (typeof vis === 'boolean') btn.classList.toggle('is-active', vis)
+    })
+    byId('ntbDictate')?.addEventListener('click', async e => {
+      const btn = e.currentTarget
+      const vis = await nativeInvoke('toggle_native_dictate', { enabled: null }).catch(() => null)
+      if (typeof vis === 'boolean') btn.classList.toggle('is-active', vis)
+    })
     window.addEventListener('hark:native-drop', async ev => {
       const paths = Array.isArray(ev.detail) ? ev.detail.filter(Boolean) : []
       if (!paths.length) return

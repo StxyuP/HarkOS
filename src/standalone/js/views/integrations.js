@@ -344,9 +344,9 @@ export function createIntegrationsView(ctx) {
         `  <span class="badge mono">${esc(bMode)}</span>` +
         `</div>` +
         `<select class="field-select" id="kvBrainMode">` +
-        `  <option value="auto"${bMode === 'auto' ? ' selected' : ''}>Auto (Use Gemini Pool)</option>` +
+        `  <option value="auto"${bMode === 'auto' ? ' selected' : ''}>Auto (Gemini API Keys)</option>` +
         `  <option value="openai_compat"${bMode === 'openai_compat' ? ' selected' : ''}>9router / OpenAI-Compatible API</option>` +
-        `  <option value="gemini"${bMode === 'gemini' ? ' selected' : ''}>Gemini Pool Only</option>` +
+        `  <option value="gemini"${bMode === 'gemini' ? ' selected' : ''}>Gemini API Keys Only</option>` +
         `</select>` +
         `<input type="text" class="field-input mono" id="kvBrainUrl" value="${esc(s.brain_base_url || '')}" placeholder="Base URL (e.g. http://127.0.0.1:20128/v1)" />` +
         `<div class="inline-form">` +
@@ -381,7 +381,7 @@ export function createIntegrationsView(ctx) {
         : '<div class="empty-state empty-state--compact">No pool keys added yet. Add multiple Gemini keys below so HarkOS rotates around rate limits automatically.</div>'
       el.poolKeysCard.innerHTML =
         `<div class="card__top">` +
-        `  <span class="card__title">Gemini Rotation Key Pool</span>` +
+        `  <span class="card__title">API Keys (Unlimited BYOK)</span>` +
         `  <span class="badge mono">${entries.length} key${entries.length === 1 ? '' : 's'}</span>` +
         `</div>` +
         rowsHtml +

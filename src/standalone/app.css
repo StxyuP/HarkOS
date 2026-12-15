@@ -2712,3 +2712,20 @@ html[data-native-app="true"] .app-shell { height: 100vh !important; min-height: 
   .ambient-pill--topbar { display: none !important; }
   .view { padding: 16px 24px 32px !important; }
 }
+
+/* ── Balanced View Containers & Card Rhythm ──────────────────────────────────────────────────── */
+.page-shell,
+.settings-shell,
+.tools-shell,
+.activity-shell,
+.dictate-shell {
+  max-width: 1020px !important;
+  margin-left: auto !important;
+  margin-right: auto !important;
+  padding: 20px 24px 48px !important;
+}
+.card, .key-card, .panel {
+  padding: 16px 18px !important;
+  border-radius: 12px !important;
+}
+.card-grid { gap: 14px !important; }
