@@ -86,15 +86,15 @@
 </head>
 <body>
   <div class="stage" id="stage" data-mood="idle">
-    <div class="orb-shell" id="orbShell" data-tauri-drag-region title="Click: Pulse · Right-click: Actions · Drag: Move · Drop file">
+    <div class="orb-shell" id="orbShell" data-tauri-drag-region title="คลิก: Pulse · คลิกขวา: เมนูลัด · ลาก: ย้าย · Esc: ซ่อน">
       <canvas id="orbCanvas"></canvas>
     </div>
 
     <div class="radial">
-      <button type="button" class="rad-btn rad-top" id="radTalk">🎙 Talk</button>
-      <button type="button" class="rad-btn rad-right" id="radAsk">👁 Ask</button>
-      <button type="button" class="rad-btn rad-bottom" id="radHud">⌨ HUD</button>
-      <button type="button" class="rad-btn rad-left" id="radListen">🎧 PC</button>
+      <button type="button" class="rad-btn rad-top" id="radTalk" title="เปิดหน้าหลัก HarkOS">🎙 Talk</button>
+      <button type="button" class="rad-btn rad-right" id="radAsk" title="ชี้แล้วถาม (Point & Ask)">👁 Ask</button>
+      <button type="button" class="rad-btn rad-bottom" id="radHud" title="เปิด/ปิด Mini HUD (Alt+Space)">⌨ HUD</button>
+      <button type="button" class="rad-btn rad-left" id="radListen" title="ฟังเสียงคอมพิวเตอร์ 10 วินาที">🎧 PC</button>
     </div>
 
     <div class="pill-bar" id="pillBar">Ready</div>
@@ -151,19 +151,33 @@
 
     let mood = 'idle', pct = 0, hovered = false;
     let ptrX = 0, ptrY = 0, curX = 0, curY = 0;
-    let shock = 0, lastFrame = 0, t = 0, rafId = 0;
+    let shock = 0, lastFrame = 0, t = 0, rafId = 0, idleFrameTimer = 0;
 
-    function triggerShock() { shock = 1.0; }
+    function triggerShock() { shock = 1.0; ensureLoop(); }
+
+    function isActiveAnim() {
+      return mood !== 'idle' || hovered || shock > 0.01 ||
+        Math.abs(ptrX - curX) > 0.01 || Math.abs(ptrY - curY) > 0.01;
+    }
+
+    function scheduleNextFrame() {
+      if (document.hidden) return;
+      if (isActiveAnim()) {
+        rafId = requestAnimationFrame(drawFrame);
+      } else {
+        // Ultra-low CPU idle governor: ~15 FPS awake idle, ~8 FPS when dimmed
+        const delay = stage.classList.contains('is-dim') ? 125 : 66;
+        idleFrameTimer = setTimeout(() => {
+          idleFrameTimer = 0;
+          if (!document.hidden) rafId = requestAnimationFrame(drawFrame);
+        }, delay);
+      }
+    }
 
     function drawFrame(now) {
       rafId = 0;
       if (document.hidden) return;
-      const targetInterval = (mood === 'idle' && !hovered && shock <= 0.01) ? 50 : 16;
-      if (lastFrame && (now - lastFrame) < targetInterval) {
-        rafId = requestAnimationFrame(drawFrame);
-        return;
-      }
-      const dt = lastFrame ? Math.min(0.06, (now - lastFrame) / 1000) : 0.016;
+      const dt = lastFrame ? Math.min(0.15, (now - lastFrame) / 1000) : 0.016;
       lastFrame = now;
       const speed = mood === 'working' ? 2.1 : (mood === 'listening' ? 1.5 : 0.55);
       t += dt * speed;
@@ -302,14 +316,22 @@
       }
       ctx.restore();
 
-      rafId = requestAnimationFrame(drawFrame);
+      scheduleNextFrame();
     }
 
     function ensureLoop() {
-      if (!rafId && !document.hidden) rafId = requestAnimationFrame(drawFrame);
+      if (document.hidden) return;
+      if (idleFrameTimer) { clearTimeout(idleFrameTimer); idleFrameTimer = 0; }
+      if (!rafId) rafId = requestAnimationFrame(drawFrame);
     }
     document.addEventListener('visibilitychange', () => {
-      if (!document.hidden) { lastFrame = 0; ensureLoop(); }
+      if (document.hidden) {
+        if (idleFrameTimer) { clearTimeout(idleFrameTimer); idleFrameTimer = 0; }
+        if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
+      } else {
+        lastFrame = 0;
+        ensureLoop();
+      }
     });
     window.addEventListener('mousemove', e => {
       const rect = shell.getBoundingClientRect();
@@ -352,15 +374,30 @@
       setOrbState('approval', 100, '');
     }
 
+    async function readErr(res, fallback) {
+      try {
+        const body = await res.json();
+        return (body && body.result && body.result.error) || (body && body.error) || `${fallback} (${res.status})`;
+      } catch (_) {
+        return `${fallback} (${res.status})`;
+      }
+    }
+
     async function answerApproval(approve) {
       const id = pendingApprovalId;
       pendingApprovalId = null;
       approvalBar.classList.remove('visible');
       if (!id) return setOrbState('idle', 0, '');
       try {
-        await window.harkNativePost(`${API}/approvals/answer`, { approval_id: id, approve });
-      } catch (_) {}
-      setOrbState(approve ? 'done' : 'idle', approve ? 100 : 0, approve ? 'Approved' : '');
+        const r = await window.harkNativePost(`${API}/approvals/answer`, { approval_id: id, approve });
+        if (!r.ok) {
+          setOrbState('error', 100, await readErr(r, 'Approval failed'));
+          return;
+        }
+        setOrbState(approve ? 'done' : 'idle', approve ? 100 : 0, approve ? 'อนุมัติแล้ว · Approved' : 'ยกเลิกแล้ว');
+      } catch (_) {
+        setOrbState('error', 100, 'เชื่อมต่อไม่สำเร็จ · Offline');
+      }
     }
 
     document.getElementById('apApprove').addEventListener('click', () => answerApproval(true));
@@ -368,7 +405,16 @@
     shell.addEventListener('click', () => { triggerShock(); wake(); ensureLoop(); });
     shell.addEventListener('contextmenu', e => { e.preventDefault(); wake(); stage.classList.toggle('radial-open'); });
     shell.addEventListener('dblclick', () => stage.classList.toggle('radial-open'));
-    window.addEventListener('keydown', e => { if (e.key === 'Escape') stage.classList.remove('radial-open'); });
+    window.addEventListener('keydown', e => {
+      if (e.key !== 'Escape') return;
+      if (stage.classList.contains('radial-open')) {
+        stage.classList.remove('radial-open');
+      } else if (approvalBar.classList.contains('visible')) {
+        answerApproval(false);
+      } else {
+        invoke('toggle_native_orb', { enabled: false });
+      }
+    });
 
     document.getElementById('radTalk').addEventListener('click', () => { stage.classList.remove('radial-open'); invoke('show_main_window'); });
     document.getElementById('radHud').addEventListener('click', () => { stage.classList.remove('radial-open'); invoke('toggle_native_hud', { enabled: null }); });
@@ -377,26 +423,29 @@
       setOrbState('working', 45, 'Point & Ask…');
       try {
         const r = await window.harkNativePost(`${API}/orb/point_ask`, {});
-        setOrbState(r.ok ? 'done' : 'error', 100, r.ok ? 'Captured cursor' : 'Point & Ask error');
-      } catch (_) { setOrbState('error', 100, 'Offline'); }
+        if (r.ok) setOrbState('done', 100, 'จับพิกัดแล้ว · Captured');
+        else setOrbState('error', 100, await readErr(r, 'Point & Ask error'));
+      } catch (_) { setOrbState('error', 100, 'เชื่อมต่อไม่สำเร็จ · Offline'); }
     });
     document.getElementById('radListen').addEventListener('click', async () => {
       stage.classList.remove('radial-open');
-      setOrbState('listening', 50, 'Listening to PC audio…');
+      setOrbState('listening', 50, 'กำลังฟังเสียง PC…');
       try {
         const r = await window.harkNativePost(`${API}/tool`, { name: 'act', args: { action: 'system', op: 'listen_audio', value: 10 } });
-        setOrbState(r.ok ? 'done' : 'error', 100, r.ok ? 'PC audio summarized' : 'Audio unavailable');
-      } catch (_) { setOrbState('error', 100, 'Offline'); }
+        if (r.ok) setOrbState('done', 100, 'สรุปเสียง PC แล้ว');
+        else setOrbState('error', 100, await readErr(r, 'Audio unavailable'));
+      } catch (_) { setOrbState('error', 100, 'เชื่อมต่อไม่สำเร็จ · Offline'); }
     });
 
     window.addEventListener('hark:native-drop', async ev => {
       const paths = Array.isArray(ev.detail) ? ev.detail.filter(Boolean) : [];
       if (!paths.length) return;
-      setOrbState('working', 40, `Reading ${paths.length} file(s)…`);
+      setOrbState('working', 40, `กำลังอ่าน ${paths.length} ไฟล์…`);
       try {
         const r = await window.harkNativePost(`${API}/orb/drop`, { paths });
-        setOrbState(r.ok ? 'done' : 'error', 100, r.ok ? `Dropped ${paths.length} file(s)` : 'Drop failed');
-      } catch (_) { setOrbState('error', 100, 'Drop error'); }
+        if (r.ok) setOrbState('done', 100, `รับไฟล์แล้ว (${paths.length})`);
+        else setOrbState('error', 100, await readErr(r, 'Drop failed'));
+      } catch (_) { setOrbState('error', 100, 'Drop error · Offline'); }
     });
 
     try {

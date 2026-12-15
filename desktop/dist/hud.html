@@ -27,6 +27,7 @@
       cursor: grab; user-select: none;
     }
     .hud__brand { display: flex; align-items: center; gap: 8px; font-size: 12.5px; font-weight: 600; }
+    .hud__brand > * { pointer-events: none; }
     .phase {
       font-family: "JetBrains Mono", monospace; font-size: 10px; font-weight: 600;
       padding: 2px 8px; border-radius: 999px; letter-spacing: 0.05em;
@@ -70,6 +71,7 @@
       background: #e8a849; color: #14110b; font-size: 12px; font-weight: 600; cursor: pointer;
     }
     .hud__send:hover { filter: brightness(1.06); }
+    .hud__send:disabled { opacity: 0.55; cursor: wait; }
   </style>
 </head>
 <body>
@@ -80,17 +82,17 @@
         <span class="phase" id="phase" data-phase="idle">READY</span>
       </div>
       <div class="hud__actions">
-        <button type="button" class="hud__stealth" id="stealthBtn" data-on="false" title="Hide HarkOS from screen share (Cluely-style Stealth)">Stealth</button>
-        <button type="button" class="hud__close" id="closeBtn" title="Hide (Esc)">&times;</button>
+        <button type="button" class="hud__stealth" id="stealthBtn" data-on="false" title="ซ่อน HarkOS จากการแชร์หน้าจอ (Zoom/Meet/OBS)">Stealth</button>
+        <button type="button" class="hud__close" id="closeBtn" title="ซ่อน (Esc)">&times;</button>
       </div>
     </div>
     <div class="hud__card">
-      <div class="hud__step" id="step">Ready for voice or quick command</div>
-      <div class="hud__detail" id="detail">Press Alt+Space anytime to toggle · Alt+Shift+O for Floating Orb</div>
+      <div class="hud__step" id="step">พร้อมรับคำสั่งเสียงหรือคำสั่งด่วน · Ready</div>
+      <div class="hud__detail" id="detail">Alt+Space เปิด/ปิด HUD · Alt+Shift+O Floating Orb · Esc ซ่อน</div>
     </div>
     <form class="hud__bar" id="cmdForm">
-      <input class="hud__input" id="cmdInput" type="text" placeholder="Type command (snap left, volume 50, battery, open brave)..." autocomplete="off" />
-      <button class="hud__send" type="submit">Run</button>
+      <input class="hud__input" id="cmdInput" type="text" placeholder="พิมพ์คำสั่ง (snap left, volume 50, battery, open brave)..." autocomplete="off" />
+      <button class="hud__send" id="sendBtn" type="submit">Run</button>
     </form>
   </div>
   <script src="native_api.js"></script>
@@ -99,20 +101,30 @@
     const stepEl = document.getElementById('step');
     const detailEl = document.getElementById('detail');
     const inputEl = document.getElementById('cmdInput');
+    const sendBtn = document.getElementById('sendBtn');
     const hideHud = () => window.__TAURI_INTERNALS__?.invoke('toggle_native_hud', { enabled: false }).catch(() => {});
     const stealthBtn = document.getElementById('stealthBtn');
+
+    function syncStealthUI(on) {
+      const active = Boolean(on);
+      stealthBtn.dataset.on = active ? 'true' : 'false';
+      stealthBtn.textContent = active ? 'Stealth ON' : 'Stealth';
+    }
 
     async function setStealth(enabled) {
       try {
         const active = await window.__TAURI_INTERNALS__?.invoke('set_stealth_mode', { enabled });
+        syncStealthUI(active);
         const on = Boolean(active);
-        stealthBtn.dataset.on = on ? 'true' : 'false';
-        stealthBtn.textContent = on ? 'Stealth ON' : 'Stealth';
-        setPhase('done', on ? 'Stealth ON' : 'Stealth OFF', on ? 'Hidden from Zoom/Meet/OBS screen share' : 'Visible in screen capture again');
+        setPhase('done', on ? 'Stealth ON' : 'Stealth OFF', on ? 'ซ่อนจากการแชร์หน้าจอแล้ว · Hidden from Zoom/Meet/OBS' : 'แสดงบนการแชร์หน้าจอตามปกติ · Visible again');
       } catch (err) {
         setPhase('error', 'Stealth unavailable', String(err?.message || err || 'Requires native Tauri app'));
       }
     }
+
+    window.__TAURI_INTERNALS__?.invoke('get_stealth_mode').then(syncStealthUI).catch(() => {});
+    window.addEventListener('hark:stealth-changed', e => syncStealthUI(e.detail));
+    window.addEventListener('focus', () => inputEl.focus());
 
     stealthBtn.addEventListener('click', () => setStealth(null));
     document.getElementById('closeBtn').addEventListener('click', hideHud);
@@ -149,6 +161,7 @@
         return;
       }
       setPhase('working', 'Running command…', q);
+      sendBtn.disabled = true;
       try {
         const res = await window.harkNativePost('http://127.0.0.1:7865/api/plugins/hark/quick', { text: q, fallback_open: true });
         const body = await res.json().catch(() => ({}));
@@ -160,6 +173,8 @@
         }
       } catch (err) {
         setPhase('error', 'Connection error', String(err.message || err));
+      } finally {
+        sendBtn.disabled = false;
       }
     });
   </script>

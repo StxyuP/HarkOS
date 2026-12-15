@@ -10,10 +10,11 @@
     html, body {
       height: 100%; width: 100%;
       background: #060810; color: #F1ECDF;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "IBM Plex Sans Thai", Roboto, sans-serif;
       display: grid; place-items: center; overflow: hidden;
+      user-select: none; -webkit-user-select: none;
     }
-    .wrap { display: flex; flex-direction: column; align-items: center; gap: 18px; }
+    .wrap { display: flex; flex-direction: column; align-items: center; gap: 18px; pointer-events: none; }
     .orb {
       width: 72px; height: 72px; border-radius: 50%;
       background: radial-gradient(circle at 35% 30%, #1D2130 0%, #07090E 68%, #030407 100%);
@@ -29,11 +30,11 @@
     .sub { font-size: 13px; color: #9a968e; }
   </style>
 </head>
-<body>
+<body data-tauri-drag-region>
   <div class="wrap">
     <div class="orb"></div>
     <div class="title">HarkOS</div>
-    <div id="status" class="sub">Starting local voice engine...</div>
+    <div id="status" class="sub">กำลังเริ่มระบบเสียง... · Starting local voice engine</div>
   </div>
   <script>
     const TARGET = "http://127.0.0.1:7865/";
@@ -51,9 +52,12 @@
         }
       } catch (_) {}
       if (tries === 20) {
-        statusEl.textContent = "Waiting for HarkOS backend on 127.0.0.1:7865...";
+        statusEl.textContent = "กำลังรอเซิร์ฟเวอร์ HarkOS ที่ 127.0.0.1:7865...";
+      } else if (tries === 60) {
+        statusEl.textContent = "กำลังเริ่มระบบช้ากว่าปกติ · Waiting for engine on 127.0.0.1:7865...";
       }
-      setTimeout(poll, 120);
+      const delay = tries < 30 ? 140 : (tries < 80 ? 350 : 800);
+      setTimeout(poll, delay);
     }
     poll();
   </script>

@@ -33,6 +33,9 @@
     }
     .pill[data-phase="working"] .dot { background: #5ba8f7; box-shadow: 0 0 10px rgba(91, 168, 247, 0.75); }
     .pill[data-phase="done"] .dot { background: #3dd68c; box-shadow: 0 0 10px rgba(61, 214, 140, 0.7); }
+    .pill[data-phase="error"] .dot { background: #f16a6a; box-shadow: 0 0 10px rgba(241, 106, 106, 0.75); }
+    .pill[data-phase="error"] .badge { color: #f16a6a; }
+    .dot, .badge, .text { pointer-events: none; }
     @keyframes recPulse { 0%, 100% { transform: scale(0.9); opacity: 0.75; } 50% { transform: scale(1.2); opacity: 1; } }
     .badge {
       font-family: "JetBrains Mono", "Consolas", monospace;
@@ -55,8 +58,8 @@
   <div class="pill" id="pill" data-phase="idle" data-tauri-drag-region>
     <span class="dot"></span>
     <span class="badge" id="badge">READY</span>
-    <span class="text" id="text">Alt+Shift+D · Dictate ready</span>
-    <button type="button" class="close" id="closeBtn" title="Hide (Esc)">&times;</button>
+    <span class="text" id="text">Alt+Shift+D · พร้อมรับเสียง (Dictate)</span>
+    <button type="button" class="close" id="closeBtn" title="ซ่อน (Esc)">&times;</button>
   </div>
   <script>
     const pill = document.getElementById('pill');

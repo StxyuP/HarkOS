@@ -1,6 +1,6 @@
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
-use std::net::TcpStream;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream};
 use std::path::PathBuf;
 use std::process::{Child, Command};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -41,11 +41,8 @@ const HARK_PORT: u16 = 7865;
 struct BackendChild(Mutex<Option<Child>>);
 
 fn is_backend_listening() -> bool {
-    TcpStream::connect_timeout(
-        &format!("127.0.0.1:{}", HARK_PORT).parse().unwrap(),
-        Duration::from_millis(120),
-    )
-    .is_ok()
+    let addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), HARK_PORT);
+    TcpStream::connect_timeout(&addr, Duration::from_millis(120)).is_ok()
 }
 
 fn find_hark_serve() -> Option<PathBuf> {
@@ -114,10 +111,12 @@ fn ensure_writable_data_dir() -> Option<PathBuf> {
             candidates.push(dir.join("data"));
         }
     }
+    candidates.push(std::env::temp_dir().join("HarkOS"));
+    let probe_name = format!(".write_probe_{}", std::process::id());
     for dir in candidates {
         let wv2 = dir.join("wv2");
         if std::fs::create_dir_all(&wv2).is_ok() {
-            let probe = wv2.join(".write_probe");
+            let probe = wv2.join(&probe_name);
             if std::fs::write(&probe, b"ok").is_ok() {
                 let _ = std::fs::remove_file(&probe);
                 return Some(dir);
@@ -140,7 +139,13 @@ fn spawn_backend() -> Option<Child> {
             .env("HARK_NATIVE_TOKEN", native_token())
             .current_dir(&workdir);
         if let Some(data_dir) = ensure_writable_data_dir() {
-            cmd.env("TEMP", &data_dir).env("TMP", &data_dir);
+            let tmp_dir = data_dir.join("tmp");
+            let env_tmp = if std::fs::create_dir_all(&tmp_dir).is_ok() {
+                tmp_dir
+            } else {
+                data_dir
+            };
+            cmd.env("TEMP", &env_tmp).env("TMP", &env_tmp);
         }
         #[cfg(target_os = "windows")]
         {
@@ -173,16 +178,29 @@ fn spawn_backend() -> Option<Child> {
 }
 
 fn stop_backend(state: &BackendChild) {
-    if let Ok(mut guard) = state.0.lock() {
-        if let Some(mut child) = guard.take() {
-            let _ = child.kill();
-            let _ = child.wait();
+    let mut guard = match state.0.lock() {
+        Ok(g) => g,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+    if let Some(mut child) = guard.take() {
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            let pid = child.id().to_string();
+            let _ = Command::new("taskkill")
+                .args(["/PID", &pid, "/T", "/F"])
+                .creation_flags(CREATE_NO_WINDOW)
+                .status();
         }
+        let _ = child.kill();
+        let _ = child.wait();
     }
 }
 
 fn show_main(app: &tauri::AppHandle) {
     if let Some(win) = app.get_webview_window("main") {
+        let _ = win.set_content_protected(STEALTH_MODE.load(Ordering::SeqCst));
         let _ = win.unminimize();
         let _ = win.show();
         let _ = win.set_focus();
@@ -208,6 +226,8 @@ fn set_window_visible(app: &tauri::AppHandle, label: &str, enabled: Option<bool>
         None => !win.is_visible().unwrap_or(false),
     };
     if next {
+        let _ = win.set_content_protected(STEALTH_MODE.load(Ordering::SeqCst));
+        let _ = win.unminimize();
         let _ = win.show();
         if focus {
             let _ = win.set_focus();
@@ -319,19 +339,31 @@ fn set_always_on_top(app: tauri::AppHandle, enabled: bool) -> Result<bool, Strin
 }
 
 fn apply_stealth(app: &tauri::AppHandle, enabled: bool) -> bool {
+    STEALTH_MODE.store(enabled, Ordering::SeqCst);
     for label in ["main", "orb", "hud", "dictate", "lasso", "quickpill"] {
         if let Some(win) = app.get_webview_window(label) {
             let _ = win.set_content_protected(enabled);
         }
     }
-    STEALTH_MODE.store(enabled, Ordering::Relaxed);
+    if let Some(hud) = app.get_webview_window("hud") {
+        let js = format!(
+            "window.dispatchEvent(new CustomEvent('hark:stealth-changed', {{ detail: {} }}))",
+            enabled
+        );
+        let _ = hud.eval(&js);
+    }
     enabled
 }
 
 #[tauri::command]
 fn set_stealth_mode(app: tauri::AppHandle, enabled: Option<bool>) -> bool {
-    let next = enabled.unwrap_or_else(|| !STEALTH_MODE.load(Ordering::Relaxed));
+    let next = enabled.unwrap_or_else(|| !STEALTH_MODE.load(Ordering::SeqCst));
     apply_stealth(&app, next)
+}
+
+#[tauri::command]
+fn get_stealth_mode() -> bool {
+    STEALTH_MODE.load(Ordering::SeqCst)
 }
 
 #[tauri::command]
@@ -343,7 +375,7 @@ fn get_native_token() -> String {
 fn get_desktop_runtime() -> serde_json::Value {
     serde_json::json!({
         "native": true,
-        "version": "0.2.0",
+        "version": env!("CARGO_PKG_VERSION"),
         "port": HARK_PORT,
         "bundled_engine": find_bundled_engine().is_some()
     })
@@ -382,6 +414,7 @@ pub fn run() {
             window_hide,
             set_always_on_top,
             set_stealth_mode,
+            get_stealth_mode,
             get_native_token,
             get_desktop_runtime,
             get_system_audio_info
@@ -400,20 +433,22 @@ pub fn run() {
             let app_handle_wd = app.handle().clone();
             std::thread::spawn(move || loop {
                 std::thread::sleep(Duration::from_secs(5));
-                if SHUTTING_DOWN.load(Ordering::Relaxed) {
+                if SHUTTING_DOWN.load(Ordering::SeqCst) {
                     break;
                 }
                 if is_backend_listening() {
                     continue;
                 }
-                if let Ok(mut guard) = app_handle_wd.state::<BackendChild>().0.lock() {
-                    let needs_restart = match guard.as_mut() {
-                        Some(c) => matches!(c.try_wait(), Ok(Some(_))),
-                        None => true,
-                    };
-                    if needs_restart && !SHUTTING_DOWN.load(Ordering::Relaxed) {
-                        *guard = spawn_backend();
-                    }
+                let mut guard = match app_handle_wd.state::<BackendChild>().0.lock() {
+                    Ok(g) => g,
+                    Err(poisoned) => poisoned.into_inner(),
+                };
+                let needs_restart = match guard.as_mut() {
+                    Some(c) => matches!(c.try_wait(), Ok(Some(_))),
+                    None => true,
+                };
+                if needs_restart && !SHUTTING_DOWN.load(Ordering::SeqCst) {
+                    *guard = spawn_backend();
                 }
             });
 
@@ -471,11 +506,11 @@ pub fn run() {
                             "quickpill" => { let _ = set_window_visible(app, "quickpill", None, true); }
                             "snip" => { let _ = start_region_snip(app.clone()); }
                             "stealth" => {
-                                let next = !STEALTH_MODE.load(Ordering::Relaxed);
+                                let next = !STEALTH_MODE.load(Ordering::SeqCst);
                                 apply_stealth(app, next);
                             }
                             "quit" => {
-                                SHUTTING_DOWN.store(true, Ordering::Relaxed);
+                                SHUTTING_DOWN.store(true, Ordering::SeqCst);
                                 stop_backend(&app.state::<BackendChild>());
                                 app.exit(0);
                             }
@@ -504,6 +539,9 @@ pub fn run() {
         .on_window_event(|window, event| match event {
             WindowEvent::CloseRequested { api, .. } => {
                 api.prevent_close();
+                if window.label() == "lasso" {
+                    let _ = window.set_ignore_cursor_events(true);
+                }
                 let _ = window.hide();
             }
             WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. })
@@ -530,7 +568,7 @@ pub fn run() {
 
     app.run(|app_handle, event| {
         if let RunEvent::Exit = event {
-            SHUTTING_DOWN.store(true, Ordering::Relaxed);
+            SHUTTING_DOWN.store(true, Ordering::SeqCst);
             stop_backend(&app_handle.state::<BackendChild>());
         }
     });

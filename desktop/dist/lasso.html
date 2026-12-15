@@ -92,10 +92,19 @@
       position: fixed; border: 2px solid var(--amber); background: rgba(242, 159, 61, 0.14);
       border-radius: 6px; pointer-events: none; display: none;
     }
+    .snip-hint {
+      position: fixed; top: 18px; left: 50%; transform: translateX(-50%);
+      background: var(--midnight); border: 1px solid rgba(242, 159, 61, 0.45);
+      border-radius: 999px; padding: 6px 14px; font-size: 12px; color: var(--ink);
+      box-shadow: 0 12px 28px rgba(0, 0, 0, 0.55); pointer-events: none;
+    }
   </style>
 </head>
 <body>
-  <div class="snip-layer" id="snipLayer"><div class="snip-rect" id="snipRect"></div></div>
+  <div class="snip-layer" id="snipLayer">
+    <div class="snip-hint">ลากคลุมพื้นที่เพื่อ OCR · Drag to snip · Esc ยกเลิก</div>
+    <div class="snip-rect" id="snipRect"></div>
+  </div>
   <div class="fly-orb" id="flyOrb"></div>
   <div class="lasso-box" id="lassoBox"></div>
   <div class="callout" id="callout">
@@ -191,8 +200,40 @@
       invoke('end_region_snip');
       if (cancel || !box || Math.abs(box.x2 - box.x1) < 16 || Math.abs(box.y2 - box.y1) < 16) return;
       const val = `${Math.round(Math.min(box.x1, box.x2))},${Math.round(Math.min(box.y1, box.y2))},${Math.round(Math.max(box.x1, box.x2))},${Math.round(Math.max(box.y1, box.y2))}`;
-      setTimeout(() => {
-        window.harkNativePost('http://127.0.0.1:7865/api/plugins/hark/tool', { name: 'act', args: { action: 'system', op: 'region_ocr', value: val } }).catch(() => {});
+      setTimeout(async () => {
+        try {
+          const res = await window.harkNativePost('http://127.0.0.1:7865/api/plugins/hark/tool', {
+            name: 'act',
+            args: { action: 'system', op: 'region_ocr', value: val }
+          });
+          const body = await res.json().catch(() => ({}));
+          const errMsg = (!res.ok && (body.error || `HTTP ${res.status}`))
+            || (body.result && body.result.error)
+            || (body.ok === false && body.error);
+          if (errMsg) {
+            showLasso({
+              x: Math.min(box.cx1, box.cx2),
+              y: Math.min(box.cy1, box.cy2),
+              w: Math.abs(box.cx2 - box.cx1),
+              h: Math.abs(box.cy2 - box.cy1),
+              mode: 'point',
+              label: 'Region OCR ผิดพลาด',
+              note: String(errMsg).slice(0, 140),
+              duration_ms: 4000
+            });
+          }
+        } catch (err) {
+          showLasso({
+            x: Math.min(box.cx1, box.cx2),
+            y: Math.min(box.cy1, box.cy2),
+            w: Math.abs(box.cx2 - box.cx1),
+            h: Math.abs(box.cy2 - box.cy1),
+            mode: 'point',
+            label: 'เชื่อมต่อไม่สำเร็จ · Offline',
+            note: String(err?.message || err || 'Cannot reach HarkOS backend'),
+            duration_ms: 4000
+          });
+        }
       }, 90);
     }
 
@@ -201,14 +242,22 @@
       snipRect.style.display = 'none';
       snipLayer.classList.add('active');
     });
-    window.addEventListener('keydown', e => { if (e.key === 'Escape' && snipLayer.classList.contains('active')) finishSnip(true); });
+    window.addEventListener('keydown', e => {
+      if (e.key !== 'Escape') return;
+      if (snipLayer.classList.contains('active')) finishSnip(true);
+      else clearLasso();
+    });
     snipLayer.addEventListener('mousedown', e => {
-      snipStart = { x1: e.screenX, y1: e.screenY, x2: e.screenX, y2: e.screenY, cx1: e.clientX, cy1: e.clientY };
+      snipStart = {
+        x1: e.screenX, y1: e.screenY, x2: e.screenX, y2: e.screenY,
+        cx1: e.clientX, cy1: e.clientY, cx2: e.clientX, cy2: e.clientY
+      };
       snipRect.style.display = 'block';
     });
     snipLayer.addEventListener('mousemove', e => {
       if (!snipStart) return;
       snipStart.x2 = e.screenX; snipStart.y2 = e.screenY;
+      snipStart.cx2 = e.clientX; snipStart.cy2 = e.clientY;
       const l = Math.min(snipStart.cx1, e.clientX), t = Math.min(snipStart.cy1, e.clientY);
       snipRect.style.left = `${l}px`; snipRect.style.top = `${t}px`;
       snipRect.style.width = `${Math.abs(e.clientX - snipStart.cx1)}px`;
