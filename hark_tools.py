@@ -62,25 +62,8 @@ def _local_tts_voice() -> str:
 
 
 def _dictate_remove_term_sync(dict_obj: Any, spoken: str) -> dict[str, Any]:
-    """Remove one dictionary term under the dictionary's own lock (mirrors the HTTP route)."""
-    key = str(spoken or "").strip()
-    with dict_obj._lock:
-        data = dict_obj.load()
-        pmap = data.get("phonetic_map") or {}
-        aliases = data.get("aliases") or {}
-        removed = False
-        if key in pmap:
-            pmap.pop(key, None)
-            removed = True
-        if key in aliases:
-            aliases.pop(key, None)
-            removed = True
-        if not removed:
-            raise KeyError(f"No dictionary entry for '{key}'")
-        data["phonetic_map"] = pmap
-        data["aliases"] = aliases
-        dict_obj.save(data)
-        return data
+    """Remove one entry via the dictionary itself (single owner of the logic)."""
+    return dict_obj.remove_term(spoken)
 
 
 def _dictate_mutating(args: dict[str, Any], _ctx: dict[str, Any]) -> bool:
@@ -108,6 +91,10 @@ def _remember_validate(args: dict[str, Any], _ctx: Any) -> Optional[dict[str, An
 
 def _dictate_validate(args: dict[str, Any], _ctx: Any) -> Optional[dict[str, Any]]:
     action = str((args or {}).get("action") or "").strip().lower()
+    if action == "dictionary_add":
+        kind = str((args or {}).get("kind") or "term").strip().lower()
+        if kind not in ("term", "alias"):
+            return _invalid("dictate", "dictionary_add kind must be 'term' or 'alias'.")
     if action not in _VALID_DICTATE_ACTIONS:
         return _invalid("dictate", f"dictate action must be one of: {', '.join(sorted(_VALID_DICTATE_ACTIONS))}.")
     if action == "dictionary_add":
@@ -481,8 +468,14 @@ def v3_dictate(args: dict[str, Any], _context: Optional[dict[str, Any]] = None) 
         canonical = str((args or {}).get("canonical") or "").strip()
         if not spoken or not canonical:
             return {"error": "spoken and canonical are required to teach a dictionary term."}
+        kind = str((args or {}).get("kind") or "term").strip().lower()
+        if kind == "alias":
+            res = eng.dictionary.learn_alias(spoken, canonical, explicit_fix=True)
+            if not res.get("promoted"):
+                return {"error": f"Could not teach alias '{spoken}': {res.get('reason', 'invalid_or_junk')}"}
+            return {"status": "added", "kind": "alias", "spoken": spoken, "target": canonical}
         eng.dictionary.add_term(spoken, canonical)
-        return {"status": "added", "spoken": spoken, "canonical": canonical}
+        return {"status": "added", "kind": "term", "spoken": spoken, "canonical": canonical}
     if action == "dictionary_remove":
         spoken = str((args or {}).get("spoken") or "").strip()
         if not spoken:
@@ -534,13 +527,14 @@ def register_core_tools(core: Any) -> None:
         default_enabled=True,
         group="dictate",
         routing_hint="Search past dictations, or teach/show/remove dictionary terms by voice.",
-        description="Search dictate history; dictionary_add/list/remove teach spoken-to-canonical terms.",
+        description="Search dictate history; dictionary_add teaches a term (kind=term, replaces the spoken form in transcripts) or an alias (kind=alias, for path/app lookup); dictionary_list shows terms, dictionary_remove deletes one.",
         properties={
             "action": {**_S, "enum": ["history", "dictionary_add", "dictionary_list", "dictionary_remove"]},
             "query": {**_S},
             "mode": {**_S, "enum": sorted(_core().DICTATE_MODES)},
             "spoken": {**_S},
             "canonical": {**_S},
+            "kind": {**_S, "enum": ["term", "alias"]},
             "limit": {"type": "INTEGER"},
         },
         required=("action",),
@@ -672,16 +666,6 @@ _VALID_MEDIA_ACTIONS: frozenset[str] = frozenset({
 })
 
 
-def _capture_evolution_incident(
-    tool: str, error: str, args: dict[str, Any], ctx: dict[str, Any],
-) -> None:
-    core = _core()
-    callback = getattr(core, "capture_evolution_incident", None) if core is not None else None
-    if callable(callback):
-        safe_args = {"__argument_keys": sorted(str(key)[:80] for key in (args or {}).keys())[:40]}
-        callback(tool, error, safe_args, ctx)
-
-
 class ToolRegistry(_BaseToolRegistry):
     """Thread-safe catalog + ToolPipeline registry sharing canonical ToolSpec."""
 
@@ -763,7 +747,6 @@ class ToolRegistry(_BaseToolRegistry):
                     approval_queue=_core_attr("APPROVAL_QUEUE"),
                     scope_store=_core_attr("APPROVAL_SCOPES"),
                     progress_bus=_core_attr("PROGRESS_BUS"),
-                    incident_callback=_capture_evolution_incident,
                 )
             return self._pipeline
 
@@ -1503,7 +1486,7 @@ def _register_builtin_desktop_tools() -> None:
         name="self_inspect",
         label="Checked hark status",
         group="system",
-        routing_hint="Inspect hark's live tools, workspace projects, quota, Brain, incidents, latency, or update allowlisted settings (turn_detection, primary_language, screen_look, voice, deep_think_voice, visual_widgets_mode).",
+        routing_hint="Inspect hark's live tools, workspace projects, quota, Brain, latency, or update allowlisted settings (turn_detection, primary_language, screen_look, voice, deep_think_voice, visual_widgets_mode).",
         description="Check status or safe setting.",
         properties={
             "action": {**_S, "enum": ["status", "configure"]},

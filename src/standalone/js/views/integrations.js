@@ -1,31 +1,7 @@
-/* hark v3 — View 4: Keys & Tools (Health Banner, Key Vault, MCP Manager, Native Engine & Capabilities) */
+/* hark v3 — View 4: Keys & Tools (Health Banner, Key Vault, MCP Manager & Capabilities) */
 
 import { api } from '../api.js'
 import { esc, state, toast } from '../state.js'
-
-const ENGINE_MODULES = [
-  {
-    key: 'memcore',
-    settingKey: 'trinity_memcore',
-    title: 'Native Memory',
-    desc: 'Long-term local memory that understands Thai/English terms and recalls past lessons before running tools.',
-    tag: 'memory'
-  },
-  {
-    key: 'skill_proof',
-    settingKey: 'trinity_skill_proof',
-    title: 'Skill Router',
-    desc: 'Selects matching guides automatically when running background tasks.',
-    tag: 'skills'
-  },
-  {
-    key: 'trimtok',
-    settingKey: 'trinity_trimtok',
-    title: 'Output Compactor',
-    desc: 'Trims huge command output while keeping every error line intact.',
-    tag: 'compactor'
-  }
-]
 
 const CORE_CAPABILITIES = [
   {
@@ -95,9 +71,7 @@ export function createIntegrationsView(ctx) {
     brainProviderCard: $('brainProviderCard'),
     statBrain: $('poolMode'),
     statPool: $('poolKeys'),
-    statTrinity: $('poolModel'),
     statMcp: $('poolMemory'),
-    trinityGrid: $('trinityGrid'),
     mcpName: $('mcpAddName'),
     mcpCmd: $('mcpAddCmd'),
     mcpArgs: $('mcpAddArgs'),
@@ -121,13 +95,11 @@ export function createIntegrationsView(ctx) {
 
   async function refresh() {
     try {
-      const [tr, mcp, reg, kv] = await Promise.all([
-        api.trinity().catch(() => null),
+      const [mcp, reg, kv] = await Promise.all([
         api.mcpList().catch(() => null),
         api.modelsRegistry().catch(() => null),
         api.keys().catch(() => null)
       ])
-      if (tr) state.trinity = tr.plugins || tr
       if (mcp) state.mcpServers = Array.isArray(mcp) ? mcp : (mcp.servers || mcp.items || [])
       if (reg) state.modelRegistry = reg
       if (kv) vaultData = kv
@@ -149,40 +121,8 @@ export function createIntegrationsView(ctx) {
     el.statPool.textContent = total > 0 ? `${avail}/${total} ready` : (st.configured ? '1 key' : 'No key')
     el.statPool.title = el.statPool.textContent
 
-    const tr = state.trinity || (st.trinity && (st.trinity.plugins || st.trinity)) || {}
-    const trKeys = ['memcore', 'skill_proof', 'trimtok']
-    const trActive = trKeys.filter(k => tr[k] && tr[k].enabled).length
-    const trAvail = trKeys.filter(k => tr[k] && tr[k].available).length
-    el.statTrinity.textContent = `${trActive}/${trAvail || 3} active`
-
     const servers = state.mcpServers || []
     el.statMcp.textContent = `${servers.length} server${servers.length === 1 ? '' : 's'}`
-  }
-
-  function renderTrinity() {
-    const st = state.status || {}
-    const s = st.settings || {}
-    const tr = state.trinity || (st.trinity && (st.trinity.plugins || st.trinity)) || {}
-
-    el.trinityGrid.innerHTML = ENGINE_MODULES.map(meta => {
-      const info = tr[meta.key] || {}
-      const avail = Boolean(info.available)
-      const on = s[meta.settingKey] !== false
-      const saved = info.saved_tokens || info.tokens_saved || 0
-      const statBadge = meta.key === 'trimtok' && saved
-        ? `<span class="tag mono">${Number(saved).toLocaleString()} tok saved</span>`
-        : `<span class="tag mono">${avail ? 'detected' : 'not installed'}</span>`
-      return (
-        `<article class="card">` +
-        `  <div class="card__top">` +
-        `    <span class="card__title"><span class="status-dot ${avail && on ? 'status-dot--live' : ''}"></span>${esc(meta.title)}</span>` +
-        `    <input type="checkbox" class="switch" data-trinity-key="${esc(meta.settingKey)}" aria-label="Toggle ${esc(meta.title)}"${on ? ' checked' : ''} />` +
-        `  </div>` +
-        `  <p class="card__desc">${esc(meta.desc)}</p>` +
-        `  <div class="card__tags"><span class="tag mono">${esc(meta.tag)}</span>${statBadge}</div>` +
-        `</article>`
-      )
-    }).join('')
   }
 
   function renderMcp() {
@@ -398,7 +338,6 @@ export function createIntegrationsView(ctx) {
     renderHealthBanner()
     renderKeyVault()
     renderForge()
-    renderTrinity()
     renderMcp()
     renderModelRegistry()
     renderCapabilities()
@@ -570,15 +509,6 @@ export function createIntegrationsView(ctx) {
     await ctx.loadStatus()
     await refresh()
     toast('Keys & Tools refreshed')
-  })
-
-  el.trinityGrid.addEventListener('change', e => {
-    const sw = e.target.closest('input[data-trinity-key]')
-    if (!sw) return
-    const meta = ENGINE_MODULES.find(m => m.settingKey === sw.dataset.trinityKey)
-    const label = (meta && meta.title) || 'Module'
-    ctx.saveSettings({ [sw.dataset.trinityKey]: sw.checked }, `${label} ${sw.checked ? 'enabled' : 'disabled'}`)
-      .then(() => refresh())
   })
 
   el.toolsGrid.addEventListener('change', e => {

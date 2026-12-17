@@ -424,7 +424,6 @@
 
             <div class="subtabs" id="activitySubtabs" role="tablist">
               <button type="button" class="subtab subtab--active" data-atab="missions" role="tab">Missions &amp; Approvals</button>
-              <button type="button" class="subtab" data-atab="evolution" role="tab">Tool Incidents</button>
             </div>
 
             <div id="activityMissionsPane" class="stack-lg">
@@ -454,14 +453,6 @@
               </div>
             </div>
 
-            <div id="activityEvolutionPane" class="stack-lg hidden">
-              <div class="section-block">
-                <h2 class="section-title">Recent Incidents</h2>
-                <div class="timeline" id="evolutionIncidentsList"></div>
-              </div>
-            </div>
-          </div>
-        </div>
       </section>
 
       <!-- View 3b: Native Memory -->
@@ -541,10 +532,6 @@
                 <span class="pool-stat__val mono" id="poolKeys">—</span>
               </div>
               <div class="pool-stat">
-                <span class="pool-stat__label">Engine</span>
-                <span class="pool-stat__val mono" id="poolModel">—</span>
-              </div>
-              <div class="pool-stat">
                 <span class="pool-stat__label">MCP</span>
                 <span class="pool-stat__val mono" id="poolMemory">—</span>
               </div>
@@ -580,9 +567,7 @@
             </div>
 
             <details class="section-block advanced-block">
-              <summary class="section-title">Advanced (Native Engine &amp; model limits)</summary>
-              <h2 class="section-title">Native Memory &amp; Compactor</h2>
-              <div class="card-grid" id="trinityGrid"></div>
+              <summary class="section-title">Advanced (model limits)</summary>
               <h2 class="section-title">Model Limits &amp; Usage</h2>
               <div class="stack-sm" id="modelRegistryList"></div>
             </details>

@@ -40,13 +40,6 @@ from hark.tools.vision import (
     hamming_distance,
     image_changed,
 )
-from hark.plugins.trinity import (
-    MemCoreBridge,
-    SkillProofBridge,
-    TrimtokBridge,
-    expand_phonetic_query,
-    trinity_status,
-)
 
 
 # ---------------------------------------------------------------------------
@@ -57,7 +50,6 @@ def test_tool_pipeline_middleware_order_and_approval_gates() -> None:
     reg = ToolRegistry()
     bus = ProgressBus()
     queue = ApprovalQueue()
-    incidents: list[tuple[str, str]] = []
 
     reg.register(ToolSpec(
         name="read_doc",
@@ -95,7 +87,6 @@ def test_tool_pipeline_middleware_order_and_approval_gates() -> None:
         approval_queue=queue,
         progress_bus=bus,
         trimtok_bridge=_FakeTrimtok(),
-        incident_callback=lambda name, err, args, ctx: incidents.append((name, err)),
     )
 
     # Enabled check
@@ -105,7 +96,6 @@ def test_tool_pipeline_middleware_order_and_approval_gates() -> None:
     # Secret guard blocks before handler or approval queue
     secret = pipe.execute("read_doc", {"path": "C:/Users/me/.ssh/id_rsa"})
     assert secret["code"] == "secret_blocked"
-    assert any(name == "read_doc" for name, _ in incidents)
 
     # Free (non-mutating) action runs -> progress start/done -> verify-after-act -> trimtok fold
     ok = pipe.execute("read_doc", {"path": "README.md"})
@@ -134,10 +124,10 @@ def test_tool_pipeline_middleware_order_and_approval_gates() -> None:
     )
     assert ok4["status"] == "edited"
 
-    # Handler exception emits error and calls incident callback
+    # Handler exception surfaces as a handler_exception error result
     err_res = pipe.execute("boom_tool", {})
     assert err_res["code"] == "handler_exception"
-    assert any(name == "boom_tool" and "kaboom" in msg for name, msg in incidents)
+    assert "kaboom" in err_res["error"]
 
 
 def test_tool_pipeline_trimtok_fail_open() -> None:
@@ -572,84 +562,17 @@ def test_vision_crop_geometry_and_dhash_dedup() -> None:
 
 
 # ---------------------------------------------------------------------------
-# 6. Global Agent Trinity Bridge (trinity.py)
+# 6. Native memory dictionary expansion (hark.core.memory)
 # ---------------------------------------------------------------------------
 
-def test_trinity_status_missing_and_present() -> None:
-    st_missing = trinity_status(which_fn=lambda _name: None)
-    assert st_missing["any_available"] is False
-    assert st_missing["memcore"]["available"] is False
-    assert st_missing["trimtok"]["enabled"] is False
+def test_native_memory_dictionary_expansion() -> None:
+    """Phonetic expansion lives in hark.core.memory (no external bridge)."""
+    from hark.core.memory import expand_phonetic_query
 
-    st_present = trinity_status(
-        enabled={"skill_proof": True, "trimtok": False, "memcore": True},
-        which_fn=lambda name: f"C:/bin/{name}.exe",
-    )
-    assert st_present["any_available"] is True
-    assert st_present["skill_proof"]["enabled"] is True
-    assert st_present["trimtok"]["available"] is True
-    assert st_present["trimtok"]["enabled"] is False
-
-
-def test_trimtok_fail_open_and_fault_polarity() -> None:
-    big_ok = "ok line\n" * 120
-    big_with_error = ("info line\n" * 120) + "Traceback (most recent call last):\n  File 'a.py', line 1\nAssertionError: boom\n"
-
-    # Strict fail-open on timeout
-    def _timeout_runner(*_a: Any, **_kw: Any) -> Any:
-        raise subprocess.TimeoutExpired(cmd="trimtok", timeout=0.1)
-
-    t_timeout = TrimtokBridge(binary="trimtok", runner=_timeout_runner)
-    res_to = t_timeout.compress_output(big_ok, kind="terminal", guard_ms=100, min_chars=100)
-    assert res_to["text"] == big_ok
-    assert res_to["compressed"] is False
-    assert res_to["fail_open"] is True
-    assert res_to["reason"] == "timeout"
-
-    # Fault Polarity Preservation: mock compressor drops error -> bridge restores it!
-    def _lossy_runner(*_a: Any, **_kw: Any) -> subprocess.CompletedProcess[str]:
-        return subprocess.CompletedProcess(["trimtok"], 0, stdout="[folded 120 lines]", stderr="")
-
-    t_fault = TrimtokBridge(binary="trimtok", runner=_lossy_runner)
-    res_f = t_fault.compress_output(big_with_error, kind="terminal", guard_ms=500, min_chars=100)
-    assert "AssertionError: boom" in res_f["text"]
-    assert "Traceback (most recent call last):" in res_f["text"]
-    assert res_f["fault_preserved"] is True
-
-
-def test_memcore_dictionary_expansion_and_skill_proof() -> None:
     dictionary = {"ทริมท็อก": "trimtok", "เม็มคอร์": "memcore", "สกิลพรูฟ": "skill-proof"}
     assert "trimtok" in expand_phonetic_query("ตั้งค่า ทริมท็อก ยังไง", dictionary)
     assert "memcore" in expand_phonetic_query("เช็ค เม็มคอร์ หน่อย", dictionary)
-
-    captured_argv: list[list[str]] = []
-
-    def _mock_runner(argv: list[str], **_kw: Any) -> subprocess.CompletedProcess[str]:
-        captured_argv.append(list(argv))
-        if "search" in argv:
-            return subprocess.CompletedProcess(argv, 0, stdout='[{"id":"m1","content":"trimtok guide"}]', stderr="")
-        if "remember" in argv:
-            return subprocess.CompletedProcess(argv, 0, stdout="saved m2", stderr="")
-        if "select" in argv:
-            return subprocess.CompletedProcess(argv, 0, stdout='{"selected":{"name":"memcore"},"candidates":[]}', stderr="")
-        return subprocess.CompletedProcess(argv, 0, stdout='{"tickets":[]}', stderr="")
-
-    mc = MemCoreBridge(binary="memcore", runner=_mock_runner)
-    sr = mc.search_with_expansion("หา ทริมท็อก", dictionary=dictionary, project="hark")
-    assert sr["ok"] is True
-    assert "trimtok" in sr["expanded_query"]
-    assert sr["results"][0]["id"] == "m1"
-
-    rem = mc.remember_governed("Always use UTF-8", kind="lesson", project="hark", when_to_use="on Windows")
-    assert rem["ok"] is True
-    assert "--when-to-use" in captured_argv[-1]
-
-    sp = SkillProofBridge(binary="skill-proof", runner=_mock_runner)
-    sel = sp.select_skill("fix memcore query")
-    assert sel["ok"] is True
-    assert sel["selected"]["name"] == "memcore"
-    assert sp.evolve_queue()["ok"] is True
-    assert sp.evolve_digest()["ok"] is True
+    assert expand_phonetic_query("no match here", dictionary) == "no match here"
 
 
 def test_a_project_relative_path_heals_into_the_project_folder(core, tmp_path, monkeypatch):

@@ -133,8 +133,6 @@ def build_live_self_manifest(
     *,
     workspace_root: Optional[Path] = None,
     pool_summary: Optional[dict[str, Any]] = None,
-    trinity: Optional[dict[str, Any]] = None,
-    incidents: Optional[list[dict[str, Any]]] = None,
     browser_backend: str = "playwright",
     active_app: str = "",
     forge_count: int = 0,
@@ -164,26 +162,6 @@ def build_live_self_manifest(
             lines.append(f"- Workspace ({workspace_root}): {', '.join(projects)}")
         else:
             lines.append(f"- Workspace: {workspace_root}")
-
-    if isinstance(trinity, dict):
-        plugins = trinity.get("plugins") if isinstance(trinity.get("plugins"), dict) else trinity
-        ready = [
-            name for name, info in plugins.items()
-            if isinstance(info, dict) and info.get("enabled") and info.get("available")
-        ]
-        if ready:
-            lines.append(f"- Trinity ready: {', '.join(sorted(ready))}")
-
-    recurring = [
-        inc for inc in (incidents or [])
-        if isinstance(inc, dict) and int(inc.get("count") or 0) >= 2
-    ][:3]
-    if recurring:
-        brief = "; ".join(
-            f"{str(inc.get('tool') or '?')}({int(inc.get('count') or 0)}x: {str(inc.get('error') or '')[:55]})"
-            for inc in recurring
-        )
-        lines.append(f"- Recent recurring errors (avoid repeating): {brief}")
 
     focus_hint = _infer_app_focus(active_app)
     extras: list[str] = []
@@ -273,8 +251,6 @@ def run_self_inspect(args: dict[str, Any], _context: Optional[dict[str, Any]] = 
 
     workspace_root = core._project_root()
     pool_status = core._pool().POOL.status() if hasattr(core._pool(), "POOL") else {}
-    trinity = core.trinity_info(settings)
-    incidents = core.get_evolution_engine().list_incidents(limit=8)
     pending_approvals = [it.to_dict() for it in core.APPROVAL_QUEUE.list_pending()]
     active_missions = [
         m for m in core.MISSION_RUNNER.list_missions()
@@ -302,12 +278,7 @@ def run_self_inspect(args: dict[str, Any], _context: Optional[dict[str, Any]] = 
         "workspace_projects": list_workspace_projects(workspace_root),
         "active_tools": active_tools,
         "disabled_tools": [{"tool": n, "setting": s} for n, s in disabled_tools],
-        "trinity": trinity.get("plugins", {}),
         "active_missions": len(active_missions),
         "pending_approvals": len(pending_approvals),
-        "recent_incidents": [
-            {"tool": i.get("tool"), "count": i.get("count", 1), "error": str(i.get("error") or "")[:120]}
-            for i in incidents[:5]
-        ],
         "latency": latency,
     }

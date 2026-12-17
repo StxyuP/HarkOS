@@ -251,24 +251,7 @@ def _transcribe_dictate_sync(core: Any, body: dict[str, Any]) -> dict[str, Any]:
 
 
 def _delete_dictate_term_sync(eng: Any, spoken: str) -> dict[str, Any]:
-    key = str(spoken or "").strip()
-    with eng.dictionary._lock:
-        data = eng.dictionary.load()
-        pmap = data.get("phonetic_map") or {}
-        aliases = data.get("aliases") or {}
-        removed = False
-        if key in pmap:
-            pmap.pop(key, None)
-            removed = True
-        if key in aliases:
-            aliases.pop(key, None)
-            removed = True
-        if not removed:
-            raise KeyError(f"No dictionary entry for '{key}'")
-        data["phonetic_map"] = pmap
-        data["aliases"] = aliases
-        eng.dictionary.save(data)
-        return data
+    return eng.dictionary.remove_term(spoken)
 
 
 def build_dictate_router(core_fn: Callable[[], Any]) -> Router:
@@ -346,12 +329,21 @@ def build_dictate_router(core_fn: Callable[[], Any]) -> Router:
     async def post_dictate_dictionary(body: dict[str, Any]) -> dict[str, Any]:
         body = body if isinstance(body, dict) else {}
         spoken = str(body.get("spoken") or "").strip()
-        canonical = str(body.get("canonical") or "").strip()
+        canonical = str(body.get("canonical") or body.get("target") or "").strip()
+        kind = str(body.get("kind") or "term").strip().lower()
+        if kind not in ("term", "alias"):
+            raise HttpError(400, "kind must be 'term' or 'alias'")
         if not spoken or not canonical:
             raise HttpError(400, "spoken and canonical are required")
         eng = core_fn().get_dictate_engine()
-        data = await asyncio.to_thread(eng.dictionary.add_term, spoken, canonical)
-        return {"ok": True, "dictionary": data}
+        if kind == "alias":
+            res = await asyncio.to_thread(eng.dictionary.learn_alias, spoken, canonical, explicit_fix=True)
+            if not res.get("promoted"):
+                raise HttpError(400, f"Could not teach alias: {res.get('reason', 'invalid_or_junk')}")
+            data = await asyncio.to_thread(eng.dictionary.load)
+        else:
+            data = await asyncio.to_thread(eng.dictionary.add_term, spoken, canonical)
+        return {"ok": True, "kind": kind, "dictionary": data}
 
     @r.delete("/dictate/dictionary/{spoken}")
     async def delete_dictate_dictionary(spoken: str) -> dict[str, Any]:

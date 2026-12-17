@@ -396,7 +396,6 @@ export function createSettingsView(ctx) {
       toggleRow('voice_approval', 'Approve by Voice', 'Say "approve" instead of clicking Confirm on screen.', s.voice_approval !== false) +
       `<div class="setting-row"><div class="setting-row__info"><span class="setting-row__label">Max Background Mission Steps</span><span class="setting-row__hint">Safety step limit per autonomous mission (5–40).</span></div>` +
       `<input type="number" class="field-input field-input--num mono" data-setting="mission_max_steps" min="5" max="40" value="${esc(Number(s.mission_max_steps) || 20)}" /></div>` +
-      toggleRow('evolution_auto_capture', 'Record Error Log', 'Save local tool errors so you can inspect them in Activity.', s.evolution_auto_capture !== false) +
       `</div>` +
       `<div class="setting-card"><div class="tier-matrix">${rows}</div></div>`
     )

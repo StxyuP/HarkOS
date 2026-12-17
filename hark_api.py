@@ -449,7 +449,7 @@ async def stream_events(request: Request, since: int = 0, max_events: int = 0):
 router.mount("", build_missions_router(_core))
 
 
-# ── v3 Brain, Trinity, MCP & Evolution ──────────────────────────────────────────────────────────
+# ── v3 Brain & MCP ────────────────────────────────────────────────────────────────────────────
 
 @router.post("/brain/test")
 async def post_brain_test(body: dict[str, Any]) -> dict[str, Any]:
@@ -461,11 +461,6 @@ async def post_brain_test(body: dict[str, Any]) -> dict[str, Any]:
     except ValueError as exc:
         raise HttpError(400, str(exc)) from None
     return res
-
-
-@router.get("/trinity")
-async def get_trinity() -> dict[str, Any]:
-    return {"ok": True, **await asyncio.to_thread(_core().trinity_info)}
 
 
 # MCP endpoints mounted from hark.api.mcp

@@ -1,4 +1,4 @@
-"""hark v3 Agent package: Call Continuity, MissionRunner, Self-Evolution, and Dictate."""
+"""hark v3 Agent package: Call Continuity, MissionRunner, and Dictate."""
 
 from __future__ import annotations
 
@@ -24,7 +24,6 @@ from .dictate import (
     paste_at_cursor,
     read_selection,
 )
-from .incidents import EvolutionEngine, IncidentStore
 from .specialists import AgentSpec, get_agent, list_agents, route_agent
 from .runner import MissionRecord, MissionRunner, MissionSnapshot, MissionState
 
@@ -46,8 +45,6 @@ __all__ = [
     "MissionRunner",
     "MissionSnapshot",
     "MissionState",
-    "EvolutionEngine",
-    "IncidentStore",
     "DictateDictionary",
     "DictateEngine",
     "WinMicRecorder",

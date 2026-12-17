@@ -330,8 +330,8 @@ def scan_uwp_apps(*, timeout_s: float = 3.5, allow_in_test: bool = False) -> lis
 
 def _default_dictionary_load() -> dict[str, Any]:
     try:
-        from hark.agent.incidents import IncidentStore
-        return IncidentStore().load_dictionary()
+        from hark.agent.dictate import DictateDictionary
+        return DictateDictionary().load()
     except Exception:
         return {}
 

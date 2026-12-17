@@ -137,9 +137,7 @@ export const state = {
   liveAutoDuckedByDictate: false,
   approvals: [],
   missions: [],
-  trinity: null,
   mcpServers: [],
-  evolution: { incidents: [], dictionary: {} },
   dictate: {
     recording: false,
     mode: 'smart',

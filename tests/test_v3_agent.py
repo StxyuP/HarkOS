@@ -15,7 +15,6 @@ from hark.agent import (
     TRANSCRIBE_LADDER,
     CallContinuityStore,
     DictateEngine,
-    EvolutionEngine,
     MissionRunner,
     MissionState,
     WinMicRecorder,
@@ -354,77 +353,6 @@ def test_mission_runner_mutating_approval_pause_resume_and_voice_rejection(tmp_p
     assert rec.tool_invocations[0]["attempt_count"] == 2
 
 
-def test_mission_runner_auto_captures_tool_failures_once(tmp_path: Path):
-    captured: list[tuple[str, str, dict[str, Any], dict[str, Any]]] = []
-    runner = MissionRunner(
-        snapshot_root=tmp_path / "snaps",
-        incident_callback=lambda tool, error, args, context: captured.append(
-            (tool, error, dict(args), dict(context))
-        ),
-    )
-    turns = {"n": 0}
-
-    def brain(messages: list[dict[str, Any]], system: str = "") -> dict[str, Any]:
-        turns["n"] += 1
-        if turns["n"] == 1:
-            return {"text": "Run the check", "tool_calls": [
-                {"name": "probe", "args": {"target": "service-a"}}
-            ]}
-        return {"text": "The probe failed.", "tool_calls": []}
-
-    def tool_executor(name: str, args: dict[str, Any]) -> dict[str, Any]:
-        return {"error": "connection refused", "code": "network_error"}
-
-    mid = runner.start_mission("Check service", brain, tool_executor, max_steps=3)
-    rec = runner.wait(mid, timeout=5.0)
-    assert rec is not None
-    assert len(captured) == 1
-    tool, error, args, context = captured[0]
-    assert tool == "probe"
-    assert error == "connection refused"
-    assert args == {"__argument_keys": ["target"]}
-    assert context["source"] == "mission_runner"
-    assert context["mission_id"] == mid
-    assert context["step"] == 1 and context["call_index"] == 1
-
-
-def test_mission_runner_captures_failure_after_approval(tmp_path: Path):
-    aq = DummyApprovalQueue()
-    captured: list[tuple[str, str]] = []
-    runner = MissionRunner(
-        snapshot_root=tmp_path / "snaps",
-        incident_callback=lambda tool, error, _args, _context: captured.append((tool, error)),
-    )
-    turns = {"n": 0}
-
-    def brain(messages: list[dict[str, Any]], system: str = "") -> dict[str, Any]:
-        turns["n"] += 1
-        if turns["n"] == 1:
-            return {"text": "Need approval", "tool_calls": [
-                {"name": "deploy_check", "args": {"target": "staging"}}
-            ]}
-        return {"text": "The approved check failed.", "tool_calls": []}
-
-    def tool_executor(name: str, args: dict[str, Any], approved: bool = False) -> dict[str, Any]:
-        if not approved:
-            return {"needs_approval": True, "mutating": True, "summary": "Run deploy check"}
-        return {"error": "remote command failed", "code": "remote_error"}
-
-    mid = runner.start_mission(
-        "Check staging deployment", brain, tool_executor, approval_queue=aq, max_steps=3,
-    )
-    deadline = time.monotonic() + 3.0
-    while time.monotonic() < deadline:
-        rec = runner.get_mission(mid)
-        if rec is not None and rec.state == MissionState.WAITING_APPROVAL:
-            break
-        time.sleep(0.01)
-    assert runner.resume(mid, approved=True, source="ui_click") is True
-    rec = runner.wait(mid, timeout=5.0)
-    assert rec is not None
-    assert captured == [("deploy_check", "remote command failed")]
-
-
 def test_mission_runner_3_strike_stuck_guard(tmp_path: Path):
     runner = MissionRunner(snapshot_root=tmp_path / "snaps", strike_limit=3)
 
@@ -492,85 +420,89 @@ def test_mission_runner_1_click_multifile_rollback(tmp_path: Path):
 # 3. Self-Evolution Engine
 # =============================================================================
 
-def test_evolution_auto_capture_redacts_and_groups_repeated_incidents(tmp_path: Path):
-    evo = EvolutionEngine(base_dir=tmp_path / ".hark")
-    error = "Request failed: Authorization: Bearer very-secret-token api_key=AIza123456789012345678901234"
-    context = {
-        "source": "tool_pipeline",
-        "api_key": "must-not-persist",
-        "argument_keys": ["path", "api_key"],
-        "mission_id": "mission-123",
-    }
+# =============================================================================
+# 3b. Dictate dictionary learning (owner: hark.agent.dictate)
+# =============================================================================
 
-    first = evo.capture_incident("shell", error, context=context)
-    second = evo.capture_incident("shell", error, context=context)
+def test_dictate_dictionary_learns_explicit_term_and_alias_immediately(tmp_path: Path):
+    from hark.agent.dictate import DictateDictionary
 
-    assert first["count"] == 1 and first["deduplicated"] is False
-    assert second["count"] == 2 and second["deduplicated"] is True
-    rows = evo.list_incidents(tool="shell")
-    assert len(rows) == 1
-    assert rows[0]["count"] == 2
-    assert "very-secret-token" not in rows[0]["error"]
-    assert "AIza123456789012345678901234" not in rows[0]["error"]
-    assert rows[0]["context"]["api_key"] == "[REDACTED]"
-    assert "must-not-persist" not in str(rows[0]["context"])
+    d = DictateDictionary(tmp_path / "dictionary.json")
+    # Explicit teach promotes on the first call, both buckets.
+    r = d.learn_term("เม็มคอร์", "MemCore", explicit_fix=True)
+    assert r["promoted"] is True and r["count"] == 1
+    data = d.load()
+    assert data["phonetic_map"]["เม็มคอร์"] == "MemCore" and "MemCore" in data["terms"]
+    assert d.apply("เช็ก เม็มคอร์ หน่อย") == "เช็ก MemCore หน่อย"
+
+    a = d.learn_alias("เปิดโฟลเดอร์ฮาร์ค", r"C:\Users\dev\Workspace\hark", explicit_fix=True)
+    assert a["promoted"] is True
+    assert d.load()["aliases"]["เปิดโฟลเดอร์ฮาร์ค"] == r"C:\Users\dev\Workspace\hark"
+    # Aliases must not rewrite transcript text (phonetic_map only).
+    assert d.apply("เปิดโฟลเดอร์ฮาร์ค") == "เปิดโฟลเดอร์ฮาร์ค"
 
 
-def test_evolution_log_incident_counts_repeats(tmp_path: Path):
-    evo = EvolutionEngine(base_dir=tmp_path / ".hark")
+def test_dictate_dictionary_anti_junk_repeat_threshold(tmp_path: Path):
+    from hark.agent.dictate import DictateDictionary
 
-    inc1 = evo.log_incident("win_run", "Access denied", context={"cmd": "reg add"})
-    inc2 = evo.log_incident("win_run", "Access denied", context={"cmd": "reg add"})
-    assert inc1["count"] == 1
-    assert inc2["count"] == 2
-    assert len(evo.list_incidents(tool="win_run")) == 2
-
-
-def test_evolution_capture_groups_browser_url_variants_as_one_issue(tmp_path: Path):
-    evo = EvolutionEngine(base_dir=tmp_path / ".hark")
-    variants = [
-        "open needs an http(s) url (scheme 'file:' is not allowed). browser cannot open local paths. Use act(action='open', target=<path>).",
-        "open needs an http(s) url (scheme 'file:' is not allowed).",
-        "open needs an http(s) url. browser open needs url=<http(s) url or bare domain>. To launch an app or a local file use act(action='open', target=<app name or path>).",
-        "open needs an http(s) url (scheme 'c:' is not allowed). browser cannot open local paths. Use act(action='open', target=<path>).",
-        "open needs an http(s) url.",
-    ]
-    results = [evo.capture_incident("browser", error) for error in variants]
-
-    assert [r["count"] for r in results] == [1, 2, 3, 4, 5]
-    rows = evo.list_incidents(tool="browser")
-    assert len(rows) == 1
-    assert rows[0]["count"] == 5
-
-    # Continued captures after variants were already merged must keep
-    # counting physical events — never the stored running totals, which
-    # double-count after every merge.
-    more = [evo.capture_incident("browser", variants[i % len(variants)]) for i in range(5)]
-    assert [r["count"] for r in more] == [6, 7, 8, 9, 10]
-    rows = evo.list_incidents(tool="browser")
-    assert len(rows) == 1
-    assert rows[0]["count"] == 10
-
-
-def test_evolution_incidents_and_antijunk_dictionary(tmp_path: Path):
-    evo = EvolutionEngine(base_dir=tmp_path / ".hark")
-
-    # Anti-junk threshold: 1st implicit observation is NOT promoted
-    r1 = evo.learn_dictionary_term("เม็มคอร์", "MemCore")
-    assert r1["promoted"] is False and r1["count"] == 1
-    assert "MemCore" not in evo.load_dictionary()["terms"]
-
-    # 2nd implicit observation IS promoted
-    r2 = evo.learn_dictionary_term("เม็มคอร์", "MemCore")
+    d = DictateDictionary(tmp_path / "dictionary.json")
+    # 1st implicit observation: candidate only, nothing promoted.
+    r1 = d.learn_dictionary_term("เม็มคอร์", "MemCore")
+    assert r1["promoted"] is False and r1["count"] == 1 and r1["reason"] == "threshold_not_met"
+    assert "MemCore" not in d.load()["terms"]
+    # Junk pairs never promote: 1-char spoken, empty target, spoken == target.
+    assert d.learn_term("ก", "Kx")["reason"] == "invalid_or_junk"
+    assert d.learn_term("เม็มคอร์", "")["reason"] == "invalid_or_junk"
+    assert d.learn_term("memcore", "MemCore")["reason"] == "invalid_or_junk"
+    assert d.learn_alias("x", "CapCut")["reason"] == "invalid_or_junk"
+    # 2nd identical implicit observation promotes.
+    r2 = d.learn_dictionary_term("เม็มคอร์", "MemCore")
     assert r2["promoted"] is True and r2["count"] == 2
-    dct = evo.load_dictionary()
-    assert "MemCore" in dct["terms"]
-    assert dct["phonetic_map"]["เม็มคอร์"] == "MemCore"
+    assert d.load()["phonetic_map"]["เม็มคอร์"] == "MemCore"
+    # Removing works for both buckets and then reports absence.
+    d.remove_term("เม็มคอร์")
+    assert "เม็มคอร์" not in d.load()["phonetic_map"]
+    try:
+        d.remove_term("เม็มคอร์")
+        raise AssertionError("expected KeyError")
+    except KeyError:
+        pass
 
-    # Explicit user fix promotes immediately on 1st call
-    a1 = evo.learn_alias("เปิดโฟลเดอร์ฮาร์ค", r"C:\Users\dev\Workspace\hark", explicit_fix=True)
-    assert a1["promoted"] is True
-    assert evo.load_dictionary()["aliases"]["เปิดโฟลเดอร์ฮาร์ค"] == r"C:\Users\dev\Workspace\hark"
+
+def test_dictate_smart_correction_learns_single_word_pair(tmp_path: Path):
+    engine = DictateEngine(
+        base_dir=tmp_path / ".hark",
+        transcribe_fn=lambda wav, ladder: "นัดบ่ายสอง เอ้ย ไม่ใช่ บ่ายสาม",
+    )
+    entry = engine.process_text("นัดบ่ายสอง เอ้ย ไม่ใช่ บ่ายสาม", mode="smart")
+    assert entry["final_text"] == "บ่ายสาม"
+    learned = engine.dictionary.load()["phonetic_map"]
+    assert learned.get("นัดบ่ายสอง") == "บ่ายสาม"
+    # And it applies to the next dictation.
+    again = engine.process_text("นัดบ่ายสองนะ", mode="verbatim")
+    assert again["final_text"] == "บ่ายสามนะ"
+    # Multi-word rewrites are sentence edits, not vocabulary: the aligned
+    # last/first word pair is still a single-word correction, but a tail that
+    # does not appear in the cleaned text learns nothing.
+    from hark.agent.dictate import DictateDictionary
+
+    d2 = DictateDictionary(tmp_path / "d2.json")
+    assert d2.learn_corrections_from_smart(
+        "เจอกันพรุ่งนี้เช้า เอ้ย ไม่ใช่ วันมะรืนตอนเย็น", "ข้อความอื่นที่ไม่เกี่ยว"
+    ) == []
+    assert d2.load()["phonetic_map"] == {}
+
+
+def test_dictate_dictionary_no_evolution_dependency(tmp_path: Path):
+    """The learning store must work without the removed incidents module."""
+    import importlib
+    import sys
+
+    assert "hark.agent.incidents" not in sys.modules
+    mod = importlib.import_module("hark.agent.dictate")
+    d = mod.DictateDictionary(tmp_path / "dictionary.json")
+    assert d.learn_term("ทริมท็อก", "trimtok", explicit_fix=True)["promoted"] is True
+    assert d.apply("ใช้ ทริมท็อก หน่อย") == "ใช้ trimtok หน่อย"
 
 
 # =============================================================================
@@ -1285,25 +1217,3 @@ def test_the_journal_clips_what_it_persists(tmp_path: Path):
     assert stored["_chars"] >= 50000
     assert len(stored["_clipped"]) <= 2000
     assert len(rec.steps[0]["output"]["text"]) == 50000, "the live record keeps the full output"
-
-
-def test_evolve_list_incidents_groups_many_occurrences_fast(tmp_path: Path):
-    """Regression: occurrence rows must group in O(N) instead of O(N^2) rescanning."""
-    evo = EvolutionEngine(base_dir=tmp_path)
-    base = evo.capture_incident("browser", "open needs an http(s) url.")
-    fp = base["fingerprint"]
-    with evo.incidents_path.open("a", encoding="utf-8") as fh:
-        for idx in range(2, 602):
-            fh.write(json.dumps({
-                "id": base["id"],
-                "ts": f"2026-12-13T10:{idx // 60:02d}:{idx % 60:02d}+00:00",
-                "fingerprint": fp,
-                "kind": "occurrence",
-                "count": idx,
-            }) + "\n")
-    t0 = time.perf_counter()
-    grouped = evo.list_incidents(limit=10)
-    elapsed_ms = (time.perf_counter() - t0) * 1000.0
-    assert len(grouped) == 1
-    assert grouped[0]["count"] == 601
-    assert elapsed_ms < 250.0, f"list_incidents too slow: {elapsed_ms:.1f}ms"

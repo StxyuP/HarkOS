@@ -1,4 +1,4 @@
-/* hark v3 — View 3: Activity (Missions & Approvals + Tool Incidents) */
+/* hark v3 — View 3: Activity (Missions & Approvals) */
 
 import { api } from '../api.js'
 import { esc, formatTime, normalizeApprovals, state, toast } from '../state.js'
@@ -9,41 +9,30 @@ export function createActivityView(ctx) {
     queueBadge: $('queueStatusBadge'),
     subtabs: $('activitySubtabs'),
     missionsPane: $('activityMissionsPane'),
-    evolutionPane: $('activityEvolutionPane'),
     missionInput: $('newMissionInput'),
     missionStartBtn: $('newMissionStartBtn'),
     approvalsList: $('approvalsQueueList'),
     missionsList: $('missionsList'),
     watchersList: $('watchersList'),
     timeline: $('activityTimeline'),
-    incidentsList: $('evolutionIncidentsList'),
     refreshBtn: $('refreshActivityBtn')
   }
 
   let timersData = { timers: [], watchers: [] }
 
   async function refresh() {
-    let evoErr = null
     try {
-      const [appr, miss, evo, tm] = await Promise.all([
+      const [appr, miss, tm] = await Promise.all([
         api.approvals().catch(() => null),
         api.missions().catch(() => null),
-        Promise.resolve({ incidents: [] }),
         api.timers ? api.timers().catch(() => null) : Promise.resolve(null)
       ])
       if (appr) state.approvals = normalizeApprovals(appr)
       if (miss) state.missions = Array.isArray(miss) ? miss : (miss.missions || [])
-      if (evo) {
-        state.evolution = {
-          incidents: evo.incidents || [],
-          dictionary: evo.dictionary || {}
-        }
-      }
       if (tm && (Array.isArray(tm.timers) || Array.isArray(tm.watchers))) {
         timersData = { timers: tm.timers || [], watchers: tm.watchers || [] }
       }
-    } catch (err) { evoErr = evoErr || err }
-    state._evoError = evoErr ? String(evoErr.message || evoErr) : null
+    } catch {}
     render()
   }
 
@@ -162,26 +151,6 @@ export function createActivityView(ctx) {
     }).join('')
   }
 
-  function renderEvolution() {
-    const evo = state.evolution || { incidents: [] }
-    if (state._evoError) {
-      el.incidentsList.innerHTML = '<div class="empty-state empty-state--compact">Could not load evolution data. ' + esc(state._evoError) + ' — press Refresh to retry.</div>'
-      return
-    }
-    el.incidentsList.innerHTML = (evo.incidents || []).length
-      ? evo.incidents.map(inc => (
-          `<div class="timeline-row">` +
-          `  <span class="badge badge--error mono">×${esc(inc.count || 1)}</span>` +
-          `  <div class="timeline-row__body">` +
-          `    <span class="timeline-row__title">${esc(inc.tool || 'tool')} · ${esc(inc.kind || 'incident')}</span>` +
-          `    <span class="timeline-row__detail">${esc(inc.error || '')}</span>` +
-          `  </div>` +
-          `  <span class="mono muted-ts">${esc(formatTime(inc.ts))}</span>` +
-          `</div>`
-        )).join('')
-      : '<div class="empty-state empty-state--compact">Zero recorded incidents. Smooth sailing.</div>'
-  }
-
   function renderWatchers() {
     if (!el.watchersList) return
     const items = []
@@ -216,15 +185,10 @@ export function createActivityView(ctx) {
     const tab = state.activeActivityTab
     el.subtabs.querySelectorAll('.subtab').forEach(b => b.classList.toggle('subtab--active', b.dataset.atab === tab))
     el.missionsPane.classList.toggle('hidden', tab !== 'missions')
-    el.evolutionPane.classList.toggle('hidden', tab !== 'evolution')
-    if (tab === 'missions') {
-      renderApprovals()
-      renderMissions()
-      renderWatchers()
-      renderTimeline()
-    } else {
-      renderEvolution()
-    }
+    renderApprovals()
+    renderMissions()
+    renderWatchers()
+    renderTimeline()
   }
 
   // Events

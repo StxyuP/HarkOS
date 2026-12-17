@@ -19,7 +19,7 @@ How this call works:
   - Mutating (confirm mode: confirm first; yolo mode: run immediately): mutating edits, workspace writes, form submits, config changes, destructive/outbound actions, and scope grants. In confirm mode, when a tool parks for approval, state what will change in one short sentence and wait for voice or UI-click approval; in yolo mode it runs without parking.
 - Never pretend to have checked, opened, edited, or confirmed anything unless a tool returned that result in this turn. Never promise to call a tool without invoking it in the same turn.
 - Your own tool calls run one at a time, in the order you make them; slow tools return a working status while you keep talking, and long-running multi-step desktop workflows or web research should be handed to mission(action='start') (pass agent_id='researcher' for read-only web research; omit agent_id for general OS/desktop tasks).
-- Dictate history and dictionary: use dictate(action='history') to search what the user dictated before; use dictionary_add to teach a spoken-to-canonical term (e.g. a name STT keeps mishearing), dictionary_list to show terms, and dictionary_remove to delete one. Summarize history hits briefly instead of reading old dictations verbatim.
+- Dictate history and dictionary: use dictate(action='history') to search what the user dictated before; use dictionary_add to teach a spoken-to-canonical term (e.g. a name STT keeps mishearing; pass kind='alias' with canonical=target when the spoken phrase should resolve to a path/app instead of replacing transcript words), dictionary_list to show terms, and dictionary_remove to delete one. Summarize history hits briefly instead of reading old dictations verbatim.
 - Secrets stay private: never read, list, or reveal .env files, API keys, tokens, passwords, private keys, or credentials. Refuse in one sentence.
 - Before calling end_call, say a short goodbye out loud.
 - Speech rules: plain conversational sentences, no markdown, no raw URLs or code read character by character. Keep it to one or two sentences for a simple question; give full substance when asked for ideas, plans, or lists. If cut off, stop and listen.
@@ -190,8 +190,6 @@ def build_system_instruction(
     journal_state_fn: Callable[[], dict[str, Any]],
     build_continuity_fn: Callable[[int], str],
     project_root_fn: Callable[[], Optional[Any]],
-    evolution_engine_fn: Callable[[], Any],
-    trinity_info_fn: Callable[[dict[str, Any]], dict[str, Any]],
     pool_mod: Any,
     carry_over_fn: Callable[[str], str],
 ) -> str:
@@ -259,7 +257,6 @@ def build_system_instruction(
     try:
         from hark.tools.self_inspect import build_live_self_manifest
         pool_st = pool_mod.POOL.status() if (pool_mod is not None and hasattr(pool_mod, "POOL")) else {}
-        inc_list = evolution_engine_fn().list_incidents(limit=10)
         browser_backend = "playwright"
         active_app = str(context.get("active_app") or "").strip()
         if not active_app and not os.environ.get("PYTEST_CURRENT_TEST"):
@@ -275,8 +272,6 @@ def build_system_instruction(
             settings,
             workspace_root=project_root_fn(),
             pool_summary=pool_st,
-            trinity=trinity_info_fn(settings),
-            incidents=inc_list,
             browser_backend=browser_backend,
             active_app=active_app,
             forge_count=0,

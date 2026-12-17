@@ -4,7 +4,7 @@ Execution order in ToolPipeline.execute():
   Enabled Check -> Secret Guard -> Approval Gate (mode: confirm parks mutating
   actions in ApprovalQueue; yolo runs everything) -> ProgressBus Emit (start)
   -> Handler -> Optional Verify-After-Act -> Optional Trimtok Fold (fail-open)
-  -> ProgressBus Emit (done/error) + Incident Callback.
+  -> ProgressBus Emit (done/error).
 """
 
 from __future__ import annotations
@@ -23,7 +23,6 @@ from hark.core.policy import secret_block_reason as _policy_secret_reason
 MutatingResolver = Union[bool, Callable[[dict[str, Any], dict[str, Any]], bool]]
 ToolHandler = Callable[[dict[str, Any], dict[str, Any]], dict[str, Any]]
 VerifyHook = Callable[[dict[str, Any], dict[str, Any], dict[str, Any]], Optional[dict[str, Any]]]
-IncidentHook = Callable[[str, str, dict[str, Any], dict[str, Any]], None]
 
 
 def noop_emit(*_args: Any, **_kwargs: Any) -> None:
@@ -325,7 +324,6 @@ class ToolPipeline:
         scope_store: Any = None,
         progress_bus: Any = None,
         trimtok_bridge: Any = None,
-        incident_callback: Optional[IncidentHook] = None,
         secret_checker: Optional[Callable[[str], Optional[str]]] = None,
     ) -> None:
         self.registry = registry
@@ -334,7 +332,6 @@ class ToolPipeline:
         self.scope_store = scope_store
         self.progress_bus = progress_bus
         self.trimtok_bridge = trimtok_bridge
-        self.incident_callback = incident_callback
         self._secret_checker = secret_checker or _policy_secret_check
 
     def _scope_allows(self, scope_key: str, mutating: bool = True) -> bool:
@@ -359,13 +356,6 @@ class ToolPipeline:
                 return {}
         return self._settings_provider if isinstance(self._settings_provider, dict) else {}
 
-    def _notify_incident(self, tool_name: str, error: str, args: dict[str, Any], ctx: dict[str, Any]) -> None:
-        if self.incident_callback is not None:
-            try:
-                self.incident_callback(tool_name, error, args, ctx)
-            except Exception:
-                pass
-
     def execute(
         self,
         name: str,
@@ -377,14 +367,12 @@ class ToolPipeline:
         spec = self.registry.get(name)
         if spec is None:
             err = f"Unknown tool: {name}"
-            self._notify_incident(name, err, call_args, call_ctx)
             return {"error": err, "code": "unknown_tool"}
 
         if not spec.delegate_gate and not spec.is_enabled(self._load_settings(call_ctx)):
             return {"error": f"Tool '{spec.name}' is disabled ({spec.setting}).", "code": "disabled", "tool": spec.name}
 
         if secret_reason := _scan_args_for_secrets(call_args, self._secret_checker):
-            self._notify_incident(spec.name, secret_reason, call_args, call_ctx)
             return {"error": secret_reason, "code": "secret_blocked", "tool": spec.name}
 
         # Validate runs before the missing-required check so validators can
@@ -396,7 +384,6 @@ class ToolPipeline:
             except Exception as exc:
                 verr = {"error": f"{spec.name} validation failed: {type(exc).__name__}", "code": "invalid_arg", "tool": spec.name}
             if isinstance(verr, dict) and verr.get("error"):
-                self._notify_incident(spec.name, str(verr["error"]), call_args, call_ctx)
                 return verr
 
         missing = [key for key in spec.required if call_args.get(key) in (None, "")]
@@ -406,7 +393,6 @@ class ToolPipeline:
             err = f"{spec.name} requires: {', '.join(missing)}."
             if accepted_keys:
                 err += f" Accepted keys: {', '.join(accepted_keys)}."
-            self._notify_incident(spec.name, err, call_args, call_ctx)
             return {"error": err, "code": "missing_arg", "tool": spec.name,
                     "accepted_keys": accepted_keys, "given_keys": given_keys}
 
@@ -457,7 +443,6 @@ class ToolPipeline:
         except Exception as exc:
             err = f"{type(exc).__name__}: {exc}"
             _emit(self.progress_bus, "tool", step, err, status="error", meta={"tool": spec.name, "mutating": mutating})
-            self._notify_incident(spec.name, err, call_args, call_ctx)
             return {"error": err, "code": "handler_exception", "tool": spec.name}
 
         if result.get("status") == "needs_approval" and not approved:
@@ -517,7 +502,6 @@ class ToolPipeline:
                   meta={"tool": spec.name, "mutating": mutating, "elapsed_ms": elapsed_ms})
             if not result.get("code"):
                 result["code"] = policy_mod.error_code(err_msg)
-            self._notify_incident(spec.name, err_msg, call_args, call_ctx)
         else:
             _emit(self.progress_bus, "tool", step, f"Finished {spec.name}", status="done", pct=100,
                   meta={"tool": spec.name, "mutating": mutating, "elapsed_ms": elapsed_ms})

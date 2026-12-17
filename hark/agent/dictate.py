@@ -263,40 +263,204 @@ def read_selection(*, delay_ms: int = 80, clipboard: Any = None,
         cb.set_text(original)
 
 
+def _dictate_norm_key(text: str) -> str:
+    return re.sub(r"\s+", " ", str(text or "").strip()).casefold()
+
+
+def _dictate_atomic_write_json(path: Path, data: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(f".{uuid.uuid4().hex[:8]}.tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    os.replace(tmp, path)
+
+
 class DictateDictionary:
-    """Loads/saves ~/.hark/dictionary.json and applies phonetic canonicalization."""
+    """Personal dictate vocabulary: ``~/.hark/dictionary.json`` is the source of truth.
 
-    def __init__(self, path: Optional[Path] = None) -> None:
-        self.path, self._lock = Path(path) if path else (_default_base_dir() / "dictionary.json"), threading.Lock()
+    This class owns its own learning policy so dictate never depends on the
+    removed evolution/incident store:
 
-    def load(self) -> dict[str, Any]:
-        base: dict[str, Any] = {"terms": [], "phonetic_map": {}, "aliases": {}}
-        if self.path.is_file():
+    - ``add_term`` is an explicit teach and promotes immediately.
+    - ``learn_term`` / ``learn_alias`` without ``explicit_fix`` only record a
+      candidate count; the mapping promotes on the 2nd identical observation.
+    - ``learn_correction`` is for a user-visible self-correction inside one
+      dictation and promotes immediately, like an explicit fix.
+
+    ``aliases`` are *not* applied to dictated text (they stay available for
+    path/app/query expansion elsewhere); ``phonetic_map`` is what ``apply``
+    replaces in the transcript. Both buckets share the same anti-junk gate:
+    a spoken form shorter than 2 characters, an empty target, or a target
+    equal to the spoken form is junk and never promotes.
+    """
+
+    def __init__(self, path: Optional[Path] = None, *, repeat_threshold: int = 2) -> None:
+        self.path = Path(path) if path else (_default_base_dir() / "dictionary.json")
+        self.candidates_path = self.path.with_name("dictate_candidates.json")
+        self.ledger_path = self.path.with_name("dictate_ledger.jsonl")
+        self.repeat_threshold = max(2, int(repeat_threshold))
+        self._lock = threading.Lock()
+
+    # -- storage -----------------------------------------------------------
+    def _load_json(self, path: Path, default: dict[str, Any]) -> dict[str, Any]:
+        merged: dict[str, Any] = json.loads(json.dumps(default))
+        if path.is_file():
             try:
-                data = json.loads(self.path.read_text(encoding="utf-8"))
+                data = json.loads(path.read_text(encoding="utf-8"))
                 if isinstance(data, dict):
-                    base.update(data)
+                    merged.update(data)
             except (OSError, ValueError):
                 pass
-        return base
+        return merged
+
+    def load(self) -> dict[str, Any]:
+        data = self._load_json(self.path, {"terms": [], "phonetic_map": {}, "aliases": {}})
+        if not isinstance(data.get("terms"), list):
+            data["terms"] = []
+        if not isinstance(data.get("phonetic_map"), dict):
+            data["phonetic_map"] = {}
+        if not isinstance(data.get("aliases"), dict):
+            data["aliases"] = {}
+        return data
+
+    def load_dictionary(self) -> dict[str, Any]:
+        """Alias of :meth:`load`, kept for callers that used the old store API."""
+        return self.load()
 
     def save(self, data: dict[str, Any]) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.path.with_suffix(f".{uuid.uuid4().hex[:6]}.tmp")
-        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-        os.replace(tmp, self.path)
+        _dictate_atomic_write_json(self.path, data)
+
+    def _append_ledger(self, row: dict[str, Any]) -> None:
+        self.ledger_path.parent.mkdir(parents=True, exist_ok=True)
+        with self.ledger_path.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(row, ensure_ascii=False) + "\n")
+            fh.flush()
+
+    # -- learning ----------------------------------------------------------
+    def _learn_mapping(self, bucket: str, spoken: str, target: str, *, explicit_fix: bool = False) -> dict[str, Any]:
+        sp, tg = str(spoken or "").strip(), str(target or "").strip()
+        if len(sp) < 2 or not tg or _dictate_norm_key(sp) == _dictate_norm_key(tg):
+            return {"promoted": False, "count": 0, "reason": "invalid_or_junk", "bucket": bucket}
+        cand_key = f"{bucket}:{_dictate_norm_key(sp)}->{tg}"
+        with self._lock:
+            cands = self._load_json(self.candidates_path, {"counts": {}})
+            counts = cands.setdefault("counts", {})
+            if not isinstance(counts, dict):
+                counts = cands["counts"] = {}
+            try:
+                count = int(counts.get(cand_key, 0)) + 1
+            except (TypeError, ValueError):
+                count = 1
+            counts[cand_key] = count
+            _dictate_atomic_write_json(self.candidates_path, cands)
+            if not explicit_fix and count < self.repeat_threshold:
+                return {"promoted": False, "count": count, "reason": "threshold_not_met",
+                        "spoken": sp, "target": tg, "bucket": bucket}
+            dct = self.load()
+            if bucket == "term":
+                if tg not in dct["terms"]:
+                    dct["terms"].append(tg)
+                dct["phonetic_map"][sp] = tg
+            else:
+                dct["aliases"][sp] = tg
+            _dictate_atomic_write_json(self.path, dct)
+            self._append_ledger({
+                "entry_id": f"dict-{uuid.uuid4().hex[:10]}", "ts": _now_iso(), "kind": f"dictionary_{bucket}",
+                "status": "applied", "spoken": sp, "target": tg, "explicit_fix": bool(explicit_fix), "count": count,
+            })
+        return {"promoted": True, "count": count, "spoken": sp, "target": tg, "bucket": bucket}
 
     def add_term(self, spoken: str, canonical: str) -> dict[str, Any]:
-        sp, ca = str(spoken or "").strip(), str(canonical or "").strip()
+        """Explicit teach: promote spoken->canonical into phonetic_map immediately."""
+        self._learn_mapping("term", spoken, canonical, explicit_fix=True)
+        return self.load()
+
+    def learn_term(self, spoken: str, canonical: str, *, explicit_fix: bool = False) -> dict[str, Any]:
+        """Learn a spoken->canonical term; implicit observations need a repeat."""
+        res = self._learn_mapping("term", spoken, canonical, explicit_fix=explicit_fix)
+        res["canonical"] = res.get("target", str(canonical or "").strip())
+        return res
+
+    def learn_dictionary_term(self, spoken: str, canonical: str, *, explicit_fix: bool = False) -> dict[str, Any]:
+        return self.learn_term(spoken, canonical, explicit_fix=explicit_fix)
+
+    def learn_alias(self, spoken: str, target: str, *, explicit_fix: bool = False) -> dict[str, Any]:
+        """Learn a spoken->target alias; implicit observations need a repeat."""
+        return self._learn_mapping("alias", spoken, target, explicit_fix=explicit_fix)
+
+    def remove_term(self, spoken: str) -> dict[str, Any]:
+        """Remove one spoken form from phonetic_map and aliases. Raises KeyError if absent."""
+        key = str(spoken or "").strip()
         with self._lock:
             data = self.load()
-            if ca and ca not in data["terms"]:
-                data["terms"].append(ca)
-            if sp and ca:
-                data["phonetic_map"][sp] = ca
+            pmap = data.get("phonetic_map") or {}
+            aliases = data.get("aliases") or {}
+            removed = key in pmap or key in aliases
+            pmap.pop(key, None)
+            aliases.pop(key, None)
+            if not removed:
+                raise KeyError(f"No dictionary entry for '{key}'")
+            data["phonetic_map"], data["aliases"] = pmap, aliases
             self.save(data)
             return data
 
+    def learn_correction(self, wrong: str, right: str) -> Optional[dict[str, str]]:
+        """Promote a user self-correction (``wrong`` -> ``right``) immediately.
+
+        Both forms must be single vocabulary items: at least 2 characters,
+        no whitespace, and not equal after normalization. Returns the learned
+        pair, or None when the pair is junk (the caller then just proceeds
+        with the cleaned text and learns nothing).
+        """
+        w, r = str(wrong or "").strip(), str(right or "").strip()
+        if len(w) < 2 or len(r) < 2 or any(ch.isspace() for ch in w) or any(ch.isspace() for ch in r):
+            return None
+        if _dictate_norm_key(w) == _dictate_norm_key(r):
+            return None
+        res = self.learn_term(w, r, explicit_fix=True)
+        return {"spoken": w, "canonical": r} if res.get("promoted") else None
+
+    def learn_corrections_from_smart(self, raw_text: str, cleaned_text: str) -> list[dict[str, str]]:
+        """Learn vocabulary pairs from the correction tail smart-cleaning kept.
+
+        ``clean_smart_text`` drops everything before a correction marker, so
+        the tail after the last marker is the user's intended wording. When
+        the dropped prefix and the kept tail differ by exactly one word, that
+        word pair is a genuine self-correction and is learned immediately.
+        Multi-word rewrites are sentence-level edits, not vocabulary, so
+        they are deliberately not learned. Best-effort: never raises.
+        """
+        try:
+            before = str(raw_text or "").strip()
+            after = str(cleaned_text or "").strip()
+            marker_at, marker_len = -1, 0
+            low = before.casefold()
+            for marker in _CORRECTION_MARKERS:
+                idx = low.rfind(marker.casefold())
+                if idx > marker_at:
+                    marker_at, marker_len = idx, len(marker)
+            if marker_at < 0:
+                return []
+            tail = before[marker_at + marker_len:].strip(" ,:-")
+            tail_words = tail.split()
+            head_words = before[:marker_at].strip().split()
+            if not tail_words or not head_words:
+                return []
+            # The kept tail should still be recognizable inside the cleaned
+            # text; this guards against LLM-cleaned variants we did not earn.
+            if tail_words[0].casefold() not in after.casefold():
+                return []
+            learned: list[dict[str, str]] = []
+            # Align from the end: the corrected word is usually the last word
+            # of the dropped prefix ("นัดบ่ายสอง เอ้ย ไม่ใช่ บ่ายสาม").
+            wrong, right = head_words[-1].strip(" ,:-"), tail_words[0].strip(" ,:-")
+            pair = self.learn_correction(wrong, right)
+            if pair:
+                learned.append(pair)
+            return learned
+        except Exception:
+            return []
+
+    # -- application --------------------------------------------------------
     def apply(self, text: str) -> str:
         out, pmap = str(text or ""), self.load().get("phonetic_map") or {}
         for spoken in sorted(pmap.keys(), key=len, reverse=True):
@@ -389,6 +553,8 @@ class DictateEngine:
             final_text = norm.strip()
         elif mode == "smart":
             cleaned = clean_smart_text(norm, active_window=active_window)
+            if cleaned != norm:
+                self.dictionary.learn_corrections_from_smart(norm, cleaned)
             if self._llm_fn:
                 from hark.tools.win_system import infer_app_tone
                 tone = infer_app_tone(active_window)

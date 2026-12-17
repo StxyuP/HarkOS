@@ -598,14 +598,13 @@ def test_every_writable_setting_has_a_field_on_the_screen(home, core):
         "model", "voice", "persona", "custom_instructions", "custom_personas",
         "brain_mode", "brain_base_url", "brain_model", "brain_api_key", "brain_api_key_env",
         "fs_access_mode", "orb_skin", "vision_crop",
-        "trinity_memcore", "trinity_skill_proof", "trinity_trimtok",
         "persona_warmth", "persona_pushback", "persona_verbosity", "persona_playfulness",
         "user_name", "agent_name", "primary_language", "ui_language",
         "hotkeys_enabled", "hotkey_call", "hotkey_mute", "hotkey_dictate",
         "hotkey_translate", "hotkey_orb", "hotkey_hud", "hotkey_point_ask",
         "dictate_default_mode", "translate_target_lang", "app_mode", "dictate_restore_clipboard", "tts_voice",
         "shell_tools",
-        "mission_max_steps", "evolution_auto_capture",
+        "mission_max_steps",
         "orb_floating", "orb_gestures", "orb_intensity",
     }
     missing = set(core.WRITABLE) - shown - elsewhere

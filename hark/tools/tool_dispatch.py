@@ -145,7 +145,7 @@ def v3_files(
         cand = Path(raw_path)
         if not cand.is_absolute() and not (pr_path / cand).exists():
             from hark.tools.self_inspect import resolve_fuzzy_workspace_path
-            dct = core.get_evolution_engine().load_dictionary() if core is not None else {}
+            dct = core.get_dictate_engine().dictionary.load() if core is not None else {}
             resolved, fuzzy_suggestions = resolve_fuzzy_workspace_path(raw_path, pr_path, dictionary=dct)
             if resolved is not None:
                 healed_from = raw_path

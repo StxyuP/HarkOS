@@ -433,7 +433,6 @@ export function bootApp(deps = {}) {
     else if (st.settings && st.settings.orb_skin) state.orbSkin = st.settings.orb_skin
     if (Array.isArray(st.approvals_pending)) state.approvals = normalizeApprovals(st.approvals_pending)
     if (Array.isArray(st.active_missions)) state.missions = st.active_missions
-    if (st.trinity) state.trinity = st.trinity.plugins || st.trinity
     if (st.dictate && typeof st.dictate.recording === 'boolean') state.dictate.recording = st.dictate.recording
     if (st.dictate && st.dictate.mode) state.dictate.mode = st.dictate.mode
     if (!urlMode && st.settings && st.settings.app_mode && st.settings.app_mode !== state.appMode) {

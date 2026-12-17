@@ -44,18 +44,11 @@ if _existing_hark is not None and hasattr(_existing_hark, "__path__") and _HARK_
 from hark.core.events import PROGRESS_BUS  # noqa: E402
 from hark.core.approvals import APPROVAL_QUEUE, APPROVAL_SCOPES, UI_SESSIONS  # noqa: E402,F401
 from hark.agent.runner import MissionRunner  # noqa: E402
-from hark.agent.incidents import EvolutionEngine  # noqa: E402
 from hark.agent.specialists import (  # noqa: E402
     list_agents as _list_specialists, route_agent, restrict_tool_parameters,
 )
 from hark.agent.dictate import DictateEngine, VALID_MODES as DICTATE_MODES  # noqa: E402
 from hark.llm.brain import BrainClient, BrainConfig  # noqa: E402
-from hark.plugins.trinity import (  # noqa: E402
-    MemCoreBridge,
-    SkillProofBridge,
-    TrimtokBridge,
-    trinity_status,
-)
 
 
 from hark.core.settings import (  # noqa: E402,F401
@@ -319,8 +312,6 @@ def build_system_instruction(settings: dict[str, Any], *, persona: str, context:
         journal_state_fn=journal_state,
         build_continuity_fn=build_continuity_context,
         project_root_fn=_project_root,
-        evolution_engine_fn=get_evolution_engine,
-        trinity_info_fn=trinity_info,
         pool_mod=_pool(),
         carry_over_fn=_condense_carry_over,
     )
@@ -656,38 +647,6 @@ def run_server_tool(name: str, args: dict[str, Any], context: Optional[dict[str,
 
 # ── v3 shared runtime singletons & helpers ──────────────────────────────────────────────────────
 
-def capture_evolution_incident(
-    tool: str, error: str, args: Optional[dict[str, Any]] = None,
-    context: Optional[dict[str, Any]] = None,
-) -> Optional[dict[str, Any]]:
-    """Persist a redacted metadata-only incident when automatic capture is enabled."""
-    ctx = context if isinstance(context, dict) else {}
-    # MissionRunner owns capture for mission calls so the pipeline cannot double-count them.
-    if ctx.get("mission"):
-        return None
-    settings = load_settings()
-    if not bool(settings.get("evolution_auto_capture", True)):
-        return None
-
-    supplied_keys = (args or {}).get("__argument_keys") if isinstance(args, dict) else None
-    argument_keys = supplied_keys if isinstance(supplied_keys, list) else list((args or {}).keys())
-    metadata: dict[str, Any] = {
-        "source": str(ctx.get("source") or "tool_pipeline")[:40],
-        "argument_keys": sorted(str(key)[:80] for key in argument_keys)[:40],
-    }
-    for key in ("mission_id", "step", "call_index"):
-        value = ctx.get(key)
-        if isinstance(value, (str, int, float)):
-            metadata[key] = value
-    try:
-        return get_evolution_engine().capture_incident(
-            tool, error, context=metadata, kind=f"{metadata['source']}_error",
-        )
-    except Exception as exc:
-        logger.debug("hark: automatic incident capture unavailable (%s)", type(exc).__name__)
-        return None
-
-
 def _dictate_llm_fn(system_prompt: str, user_text: str) -> str:
     """Run brain post-processing for translate_en / rewrite dictate modes when configured."""
     if str(system_prompt or "").startswith("Clean dictation"):
@@ -702,17 +661,10 @@ def _dictate_llm_fn(system_prompt: str, user_text: str) -> str:
         return user_text
 
 
-MISSION_RUNNER = MissionRunner(restore_on_init=False, incident_callback=capture_evolution_incident)
-EVOLUTION_ENGINE = EvolutionEngine()
+MISSION_RUNNER = MissionRunner(restore_on_init=False)
 DICTATE_ENGINE = DictateEngine(llm_fn=_dictate_llm_fn)
-TRINITY: dict[str, Any] = {
-    "memcore": MemCoreBridge(enabled=True),
-    "skill_proof": SkillProofBridge(enabled=True),
-    "trimtok": TrimtokBridge(enabled=True),
-}
 COMMAND_BUS: Any = None
 _RUNTIME_LOCK = threading.Lock()
-_EVO_CACHE: dict[str, EvolutionEngine] = {}
 _DICTATE_CACHE: dict[str, DictateEngine] = {}
 _DICTATE_MODE: str = "smart"
 
@@ -754,20 +706,6 @@ def get_brain_client(
 BRAIN_CLIENT = BrainClient(BrainConfig(mode="gemini"))
 
 
-def get_evolution_engine() -> EvolutionEngine:
-    home = Path(_home())
-    base = home if _host().is_standalone() else (home / "hark")
-    key = str(base)
-    with _RUNTIME_LOCK:
-        if str(EVOLUTION_ENGINE.base_dir) == key:
-            return EVOLUTION_ENGINE
-        eng = _EVO_CACHE.get(key)
-        if eng is None:
-            eng = EvolutionEngine(base_dir=base)
-            _EVO_CACHE[key] = eng
-        return eng
-
-
 def get_dictate_engine() -> DictateEngine:
     home = Path(_home())
     base = home if _host().is_standalone() else (home / "hark")
@@ -780,33 +718,6 @@ def get_dictate_engine() -> DictateEngine:
             eng = DictateEngine(base_dir=base, llm_fn=_dictate_llm_fn)
             _DICTATE_CACHE[key] = eng
         return eng
-
-
-def get_trinity(settings: Optional[dict[str, Any]] = None) -> dict[str, Any]:
-    s = settings or load_settings()
-    TRINITY["memcore"].enabled = bool(s.get("trinity_memcore", True))
-    TRINITY["skill_proof"].enabled = bool(s.get("trinity_skill_proof", True))
-    TRINITY["trimtok"].enabled = bool(s.get("trinity_trimtok", True))
-    return TRINITY
-
-
-def trinity_info(settings: Optional[dict[str, Any]] = None) -> dict[str, Any]:
-    s = settings or load_settings()
-    raw = trinity_status(
-        {
-            "memcore": bool(s.get("trinity_memcore", True)),
-            "skill_proof": bool(s.get("trinity_skill_proof", True)),
-            "trimtok": bool(s.get("trinity_trimtok", True)),
-        }
-    )
-    any_avail = bool(raw.pop("any_available", False))
-    return {
-        "plugins": raw,
-        "any_available": any_avail,
-        "native_memory": True,
-        "native_compactor": True,
-        "external_clis_required": False,
-    }
 
 
 def list_agents() -> list[dict[str, Any]]:
@@ -975,7 +886,6 @@ def status() -> dict[str, Any]:
                 "model": settings.get("brain_model") or _pool().FAST_TEXT_LADDER[0],
                 "base_url": settings.get("brain_base_url", ""),
             },
-            "trinity": trinity_info(settings),
             "approvals_pending": [item.to_dict() for item in APPROVAL_QUEUE.list_pending()],
             "active_missions": active_missions,
             "orb_skin": settings.get("orb_skin", "obsidian-mist"),

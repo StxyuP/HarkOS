@@ -60,7 +60,6 @@ EXPECTED_ROUTES = [
     ("GET", "/status"),
     ("GET", "/stream"),
     ("GET", "/telemetry"),
-    ("GET", "/trinity"),
     ("POST", "/approvals/answer"),
     ("POST", "/approvals/scopes/clear"),
     ("POST", "/approvals/{approval_id}/proof"),
@@ -126,7 +125,7 @@ def test_hark_api_route_surface_is_pinned():
         "If this is an intentional route change, update EXPECTED_ROUTES "
         "in tests/test_api_routes_snapshot.py in the same commit."
     )
-    assert len(actual) == 71
+    assert len(actual) == 70
 
 
 @pytest.mark.parametrize("method,path", EXPECTED_ROUTES)

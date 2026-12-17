@@ -51,7 +51,8 @@ def test_v3_status_settings_thinking_guard_and_thai_memory(tmp_path, monkeypatch
     assert st["model"] == "gemini-4-live"
     assert st["settings"]["screen_look"] is True
     assert st["orb_skin"] == "obsidian-mist"
-    assert "brain" in st and "trinity" in st and "dictate" in st
+    assert "brain" in st and "dictate" in st
+    assert "trinity" not in st
     assert "approvals_pending" in st and "active_missions" in st
 
     # Validate v3 writable settings & enum guards
@@ -60,7 +61,6 @@ def test_v3_status_settings_thinking_guard_and_thai_memory(tmp_path, monkeypatch
         "fs_access_mode": "workspace",
         "persona_warmth": "warm",
         "persona_pushback": "sharp",
-        "trinity_trimtok": False,
     })
     assert ok_patch.status_code == 200
     assert ok_patch.json()["settings"]["orb_skin"] == "liquid-aurora"
@@ -240,7 +240,7 @@ def test_missions_lifecycle_steer_cancel_and_rollback(tmp_path, monkeypatch, ser
     assert client.post("/api/plugins/hark/missions/mission-missing/steer", json={"instruction": "pivot"}).status_code == 404
 
 
-def test_brain_test_trinity_mcp_crud_and_evolution(tmp_path, monkeypatch, serve_full_app):
+def test_brain_test_mcp_crud_and_removed_surfaces(tmp_path, monkeypatch, serve_full_app):
     client, core, _ = _standalone_client(tmp_path, monkeypatch, serve_full_app)
 
     # Brain test: unknown modes degrade to gemini; BrainConfig itself rejects hermes.
@@ -248,10 +248,8 @@ def test_brain_test_trinity_mcp_crud_and_evolution(tmp_path, monkeypatch, serve_
     assert r_brain.status_code == 200
     assert r_brain.json()["provider"] == "gemini"  # probe may fail without a live key; shape is the contract
 
-    # Trinity status
-    r_trin = client.get("/api/plugins/hark/trinity").json()
-    assert r_trin["ok"] is True
-    assert set(r_trin["plugins"].keys()) == {"memcore", "skill_proof", "trimtok"}
+    # Removed trinity surface returns 404.
+    assert client.get("/api/plugins/hark/trinity").status_code == 404
 
     # MCP CRUD
     assert client.get("/api/plugins/hark/mcp").json()["servers"] == []

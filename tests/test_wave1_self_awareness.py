@@ -32,9 +32,8 @@ def test_live_self_manifest_compact_and_lists_workspace(tmp_path: Path):
         {"persona": "mika", "primary_language": "th", "brain_mode": "openai_compat", "brain_model": "Codebuddy"},
         workspace_root=tmp_path,
         pool_summary={"available": 9, "keys": 10},
-        incidents=[{"tool": "browser", "error": "open needs an http(s) url.", "count": 8}],
         browser_backend="bsk_live",
     )
     assert len(text) <= 880
     assert "memcore" in text and "hark" in text and ".hidden" not in text
-    assert "9/10" in text and "bsk_live" in text and "browser" in text
+    assert "9/10" in text and "bsk_live" in text
