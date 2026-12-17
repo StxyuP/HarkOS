@@ -1217,10 +1217,10 @@ def _register_builtin_desktop_tools() -> None:
         setting="file_tools",
         default_enabled=True,
         group="files",
-        routing_hint="Workspace files. read = open a file's text; find = search by file NAME; list = one folder's entries; grep = search text inside files; write/undo/mkdir/move = edits.",
-        description="Files. read (file text) · find (by name) · list (folder entries) · grep (text inside files) · write/undo/mkdir/move.",
+        routing_hint="Workspace files. read = show a file's text (path). list = one folder. find = search file NAMES only (pattern). grep = search text inside files. write/undo/mkdir/move = edits.",
+        description="Files. read = show a file's text · list = one folder · find = search file NAMES only · grep = search text inside files · write/undo/mkdir/move = edits.",
         properties={
-            "action": {**_S, "enum": ["list", "find", "read", "grep", "write", "undo", "mkdir", "move"]},
+            "action": {**_S, "enum": ["read", "list", "find", "grep", "write", "undo", "mkdir", "move"]},
             "path": {**_S},
             "dst": {**_S},
             "pattern": {**_S},

@@ -1,0 +1,1329 @@
+[
+  {
+    "ok": false,
+    "tool_ok": false,
+    "got_tool": "look",
+    "got_action": null,
+    "kind": "call",
+    "error": null,
+    "id": "g0464",
+    "split": "dev",
+    "cat": "act",
+    "flavor": "long",
+    "utterance": "คลิกขวาที่ปุ่มส่ง ฉันทำงานมาทั้งวันแล้ว",
+    "expect": {
+      "tool": "act",
+      "action": "right_click"
+    }
+  },
+  {
+    "ok": false,
+    "got_tool": null,
+    "got_action": null,
+    "error": "ConnectionClosedError: received 1011 (internal error) You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: h; then sent 1011 (internal error) You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: h",
+    "id": "g0887",
+    "split": "dev",
+    "cat": "files",
+    "flavor": "roundabout",
+    "utterance": "เอ่อ หาไฟล์ชื่อmain.py ให้หน่อยนะ",
+    "expect": {
+      "tool": "files",
+      "action": "find"
+    }
+  },
+  {
+    "ok": false,
+    "tool_ok": false,
+    "got_tool": "read_aloud",
+    "got_action": "start",
+    "kind": "call",
+    "error": null,
+    "id": "g0574",
+    "split": "dev",
+    "cat": "screen",
+    "flavor": "short",
+    "utterance": "อ่านคลิปบอร์ดให้ที",
+    "expect": {
+      "tool": "screen",
+      "action": "clipboard"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "act",
+    "got_action": "system",
+    "kind": "call",
+    "error": null,
+    "id": "g0878",
+    "split": "dev",
+    "cat": "act",
+    "flavor": "weird",
+    "utterance": "เพิ่มความสว่าง น้า",
+    "expect": {
+      "tool": "act",
+      "action": "system"
+    }
+  },
+  {
+    "ok": false,
+    "tool_ok": false,
+    "got_tool": "dictate",
+    "got_action": "history",
+    "kind": "call",
+    "error": null,
+    "id": "g0947",
+    "split": "dev",
+    "cat": "read_aloud",
+    "flavor": "roundabout",
+    "utterance": "คือว่า อ่านอันที่แล้ว ได้ไหม",
+    "expect": {
+      "tool": "read_aloud",
+      "action": "previous"
+    }
+  },
+  {
+    "ok": false,
+    "tool_ok": false,
+    "got_tool": "files",
+    "got_action": "find",
+    "kind": "call",
+    "error": null,
+    "id": "g0800",
+    "split": "dev",
+    "cat": "read_aloud",
+    "flavor": "plain",
+    "utterance": "ช่วยอ่านออกเสียงpackage.json",
+    "expect": {
+      "tool": "read_aloud",
+      "action": "start"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "look",
+    "got_action": null,
+    "kind": "call",
+    "error": null,
+    "id": "g0477",
+    "split": "dev",
+    "cat": "look",
+    "flavor": "roundabout",
+    "utterance": "คือแบบ ดูจอตอนนี้ หน่อยได้มั้ย",
+    "expect": {
+      "tool": "look"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "read_aloud",
+    "got_action": "next",
+    "kind": "call",
+    "error": null,
+    "id": "g0463",
+    "split": "dev",
+    "cat": "read_aloud",
+    "flavor": "plain",
+    "utterance": "อ่านอันต่อไป",
+    "expect": {
+      "tool": "read_aloud",
+      "action": "next"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "screen",
+    "got_action": "clip_history",
+    "kind": "call",
+    "error": null,
+    "id": "g0521",
+    "split": "dev",
+    "cat": "screen",
+    "flavor": "short",
+    "utterance": "ดูประวัติคลิปบอร์ด",
+    "expect": {
+      "tool": "screen",
+      "action": "clip_history"
+    }
+  },
+  {
+    "ok": false,
+    "tool_ok": false,
+    "got_tool": null,
+    "got_action": null,
+    "kind": "call",
+    "error": null,
+    "id": "g0876",
+    "split": "dev",
+    "cat": "read_aloud",
+    "flavor": "plain",
+    "utterance": "ไม่ต้องอ่านต่อ",
+    "expect": {
+      "tool": "read_aloud",
+      "action": "stop"
+    }
+  },
+  {
+    "ok": false,
+    "tool_ok": false,
+    "got_tool": "screen",
+    "got_action": "ui",
+    "kind": "call",
+    "error": null,
+    "id": "g0602",
+    "split": "dev",
+    "cat": "act",
+    "flavor": "short",
+    "utterance": "คลิกสองครั้งที่ปุ่มบันทึก",
+    "expect": {
+      "tool": "act",
+      "action": "double_click"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "screen",
+    "got_action": "window",
+    "kind": "call",
+    "error": null,
+    "id": "g0195",
+    "split": "dev",
+    "cat": "screen",
+    "flavor": "long",
+    "utterance": "ตอนนี้หน้าต่างที่ใช้อยู่ชื่ออะไร ถ้าไม่ได้ก็บอกนะ",
+    "expect": {
+      "tool": "screen",
+      "action": "window"
+    }
+  },
+  {
+    "ok": false,
+    "tool_ok": false,
+    "got_tool": "act",
+    "got_action": "hotkey",
+    "kind": "call",
+    "error": null,
+    "id": "g0190",
+    "split": "dev",
+    "cat": "files",
+    "flavor": "roundabout",
+    "utterance": "คือแบบ undo การเขียนเมื่อกี้ ทีสิ",
+    "expect": {
+      "tool": "files",
+      "action": "undo"
+    }
+  },
+  {
+    "ok": false,
+    "tool_ok": false,
+    "got_tool": "look",
+    "got_action": null,
+    "kind": "call",
+    "error": null,
+    "id": "g0824",
+    "split": "dev",
+    "cat": "act",
+    "flavor": "roundabout",
+    "utterance": "พอดีว่า หาปุ่มส่งแล้วคลิกให้ ให้หน่อยนะ",
+    "expect": {
+      "tool": "act",
+      "action": "visual_click"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "self_inspect",
+    "got_action": "status",
+    "kind": "call",
+    "error": null,
+    "id": "g0525",
+    "split": "dev",
+    "cat": "self_inspect",
+    "flavor": "roundabout",
+    "utterance": "เอ่อ ดูสถานะ hark หน่อย ทีสิ",
+    "expect": {
+      "tool": "self_inspect",
+      "action": "status"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "act",
+    "got_action": "media",
+    "kind": "call",
+    "error": null,
+    "id": "g0488",
+    "split": "dev",
+    "cat": "act",
+    "flavor": "roundabout",
+    "utterance": "คือว่า ปิดเสียงเพลง ทีสิ",
+    "expect": {
+      "tool": "act",
+      "action": "media"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "act",
+    "got_action": "system",
+    "kind": "call",
+    "error": null,
+    "id": "g0645",
+    "split": "dev",
+    "cat": "act",
+    "flavor": "weird",
+    "utterance": "เปิดโหมดมืด ดิ",
+    "expect": {
+      "tool": "act",
+      "action": "system"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "set_timer",
+    "got_action": "watch",
+    "kind": "call",
+    "error": null,
+    "id": "g0629",
+    "split": "dev",
+    "cat": "set_timer",
+    "flavor": "long",
+    "utterance": "รอจนกว่าcargo testจะปิด ขอบใจล่วงหน้า",
+    "expect": {
+      "tool": "set_timer",
+      "action": "watch"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "act",
+    "got_action": "scroll",
+    "kind": "call",
+    "error": null,
+    "id": "g0813",
+    "split": "dev",
+    "cat": "act",
+    "flavor": "plain",
+    "utterance": "scroll ขึ้น",
+    "expect": {
+      "tool": "act",
+      "action": "scroll"
+    }
+  },
+  {
+    "ok": false,
+    "tool_ok": false,
+    "got_tool": null,
+    "got_action": null,
+    "kind": "call",
+    "error": null,
+    "id": "g0191",
+    "split": "dev",
+    "cat": "screen",
+    "flavor": "roundabout",
+    "utterance": "แบบว่า วันนี้วันที่เท่าไหร่ ให้หน่อยนะ",
+    "expect": {
+      "tool": "screen",
+      "action": "time"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "files",
+    "got_action": "move",
+    "kind": "call",
+    "error": null,
+    "id": "g0097",
+    "split": "dev",
+    "cat": "files",
+    "flavor": "weird",
+    "utterance": "move README.md เข้าlogs show",
+    "expect": {
+      "tool": "files",
+      "action": "move"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "screen",
+    "got_action": "ui",
+    "kind": "call",
+    "error": null,
+    "id": "g0458",
+    "split": "dev",
+    "cat": "screen",
+    "flavor": "weird",
+    "utterance": "อ่าน UI tree ของหน้าต่างนี้ วะ",
+    "expect": {
+      "tool": "screen",
+      "action": "ui"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "screen",
+    "got_action": "system",
+    "kind": "call",
+    "error": null,
+    "id": "g0311",
+    "split": "dev",
+    "cat": "screen",
+    "flavor": "weird",
+    "utterance": "ดูสถานะระบบให้หน่อย วะ",
+    "expect": {
+      "tool": "screen",
+      "action": "system"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "files",
+    "got_action": "find",
+    "kind": "call",
+    "error": null,
+    "id": "g0146",
+    "split": "dev",
+    "cat": "files",
+    "flavor": "plain",
+    "utterance": "ค้นหาไฟล์test_ในโปรเจกต์",
+    "expect": {
+      "tool": "files",
+      "action": "find"
+    }
+  },
+  {
+    "ok": false,
+    "tool_ok": false,
+    "got_tool": "act",
+    "got_action": "hotkey",
+    "kind": "call",
+    "error": null,
+    "id": "g0093",
+    "split": "dev",
+    "cat": "browser",
+    "flavor": "weird",
+    "utterance": "press Ctrl+S ในหน้าเว็บ น้า",
+    "expect": {
+      "tool": "browser",
+      "action": "press"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "remember",
+    "got_action": null,
+    "kind": "call",
+    "error": null,
+    "id": "g0552",
+    "split": "dev",
+    "cat": "remember",
+    "flavor": "plain",
+    "utterance": "จดไว้นะว่าฉันทำงานจากบ้านทุกวันศุกร์",
+    "expect": {
+      "tool": "remember"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "screen",
+    "got_action": "window",
+    "kind": "call",
+    "error": null,
+    "id": "g0830",
+    "split": "dev",
+    "cat": "screen",
+    "flavor": "weird",
+    "utterance": "ตอนนี้หน้าต่างที่ใช้อยู่ชื่ออะไร น้า",
+    "expect": {
+      "tool": "screen",
+      "action": "window"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "files",
+    "got_action": "read",
+    "kind": "call",
+    "error": null,
+    "id": "g0912",
+    "split": "dev",
+    "cat": "files",
+    "flavor": "weird",
+    "utterance": "ขอดูเนื้อหาsettings.yaml check",
+    "expect": {
+      "tool": "files",
+      "action": "read"
+    }
+  },
+  {
+    "ok": false,
+    "tool_ok": true,
+    "got_tool": "browser",
+    "got_action": "tabs",
+    "kind": "call",
+    "error": null,
+    "id": "g0711",
+    "split": "dev",
+    "cat": "browser",
+    "flavor": "roundabout",
+    "utterance": "พอดีว่า ไปที่แท็บCalculator ช่วยหน่อย",
+    "expect": {
+      "tool": "browser",
+      "action": "switch_tab"
+    }
+  },
+  {
+    "ok": false,
+    "tool_ok": false,
+    "got_tool": "screen",
+    "got_action": "ui",
+    "kind": "call",
+    "error": null,
+    "id": "g0650",
+    "split": "dev",
+    "cat": "act",
+    "flavor": "roundabout",
+    "utterance": "เมื่อกี้นะ ดับเบิลคลิกปุ่มบันทึก ได้ไหม",
+    "expect": {
+      "tool": "act",
+      "action": "double_click"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "browser",
+    "got_action": "snapshot",
+    "kind": "call",
+    "error": null,
+    "id": "g0043",
+    "split": "dev",
+    "cat": "browser",
+    "flavor": "long",
+    "utterance": "snapshot หน้านี้ แล้วบอกผลให้ฟังด้วย",
+    "expect": {
+      "tool": "browser",
+      "action": "snapshot"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "browser",
+    "got_action": "close_tab",
+    "kind": "call",
+    "error": null,
+    "id": "g0610",
+    "split": "dev",
+    "cat": "browser",
+    "flavor": "plain",
+    "utterance": "ปิดแท็บปัจจุบัน",
+    "expect": {
+      "tool": "browser",
+      "action": "close_tab"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "ask_web",
+    "got_action": null,
+    "kind": "call",
+    "error": null,
+    "id": "g0406",
+    "split": "dev",
+    "cat": "ask_web",
+    "flavor": "long",
+    "utterance": "อากาศกรุงเทพ ราคาเท่าไหร่ตอนนี้ แล้วบอกผลให้ฟังด้วย",
+    "expect": {
+      "tool": "ask_web"
+    }
+  },
+  {
+    "ok": false,
+    "tool_ok": false,
+    "got_tool": "look",
+    "got_action": null,
+    "kind": "call",
+    "error": null,
+    "id": "g0988",
+    "split": "dev",
+    "cat": "browser",
+    "flavor": "plain",
+    "utterance": "กดปุ่ม ref 3",
+    "expect": {
+      "tool": "browser",
+      "action": "click"
+    }
+  },
+  {
+    "ok": false,
+    "tool_ok": false,
+    "got_tool": "look",
+    "got_action": null,
+    "kind": "call",
+    "error": null,
+    "id": "g0670",
+    "split": "dev",
+    "cat": "act",
+    "flavor": "long",
+    "utterance": "คลิกตรงปุ่มตกลง เมื่อกี้เพิ่งเปิดเครื่องมา",
+    "expect": {
+      "tool": "act",
+      "action": "click"
+    }
+  },
+  {
+    "ok": false,
+    "tool_ok": false,
+    "got_tool": "browser",
+    "got_action": "tab_list",
+    "kind": "call",
+    "error": null,
+    "id": "g0757",
+    "split": "dev",
+    "cat": "read_aloud",
+    "flavor": "plain",
+    "utterance": "ตอนนี้กำลังอ่านอะไรอยู่",
+    "expect": {
+      "tool": "read_aloud",
+      "action": "status"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "recall_memory",
+    "got_action": null,
+    "kind": "call",
+    "error": null,
+    "id": "g0631",
+    "split": "dev",
+    "cat": "recall_memory",
+    "flavor": "roundabout",
+    "utterance": "เอ่อ ฉันเคยบอกอะไรเกี่ยวกับการประชุม ช่วยหน่อย",
+    "expect": {
+      "tool": "recall_memory"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "browser",
+    "got_action": "snapshot",
+    "kind": "call",
+    "error": null,
+    "id": "g0666",
+    "split": "dev",
+    "cat": "browser",
+    "flavor": "weird",
+    "utterance": "snapshot หน้านี้ show",
+    "expect": {
+      "tool": "browser",
+      "action": "snapshot"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "act",
+    "got_action": "window",
+    "kind": "call",
+    "error": null,
+    "id": "g0162",
+    "split": "dev",
+    "cat": "act",
+    "flavor": "weird",
+    "utterance": "ขยายหน้าต่าง ดิ",
+    "expect": {
+      "tool": "act",
+      "action": "window"
+    }
+  },
+  {
+    "ok": false,
+    "tool_ok": false,
+    "got_tool": null,
+    "got_action": null,
+    "kind": "call",
+    "error": null,
+    "id": "g0639",
+    "split": "dev",
+    "cat": "read_aloud",
+    "flavor": "long",
+    "utterance": "มีรายการอะไรให้อ่านบ้าง ฉันทำงานมาทั้งวันแล้ว",
+    "expect": {
+      "tool": "read_aloud",
+      "action": "list"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "shell",
+    "got_action": null,
+    "kind": "call",
+    "error": null,
+    "id": "g0016",
+    "split": "dev",
+    "cat": "shell",
+    "flavor": "short",
+    "utterance": "รันคำสั่ง pytest",
+    "expect": {
+      "tool": "shell"
+    }
+  },
+  {
+    "ok": false,
+    "tool_ok": false,
+    "got_tool": "files",
+    "got_action": "find",
+    "kind": "call",
+    "error": null,
+    "id": "g0852",
+    "split": "dev",
+    "cat": "read_aloud",
+    "flavor": "roundabout",
+    "utterance": "คือว่า ช่วยอ่านออกเสียงREADME.md ช่วยหน่อย",
+    "expect": {
+      "tool": "read_aloud",
+      "action": "start"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "self_inspect",
+    "got_action": "configure",
+    "kind": "call",
+    "error": null,
+    "id": "g0542",
+    "split": "dev",
+    "cat": "self_inspect",
+    "flavor": "weird",
+    "utterance": "ตั้งค่า screen_look เป็น snappy น้า",
+    "expect": {
+      "tool": "self_inspect",
+      "action": "configure"
+    }
+  },
+  {
+    "ok": false,
+    "tool_ok": false,
+    "got_tool": "look",
+    "got_action": null,
+    "kind": "call",
+    "error": null,
+    "id": "g0065",
+    "split": "dev",
+    "cat": "act",
+    "flavor": "plain",
+    "utterance": "ดับเบิลคลิกปุ่มส่ง",
+    "expect": {
+      "tool": "act",
+      "action": "double_click"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "screen",
+    "got_action": "clipboard",
+    "kind": "call",
+    "error": null,
+    "id": "g0061",
+    "split": "dev",
+    "cat": "screen",
+    "flavor": "roundabout",
+    "utterance": "เอ่อ ในคลิปบอร์ดมีอะไร ทีสิ",
+    "expect": {
+      "tool": "screen",
+      "action": "clipboard"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "browser",
+    "got_action": "new_tab",
+    "kind": "call",
+    "error": null,
+    "id": "g0037",
+    "split": "dev",
+    "cat": "browser",
+    "flavor": "short",
+    "utterance": "เปิด google.com ในแท็บใหม่",
+    "expect": {
+      "tool": "browser",
+      "action": "new_tab"
+    }
+  },
+  {
+    "ok": false,
+    "tool_ok": false,
+    "got_tool": null,
+    "got_action": null,
+    "kind": "call",
+    "error": null,
+    "id": "g0901",
+    "split": "dev",
+    "cat": "self_inspect",
+    "flavor": "roundabout",
+    "utterance": "คือว่า เปลี่ยน theme เป็น snappy หน่อยได้มั้ย",
+    "expect": {
+      "tool": "self_inspect",
+      "action": "configure"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "act",
+    "got_action": "open",
+    "kind": "call",
+    "error": null,
+    "id": "g0248",
+    "split": "dev",
+    "cat": "act",
+    "flavor": "long",
+    "utterance": "เปิดEdge เมื่อกี้เพิ่งเปิดเครื่องมา",
+    "expect": {
+      "tool": "act",
+      "action": "open"
+    }
+  },
+  {
+    "ok": false,
+    "tool_ok": false,
+    "got_tool": "look",
+    "got_action": null,
+    "kind": "call",
+    "error": null,
+    "id": "g0615",
+    "split": "dev",
+    "cat": "browser",
+    "flavor": "long",
+    "utterance": "ดูองค์ประกอบในหน้าเว็บ แล้วค่อยบอกว่าทำอะไรไปบ้าง",
+    "expect": {
+      "tool": "browser",
+      "action": "snapshot"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "act",
+    "got_action": "scroll",
+    "kind": "call",
+    "error": null,
+    "id": "g0031",
+    "split": "dev",
+    "cat": "act",
+    "flavor": "long",
+    "utterance": "เลื่อนลงหน่อย ฉันทำงานมาทั้งวันแล้ว",
+    "expect": {
+      "tool": "act",
+      "action": "scroll"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "dictate",
+    "got_action": "dictionary_remove",
+    "kind": "call",
+    "error": null,
+    "id": "g0797",
+    "split": "dev",
+    "cat": "dictate",
+    "flavor": "weird",
+    "utterance": "ลบคำว่า กะทิ ออกจากดิก ที",
+    "expect": {
+      "tool": "dictate",
+      "action": "dictionary_remove"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "browser",
+    "got_action": "new_tab",
+    "kind": "call",
+    "error": null,
+    "id": "g0476",
+    "split": "dev",
+    "cat": "browser",
+    "flavor": "weird",
+    "utterance": "openแท็บใหม่",
+    "expect": {
+      "tool": "browser",
+      "action": "new_tab"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "files",
+    "got_action": "read",
+    "kind": "call",
+    "error": null,
+    "id": "g0335",
+    "split": "dev",
+    "cat": "files",
+    "flavor": "short",
+    "utterance": "เปิด budget.xlsx ดูหน่อย",
+    "expect": {
+      "tool": "files",
+      "action": "read"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "remember",
+    "got_action": null,
+    "kind": "call",
+    "error": null,
+    "id": "g0452",
+    "split": "dev",
+    "cat": "remember",
+    "flavor": "weird",
+    "utterance": "บันทึกไว้ในความจำว่าฉันดื่มกาแฟทุกเช้า อ่ะ",
+    "expect": {
+      "tool": "remember"
+    }
+  },
+  {
+    "ok": false,
+    "tool_ok": false,
+    "got_tool": "look",
+    "got_action": null,
+    "kind": "call",
+    "error": null,
+    "id": "g0606",
+    "split": "dev",
+    "cat": "act",
+    "flavor": "roundabout",
+    "utterance": "คือว่า หาปุ่มส่งแล้วคลิกให้ หน่อยได้มั้ย",
+    "expect": {
+      "tool": "act",
+      "action": "visual_click"
+    }
+  },
+  {
+    "ok": false,
+    "tool_ok": true,
+    "got_tool": "browser",
+    "got_action": "switch_tab",
+    "kind": "call",
+    "error": null,
+    "id": "g0863",
+    "split": "dev",
+    "cat": "browser",
+    "flavor": "long",
+    "utterance": "เพลงในแท็บต่อไป แล้วค่อยบอกว่าทำอะไรไปบ้าง",
+    "expect": {
+      "tool": "browser",
+      "action": "media_tab"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "act",
+    "got_action": "window",
+    "kind": "call",
+    "error": null,
+    "id": "g0201",
+    "split": "dev",
+    "cat": "act",
+    "flavor": "short",
+    "utterance": "ย่อหน้าต่างนี้",
+    "expect": {
+      "tool": "act",
+      "action": "window"
+    }
+  },
+  {
+    "ok": false,
+    "tool_ok": false,
+    "got_tool": "files",
+    "got_action": "read",
+    "kind": "call",
+    "error": null,
+    "id": "g0532",
+    "split": "dev",
+    "cat": "read_aloud",
+    "flavor": "plain",
+    "utterance": "ช่วยอ่านออกเสียงconfig.json",
+    "expect": {
+      "tool": "read_aloud",
+      "action": "start"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "read_aloud",
+    "got_action": "next",
+    "kind": "call",
+    "error": null,
+    "id": "g0240",
+    "split": "dev",
+    "cat": "read_aloud",
+    "flavor": "roundabout",
+    "utterance": "คือแบบ อ่านอันต่อไป ได้ไหม",
+    "expect": {
+      "tool": "read_aloud",
+      "action": "next"
+    }
+  },
+  {
+    "ok": false,
+    "tool_ok": false,
+    "got_tool": "act",
+    "got_action": "hotkey",
+    "kind": "call",
+    "error": null,
+    "id": "g0656",
+    "split": "dev",
+    "cat": "files",
+    "flavor": "weird",
+    "utterance": "undo การเขียนเมื่อกี้ วะ",
+    "expect": {
+      "tool": "files",
+      "action": "undo"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "act",
+    "got_action": "system",
+    "kind": "call",
+    "error": null,
+    "id": "g0302",
+    "split": "dev",
+    "cat": "act",
+    "flavor": "long",
+    "utterance": "ปิดเสียงระบบ แล้วค่อยบอกว่าทำอะไรไปบ้าง",
+    "expect": {
+      "tool": "act",
+      "action": "system"
+    }
+  },
+  {
+    "ok": false,
+    "tool_ok": true,
+    "got_tool": "act",
+    "got_action": "open",
+    "kind": "call",
+    "error": null,
+    "id": "g0512",
+    "split": "dev",
+    "cat": "act",
+    "flavor": "long",
+    "utterance": "ไปที่Spotifyหน่อย ขอบใจล่วงหน้า",
+    "expect": {
+      "tool": "act",
+      "action": "focus"
+    }
+  },
+  {
+    "ok": false,
+    "tool_ok": true,
+    "got_tool": "set_timer",
+    "got_action": "list",
+    "kind": "call",
+    "error": null,
+    "id": "g0005",
+    "split": "dev",
+    "cat": "set_timer",
+    "flavor": "weird",
+    "utterance": "ยกเลิกการเตือน วะ",
+    "expect": {
+      "tool": "set_timer",
+      "action": "cancel"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "act",
+    "got_action": "open",
+    "kind": "call",
+    "error": null,
+    "id": "g0679",
+    "split": "dev",
+    "cat": "act",
+    "flavor": "weird",
+    "utterance": "เปิดNotepad น้า",
+    "expect": {
+      "tool": "act",
+      "action": "open"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "files",
+    "got_action": "find",
+    "kind": "call",
+    "error": null,
+    "id": "g0088",
+    "split": "dev",
+    "cat": "files",
+    "flavor": "weird",
+    "utterance": "ค้นหาไฟล์invoiceในโปรเจกต์ check",
+    "expect": {
+      "tool": "files",
+      "action": "find"
+    }
+  },
+  {
+    "ok": false,
+    "tool_ok": false,
+    "got_tool": "look",
+    "got_action": null,
+    "kind": "call",
+    "error": null,
+    "id": "g0469",
+    "split": "dev",
+    "cat": "act",
+    "flavor": "short",
+    "utterance": "คลิกที่ช่องค้นหา",
+    "expect": {
+      "tool": "act",
+      "action": "click"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "browser",
+    "got_action": "snapshot",
+    "kind": "call",
+    "error": null,
+    "id": "g0671",
+    "split": "dev",
+    "cat": "browser",
+    "flavor": "long",
+    "utterance": "snapshot หน้านี้ ถ้าไม่ได้ก็บอกนะ",
+    "expect": {
+      "tool": "browser",
+      "action": "snapshot"
+    }
+  },
+  {
+    "ok": false,
+    "got_tool": null,
+    "got_action": null,
+    "error": "ConnectionClosedError: received 1011 (internal error) You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: h; then sent 1011 (internal error) You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: h",
+    "id": "g0285",
+    "split": "dev",
+    "cat": "browser",
+    "flavor": "long",
+    "utterance": "กดปุ่ม ref 2 ถ้าไม่ได้ก็บอกนะ",
+    "expect": {
+      "tool": "browser",
+      "action": "click"
+    }
+  },
+  {
+    "ok": false,
+    "got_tool": null,
+    "got_action": null,
+    "error": "ConnectionClosedError: received 1011 (internal error) You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: h; then sent 1011 (internal error) You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: h",
+    "id": "g0417",
+    "split": "dev",
+    "cat": "act",
+    "flavor": "roundabout",
+    "utterance": "คือแบบ สลับไปหน้าต่างWord ให้หน่อยนะ",
+    "expect": {
+      "tool": "act",
+      "action": "focus"
+    }
+  },
+  {
+    "ok": false,
+    "got_tool": null,
+    "got_action": null,
+    "error": "ConnectionClosedError: received 1011 (internal error) You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: h; then sent 1011 (internal error) You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: h",
+    "id": "g0565",
+    "split": "dev",
+    "cat": "recall_memory",
+    "flavor": "roundabout",
+    "utterance": "คือว่า ค้นความจำเรื่องการย้ายไป Rust ได้ไหม",
+    "expect": {
+      "tool": "recall_memory"
+    }
+  },
+  {
+    "ok": false,
+    "got_tool": null,
+    "got_action": null,
+    "error": "ConnectionClosedError: received 1011 (internal error) You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: h; then sent 1011 (internal error) You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: h",
+    "id": "g0955",
+    "split": "dev",
+    "cat": "set_timer",
+    "flavor": "short",
+    "utterance": "รอจนกว่าcargo testจะปิด",
+    "expect": {
+      "tool": "set_timer",
+      "action": "watch"
+    }
+  },
+  {
+    "ok": false,
+    "got_tool": null,
+    "got_action": null,
+    "error": "ConnectionClosedError: received 1011 (internal error) You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: h; then sent 1011 (internal error) You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: h",
+    "id": "g0861",
+    "split": "dev",
+    "cat": "files",
+    "flavor": "weird",
+    "utterance": "undo การเขียนเมื่อกี้ show",
+    "expect": {
+      "tool": "files",
+      "action": "undo"
+    }
+  },
+  {
+    "ok": false,
+    "got_tool": null,
+    "got_action": null,
+    "error": "ConnectionClosedError: received 1011 (internal error) You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: h; then sent 1011 (internal error) You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: h",
+    "id": "g0086",
+    "split": "dev",
+    "cat": "browser",
+    "flavor": "weird",
+    "utterance": "ดูองค์ประกอบในหน้าเว็บ อ่ะ",
+    "expect": {
+      "tool": "browser",
+      "action": "snapshot"
+    }
+  },
+  {
+    "ok": false,
+    "tool_ok": true,
+    "got_tool": "browser",
+    "got_action": "switch_tab",
+    "kind": "call",
+    "error": null,
+    "id": "g0725",
+    "split": "dev",
+    "cat": "browser",
+    "flavor": "long",
+    "utterance": "เพลงในแท็บต่อไป ขอบใจล่วงหน้า",
+    "expect": {
+      "tool": "browser",
+      "action": "media_tab"
+    }
+  },
+  {
+    "ok": false,
+    "got_tool": null,
+    "got_action": null,
+    "error": "ConnectionClosedError: received 1011 (internal error) You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: h; then sent 1011 (internal error) You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: h",
+    "id": "g0261",
+    "split": "dev",
+    "cat": "files",
+    "flavor": "roundabout",
+    "utterance": "เอ่อ ย้าย README.md ไป logs ได้ไหม",
+    "expect": {
+      "tool": "files",
+      "action": "move"
+    }
+  },
+  {
+    "ok": false,
+    "got_tool": null,
+    "got_action": null,
+    "error": "ConnectionClosedError: received 1011 (internal error) You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: h; then sent 1011 (internal error) You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: h",
+    "id": "g0323",
+    "split": "dev",
+    "cat": "browser",
+    "flavor": "weird",
+    "utterance": "เปิดเว็บwikipedia.orgให้หน่อย check",
+    "expect": {
+      "tool": "browser",
+      "action": "open"
+    }
+  },
+  {
+    "ok": false,
+    "got_tool": null,
+    "got_action": null,
+    "error": "ConnectionClosedError: received 1011 (internal error) You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: h; then sent 1011 (internal error) You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: h",
+    "id": "g0777",
+    "split": "dev",
+    "cat": "browser",
+    "flavor": "roundabout",
+    "utterance": "คือว่า refresh หน้านี้ ให้หน่อยนะ",
+    "expect": {
+      "tool": "browser",
+      "action": "reload"
+    }
+  },
+  {
+    "ok": false,
+    "got_tool": null,
+    "got_action": null,
+    "error": "ConnectionClosedError: received 1011 (internal error) You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: h; then sent 1011 (internal error) You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: h",
+    "id": "g0236",
+    "split": "dev",
+    "cat": "screen",
+    "flavor": "long",
+    "utterance": "ดูองค์ประกอบในหน้าต่างนี้ แล้วค่อยบอกว่าทำอะไรไปบ้าง",
+    "expect": {
+      "tool": "screen",
+      "action": "ui"
+    }
+  },
+  {
+    "ok": false,
+    "got_tool": null,
+    "got_action": null,
+    "error": "ConnectionClosedError: received 1011 (internal error) You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: h; then sent 1011 (internal error) You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: h",
+    "id": "g0526",
+    "split": "dev",
+    "cat": "files",
+    "flavor": "plain",
+    "utterance": "ย้าย index.html ไป src",
+    "expect": {
+      "tool": "files",
+      "action": "move"
+    }
+  },
+  {
+    "ok": false,
+    "got_tool": null,
+    "got_action": null,
+    "error": "ConnectionClosedError: received 1011 (internal error) You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: h; then sent 1011 (internal error) You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: h",
+    "id": "g0296",
+    "split": "dev",
+    "cat": "browser",
+    "flavor": "weird",
+    "utterance": "คลิกที่ ref 3 ในหน้าเว็บ วะ",
+    "expect": {
+      "tool": "browser",
+      "action": "click"
+    }
+  }
+]

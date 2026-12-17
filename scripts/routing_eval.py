@@ -43,8 +43,10 @@ def build_context():
     return decls, policy
 
 
-def load_cases(split: str) -> list[dict]:
-    path = ROOT / "tests" / "routing" / "cases.jsonl"
+def load_cases(split: str, path_arg: str = "") -> list[dict]:
+    path = Path(path_arg) if path_arg else ROOT / "tests" / "routing" / "cases.jsonl"
+    if not path.is_absolute():
+        path = ROOT / path
     rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
     if split != "all":
         rows = [r for r in rows if r["split"] == split]
@@ -136,33 +138,52 @@ def grade(case: dict, calls: list[dict]) -> dict:
 
 async def main_async(args) -> int:
     decls, policy = build_context()
-    cases = load_cases(args.split)
+    cases = load_cases(args.split, args.cases)
+    if args.sample:
+        import random as _r
+        rng = _r.Random(args.seed)
+        cases = rng.sample(cases, min(args.sample, len(cases)))
     if args.limit:
         cases = cases[: args.limit]
     key = api_key()
-    out = []
     t0 = time.time()
-    for i, case in enumerate(cases, 1):
-        try:
-            if args.mode == "live":
-                url = f"{LIVE_URL}?key={key}"
-                calls = await ask_live(url, args.model, decls, policy, case["utterance"])
-            else:
-                calls = ask_text(key, args.model, decls, policy, case["utterance"])
-            res = grade(case, calls)
-            res["error"] = None
-        except Exception as exc:  # noqa: BLE001 - a failed call is a data point, not a crash
-            res = {"ok": False, "got_tool": None, "got_action": None, "error": f"{type(exc).__name__}: {exc}"}
-        res.update({"id": case["id"], "split": case["split"], "cat": case["cat"],
-                    "flavor": case.get("flavor", "plain"),
-                    "utterance": case["utterance"], "expect": case["expect"]})
-        out.append(res)
-        mark = "ok " if res["ok"] else "BAD"
-        err = f"  ERROR {res['error']}" if res.get("error") else ""
-        print(f"{mark} {case['id']:4s} [{case['cat']:8s}] exp={case['expect']} got={res.get('got_tool')}.{res.get('got_action')}{err} | {case['utterance']}")
-        if args.delay:
-            await asyncio.sleep(args.delay)
+    sem = asyncio.Semaphore(max(1, args.workers))
+    done = 0
+    total = len(cases)
 
+    async def run_one(case: dict) -> dict:
+        nonlocal done
+        async with sem:
+            res = None
+            for attempt in range(args.retries + 1):
+                try:
+                    if args.mode == "live":
+                        calls = await ask_live(f"{LIVE_URL}?key={key}", args.model, decls, policy, case["utterance"])
+                    else:
+                        calls = await asyncio.to_thread(ask_text, key, args.model, decls, policy, case["utterance"])
+                    res = grade(case, calls)
+                    res["error"] = None
+                    break
+                except Exception as exc:  # noqa: BLE001 - a failed call is a data point, not a crash
+                    msg = f"{type(exc).__name__}: {exc}"
+                    if attempt < args.retries and ("quota" in msg or "1011" in msg or "429" in msg):
+                        await asyncio.sleep(2.5 * (attempt + 1))
+                        continue
+                    res = {"ok": False, "got_tool": None, "got_action": None, "error": msg}
+                    break
+            res.update({"id": case["id"], "split": case["split"], "cat": case["cat"],
+                        "flavor": case.get("flavor", "plain"),
+                        "utterance": case["utterance"], "expect": case["expect"]})
+            done += 1
+            if args.verbose or not res["ok"]:
+                mark = "ok " if res["ok"] else "BAD"
+                err = f"  ERROR {res['error']}" if res.get("error") else ""
+                print(f"{mark} {case['id']:5s} [{case['cat']:12s}] exp={case['expect']} got={res.get('got_tool')}.{res.get('got_action')}{err} | {case['utterance']}", flush=True)
+            if args.delay:
+                await asyncio.sleep(args.delay)
+            return res
+
+    out = list(await asyncio.gather(*(run_one(c) for c in cases)))
     n = len(out)
     ok = sum(1 for r in out if r["ok"])
     errs = sum(1 for r in out if r.get("error"))
@@ -170,7 +191,7 @@ async def main_async(args) -> int:
     tool_ok = sum(1 for r in call_rows if r.get("tool_ok"))
     clarify_rows = [r for r in out if r.get("kind") == "clarify" and not r.get("error")]
     print("\n=== summary ===")
-    print(f"model={args.model} mode={args.mode} split={args.split} n={n} seconds={time.time()-t0:.1f}")
+    print(f"model={args.model} mode={args.mode} split={args.split} n={n} workers={args.workers} seconds={time.time()-t0:.1f}")
     print(f"overall ok: {ok}/{n} ({100*ok/n:.1f}%)  errors={errs}")
     if call_rows:
         print(f"tool top-1: {tool_ok}/{len(call_rows)} ({100*tool_ok/len(call_rows):.1f}%)")
@@ -178,15 +199,16 @@ async def main_async(args) -> int:
         cok = sum(1 for r in clarify_rows if r["ok"])
         print(f"clarify handled: {cok}/{len(clarify_rows)}")
     from collections import defaultdict as _dd
-    fl = _dd(lambda: [0, 0])
-    for r in out:
-        k = r.get("flavor", "plain")
-        fl[k][0] += 1
-        fl[k][1] += 1 if r["ok"] else 0
-    print("by flavor:")
-    for k in sorted(fl):
-        tot, good = fl[k]
-        print(f"  {k:11s} {good}/{tot} ({100*good/tot:.1f}%)")
+    for label, keyname in (("by flavor", "flavor"), ("by tool", "cat")):
+        bucket = _dd(lambda: [0, 0])
+        for r in out:
+            k = r.get(keyname, "plain")
+            bucket[k][0] += 1
+            bucket[k][1] += 1 if r["ok"] else 0
+        print(label + ":")
+        for k in sorted(bucket, key=lambda k: bucket[k][1] / bucket[k][0]):
+            tot, good = bucket[k]
+            print(f"  {k:14s} {good}/{tot} ({100*good/tot:.1f}%)")
     if args.out:
         Path(args.out).write_text(json.dumps(out, ensure_ascii=False, indent=2), encoding="utf-8")
         print("wrote", args.out)
@@ -201,6 +223,12 @@ def main() -> int:
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--delay", type=float, default=0.0)
     ap.add_argument("--out", default="")
+    ap.add_argument("--cases", default="", help="path to a cases jsonl (default tests/routing/cases.jsonl)")
+    ap.add_argument("--workers", type=int, default=1)
+    ap.add_argument("--sample", type=int, default=0, help="random subset size")
+    ap.add_argument("--seed", type=int, default=7)
+    ap.add_argument("--verbose", action="store_true")
+    ap.add_argument("--retries", type=int, default=2)
     args = ap.parse_args()
     if not args.model:
         args.model = "gemini-4-live" if args.mode == "live" else "gemini-3.5-flash-lite"
