@@ -184,7 +184,17 @@ Ported (Rust handler + unit tests, declaration/hint untouched → parity 13/13):
 
 Not a tool: `clarify` exists only as a routing-eval category (expected "ask, no
 tool call"), there is no clarify ToolSpec in hark_tools.py — dropped from the list.
-Not started: act, look, browser, ask_web.
+
+### Round 3 — the heavy four (partial ports, all honest)
+
+| tool | ported | still `handler not ported yet` |
+|---|---|---|
+| act | 20 actions: open, apps, focus, click/double_click/right_click, drag, scroll, type, hotkey, media, windows, window ops (snap/center/max/min/pin/close/opacity/move_monitor/tile_pair/desktops/list), system ops (volume/brightness/dark_mode/dnd/lock/sleep/kill/copy/paste/notify/reveal/battery), chain | visual_click, visual_point; window save/load/list_workspace; system clip_history/listen_audio/network/screenshot_save/empty_trash/transform_selection/capture/brief/region_ocr |
+| look | window, cursor, desktop, clipboard (PowerShell + System.Drawing, PNG + base64, crop rect parity) | — |
+| ask_web | url fetch + HTML→text extract (SSRF guard, 1.5MB cap, via PowerShell) | search (needs Gemini grounding) |
+| browser | CDP driver: tabs, switch_tab, close_tab, new_tab, open, read, snapshot, scroll, back/forward, reload, media_tab (std TcpStream RFC6455 websocket client) | click, fill, type, press, select, check, hover, drag, upload, close |
+
+Live-desktop / live-network tests are `#[ignore]`d: `cargo test --lib <tool> -- --ignored`.
 
 Host pitfall: `std::env::temp_dir()` is not writable from the cargo test binary on
 this machine (Access denied) → test scratch dirs live under
