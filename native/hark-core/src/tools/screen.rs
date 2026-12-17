@@ -16,4 +16,8 @@ impl Tool for Screen {
     fn declaration(&self) -> Value {
         serde_json::from_str(r#"{"name": "screen", "description": "Screen/OS facts: window (active), list_windows, ui (elements), clipboard, clip_history, downloads, system, time. Screenshots are look.", "parameters": {"type": "OBJECT", "properties": {"action": {"type": "STRING", "enum": ["window", "list_windows", "ui", "clipboard", "clip_history", "downloads", "system", "time"]}, "mode": {"type": "STRING", "enum": ["window", "cursor", "desktop", "clipboard"]}, "query": {"type": "STRING"}, "limit": {"type": "INTEGER"}}, "required": ["action"]}}"#).expect("static declaration")
     }
+
+    fn routing_hint(&self) -> &'static str {
+        "Check active window, window list, UI tree, clipboard/history, downloads, system doctor, or capture."
+    }
 }

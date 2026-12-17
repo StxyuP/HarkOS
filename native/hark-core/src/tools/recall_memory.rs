@@ -16,4 +16,8 @@ impl Tool for RecallMemory {
     fn declaration(&self) -> Value {
         serde_json::from_str(r#"{"name": "recall_memory", "description": "Search long-term memory (memcore or local) for user preferences, decisions, or context.", "parameters": {"type": "OBJECT", "properties": {"query": {"type": "STRING", "description": "Search keywords."}}, "required": ["query"]}}"#).expect("static declaration")
     }
+
+    fn routing_hint(&self) -> &'static str {
+        "Search long-term memory for preferences, decisions, or past facts."
+    }
 }

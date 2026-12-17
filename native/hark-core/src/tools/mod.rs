@@ -24,6 +24,8 @@ pub trait Tool: Send + Sync {
     fn name(&self) -> &'static str;
     /// The Gemini function declaration for this tool.
     fn declaration(&self) -> Value;
+    /// The one-line hint the policy prompt shows the model.
+    fn routing_hint(&self) -> &'static str;
 }
 
 /// Every registered tool, in catalog order (same order the Python catalog emits).
@@ -56,6 +58,16 @@ pub fn catalog_chars() -> usize {
         .iter()
         .map(|d| serde_json::to_string(d).map(|s| s.chars().count()).unwrap_or(0))
         .sum()
+}
+
+/// The "Active tools" block of the policy prompt, generated from the catalog.
+pub fn policy_text() -> String {
+    let mut lines = vec!["Active tools (use ONLY tools from this list):".to_string()];
+    for tool in all() {
+        lines.push(format!("- {}: {}", tool.name(), tool.routing_hint()));
+    }
+    lines.join("
+")
 }
 
 /// Helper for the `parameters` object every declaration carries.

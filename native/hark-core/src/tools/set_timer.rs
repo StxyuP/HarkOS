@@ -16,4 +16,8 @@ impl Tool for SetTimer {
     fn declaration(&self) -> Value {
         serde_json::from_str(r#"{"name": "set_timer", "description": "Timer or watch(process/download).", "parameters": {"type": "OBJECT", "properties": {"action": {"type": "STRING", "enum": ["set", "list", "cancel", "watch"]}, "watch": {"type": "STRING", "enum": ["process", "download"]}, "target": {"type": "STRING"}, "minutes": {"type": "INTEGER"}, "seconds": {"type": "INTEGER"}, "label": {"type": "STRING"}, "timer_id": {"type": "STRING"}}}}"#).expect("static declaration")
     }
+
+    fn routing_hint(&self) -> &'static str {
+        "Set/list/cancel timers or watch a process/download."
+    }
 }

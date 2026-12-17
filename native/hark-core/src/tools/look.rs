@@ -16,4 +16,8 @@ impl Tool for Look {
     fn declaration(&self) -> Value {
         serde_json::from_str(r#"{"name": "look", "description": "See the screen or clipboard image (mode=window|cursor|desktop|clipboard). Pixels only: to click or type use act, for window/clipboard text use screen.", "parameters": {"type": "OBJECT", "properties": {"mode": {"type": "STRING", "enum": ["window", "cursor", "desktop", "clipboard"]}}, "required": []}}"#).expect("static declaration")
     }
+
+    fn routing_hint(&self) -> &'static str {
+        ""
+    }
 }

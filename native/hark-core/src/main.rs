@@ -8,6 +8,10 @@ fn main() {
         println!("{}", serde_json::to_string_pretty(&cat).expect("catalog json"));
         return;
     }
+    if std::env::args().any(|a| a == "--emit-policy") {
+        println!("{}", hark_core::tools::policy_text());
+        return;
+    }
 
     #[cfg(all(windows, feature = "pipe"))]
     if std::env::args().any(|a| a == "--serve") {

@@ -30,6 +30,7 @@ def main() -> int:
         name = decl["name"]
         struct = camel(name)
         blob = json.dumps(decl, ensure_ascii=False)
+        hint = str(item.get("routing_hint") or "").replace('"', '\\"')
         assert '"#' not in blob, name
         first = decl.get("description", "").split(".")[0][:90]
         src = f'''//! `{name}` — {first}
@@ -49,6 +50,10 @@ impl Tool for {struct} {{
 
     fn declaration(&self) -> Value {{
         serde_json::from_str(r#"{blob}"#).expect("static declaration")
+    }}
+
+    fn routing_hint(&self) -> &'static str {{
+        "{hint}"
     }}
 }}
 '''

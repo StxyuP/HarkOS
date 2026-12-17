@@ -16,4 +16,8 @@ impl Tool for ReadAloud {
     fn declaration(&self) -> Value {
         serde_json::from_str(r#"{"name": "read_aloud", "description": "Read aloud: start (file/URL/clipboard), stop, next, previous, status, list. Use when the user asks to be read to (อ่านให้ฟัง); files(read) only shows text.", "parameters": {"type": "OBJECT", "properties": {"source": {"type": "STRING", "description": "File path, URL, or 'clipboard'."}, "action": {"type": "STRING", "enum": ["start", "resume", "next", "previous", "status", "list", "stop"]}, "mode": {"type": "STRING", "enum": ["verbatim", "summary"]}, "speak": {"type": "STRING", "enum": ["voice", "local"]}, "chars": {"type": "INTEGER"}}}}"#).expect("static declaration")
     }
+
+    fn routing_hint(&self) -> &'static str {
+        "Speak text ALOUD — อ่านให้ฟัง, อ่านออกเสียง, read it to me, next/stop/previous chapter. Never files: files only shows text, this speaks it."
+    }
 }
