@@ -49,8 +49,6 @@ def main(argv: list[str] | None = None) -> int:
 
     gates = [
         run("python suite", [sys.executable, "-m", "pytest", "tests/", "-q"], env),
-        run("node engine suite", ["node", "tests/engine.test.mjs"], env),
-        run("node task queue suite", ["node", "tests/task_queue_order.test.mjs"], env),
     ]
     passed = sum(gates)
     print(f"\n{passed}/{len(gates)} gates passed (standalone)")

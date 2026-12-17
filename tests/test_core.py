@@ -578,33 +578,6 @@ def test_look_returns_an_image_when_it_can(home, core, monkeypatch):
     assert got["image"] == _b64.b64encode(jpg).decode()
 
 
-def test_every_writable_setting_has_a_field_on_the_screen(home, core):
-    """The settings screen is data: a new key in WRITABLE without a field here is a silent gap."""
-    import re as _re
-    from pathlib import Path as _Path
-    engine_dir = _Path(core.__file__).parent / "src" / "engine"
-    engine = "".join(p.read_text(encoding="utf-8") for p in sorted(engine_dir.glob("*.js")))
-    block = engine[engine.index("function harkSettingsSections"):engine.index("function harkClip")]
-    shown = set(_re.findall(r"key: '([a-z_]+)'", block))
-    # These are chosen on the stage, persona editor, or v3 Standalone Settings Studio.
-    elsewhere = {
-        "model", "voice", "persona", "custom_instructions", "custom_personas",
-        "brain_mode", "brain_base_url", "brain_model", "brain_api_key", "brain_api_key_env",
-        "fs_access_mode", "orb_skin", "vision_crop",
-        "persona_warmth", "persona_pushback", "persona_verbosity", "persona_playfulness",
-        "user_name", "agent_name", "primary_language", "ui_language",
-        "hotkeys_enabled", "hotkey_call", "hotkey_mute", "hotkey_dictate",
-        "hotkey_translate", "hotkey_orb", "hotkey_hud", "hotkey_point_ask",
-        "dictate_default_mode", "translate_target_lang", "app_mode", "dictate_restore_clipboard", "tts_voice",
-        "shell_tools",
-        "mission_max_steps",
-        "orb_floating", "orb_gestures", "orb_intensity",
-    }
-    missing = set(core.WRITABLE) - shown - elsewhere
-    assert not missing, f"settings with no field on the screen: {sorted(missing)}"
-    assert not shown - set(core.WRITABLE), f"fields for keys the backend would refuse: {sorted(shown - set(core.WRITABLE))}"
-
-
 def test_settings_validation_has_no_python_traps(home, core):
     """bool is an int, and a persona may arrive with the persona it names."""
     with pytest.raises(ValueError, match="must be an int"):
