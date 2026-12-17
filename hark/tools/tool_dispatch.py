@@ -310,9 +310,6 @@ def _act_mutating(args: dict[str, Any], _ctx: dict[str, Any]) -> bool:
     if action == "window":
         op = str(args.get("op") or args.get("direction") or args.get("kind") or "").strip().lower()
         return op == "close"
-    if action == "tab":
-        op = str(args.get("op") or "list").strip().lower()
-        return op == "close"
     if action == "system":
         op = str(args.get("op") or args.get("kind") or "").strip().lower()
         return op in ("kill", "sleep", "paste", "empty_trash", "transform_selection")
@@ -433,16 +430,6 @@ def v3_act(
             target=str(args.get("target") or args.get("name") or args.get("title") or ""),
             monitor=args.get("monitor"),
             value=args["value"] if "value" in args else args.get("amount"),
-        )
-    elif action == "tab":
-        from hark.tools.win_windows import real_browser_tab
-        op = str(args.get("op") or "list")
-        idx = int(args["amount"]) if _is_number(args.get("amount")) else None
-        res = real_browser_tab(
-            op=op,
-            query=str(args.get("target") or args.get("name") or args.get("text") or ""),
-            browser=str(args.get("browser") or ""),
-            index=idx,
         )
     elif action == "system":
         from hark.tools.win_system import os_control

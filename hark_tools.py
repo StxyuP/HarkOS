@@ -210,7 +210,6 @@ def _shell_validate(args: dict[str, Any], _ctx: Any) -> Optional[dict[str, Any]]
 
 
 _ACT_ACTION_ALIASES = {
-    "tabs": "tab",
     "launch": "open",
     "start": "open",
     # Visual grounding shortcuts the model plausibly sends (prompt rule 5).
@@ -235,7 +234,6 @@ _ACT_OP_AS_ACTION = {
     "center": "window",
     "close": "window",
     "focus": "focus",
-    "tab": "tab",
     "open": "open",
     "click": "click",
     "visual_click": "visual_click",
@@ -279,7 +277,7 @@ def _act_validate(args: dict[str, Any], _ctx: Any) -> Optional[dict[str, Any]]:
         action = _ACT_ACTION_ALIASES.get(raw_action, raw_action)
         if action != raw_action and isinstance(args, dict):
             args["action"] = action
-    valid = {"open", "apps", "focus", "click", "double_click", "right_click", "drag", "scroll", "type", "hotkey", "media", "window", "windows", "tab", "system", "visual_click", "visual_point", "chain"}
+    valid = {"open", "apps", "focus", "click", "double_click", "right_click", "drag", "scroll", "type", "hotkey", "media", "window", "windows", "system", "visual_click", "visual_point", "chain"}
     if action not in valid:
         if raw_action:
             return _invalid(
@@ -1015,6 +1013,7 @@ _shell_mutating = _dispatch_mod._shell_mutating
 _act_mutating = _dispatch_mod._act_mutating
 
 _browser_mutating = _browser_dispatch_mod._browser_mutating
+
 _serialize_browser = _browser_dispatch_mod._serialize_browser
 _open_instead = _browser_dispatch_mod._open_instead
 
@@ -1027,7 +1026,27 @@ def v3_shell(args: dict[str, Any], context: Optional[dict[str, Any]] = None) -> 
     return _dispatch_mod.v3_shell(args, context, core_resolver=_core, emit_progress_fn=_emit_progress)
 
 
+_REAL_TAB_OPS = {"tabs": "list", "switch_tab": "switch", "close_tab": "close", "new_tab": "new"}
+
+
 def v3_browser(args: dict[str, Any], _context: Optional[dict[str, Any]] = None) -> dict[str, Any]:
+    """Tab actions drive the user's real browser first; without one they fall back to the automation page."""
+    action = str((args or {}).get("action") or "").strip().lower()
+    if action in _REAL_TAB_OPS:
+        from hark.tools.win_windows import real_browser_tab
+        raw_idx = args.get("index")
+        try:
+            idx = int(raw_idx) if raw_idx not in (None, "") else None
+        except (TypeError, ValueError):
+            idx = None
+        real = real_browser_tab(
+            op=_REAL_TAB_OPS[action],
+            query=str(args.get("tab") or args.get("query") or args.get("text") or ""),
+            browser=str(args.get("browser") or ""),
+            index=idx,
+        )
+        if isinstance(real, dict) and real.get("status") == "ok":
+            return real
     return _browser_dispatch_mod.v3_browser(
         args, _context, emit_progress_fn=_emit_progress,
     )
@@ -1256,11 +1275,11 @@ def _register_builtin_desktop_tools() -> None:
         default_enabled=True,
         async_reply=True,
         group="desktop",
-        routing_hint="Apps, window snap/pin/monitor, real browser tabs, OS (volume/brightness/dark_mode/dnd/lock/sleep/kill/copy), UI click/type/hotkey.",
-        description="Desktop: open/apps/focus/window/tab/system/click/drag/scroll/type/hotkey/media.",
+        routing_hint="Apps, window snap/pin/monitor, OS (volume/brightness/dark_mode/dnd/lock/sleep/kill/copy), UI click/type/hotkey. Browser tabs are browser(action=tab_*), not act.",
+        description="Desktop input and apps: open/apps/focus/click/drag/scroll/type/hotkey/media/window/system.",
         properties={
             "action": {**_S, "enum": ["open", "apps", "focus", "click", "double_click", "right_click",
-                                      "drag", "scroll", "type", "hotkey", "media", "window", "tab", "system", "visual_click", "visual_point", "chain"]},
+                                      "drag", "scroll", "type", "hotkey", "media", "window", "system", "visual_click", "visual_point", "chain"]},
             "actions": {"type": "ARRAY", "items": {"type": "OBJECT"}},
             "op": {**_S},
             "target": {**_S},
@@ -1293,12 +1312,13 @@ def _register_builtin_desktop_tools() -> None:
         default_enabled=True,
         async_reply=True,
         group="web",
-        routing_hint="Automated Playwright web page scraping/forms ONLY. For the user's real Brave/Chrome/Edge tabs, ALWAYS use act(action='tab').",
-        description="Automated Playwright browser (scraping/forms). Use act(action='tab') for real Windows browser tabs.",
+        routing_hint="The browser: the user's real Brave/Chrome/Edge tabs (tab_list, tab_switch, tab_close, tab_new) and the automation page (open, read, click, fill, snapshot). NOT for launching apps — use act(open).",
+        description="Web browser: real tabs (tab_list/tab_switch/tab_close/tab_new) and the automation page (open/read/snapshot/click/fill).",
         properties={
             "action": {**_S, "enum": sorted(_VALID_BROWSER_ACTIONS)},
             "url": {**_S},
             "tab": {**_S},
+            "browser": {**_S},
             "ref": {"type": "INTEGER"},
             "target_ref": {"type": "INTEGER"},
             "key": {**_S},
@@ -1326,7 +1346,7 @@ def _register_builtin_desktop_tools() -> None:
         routing_hint="Check active window, window list, UI tree, clipboard/history, downloads, system doctor, or capture.",
         description="Screen: window/list_windows/ui/clipboard/clip_history/downloads/system/time/capture.",
         properties={
-            "action": {**_S, "enum": ["window", "list_windows", "windows", "ui", "clipboard", "clip_history", "downloads", "system", "time", "capture"]},
+            "action": {**_S, "enum": ["window", "list_windows", "ui", "clipboard", "clip_history", "downloads", "system", "time", "capture"]},
             "mode": {**_S, "enum": ["window", "cursor", "desktop", "clipboard"]},
             "query": {**_S},
             "limit": {"type": "INTEGER"},

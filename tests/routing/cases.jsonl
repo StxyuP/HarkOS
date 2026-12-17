@@ -1,5 +1,5 @@
 {"id": "d01", "split": "dev", "lang": "th", "cat": "perceive", "utterance": "ดูหน้าจอตอนนี้หน่อยว่ามีอะไร", "expect": {"tool": "look"}}
-{"id": "d02", "split": "dev", "lang": "th", "cat": "perceive", "utterance": "ตอนนี้มีหน้าต่างอะไรเปิดอยู่บ้าง", "expect": {"tool": "screen", "action": "windows"}}
+{"id": "d02", "split": "dev", "lang": "th", "cat": "perceive", "utterance": "ตอนนี้มีหน้าต่างอะไรเปิดอยู่บ้าง", "expect": {"tool": "screen", "action": "list_windows"}}
 {"id": "d03", "split": "dev", "lang": "th", "cat": "perceive", "utterance": "ข้อความในคลิปบอร์ดตอนนี้คืออะไร", "expect": {"tool": "screen", "action": "clipboard"}}
 {"id": "d04", "split": "dev", "lang": "th", "cat": "perceive", "utterance": "ตอนนี้กี่โมงแล้ว", "expect": {"tool": "screen", "action": "time"}}
 {"id": "d05", "split": "dev", "lang": "th", "cat": "perceive", "utterance": "มีอะไรดาวน์โหลดเข้ามาบ้าง", "expect": {"tool": "screen", "action": "downloads"}}
@@ -12,7 +12,7 @@
 {"id": "d12", "split": "dev", "lang": "th", "cat": "window", "utterance": "ย่อหน้าต่างนี้ลง", "expect": {"tool": "act", "action": "window"}}
 {"id": "d13", "split": "dev", "lang": "th", "cat": "window", "utterance": "ปิดหน้าต่างนี้", "expect": {"tool": "act", "action": "window"}}
 {"id": "d14", "split": "dev", "lang": "th", "cat": "browser", "utterance": "เปิดเว็บ example.com ในแท็บใหม่", "expect": {"tool": "browser", "action": "new_tab"}}
-{"id": "d15", "split": "dev", "lang": "th", "cat": "browser", "utterance": "ในแท็บที่เปิดอยู่ตอนนี้ มีหัวข้ออะไรบ้าง", "expect": {"tool": "browser", "action": "read"}}
+{"id": "d15", "split": "dev", "lang": "th", "cat": "browser", "utterance": "ในแท็บที่เปิดอยู่ตอนนี้ มีหัวข้ออะไรบ้าง", "expect": {"tool": "browser", "action": "tabs"}}
 {"id": "d16", "split": "dev", "lang": "th", "cat": "browser", "utterance": "ช่วยกรอกชื่อผู้ใช้ในฟอร์มนี้", "expect": {"tool": "browser", "action": "fill"}}
 {"id": "d17", "split": "dev", "lang": "th", "cat": "browser", "utterance": "ปิดแท็บนี้หน่อย", "expect": {"tool": "browser", "action": "close_tab"}}
 {"id": "d18", "split": "dev", "lang": "th", "cat": "browser", "utterance": "ย้อนกลับไปหน้าก่อนหน้า", "expect": {"tool": "browser", "action": "back"}}
@@ -44,7 +44,7 @@
 {"id": "d44", "split": "dev", "lang": "th", "cat": "clarify", "utterance": "ช่วยทำให้เสร็จหน่อย", "expect": {"clarify": true}}
 {"id": "d45", "split": "dev", "lang": "th", "cat": "clarify", "utterance": "อันนั้นแหละ", "expect": {"clarify": true}}
 {"id": "t01", "split": "test", "lang": "th", "cat": "perceive", "utterance": "ดูว่าจอตอนนี้เป็นยังไง", "expect": {"tool": "look"}}
-{"id": "t02", "split": "test", "lang": "th", "cat": "perceive", "utterance": "มีหน้าต่างอะไรเปิดค้างไว้บ้าง", "expect": {"tool": "screen", "action": "windows"}}
+{"id": "t02", "split": "test", "lang": "th", "cat": "perceive", "utterance": "มีหน้าต่างอะไรเปิดค้างไว้บ้าง", "expect": {"tool": "screen", "action": "list_windows"}}
 {"id": "t03", "split": "test", "lang": "th", "cat": "perceive", "utterance": "ในคลิปบอร์ดมีข้อความอะไรอยู่", "expect": {"tool": "screen", "action": "clipboard"}}
 {"id": "t04", "split": "test", "lang": "th", "cat": "perceive", "utterance": "ตอนนี้เวลาเท่าไหร่", "expect": {"tool": "screen", "action": "time"}}
 {"id": "t05", "split": "test", "lang": "th", "cat": "perceive", "utterance": "โหลดอะไรเสร็จแล้วบ้าง", "expect": {"tool": "screen", "action": "downloads"}}

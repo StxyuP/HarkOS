@@ -143,8 +143,6 @@ def test_os_control_guards_mutating_and_clipboard(monkeypatch):
     assert _act_mutating({"action": "window", "op": "snap_left"}, {}) is False
     assert _act_mutating({"action": "window", "op": "pin"}, {}) is False
     assert _act_mutating({"action": "window", "op": "close"}, {}) is True
-    assert _act_mutating({"action": "tab", "op": "switch"}, {}) is False
-    assert _act_mutating({"action": "tab", "op": "close"}, {}) is True
     assert _act_mutating({"action": "system", "op": "volume", "value": "50"}, {}) is False
     assert _act_mutating({"action": "system", "op": "dark_mode"}, {}) is False
     assert _act_mutating({"action": "system", "op": "lock"}, {}) is False
@@ -257,7 +255,9 @@ def test_tool_catalog_with_pc_control_within_cap():
     cat = hark_core.tool_catalog(settings)
     assert len(cat) == 13
     by_name = {t["declaration"]["name"]: t["declaration"] for t in cat}
-    assert {"window", "tab", "system"} <= set(by_name["act"]["parameters"]["properties"]["action"]["enum"])
+    assert {"window", "system"} <= set(by_name["act"]["parameters"]["properties"]["action"]["enum"])
+    assert "tab" not in by_name["act"]["parameters"]["properties"]["action"]["enum"]
+    assert {"tabs", "switch_tab", "close_tab", "new_tab"} <= set(by_name["browser"]["parameters"]["properties"]["action"]["enum"])
     assert {"downloads", "system", "clip_history"} <= set(by_name["screen"]["parameters"]["properties"]["action"]["enum"])
     assert "clipboard" in by_name["screen"]["parameters"]["properties"]["mode"]["enum"]
     assert "watch" in by_name["set_timer"]["parameters"]["properties"]["action"]["enum"]
