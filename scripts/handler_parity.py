@@ -77,6 +77,38 @@ case("set_timer.invalid seconds", "set_timer", {"action": "set", "seconds": "abc
 case("shell.empty command", "shell", {"command": ""},
      lambda p, r: p.get("error") == r.get("error"))
 
+case("files.list entries", "files",
+     {"action": "list", "path": str(tool_dir), "depth": 1},
+     lambda p, r: [(e["path"], e["type"]) for e in p.get("entries", [])] ==
+                  [(e["path"], e["type"]) for e in r.get("entries", [])])
+
+case("files.grep missing pattern", "files",
+     {"action": "grep", "path": str(ROOT / "README.md")},
+     lambda p, r: p.get("error") == r.get("error"))
+
+case("set_timer.cancel missing", "set_timer",
+     {"action": "cancel", "timer_id": "nope-xx"},
+     lambda p, r: p.get("error") == r.get("error"))
+
+case("dictate.invalid action", "dictate", {"action": "bogus"},
+     lambda p, r: p.get("error") == r.get("error"))
+
+case("read_aloud.invalid action", "read_aloud", {"action": "bogus"},
+     lambda p, r: p.get("error") == r.get("error"))
+
+case("screen.downloads shape", "screen", {"action": "downloads", "limit": 2},
+     lambda p, r: p.get("status") == r.get("status") == "ok"
+     and p.get("count") == r.get("count") == len(r.get("files", [])))
+
+case("shell.secret guard", "shell", {"command": "type C:/Users/gugmn/.ssh/id_rsa"},
+     lambda p, r: p.get("code") == r.get("code") == "secret_blocked")
+
+case("browser.click without ref", "browser", {"action": "click"},
+     lambda p, r: p.get("error") == r.get("error"))
+
+case("act.invalid action", "act", {"action": "bogus"},
+     lambda p, r: p.get("error") == r.get("error"))
+
 
 def main() -> int:
     if not EXE.exists():

@@ -401,7 +401,10 @@ impl Tool for Dictate {
                 }
                 remove_term(&dictionary_path(), &spoken)
             }
-            other => Err(format!("unknown dictate action '{other}'.")),
+            _ => Ok(json!({
+                "error": "dictate action must be one of: dictionary_add, dictionary_list, dictionary_remove, history.",
+                "code": "invalid_arg", "tool": "dictate"
+            })),
         }
     }
 }
@@ -523,8 +526,9 @@ mod tests {
         let err = tool.call(&json!({"action": "dictionary_remove"})).unwrap_err();
         assert!(err.contains("spoken is required"), "{err}");
 
-        let err = tool.call(&json!({"action": "nope"})).unwrap_err();
-        assert!(err.contains("unknown dictate action 'nope'"), "{err}");
+        let out = tool.call(&json!({"action": "nope"})).expect("validation payload");
+        assert_eq!(out["code"], "invalid_arg");
+        assert!(out["error"].as_str().unwrap().contains("dictate action must be one of"));
     }
 
     #[test]

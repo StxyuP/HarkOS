@@ -134,7 +134,7 @@ impl Tool for Browser {
             "click" | "fill" | "select" | "check" | "upload" | "hover" | "type" => {
                 let ref_raw = args.get("ref");
                 if ref_raw.map(|v| v.is_null()).unwrap_or(true) {
-                    return Ok(json!({"error": "ref is required: the number the last snapshot returned."}));
+                    return Ok(missing_ref_error(&action));
                 }
                 let Some(ref_index) = int_arg(ref_raw) else {
                     return Ok(int_arg_error("ref"));
@@ -158,7 +158,7 @@ impl Tool for Browser {
             "drag" => {
                 let ref_raw = args.get("ref");
                 if ref_raw.map(|v| v.is_null()).unwrap_or(true) {
-                    return Ok(json!({"error": "ref is required: the number the last snapshot returned."}));
+                    return Ok(missing_ref_error(&action));
                 }
                 let target_raw = args.get("target_ref");
                 if target_raw.map(|v| v.is_null()).unwrap_or(true) {
@@ -255,6 +255,13 @@ fn int_arg(val: Option<&Value>) -> Option<i64> {
         }
         _ => None,
     }
+}
+
+fn missing_ref_error(action: &str) -> Value {
+    json!({
+        "error": format!("browser {action} requires ref from the latest snapshot."),
+        "code": "invalid_arg", "tool": "browser"
+    })
 }
 
 /// Python `_int_arg_error(field)`.
@@ -3742,9 +3749,11 @@ mod tests {
         for action in ["click", "fill", "type", "select", "check", "hover", "upload"] {
             let out = Browser.call(&json!({"action": action})).unwrap();
             assert_eq!(
-                out["error"], "ref is required: the number the last snapshot returned.",
+                out["error"],
+                format!("browser {action} requires ref from the latest snapshot."),
                 "{action}"
             );
+            assert_eq!(out["code"], "invalid_arg");
             let out = Browser.call(&json!({"action": action, "ref": "abc"})).unwrap();
             assert_eq!(out["code"], "invalid_arg", "{action}");
             assert_eq!(
@@ -3766,7 +3775,7 @@ mod tests {
         let out = Browser.call(&json!({"action": "drag", "target_ref": 2})).unwrap();
         assert_eq!(
             out["error"],
-            "ref is required: the number the last snapshot returned."
+            "browser drag requires ref from the latest snapshot."
         );
         let out = Browser.call(&json!({"action": "drag", "ref": "x", "target_ref": 2})).unwrap();
         assert_eq!(out["code"], "invalid_arg");
