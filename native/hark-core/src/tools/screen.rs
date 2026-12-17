@@ -51,7 +51,7 @@ impl Tool for Screen {
         ];
         if !VALID.contains(&action.as_str()) {
             return Ok(invalid_arg(
-                "screen action must be one of: clipboard, clip_history, downloads, list_windows, system, time, ui, window.",
+                "screen action must be one of: clip_history, clipboard, downloads, list_windows, system, time, ui, window.",
             ));
         }
         // Python `_screen_validate`: a ui limit must be a number, then clamps 5..80.
@@ -1587,7 +1587,7 @@ mod tests {
         let bad = tool.call(&json!({"action": "bogus"})).expect("invalid returns a value");
         assert_eq!(
             bad["error"],
-            "screen action must be one of: clipboard, clip_history, downloads, list_windows, system, time, ui, window."
+            "screen action must be one of: clip_history, clipboard, downloads, list_windows, system, time, ui, window."
         );
         assert_eq!(bad["code"], "invalid_arg");
         assert_eq!(bad["tool"], "screen");

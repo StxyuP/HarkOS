@@ -3,6 +3,24 @@
 //! Checks: `load_routes`, `load_settings`, `load_catalog` against the fixtures.
 
 fn main() {
+    // The differential-test seam: run one tool handler with JSON args and print
+    // the result. Kept tiny so scripts/handler_parity.py can compare Rust and Python.
+    if let Some(pos) = std::env::args().position(|a| a == "--call") {
+        let mut rest = std::env::args().skip(pos + 1);
+        let name = rest.next().expect("usage: hark-core --call <tool> '<json args>'");
+        let raw = rest.collect::<Vec<_>>().join(" ");
+        let args: serde_json::Value =
+            serde_json::from_str(&raw).expect("--call args must be a JSON object");
+        match hark_core::tools::dispatch(&name, &args) {
+            Ok(value) => println!("{}", serde_json::to_string(&value).expect("serialize result")),
+            Err(err) => {
+                eprintln!("{err}");
+                std::process::exit(2);
+            }
+        }
+        return;
+    }
+
     if std::env::args().any(|a| a == "--emit-catalog") {
         let cat = hark_core::tools::catalog();
         println!("{}", serde_json::to_string_pretty(&cat).expect("catalog json"));

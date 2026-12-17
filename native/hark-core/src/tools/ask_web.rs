@@ -15,7 +15,7 @@
 //!   as `answer` (capped at the same 10 000 chars Python puts into its prompt) and
 //!   `via` says `"fetch"` so a caller can tell it is raw page text.
 //! * Query-only mode ports `web_search._search_snippets`: the DuckDuckGo lite
-//!   HTML is fetched through the same PowerShell GET bridge and parsed by a
+//!   HTML is fetched through the same PowerShell HTTP bridge and parsed by a
 //!   hand-written scanner for `result-link` anchors / `result-snippet` cells.
 //!   Python then hands the hits to the Gemini pool for a summary; the core has
 //!   no model pool, so `answer` is built from the snippets themselves (and
@@ -70,11 +70,7 @@ impl Tool for AskWeb {
     }
 
     fn call(&self, args: &Value) -> Result<Value, String> {
-        let query: String = str_arg(args, "query")
-            .trim()
-            .chars()
-            .take(QUERY_MAX_CHARS)
-            .collect();
+        let query = query_arg(args);
         let raw_url = str_arg(args, "url").trim().to_string();
         if query.is_empty() && raw_url.is_empty() {
             // Python returns this payload (not an exception) for a missing arg.
@@ -89,9 +85,254 @@ impl Tool for AskWeb {
     }
 }
 
+/// One DuckDuckGo-lite hit, same shape as Python `_search_snippets` entries.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct SearchHit {
+    title: String,
+    url: String,
+    snippet: String,
+}
+
+/// Query-only mode: fetch DuckDuckGo lite through the same PowerShell bridge URL
+/// mode uses, parse the hits and build the answer from them (the Python handler
+/// would hand the same listing to the model pool).
 fn ask_search(query: &str) -> Result<Value, String> {
-    let _ = query;
-    Err("ask_web search: handler not ported yet".to_string())
+    let dir = make_scratch_dir()?;
+    let out = ask_search_in(&dir, query);
+    let _ = fs::remove_dir_all(&dir);
+    out
+}
+
+fn ask_search_in(dir: &Path, query: &str) -> Result<Value, String> {
+    // Python quotes `str(query or "")[:300]` into the lite URL.
+    let q = cap_chars(query, SEARCH_QUERY_MAX_CHARS);
+    let url = format!("{}{}", SEARCH_ENDPOINT, percent_encode_query(&q));
+    let body = match fetch_search_body_in(dir, &url) {
+        Ok(body) => body,
+        Err(err) => {
+            // Python's search-failure payload; there is no grounding error here.
+            return Ok(json!({
+                "error": format!("Web lookup failed (search fallback: {}).", cap_chars(&err, 240))
+            }));
+        }
+    };
+    Ok(shape_search_result(&parse_search_html(&body, SEARCH_LIMIT)))
+}
+
+fn search_payload(dir: &Path, url: &str) -> Value {
+    json!({
+        "url": url,
+        "method": "Post",
+        "user_agent": SEARCH_USER_AGENT,
+        "timeout": SEARCH_TIMEOUT_SECS,
+        "body_file": dir.join("search-body.bin").to_string_lossy(),
+    })
+}
+
+/// GET/POST for search runs through `FETCH_PS` + `ps_file_in`, exactly like the
+/// URL reader: the URL never appears in the script, only in `args.json`.
+fn fetch_search_body_in(dir: &Path, url: &str) -> Result<String, String> {
+    let body_file = dir.join("search-body.bin");
+    let out = ps_file_in(dir, FETCH_PS, &search_payload(dir, url), PS_TIMEOUT_SECS)?;
+    if !out.get("ok").and_then(Value::as_bool).unwrap_or(false) {
+        let err = out
+            .get("error")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim();
+        return Err(if err.is_empty() {
+            "request failed".to_string()
+        } else {
+            err.to_string()
+        });
+    }
+    let body = read_capped(&body_file, READER_MAX_BYTES)?;
+    Ok(String::from_utf8_lossy(&body).into_owned())
+}
+
+/// Python `urllib.parse.quote(q, safe='/')`: unreserved bytes and `/` pass
+/// through, everything else becomes upper-case `%XX` (UTF-8 bytes).
+fn percent_encode_query(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.as_bytes() {
+        match *b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'_' | b'.' | b'-' | b'~' | b'/' => {
+                out.push(*b as char)
+            }
+            other => out.push_str(&format!("%{other:02X}")),
+        }
+    }
+    out
+}
+
+/// Python `urllib.parse.unquote` on the `uddg=` capture: percent bytes decode
+/// as UTF-8 with replacement; `+` stays a literal plus.
+fn percent_decode_component(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let (Some(hi), Some(lo)) = (hex_value(bytes[i + 1]), hex_value(bytes[i + 2])) {
+                out.push((hi << 4) | lo);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn hex_value(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
+/// Python `_plain`: replace each `<...>` tag with one space, unescape entities,
+/// strip the edges. Entity decoding happens *after* tag removal.
+fn plain_fragment(fragment: &str) -> String {
+    let chars: Vec<char> = fragment.chars().collect();
+    let mut out = String::with_capacity(fragment.len());
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] == '<' {
+            if let Some(rel) = chars[i + 1..].iter().position(|&c| c == '>') {
+                if rel >= 1 {
+                    // re.sub(r"<[^>]+>", " ", fragment) — `<>` is not a tag.
+                    i += rel + 2;
+                    out.push(' ');
+                    continue;
+                }
+            }
+        }
+        out.push(chars[i]);
+        i += 1;
+    }
+    html_unescape(&out).trim().to_string()
+}
+
+/// Hand-written equivalent of Python's two lite-result regexes:
+/// `<a[^>]*href="([^"]+)"[^>]*class='result-link'[^>]*>(.*?)</a>` and
+/// `class='result-snippet'[^>]*>(.*?)</td>`, zipped in document order.
+fn parse_search_html(body: &str, limit: usize) -> Vec<SearchHit> {
+    let mut links: Vec<(String, String)> = Vec::new();
+    let mut pos = 0usize;
+    while let Some(rel) = body[pos..].find("<a") {
+        let start = pos + rel;
+        let after = start + 2;
+        if after >= body.len()
+            || !matches!(body.as_bytes()[after], b' ' | b'\t' | b'\n' | b'\r' | b'>' | b'/')
+        {
+            pos = after;
+            continue;
+        }
+        let tag_end = match body[after..].find('>') {
+            Some(rel) => after + rel,
+            None => break,
+        };
+        let tag = &body[start..tag_end];
+        if let Some(href_rel) = tag.find("href=\"") {
+            let href_start = href_rel + 6;
+            if let Some(end_rel) = tag[href_start..].find('"') {
+                let href_end = href_start + end_rel;
+                if tag[href_end..].contains("class='result-link'") {
+                    let inner_start = tag_end + 1;
+                    if let Some(close_rel) = body[inner_start..].find("</a>") {
+                        let inner_end = inner_start + close_rel;
+                        links.push((
+                            tag[href_start..href_end].to_string(),
+                            body[inner_start..inner_end].to_string(),
+                        ));
+                        pos = inner_end + 4;
+                        continue;
+                    }
+                }
+            }
+        }
+        pos = tag_end + 1;
+    }
+
+    let mut snippets: Vec<String> = Vec::new();
+    let mut pos = 0usize;
+    const MARK: &str = "class='result-snippet'";
+    while let Some(rel) = body[pos..].find(MARK) {
+        let after_mark = pos + rel + MARK.len();
+        let gt = match body[after_mark..].find('>') {
+            Some(rel) => after_mark + rel,
+            None => break,
+        };
+        let from = gt + 1;
+        let end = match body[from..].find("</td>") {
+            Some(rel) => from + rel,
+            None => break,
+        };
+        snippets.push(body[from..end].to_string());
+        pos = end + 5;
+    }
+
+    let mut hits = Vec::new();
+    for ((href, title), snippet) in links.into_iter().zip(snippets.into_iter()) {
+        let url = match href.find("uddg=") {
+            Some(i) => {
+                let rest = &href[i + 5..];
+                let end = rest.find('&').unwrap_or(rest.len());
+                if end > 0 {
+                    percent_decode_component(&rest[..end])
+                } else {
+                    href.clone()
+                }
+            }
+            None => href.clone(),
+        };
+        let hit = SearchHit {
+            title: plain_fragment(&title),
+            url,
+            snippet: cap_chars(&plain_fragment(&snippet), SNIPPET_MAX_CHARS),
+        };
+        if hit.snippet.is_empty() {
+            continue;
+        }
+        hits.push(hit);
+        if hits.len() >= limit {
+            break;
+        }
+    }
+    hits
+}
+
+/// The native core has no model pool: `answer` is the exact listing Python
+/// builds for its summariser prompt, with `sources` = the first three URLs.
+/// `model: ""` and `via: "search"` flag that no LLM summary was applied.
+fn shape_search_result(hits: &[SearchHit]) -> Value {
+    if hits.is_empty() {
+        return json!({"error": "Web lookup failed: no results"});
+    }
+    let listing = hits
+        .iter()
+        .map(|h| format!("- {}: {} ({})", h.title, h.snippet, h.url))
+        .collect::<Vec<_>>()
+        .join("\n");
+    json!({
+        "answer": listing,
+        "sources": hits.iter().take(3).map(|h| h.url.clone()).collect::<Vec<_>>(),
+        "model": "",
+        "via": "search",
+    })
+}
+
+/// Python `str(args.get("query") or "").strip()[:500]`.
+fn query_arg(args: &Value) -> String {
+    str_arg(args, "query")
+        .trim()
+        .chars()
+        .take(QUERY_MAX_CHARS)
+        .collect()
 }
 
 fn str_arg(args: &Value, key: &str) -> String {
@@ -914,7 +1155,9 @@ try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::S
 $cfg = Get-Content -Raw -Encoding UTF8 $ArgFile | ConvertFrom-Json
 $out = @{ ok = $false; error = ''; status = 0; content_type = ''; final_url = '' }
 try {
-  $r = Invoke-WebRequest -UseBasicParsing -Uri ([string]$cfg.url) -UserAgent ([string]$cfg.user_agent) -TimeoutSec ([int]$cfg.timeout)
+  $method = 'Get'
+  try { if ($cfg.method) { $method = [string]$cfg.method } } catch { }
+  $r = Invoke-WebRequest -UseBasicParsing -Uri ([string]$cfg.url) -Method $method -UserAgent ([string]$cfg.user_agent) -TimeoutSec ([int]$cfg.timeout)
   $out.status = [int]$r.StatusCode
   $out.content_type = [string]$r.Headers['Content-Type']
   try { $out.final_url = [string]$r.BaseResponse.ResponseUri.AbsoluteUri } catch { $out.final_url = [string]$cfg.url }
@@ -964,14 +1207,161 @@ mod tests {
         assert_eq!(nulls["code"], "missing_arg");
     }
 
+    const SAMPLE_LITE_HTML: &str = r#"<html><body>
+<a rel="nofollow" href="/l/?uddg=https%3A%2F%2Fexample.com%2Fa%3Fx%3D1%26y%3D2&amp;rut=x" class='result-link'><b>First</b> &amp; best</a>
+<table><tr><td class='result-snippet'>  Snippet <b>one</b> &mdash; here  </td></tr></table>
+<a rel="nofollow" href="https://second.example/page" class='result-link'>Second</a>
+<td class='result-snippet'>Two &amp; more</td>
+<a href="https://no-snippet.example/" class='result-link'>Third</a>
+<td class='result-snippet'>   </td>
+<a class='result-link' href="https://wrong-order.example/">Wrong order</a>
+<td class='result-snippet'>Should not appear</td>
+</body></html>"#;
+
     #[test]
-    fn query_only_search_is_reported_as_not_ported() {
-        let err = AskWeb.call(&json!({"query": "weather in Bangkok"})).unwrap_err();
-        assert_eq!(err, "ask_web search: handler not ported yet");
-        // A query is capped at 500 chars but still takes the same path.
+    fn query_only_search_builds_snippet_answer_without_llm() {
+        // The exact listing Python builds before its (unavailable) LLM call.
+        let hits = parse_search_html(SAMPLE_LITE_HTML, SEARCH_LIMIT);
+        let out = shape_search_result(&hits);
+        let expected = concat!(
+            "- First  & best: Snippet  one  — here (https://example.com/a?x=1&y=2)\n",
+            "- Second: Two & more (https://second.example/page)"
+        );
+        assert_eq!(out["answer"], expected);
+        assert_eq!(
+            out["sources"],
+            json!(["https://example.com/a?x=1&y=2", "https://second.example/page"])
+        );
+        assert_eq!(out["model"], "");
+        assert_eq!(out["via"], "search");
+        assert!(out.get("error").is_none(), "{out}");
+    }
+
+    #[test]
+    fn parse_search_html_matches_python_lite_regexes() {
+        assert_eq!(
+            parse_search_html(SAMPLE_LITE_HTML, SEARCH_LIMIT),
+            vec![
+                SearchHit {
+                    title: "First  & best".to_string(),
+                    url: "https://example.com/a?x=1&y=2".to_string(),
+                    snippet: "Snippet  one  — here".to_string(),
+                },
+                SearchHit {
+                    title: "Second".to_string(),
+                    url: "https://second.example/page".to_string(),
+                    snippet: "Two & more".to_string(),
+                },
+            ]
+        );
+        assert!(parse_search_html("<html>no results here</html>", SEARCH_LIMIT).is_empty());
+    }
+
+    #[test]
+    fn parse_search_html_honours_limit_and_snippet_cap() {
+        let mut html = String::new();
+        for i in 0..8 {
+            html.push_str("<a href=\"");
+            html.push_str(&format!("https://example.com/{i}"));
+            html.push_str("\" class='result-link'>Title ");
+            html.push_str(&i.to_string());
+            html.push_str("</a>\n<td class='result-snippet'>");
+            html.push_str(&"x".repeat(SNIPPET_MAX_CHARS + 50));
+            html.push_str("</td>\n");
+        }
+        let hits = parse_search_html(&html, SEARCH_LIMIT);
+        assert_eq!(hits.len(), SEARCH_LIMIT);
+        assert_eq!(hits[0].url, "https://example.com/0");
+        assert_eq!(hits[0].snippet.chars().count(), SNIPPET_MAX_CHARS);
+        assert_eq!(hits[5].url, "https://example.com/5");
+        assert_eq!(parse_search_html(&html, 2).len(), 2);
+    }
+
+    #[test]
+    fn percent_encode_query_matches_python_quote() {
+        assert_eq!(percent_encode_query("weather in Bangkok"), "weather%20in%20Bangkok");
+        assert_eq!(percent_encode_query("a/b?c=1&d"), "a/b%3Fc%3D1%26d");
+        assert_eq!(percent_encode_query("~._-AZ09"), "~._-AZ09");
+        assert_eq!(
+            percent_encode_query("กรุงเทพ"),
+            "%E0%B8%81%E0%B8%A3%E0%B8%B8%E0%B8%87%E0%B9%80%E0%B8%97%E0%B8%9E"
+        );
+    }
+
+    #[test]
+    fn percent_decode_component_matches_python_unquote() {
+        assert_eq!(
+            percent_decode_component("https%3A%2F%2Fexample.com%2Fa%3Fx%3D1%26y%3D2"),
+            "https://example.com/a?x=1&y=2"
+        );
+        assert_eq!(percent_decode_component("%e0%b8%81"), "ก");
+        assert_eq!(percent_decode_component("a+b%2Bc%ZZ%"), "a+b+c%ZZ%");
+        assert_eq!(percent_decode_component("%FF"), "\u{FFFD}");
+    }
+
+    #[test]
+    fn plain_fragment_matches_python_plain() {
+        assert_eq!(plain_fragment("  <b>First</b> &amp; best  "), "First  & best");
+        assert_eq!(plain_fragment("a &lt;b&gt; c"), "a <b> c");
+        assert_eq!(plain_fragment("<> x"), "<> x");
+        assert_eq!(plain_fragment("a<!-- c -->b"), "a b");
+    }
+
+    #[test]
+    fn shape_search_result_caps_sources_and_reports_no_results() {
+        let hits: Vec<SearchHit> = (0..5)
+            .map(|i| SearchHit {
+                title: format!("T{i}"),
+                url: format!("https://example.com/{i}"),
+                snippet: format!("S{i}"),
+            })
+            .collect();
+        let out = shape_search_result(&hits);
+        assert_eq!(
+            out["sources"],
+            json!(["https://example.com/0", "https://example.com/1", "https://example.com/2"])
+        );
+        assert_eq!(out["answer"].as_str().unwrap().lines().count(), 5);
+        assert_eq!(
+            shape_search_result(&[]),
+            json!({"error": "Web lookup failed: no results"})
+        );
+    }
+
+    #[test]
+    fn query_caps_and_payload_follow_python() {
         let long = "x".repeat(900);
-        let err2 = AskWeb.call(&json!({"query": long})).unwrap_err();
-        assert_eq!(err2, "ask_web search: handler not ported yet");
+        let mut padded = String::from("  ");
+        padded.push_str(&long);
+        padded.push_str("  ");
+        assert_eq!(
+            query_arg(&json!({"query": padded})).chars().count(),
+            QUERY_MAX_CHARS
+        );
+        assert!(query_arg(&json!({"query": null})).is_empty());
+        let thai = query_arg(&json!({"query": "ก".repeat(400)}));
+        assert_eq!(thai.chars().count(), 400);
+        assert_eq!(
+            cap_chars(&thai, SEARCH_QUERY_MAX_CHARS).chars().count(),
+            SEARCH_QUERY_MAX_CHARS
+        );
+        let url = format!(
+            "{}{}",
+            SEARCH_ENDPOINT,
+            percent_encode_query(&cap_chars(&thai, SEARCH_QUERY_MAX_CHARS))
+        );
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("target").join("tmp");
+        let payload = search_payload(&dir, &url);
+        assert_eq!(payload["url"], url);
+        assert_eq!(payload["method"], "Post");
+        assert_eq!(payload["user_agent"], SEARCH_USER_AGENT);
+        assert_eq!(
+            payload["body_file"].as_str().unwrap(),
+            dir.join("search-body.bin").to_string_lossy().as_ref()
+        );
+        // The query lives only in args.json, never in the PowerShell script.
+        assert!(!FETCH_PS.contains("duckduckgo"), "{FETCH_PS}");
+        assert!(FETCH_PS.contains("Get-Content -Raw -Encoding UTF8 $ArgFile"));
     }
 
     #[test]
@@ -1210,6 +1600,26 @@ mod tests {
         assert_eq!(out["sources"], json!(["Example Domain"]));
         assert_eq!(out["via"], "fetch");
         assert_eq!(out["url"], "https://example.com");
+    }
+
+    #[test]
+    #[ignore = "live network: DuckDuckGo lite search through PowerShell"]
+    fn live_search_returns_snippet_answer() {
+        let out = AskWeb
+            .call(&json!({"query": "weather in Bangkok"}))
+            .unwrap();
+        println!("live ask_web search result: {out}");
+        if let Some(err) = out.get("error") {
+            // DuckDuckGo may answer with an anomaly/challenge page (zero hits);
+            // Python reports that as a `Web lookup failed` payload too.
+            let err = err.as_str().expect("string error payload");
+            assert!(err.starts_with("Web lookup failed"), "{err}");
+            assert_ne!(err, "ask_web search: handler not ported yet");
+            return;
+        }
+        assert_eq!(out["via"], "search");
+        assert!(out["answer"].as_str().unwrap().starts_with("- "));
+        assert_eq!(out["sources"].as_array().unwrap().len(), 3);
     }
 
     #[test]

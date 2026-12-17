@@ -40,7 +40,10 @@ impl Tool for Shell {
             .trim()
             .to_string();
         if command.is_empty() {
-            return Ok(json!({"error": "Command is required.", "ok": false}));
+            // Python's registry validate emits this before the handler runs.
+            return Ok(json!({
+                "error": "shell requires: command.", "code": "missing_arg", "tool": "shell"
+            }));
         }
         if is_secret_command(&command) {
             return Ok(json!({
@@ -599,8 +602,8 @@ mod tests {
     #[test]
     fn empty_command_is_rejected() {
         let out = Shell.call(&json!({"command": "   "})).expect("ok");
-        assert_eq!(out["ok"], false);
-        assert_eq!(out["error"], "Command is required.");
+        assert_eq!(out["error"], "shell requires: command.");
+        assert_eq!(out["code"], "missing_arg");
     }
 
     #[test]
