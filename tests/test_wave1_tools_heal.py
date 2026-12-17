@@ -84,7 +84,6 @@ def test_screen_validate_is_wired_and_gates_bad_args():
     args = {"action": "ui", "limit": 99999}
     assert hark_tools._screen_validate(args, {}) is None
     assert args["limit"] == 80
-    args = {"action": "capture", "mode": " WINDOW "}
-    assert hark_tools._screen_validate(args, {}) is None
-    assert args["mode"] == "window"
+    gone = hark_tools._screen_validate({"action": "capture"}, {})
+    assert gone and "screen action must be" in gone["error"]
 

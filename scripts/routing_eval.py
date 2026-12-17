@@ -109,18 +109,29 @@ def ask_text(key: str, model: str, decls: list, policy: str, utterance: str) -> 
     return [p["functionCall"] for p in parts if "functionCall" in p]
 
 
+def _match(exp: dict, first: dict | None) -> bool:
+    if exp.get("clarify") or exp.get("no_tool"):
+        return first is None
+    if first is None:
+        return False
+    got_tool = first.get("name")
+    got_action = (first.get("args") or {}).get("action")
+    if got_tool != exp["tool"]:
+        return False
+    return ("action" not in exp) or (got_action == exp["action"])
+
+
 def grade(case: dict, calls: list[dict]) -> dict:
     exp = case["expect"]
     first = calls[0] if calls else None
     got_tool = first.get("name") if first else None
     got_action = (first.get("args") or {}).get("action") if first else None
-    if exp.get("clarify") or exp.get("no_tool"):
-        ok = first is None
-        return {"ok": ok, "got_tool": got_tool, "got_action": got_action, "kind": "clarify"}
-    ok_tool = got_tool == exp["tool"]
-    ok_action = ("action" not in exp) or (got_action == exp["action"])
-    return {"ok": ok_tool and ok_action, "tool_ok": ok_tool, "action_ok": ok_action,
-            "got_tool": got_tool, "got_action": got_action, "kind": "call"}
+    kind = "clarify" if (exp.get("clarify") or exp.get("no_tool")) else "call"
+    tool_ok = bool(first and exp.get("tool") and got_tool == exp["tool"])
+    if "any_of" in exp:
+        ok = any(_match(alt, first) for alt in exp["any_of"])
+        return {"ok": ok, "tool_ok": tool_ok, "got_tool": got_tool, "got_action": got_action, "kind": "call"}
+    return {"ok": _match(exp, first), "tool_ok": tool_ok, "got_tool": got_tool, "got_action": got_action, "kind": kind}
 
 
 async def main_async(args) -> int:
@@ -143,6 +154,7 @@ async def main_async(args) -> int:
         except Exception as exc:  # noqa: BLE001 - a failed call is a data point, not a crash
             res = {"ok": False, "got_tool": None, "got_action": None, "error": f"{type(exc).__name__}: {exc}"}
         res.update({"id": case["id"], "split": case["split"], "cat": case["cat"],
+                    "flavor": case.get("flavor", "plain"),
                     "utterance": case["utterance"], "expect": case["expect"]})
         out.append(res)
         mark = "ok " if res["ok"] else "BAD"
@@ -165,6 +177,16 @@ async def main_async(args) -> int:
     if clarify_rows:
         cok = sum(1 for r in clarify_rows if r["ok"])
         print(f"clarify handled: {cok}/{len(clarify_rows)}")
+    from collections import defaultdict as _dd
+    fl = _dd(lambda: [0, 0])
+    for r in out:
+        k = r.get("flavor", "plain")
+        fl[k][0] += 1
+        fl[k][1] += 1 if r["ok"] else 0
+    print("by flavor:")
+    for k in sorted(fl):
+        tot, good = fl[k]
+        print(f"  {k:11s} {good}/{tot} ({100*good/tot:.1f}%)")
     if args.out:
         Path(args.out).write_text(json.dumps(out, ensure_ascii=False, indent=2), encoding="utf-8")
         print("wrote", args.out)

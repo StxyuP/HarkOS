@@ -548,7 +548,6 @@ def v3_screen(
     from hark.tools import desktop as desk_mod, vision as vis_mod
 
     action = str(args.get("action") or "window").strip().lower()
-    action = {"look": "capture", "screenshot": "capture", "see": "capture", "snap": "capture"}.get(action, action)
     if action == "window":
         info = vis_mod.get_active_window_info()
         return {"status": "ok", "window": info.get("title") or "(none)", **info}
@@ -569,11 +568,6 @@ def v3_screen(
     if action == "clip_history":
         from hark.tools.win_system import get_clip_history
         return get_clip_history(limit=_safe_int(args.get("limit"), 10))
-    if action == "capture":
-        core = _resolve_core(core_resolver)
-        settings = core.load_settings() if core is not None else {}
-        mode = str(args.get("mode") or settings.get("vision_crop") or "window").strip().lower()
-        return core.capture_screen(mode=mode) if core is not None else {"error": "core unavailable"}
-    return {"error": "screen action must be window, list_windows, ui, clipboard, clip_history, downloads, system, time, or capture."}
+    return {"error": "screen action must be window, list_windows, ui, clipboard, clip_history, downloads, system, or time."}
 
 

@@ -313,10 +313,6 @@ def _act_validate(args: dict[str, Any], _ctx: Any) -> Optional[dict[str, Any]]:
 
 _SCREEN_ACTION_ALIASES = {
     "windows": "list_windows",
-    "look": "capture",
-    "screenshot": "capture",
-    "see": "capture",
-    "snap": "capture",
 }
 
 def _screen_validate(args: dict[str, Any], _ctx: Any) -> Optional[dict[str, Any]]:
@@ -324,7 +320,7 @@ def _screen_validate(args: dict[str, Any], _ctx: Any) -> Optional[dict[str, Any]
     action = _SCREEN_ACTION_ALIASES.get(raw_action, raw_action)
     if action != raw_action and isinstance(args, dict):
         args["action"] = action
-    valid = {"window", "list_windows", "ui", "clipboard", "clip_history", "downloads", "system", "time", "capture"}
+    valid = {"window", "list_windows", "ui", "clipboard", "clip_history", "downloads", "system", "time"}
     if action not in valid:
         return _invalid("screen", f"screen action must be one of: {', '.join(sorted(valid))}.")
     if action == "ui" and (args or {}).get("limit") is not None:
@@ -332,11 +328,6 @@ def _screen_validate(args: dict[str, Any], _ctx: Any) -> Optional[dict[str, Any]
         if isinstance(raw, bool) or not isinstance(raw, (int, float)):
             return _invalid("screen", "limit must be a number of elements, for example 40.")
         args["limit"] = max(5, min(int(raw), 80))
-    if action == "capture":
-        mode = str(args.get("mode") or "window").strip().lower()
-        if mode not in ("window", "cursor", "desktop", "clipboard"):
-            return _invalid("screen", "mode must be window, cursor, desktop, or clipboard.")
-        args["mode"] = mode
     return None
 
 
@@ -1176,8 +1167,8 @@ def _register_builtin_desktop_tools() -> None:
         default_enabled=True,
         async_reply=True,
         group="reader",
-        routing_hint="Read file/URL/clipboard aloud with bookmarks (speak='local' for long text).",
-        description="Read file/URL/clip aloud; speak='local' for local TTS.",
+        routing_hint="Speak a file, URL or clipboard text ALOUD — for 'อ่านให้ฟัง', 'read it to me'. files(read) only shows text; this speaks it.",
+        description="Speak a file/URL/clipboard text aloud (start/stop/next/previous). Use when the user asks to be read to; not for showing file text (files read).",
         properties={
             "source": {**_S, "description": "File path, URL, or 'clipboard'."},
             "action": {**_S, "enum": ["start", "resume", "next", "previous", "status", "list", "stop"]},
@@ -1226,8 +1217,8 @@ def _register_builtin_desktop_tools() -> None:
         setting="file_tools",
         default_enabled=True,
         group="files",
-        routing_hint="List/find/read/grep/write/undo/mkdir/move workspace files.",
-        description="Files: list/find/read/grep/write/undo/mkdir/move.",
+        routing_hint="Workspace files. read = open a file's text; find = search by file NAME; list = one folder's entries; grep = search text inside files; write/undo/mkdir/move = edits.",
+        description="Files. read (file text) · find (by name) · list (folder entries) · grep (text inside files) · write/undo/mkdir/move.",
         properties={
             "action": {**_S, "enum": ["list", "find", "read", "grep", "write", "undo", "mkdir", "move"]},
             "path": {**_S},
@@ -1344,9 +1335,9 @@ def _register_builtin_desktop_tools() -> None:
         default_enabled=True,
         group="desktop",
         routing_hint="Check active window, window list, UI tree, clipboard/history, downloads, system doctor, or capture.",
-        description="Screen: window/list_windows/ui/clipboard/clip_history/downloads/system/time/capture.",
+        description="Screen/OS facts: window (active), list_windows, ui (elements), clipboard, clip_history, downloads, system, time. Screenshots are look.",
         properties={
-            "action": {**_S, "enum": ["window", "list_windows", "ui", "clipboard", "clip_history", "downloads", "system", "time", "capture"]},
+            "action": {**_S, "enum": ["window", "list_windows", "ui", "clipboard", "clip_history", "downloads", "system", "time"]},
             "mode": {**_S, "enum": ["window", "cursor", "desktop", "clipboard"]},
             "query": {**_S},
             "limit": {"type": "INTEGER"},

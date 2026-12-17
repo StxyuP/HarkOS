@@ -39,7 +39,7 @@ INVALID_CASES = [
     ("act", {"action": "type", "text": ""}),
     ("act", {"action": "drag", "x1": 0, "y1": 0, "x2": 0, "y2": 0}),
     ("screen", {"action": "bogus"}),
-    ("screen", {"action": "capture", "mode": "orbit"}),
+    ("screen", {"action": "capture"}),
     ("dictate", {"action": "bogus"}),
     ("dictate", {"action": "dictionary_add", "spoken": "", "canonical": "x"}),
     ("dictate", {"action": "dictionary_add", "spoken": "x"}),
