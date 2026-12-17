@@ -1,11 +1,11 @@
 {"id": "g0001", "split": "dev", "flavor": "plain", "lang": "th", "cat": "read_aloud", "utterance": "ดูรายการที่อ่านไว้", "expect": {"tool": "read_aloud", "action": "list"}}
-{"id": "g0002", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "files", "utterance": "เอ่อ ขอดูเนื้อหาconfig.json ได้ไหม", "expect": {"tool": "files", "action": "read"}}
+{"id": "g0002", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "files", "utterance": "เอ่อ ขอดูเนื้อหา config.json ได้ไหม", "expect": {"tool": "files", "action": "read"}}
 {"id": "g0003", "split": "dev", "flavor": "weird", "lang": "th", "cat": "act", "utterance": "ชี้จุดปุ่มบันทึก ดิ", "expect": {"tool": "act", "action": "visual_point"}}
 {"id": "g0004", "split": "dev", "flavor": "plain", "lang": "th", "cat": "browser", "utterance": "กรอกช่อง ref 7 ว่า meeting at 3pm", "expect": {"tool": "browser", "action": "fill"}}
 {"id": "g0005", "split": "dev", "flavor": "plain", "lang": "th", "cat": "act", "utterance": "คลิกตรง ปุ่มตกลง", "expect": {"tool": "act", "action": "click"}}
 {"id": "g0006", "split": "dev", "flavor": "plain", "lang": "th", "cat": "dictate", "utterance": "ลบคำว่า วันนา ออกจากดิก", "expect": {"tool": "dictate", "action": "dictionary_remove"}}
 {"id": "g0007", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "act", "utterance": "เอ่อ ลดเสียงลงหน่อย ทีสิ", "expect": {"tool": "act", "action": "system"}}
-{"id": "g0008", "split": "dev", "flavor": "weird", "lang": "th", "cat": "files", "utterance": "move README.md เข้าlogs show", "expect": {"tool": "files", "action": "move"}}
+{"id": "g0008", "split": "dev", "flavor": "weird", "lang": "th", "cat": "files", "utterance": "move README.md เข้า logs show", "expect": {"tool": "files", "action": "move"}}
 {"id": "g0009", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "screen", "utterance": "เมื่อกี้นะ ดูประวัติคลิปบอร์ด ช่วยหน่อย", "expect": {"tool": "screen", "action": "clip_history"}}
 {"id": "g0010", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "screen", "utterance": "แบบว่า วันนี้วันที่เท่าไหร่ ให้หน่อยนะ", "expect": {"tool": "screen", "action": "time"}}
 {"id": "g0011", "split": "dev", "flavor": "short", "lang": "th", "cat": "browser", "utterance": "ไปที่แท็บ Brave", "expect": {"tool": "browser", "action": "switch_tab"}}
@@ -23,7 +23,7 @@
 {"id": "g0023", "split": "dev", "flavor": "short", "lang": "th", "cat": "browser", "utterance": "พิมพ์ ขอบคุณครับ ลงช่อง ref 3", "expect": {"tool": "browser", "action": "fill"}}
 {"id": "g0024", "split": "dev", "flavor": "long", "lang": "th", "cat": "screen", "utterance": "ตอนนี้เวลาเท่าไหร่ เมื่อกี้เพิ่งเปิดเครื่องมา", "expect": {"tool": "screen", "action": "time"}}
 {"id": "g0025", "split": "dev", "flavor": "plain", "lang": "th", "cat": "set_timer", "utterance": "ช่วยจับเวลา 15 นาที", "expect": {"tool": "set_timer", "action": "set"}}
-{"id": "g0026", "split": "dev", "flavor": "plain", "lang": "th", "cat": "ask_web", "utterance": "ข่าวอากาศกรุงเทพวันนี้มีอะไรบ้าง", "expect": {"tool": "ask_web"}}
+{"id": "g0026", "split": "dev", "flavor": "plain", "lang": "th", "cat": "ask_web", "utterance": "ข่าว อากาศกรุงเทพ วันนี้มีอะไรบ้าง", "expect": {"tool": "ask_web"}}
 {"id": "g0027", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "browser", "utterance": "คือแบบ โหลดหน้าใหม่ ให้หน่อยนะ", "expect": {"tool": "browser", "action": "reload"}}
 {"id": "g0028", "split": "dev", "flavor": "short", "lang": "th", "cat": "dictate", "utterance": "จดคำว่า ทรูมูฟ ให้เป็น Wanna", "expect": {"tool": "dictate", "action": "dictionary_add"}}
 {"id": "g0029", "split": "dev", "flavor": "short", "lang": "th", "cat": "browser", "utterance": "เปิดหน้า example.com ในเบราว์เซอร์", "expect": {"tool": "browser", "action": "open"}}
@@ -33,14 +33,14 @@
 {"id": "g0033", "split": "dev", "flavor": "long", "lang": "th", "cat": "browser", "utterance": "เปิดแท็บใหม่ ถ้าไม่ได้ก็บอกนะ", "expect": {"tool": "browser", "action": "new_tab"}}
 {"id": "g0034", "split": "dev", "flavor": "long", "lang": "th", "cat": "act", "utterance": "ปิดหน้าต่างนี้ ฉันทำงานมาทั้งวันแล้ว", "expect": {"tool": "act", "action": "window"}}
 {"id": "g0035", "split": "dev", "flavor": "plain", "lang": "th", "cat": "act", "utterance": "เพลงต่อไป", "expect": {"tool": "act", "action": "media"}}
-{"id": "g0036", "split": "dev", "flavor": "long", "lang": "th", "cat": "files", "utterance": "move invoice_2026.pdf เข้าtests แล้วค่อยบอกว่าทำอะไรไปบ้าง", "expect": {"tool": "files", "action": "move"}}
+{"id": "g0036", "split": "dev", "flavor": "long", "lang": "th", "cat": "files", "utterance": "move invoice_2026.pdf เข้า tests แล้วค่อยบอกว่าทำอะไรไปบ้าง", "expect": {"tool": "files", "action": "move"}}
 {"id": "g0037", "split": "dev", "flavor": "plain", "lang": "th", "cat": "act", "utterance": "ไปที่ File Explorer หน่อย", "expect": {"tool": "act", "action": "focus"}}
-{"id": "g0038", "split": "dev", "flavor": "weird", "lang": "th", "cat": "ask_web", "utterance": "ข่าวอากาศกรุงเทพวันนี้มีอะไรบ้าง อ่ะ", "expect": {"tool": "ask_web"}}
+{"id": "g0038", "split": "dev", "flavor": "weird", "lang": "th", "cat": "ask_web", "utterance": "ข่าว อากาศกรุงเทพ วันนี้มีอะไรบ้าง อ่ะ", "expect": {"tool": "ask_web"}}
 {"id": "g0039", "split": "dev", "flavor": "plain", "lang": "th", "cat": "act", "utterance": "มีโปรแกรมอะไรเปิดอยู่", "expect": {"tool": "act", "action": "apps"}}
 {"id": "g0040", "split": "dev", "flavor": "weird", "lang": "th", "cat": "screen", "utterance": "คลิปบอร์ดก่อนหน้านี้มีอะไร อ่ะ", "expect": {"tool": "screen", "action": "clip_history"}}
 {"id": "g0041", "split": "dev", "flavor": "weird", "lang": "th", "cat": "act", "utterance": "เปิด Notepad น้า", "expect": {"tool": "act", "action": "open"}}
 {"id": "g0042", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "browser", "utterance": "คือแบบ refresh หน้านี้ ให้หน่อยนะ", "expect": {"tool": "browser", "action": "reload"}}
-{"id": "g0043", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "remember", "utterance": "เอ่อ จดไว้นะว่าฉันทำงานจากบ้านทุกวันศุกร์ ให้หน่อยนะ", "expect": {"tool": "remember"}}
+{"id": "g0043", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "remember", "utterance": "เอ่อ จดไว้นะว่า ฉันทำงานจากบ้านทุกวันศุกร์ ให้หน่อยนะ", "expect": {"tool": "remember"}}
 {"id": "g0044", "split": "dev", "flavor": "long", "lang": "th", "cat": "act", "utterance": "กดปุ่ม Win+D แล้วบอกผลให้ฟังด้วย", "expect": {"tool": "act", "action": "hotkey"}}
 {"id": "g0045", "split": "dev", "flavor": "long", "lang": "th", "cat": "files", "utterance": "mkdir data ขอบใจล่วงหน้า", "expect": {"tool": "files", "action": "mkdir"}}
 {"id": "g0046", "split": "dev", "flavor": "long", "lang": "th", "cat": "browser", "utterance": "เพลงในแท็บต่อไป แล้วค่อยบอกว่าทำอะไรไปบ้าง", "expect": {"tool": "browser", "action": "media_tab"}}
@@ -82,13 +82,13 @@
 {"id": "g0082", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "act", "utterance": "คือว่า หาปุ่มส่งแล้วคลิกให้ หน่อยได้มั้ย", "expect": {"tool": "act", "action": "visual_click"}}
 {"id": "g0083", "split": "dev", "flavor": "plain", "lang": "th", "cat": "act", "utterance": "ลาก ปุ่มตกลง ไปทางขวา", "expect": {"tool": "act", "action": "drag"}}
 {"id": "g0084", "split": "dev", "flavor": "plain", "lang": "th", "cat": "read_aloud", "utterance": "ช่วยอ่านออกเสียง config.json", "expect": {"tool": "read_aloud", "action": "start"}}
-{"id": "g0085", "split": "dev", "flavor": "plain", "lang": "th", "cat": "set_timer", "utterance": "บอกเมื่อnpm testรันเสร็จ", "expect": {"tool": "set_timer", "action": "watch"}}
-{"id": "g0086", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "recall_memory", "utterance": "เมื่อกี้นะ ฉันเคยบอกอะไรเกี่ยวกับการประชุม ทีสิ", "expect": {"tool": "recall_memory"}}
+{"id": "g0085", "split": "dev", "flavor": "plain", "lang": "th", "cat": "set_timer", "utterance": "บอกเมื่อ npm test รันเสร็จ", "expect": {"tool": "set_timer", "action": "watch"}}
+{"id": "g0086", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "recall_memory", "utterance": "เมื่อกี้นะ ฉันเคยบอกอะไรเกี่ยวกับ การประชุม ทีสิ", "expect": {"tool": "recall_memory"}}
 {"id": "g0087", "split": "dev", "flavor": "plain", "lang": "th", "cat": "shell", "utterance": "รัน git status ในโปรเจกต์นี้", "expect": {"tool": "shell"}}
 {"id": "g0088", "split": "dev", "flavor": "plain", "lang": "th", "cat": "files", "utterance": "หาในโค้ดว่ามีคำว่า cache ตรงไหน", "expect": {"tool": "files", "action": "grep"}}
-{"id": "g0089", "split": "dev", "flavor": "plain", "lang": "th", "cat": "recall_memory", "utterance": "ฉันเคยบอกอะไรเกี่ยวกับการย้ายไป Rust", "expect": {"tool": "recall_memory"}}
+{"id": "g0089", "split": "dev", "flavor": "plain", "lang": "th", "cat": "recall_memory", "utterance": "ฉันเคยบอกอะไรเกี่ยวกับ การย้ายไป Rust", "expect": {"tool": "recall_memory"}}
 {"id": "g0090", "split": "dev", "flavor": "short", "lang": "th", "cat": "read_aloud", "utterance": "อ่าน invoice_2026.pdf ให้ฟังหน่อย", "expect": {"tool": "read_aloud", "action": "start"}}
-{"id": "g0091", "split": "dev", "flavor": "short", "lang": "th", "cat": "set_timer", "utterance": "บอกเมื่อdocker psรันเสร็จ", "expect": {"tool": "set_timer", "action": "watch"}}
+{"id": "g0091", "split": "dev", "flavor": "short", "lang": "th", "cat": "set_timer", "utterance": "บอกเมื่อ docker ps รันเสร็จ", "expect": {"tool": "set_timer", "action": "watch"}}
 {"id": "g0092", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "act", "utterance": "พอดีว่า ไปที่ File Explorer หน่อย ช่วยหน่อย", "expect": {"tool": "act", "action": "focus"}}
 {"id": "g0093", "split": "dev", "flavor": "weird", "lang": "th", "cat": "act", "utterance": "ดับเบิลคลิก ปุ่มบันทึก ดิ", "expect": {"tool": "act", "action": "double_click"}}
 {"id": "g0094", "split": "dev", "flavor": "plain", "lang": "th", "cat": "read_aloud", "utterance": "ไปบทต่อไป", "expect": {"tool": "read_aloud", "action": "next"}}
@@ -96,7 +96,7 @@
 {"id": "g0096", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "self_inspect", "utterance": "คือแบบ เปลี่ยน theme เป็น snappy ช่วยหน่อย", "expect": {"tool": "self_inspect", "action": "configure"}}
 {"id": "g0097", "split": "dev", "flavor": "long", "lang": "th", "cat": "dictate", "utterance": "เอาคำ กะทิ ออก ขอบใจล่วงหน้า", "expect": {"tool": "dictate", "action": "dictionary_remove"}}
 {"id": "g0098", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "browser", "utterance": "แบบว่า กดปุ่ม Enter ในหน้าเว็บ ทีสิ", "expect": {"tool": "browser", "action": "press"}}
-{"id": "g0099", "split": "dev", "flavor": "long", "lang": "th", "cat": "remember", "utterance": "บันทึกไว้ในความจำว่าฉันดื่มกาแฟทุกเช้า ถ้าไม่ได้ก็บอกนะ", "expect": {"tool": "remember"}}
+{"id": "g0099", "split": "dev", "flavor": "long", "lang": "th", "cat": "remember", "utterance": "บันทึกไว้ในความจำว่า ฉันดื่มกาแฟทุกเช้า ถ้าไม่ได้ก็บอกนะ", "expect": {"tool": "remember"}}
 {"id": "g0100", "split": "dev", "flavor": "weird", "lang": "th", "cat": "dictate", "utterance": "สอนคำว่า ทรูมูฟ เป็น Kathii show", "expect": {"tool": "dictate", "action": "dictionary_add"}}
 {"id": "g0101", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "act", "utterance": "เมื่อกี้นะ กดตกลงแล้วปิดหน้าต่าง หน่อยได้มั้ย", "expect": {"tool": "act", "action": "chain"}}
 {"id": "g0102", "split": "dev", "flavor": "plain", "lang": "th", "cat": "browser", "utterance": "กรอกช่อง ref 1 ว่า ขอบคุณครับ", "expect": {"tool": "browser", "action": "fill"}}
@@ -175,7 +175,7 @@
 {"id": "g0175", "split": "dev", "flavor": "long", "lang": "th", "cat": "browser", "utterance": "มีแท็บอะไรเปิดอยู่ แล้วบอกผลให้ฟังด้วย", "expect": {"tool": "browser", "action": "tabs"}}
 {"id": "g0176", "split": "dev", "flavor": "plain", "lang": "th", "cat": "act", "utterance": "กดที่ ปุ่มตกลง", "expect": {"tool": "act", "action": "click"}}
 {"id": "g0177", "split": "dev", "flavor": "plain", "lang": "th", "cat": "browser", "utterance": "อ่านเนื้อหาในหน้าเว็บนี้", "expect": {"tool": "browser", "action": "read"}}
-{"id": "g0178", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "recall_memory", "utterance": "เอ่อ ฉันเคยบอกอะไรเกี่ยวกับการประชุม ช่วยหน่อย", "expect": {"tool": "recall_memory"}}
+{"id": "g0178", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "recall_memory", "utterance": "เอ่อ ฉันเคยบอกอะไรเกี่ยวกับ การประชุม ช่วยหน่อย", "expect": {"tool": "recall_memory"}}
 {"id": "g0179", "split": "dev", "flavor": "weird", "lang": "th", "cat": "files", "utterance": "ค้นว่าคำ timeout อยู่ในไฟล์ไหน close", "expect": {"tool": "files", "action": "grep"}}
 {"id": "g0180", "split": "dev", "flavor": "plain", "lang": "th", "cat": "browser", "utterance": "พิมพ์ meeting at 3pm ลงช่อง ref 1", "expect": {"tool": "browser", "action": "fill"}}
 {"id": "g0181", "split": "dev", "flavor": "long", "lang": "th", "cat": "browser", "utterance": "scroll หน้าเว็บขึ้น เมื่อกี้เพิ่งเปิดเครื่องมา", "expect": {"tool": "browser", "action": "scroll"}}
@@ -192,7 +192,7 @@
 {"id": "g0192", "split": "dev", "flavor": "plain", "lang": "th", "cat": "act", "utterance": "เปิดโปรแกรม Word ขึ้นมา", "expect": {"tool": "act", "action": "open"}}
 {"id": "g0193", "split": "dev", "flavor": "weird", "lang": "th", "cat": "act", "utterance": "ไปที่ Telegram หน่อย น้า", "expect": {"tool": "act", "action": "focus"}}
 {"id": "g0194", "split": "dev", "flavor": "weird", "lang": "th", "cat": "files", "utterance": "ใน README.md เขียนอะไรไว้ ที", "expect": {"tool": "files", "action": "read"}}
-{"id": "g0195", "split": "dev", "flavor": "plain", "lang": "th", "cat": "ask_web", "utterance": "ช่วยสรุปgithub.comให้หน่อย", "expect": {"tool": "ask_web"}}
+{"id": "g0195", "split": "dev", "flavor": "plain", "lang": "th", "cat": "ask_web", "utterance": "ช่วยสรุป github.com ให้หน่อย", "expect": {"tool": "ask_web"}}
 {"id": "g0196", "split": "dev", "flavor": "plain", "lang": "th", "cat": "self_inspect", "utterance": "เช็คโควต้า API ให้ที", "expect": {"tool": "self_inspect", "action": "status"}}
 {"id": "g0197", "split": "dev", "flavor": "long", "lang": "th", "cat": "self_inspect", "utterance": "ตั้งค่า turn_detection เป็น en เมื่อกี้เพิ่งเปิดเครื่องมา", "expect": {"tool": "self_inspect", "action": "configure"}}
 {"id": "g0198", "split": "dev", "flavor": "long", "lang": "th", "cat": "act", "utterance": "ดูแอปที่กำลังรัน ฉันทำงานมาทั้งวันแล้ว", "expect": {"tool": "act", "action": "apps"}}
@@ -204,7 +204,7 @@
 {"id": "g0204", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "self_inspect", "utterance": "คือแบบ ดูสถานะ hark หน่อย ได้ไหม", "expect": {"tool": "self_inspect", "action": "status"}}
 {"id": "g0205", "split": "dev", "flavor": "plain", "lang": "th", "cat": "browser", "utterance": "ปิดหน้า automation", "expect": {"tool": "browser", "action": "close"}}
 {"id": "g0206", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "set_timer", "utterance": "แบบว่า ดูรายการเตือนทั้งหมด ทีสิ", "expect": {"tool": "set_timer", "action": "list"}}
-{"id": "g0207", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "recall_memory", "utterance": "คือว่า ค้นความจำเรื่องการย้ายไป Rust ได้ไหม", "expect": {"tool": "recall_memory"}}
+{"id": "g0207", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "recall_memory", "utterance": "คือว่า ค้นความจำเรื่อง การย้ายไป Rust ได้ไหม", "expect": {"tool": "recall_memory"}}
 {"id": "g0208", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "browser", "utterance": "พอดีว่า พิมพ์ ขอบคุณครับ ลงช่อง ref 12 หน่อยได้มั้ย", "expect": {"tool": "browser", "action": "fill"}}
 {"id": "g0209", "split": "dev", "flavor": "plain", "lang": "th", "cat": "act", "utterance": "สลับไปหน้าต่าง Edge", "expect": {"tool": "act", "action": "focus"}}
 {"id": "g0210", "split": "dev", "flavor": "plain", "lang": "th", "cat": "browser", "utterance": "กดปุ่ม ref 2", "expect": {"tool": "browser", "action": "click"}}
@@ -212,7 +212,7 @@
 {"id": "g0212", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "files", "utterance": "คือแบบ หาไฟล์ชื่อ budget.xlsx หน่อยได้มั้ย", "expect": {"tool": "files", "action": "find"}}
 {"id": "g0213", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "files", "utterance": "แบบว่า undo การเขียนเมื่อกี้ ได้ไหม", "expect": {"tool": "files", "action": "undo"}}
 {"id": "g0214", "split": "dev", "flavor": "plain", "lang": "th", "cat": "browser", "utterance": "ไปที่แท็บ Word", "expect": {"tool": "browser", "action": "switch_tab"}}
-{"id": "g0215", "split": "dev", "flavor": "short", "lang": "th", "cat": "remember", "utterance": "บันทึกไว้ในความจำว่าฉันชอบตอบสั้นๆ", "expect": {"tool": "remember"}}
+{"id": "g0215", "split": "dev", "flavor": "short", "lang": "th", "cat": "remember", "utterance": "บันทึกไว้ในความจำว่า ฉันชอบตอบสั้นๆ", "expect": {"tool": "remember"}}
 {"id": "g0216", "split": "dev", "flavor": "weird", "lang": "th", "cat": "act", "utterance": "ชี้ตำแหน่งที่ปุ่มยืนยัน น้า", "expect": {"tool": "act", "action": "visual_point"}}
 {"id": "g0217", "split": "dev", "flavor": "long", "lang": "th", "cat": "screen", "utterance": "อ่าน UI tree ของหน้าต่างนี้ ขอบใจล่วงหน้า", "expect": {"tool": "screen", "action": "ui"}}
 {"id": "g0218", "split": "dev", "flavor": "long", "lang": "th", "cat": "browser", "utterance": "อ่านเนื้อหาในหน้าเว็บนี้ ฉันทำงานมาทั้งวันแล้ว", "expect": {"tool": "browser", "action": "read"}}
@@ -224,11 +224,11 @@
 {"id": "g0224", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "dictate", "utterance": "แบบว่า ดูประวัติที่ฉันพูดเมื่อเช้า หน่อยได้มั้ย", "expect": {"tool": "dictate", "action": "history"}}
 {"id": "g0225", "split": "dev", "flavor": "long", "lang": "th", "cat": "browser", "utterance": "ปิดหน้า automation ขอบใจล่วงหน้า", "expect": {"tool": "browser", "action": "close"}}
 {"id": "g0226", "split": "dev", "flavor": "weird", "lang": "th", "cat": "act", "utterance": "หาปุ่มส่งแล้วคลิกให้ show", "expect": {"tool": "act", "action": "visual_click"}}
-{"id": "g0227", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "files", "utterance": "พอดีว่า move invoice_2026.pdf เข้าreports หน่อยได้มั้ย", "expect": {"tool": "files", "action": "move"}}
+{"id": "g0227", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "files", "utterance": "พอดีว่า move invoice_2026.pdf เข้า reports หน่อยได้มั้ย", "expect": {"tool": "files", "action": "move"}}
 {"id": "g0228", "split": "dev", "flavor": "weird", "lang": "th", "cat": "act", "utterance": "ขยายหน้าต่าง ดิ", "expect": {"tool": "act", "action": "window"}}
 {"id": "g0229", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "browser", "utterance": "แบบว่า scroll หน้าเว็บขึ้น ให้หน่อยนะ", "expect": {"tool": "browser", "action": "scroll"}}
 {"id": "g0230", "split": "dev", "flavor": "long", "lang": "th", "cat": "browser", "utterance": "กดปุ่ม Enter ในหน้าเว็บ ขอบใจล่วงหน้า", "expect": {"tool": "browser", "action": "press"}}
-{"id": "g0231", "split": "dev", "flavor": "plain", "lang": "th", "cat": "recall_memory", "utterance": "ค้นความจำเรื่องการย้ายไป Rust", "expect": {"tool": "recall_memory"}}
+{"id": "g0231", "split": "dev", "flavor": "plain", "lang": "th", "cat": "recall_memory", "utterance": "ค้นความจำเรื่อง การย้ายไป Rust", "expect": {"tool": "recall_memory"}}
 {"id": "g0232", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "read_aloud", "utterance": "แบบว่า มีรายการอะไรให้อ่านบ้าง ได้ไหม", "expect": {"tool": "read_aloud", "action": "list"}}
 {"id": "g0233", "split": "dev", "flavor": "plain", "lang": "th", "cat": "files", "utterance": "ดูว่าโฟลเดอร์ src มีอะไรบ้าง", "expect": {"tool": "files", "action": "list"}}
 {"id": "g0234", "split": "dev", "flavor": "plain", "lang": "th", "cat": "files", "utterance": "เขียนไฟล์ README.md ว่า ขอบคุณครับ", "expect": {"tool": "files", "action": "write"}}
@@ -243,23 +243,23 @@
 {"id": "g0243", "split": "dev", "flavor": "long", "lang": "th", "cat": "act", "utterance": "ไปที่ Edge หน่อย แล้วบอกผลให้ฟังด้วย", "expect": {"tool": "act", "action": "focus"}}
 {"id": "g0244", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "act", "utterance": "พอดีว่า กดปุ่ม Ctrl+S ช่วยหน่อย", "expect": {"tool": "act", "action": "hotkey"}}
 {"id": "g0245", "split": "dev", "flavor": "short", "lang": "th", "cat": "browser", "utterance": "พิมพ์ ขอบคุณครับ ลงช่อง ref 2", "expect": {"tool": "browser", "action": "fill"}}
-{"id": "g0246", "split": "dev", "flavor": "plain", "lang": "th", "cat": "ask_web", "utterance": "ช่วยสรุปwikipedia.orgให้หน่อย", "expect": {"tool": "ask_web"}}
+{"id": "g0246", "split": "dev", "flavor": "plain", "lang": "th", "cat": "ask_web", "utterance": "ช่วยสรุป wikipedia.org ให้หน่อย", "expect": {"tool": "ask_web"}}
 {"id": "g0247", "split": "dev", "flavor": "plain", "lang": "th", "cat": "browser", "utterance": "สลับไปแท็บ Calculator", "expect": {"tool": "browser", "action": "switch_tab"}}
 {"id": "g0248", "split": "dev", "flavor": "plain", "lang": "th", "cat": "read_aloud", "utterance": "ช่วยอ่านออกเสียง report.pdf", "expect": {"tool": "read_aloud", "action": "start"}}
-{"id": "g0249", "split": "dev", "flavor": "long", "lang": "th", "cat": "recall_memory", "utterance": "จำได้ไหมว่าการประชุม ขอบใจล่วงหน้า", "expect": {"tool": "recall_memory"}}
+{"id": "g0249", "split": "dev", "flavor": "long", "lang": "th", "cat": "recall_memory", "utterance": "จำได้ไหมว่า การประชุม ขอบใจล่วงหน้า", "expect": {"tool": "recall_memory"}}
 {"id": "g0250", "split": "dev", "flavor": "plain", "lang": "th", "cat": "self_inspect", "utterance": "เปลี่ยน screen_look เป็น true", "expect": {"tool": "self_inspect", "action": "configure"}}
 {"id": "g0251", "split": "dev", "flavor": "plain", "lang": "th", "cat": "files", "utterance": "ค้นหาไฟล์ test_ ในโปรเจกต์", "expect": {"tool": "files", "action": "find"}}
 {"id": "g0252", "split": "dev", "flavor": "plain", "lang": "th", "cat": "shell", "utterance": "execute docker ps", "expect": {"tool": "shell"}}
 {"id": "g0253", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "set_timer", "utterance": "พอดีว่า ยกเลิกการเตือน หน่อยได้มั้ย", "expect": {"tool": "set_timer", "action": "cancel"}}
 {"id": "g0254", "split": "dev", "flavor": "weird", "lang": "th", "cat": "browser", "utterance": "เปิดหน้า github.com ในเบราว์เซอร์ อ่ะ", "expect": {"tool": "browser", "action": "open"}}
-{"id": "g0255", "split": "dev", "flavor": "plain", "lang": "th", "cat": "remember", "utterance": "จำไว้ว่าฉันเกลียด mock test", "expect": {"tool": "remember"}}
+{"id": "g0255", "split": "dev", "flavor": "plain", "lang": "th", "cat": "remember", "utterance": "จำไว้ว่า ฉันเกลียด mock test", "expect": {"tool": "remember"}}
 {"id": "g0256", "split": "dev", "flavor": "short", "lang": "th", "cat": "act", "utterance": "กด Ctrl+Shift+T", "expect": {"tool": "act", "action": "hotkey"}}
 {"id": "g0257", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "act", "utterance": "เอ่อ พิมพ์ข้อความ meeting at 3pm ช่วยหน่อย", "expect": {"tool": "act", "action": "type"}}
 {"id": "g0258", "split": "dev", "flavor": "weird", "lang": "th", "cat": "files", "utterance": "มีไฟล์ package อยู่ที่ไหน อ่ะ", "expect": {"tool": "files", "action": "find"}}
 {"id": "g0259", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "screen", "utterance": "คือแบบ ตอนนี้เวลาเท่าไหร่ ได้ไหม", "expect": {"tool": "screen", "action": "time"}}
-{"id": "g0260", "split": "dev", "flavor": "short", "lang": "th", "cat": "set_timer", "utterance": "เตือนอีก45นาที", "expect": {"tool": "set_timer", "action": "set"}}
+{"id": "g0260", "split": "dev", "flavor": "short", "lang": "th", "cat": "set_timer", "utterance": "เตือนอีก 45 นาที", "expect": {"tool": "set_timer", "action": "set"}}
 {"id": "g0261", "split": "dev", "flavor": "weird", "lang": "th", "cat": "act", "utterance": "ดับเบิลคลิก ปุ่มตกลง ดิ", "expect": {"tool": "act", "action": "double_click"}}
-{"id": "g0262", "split": "dev", "flavor": "plain", "lang": "th", "cat": "remember", "utterance": "บันทึกไว้ในความจำว่าฉันทำงานจากบ้านทุกวันศุกร์", "expect": {"tool": "remember"}}
+{"id": "g0262", "split": "dev", "flavor": "plain", "lang": "th", "cat": "remember", "utterance": "บันทึกไว้ในความจำว่า ฉันทำงานจากบ้านทุกวันศุกร์", "expect": {"tool": "remember"}}
 {"id": "g0263", "split": "dev", "flavor": "long", "lang": "th", "cat": "files", "utterance": "grep migrate ให้ที แล้วค่อยบอกว่าทำอะไรไปบ้าง", "expect": {"tool": "files", "action": "grep"}}
 {"id": "g0264", "split": "dev", "flavor": "weird", "lang": "th", "cat": "act", "utterance": "มีโปรแกรมอะไรเปิดอยู่ น้า", "expect": {"tool": "act", "action": "apps"}}
 {"id": "g0265", "split": "dev", "flavor": "long", "lang": "th", "cat": "act", "utterance": "เพลงต่อไป แล้วค่อยบอกว่าทำอะไรไปบ้าง", "expect": {"tool": "act", "action": "media"}}
@@ -289,7 +289,7 @@
 {"id": "g0289", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "files", "utterance": "แบบว่า mkdir data หน่อยได้มั้ย", "expect": {"tool": "files", "action": "mkdir"}}
 {"id": "g0290", "split": "dev", "flavor": "long", "lang": "th", "cat": "dictate", "utterance": "ลบคำว่า วันนา ออกจากดิก ถ้าไม่ได้ก็บอกนะ", "expect": {"tool": "dictate", "action": "dictionary_remove"}}
 {"id": "g0291", "split": "dev", "flavor": "plain", "lang": "th", "cat": "act", "utterance": "คลิกสองครั้งที่ ปุ่มส่ง", "expect": {"tool": "act", "action": "double_click"}}
-{"id": "g0292", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "remember", "utterance": "คือว่า บันทึกไว้ในความจำว่าฉันดื่มกาแฟทุกเช้า ทีสิ", "expect": {"tool": "remember"}}
+{"id": "g0292", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "remember", "utterance": "คือว่า บันทึกไว้ในความจำว่า ฉันดื่มกาแฟทุกเช้า ทีสิ", "expect": {"tool": "remember"}}
 {"id": "g0293", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "browser", "utterance": "แบบว่า snapshot หน้านี้ ให้หน่อยนะ", "expect": {"tool": "browser", "action": "snapshot"}}
 {"id": "g0294", "split": "dev", "flavor": "weird", "lang": "th", "cat": "screen", "utterance": "ดูสถานะระบบให้หน่อย วะ", "expect": {"tool": "screen", "action": "system"}}
 {"id": "g0295", "split": "dev", "flavor": "plain", "lang": "th", "cat": "browser", "utterance": "พิมพ์ ขอบคุณครับ ลงช่อง ref 12", "expect": {"tool": "browser", "action": "fill"}}
@@ -298,9 +298,9 @@
 {"id": "g0298", "split": "dev", "flavor": "long", "lang": "th", "cat": "read_aloud", "utterance": "อ่าน app.log ให้ฟังหน่อย เมื่อกี้เพิ่งเปิดเครื่องมา", "expect": {"tool": "read_aloud", "action": "start"}}
 {"id": "g0299", "split": "dev", "flavor": "weird", "lang": "th", "cat": "act", "utterance": "ชี้ตำแหน่งที่ปุ่มยืนยัน open", "expect": {"tool": "act", "action": "visual_point"}}
 {"id": "g0300", "split": "dev", "flavor": "plain", "lang": "th", "cat": "browser", "utterance": "press Win+D ในหน้าเว็บ", "expect": {"tool": "browser", "action": "press"}}
-{"id": "g0301", "split": "dev", "flavor": "short", "lang": "th", "cat": "remember", "utterance": "จำไว้ว่าฉันชอบตอบสั้นๆ", "expect": {"tool": "remember"}}
+{"id": "g0301", "split": "dev", "flavor": "short", "lang": "th", "cat": "remember", "utterance": "จำไว้ว่า ฉันชอบตอบสั้นๆ", "expect": {"tool": "remember"}}
 {"id": "g0302", "split": "dev", "flavor": "short", "lang": "th", "cat": "browser", "utterance": "สลับไปแท็บ Telegram", "expect": {"tool": "browser", "action": "switch_tab"}}
-{"id": "g0303", "split": "dev", "flavor": "plain", "lang": "th", "cat": "recall_memory", "utterance": "ค้นความจำเรื่องโปรเจกต์ hark", "expect": {"tool": "recall_memory"}}
+{"id": "g0303", "split": "dev", "flavor": "plain", "lang": "th", "cat": "recall_memory", "utterance": "ค้นความจำเรื่อง โปรเจกต์ hark", "expect": {"tool": "recall_memory"}}
 {"id": "g0304", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "act", "utterance": "คือแบบ drag จาก ปุ่มยกเลิก ไป ได้ไหม", "expect": {"tool": "act", "action": "drag"}}
 {"id": "g0305", "split": "dev", "flavor": "long", "lang": "th", "cat": "act", "utterance": "กดตกลงแล้วปิดหน้าต่าง แล้วค่อยบอกว่าทำอะไรไปบ้าง", "expect": {"tool": "act", "action": "chain"}}
 {"id": "g0306", "split": "dev", "flavor": "weird", "lang": "th", "cat": "browser", "utterance": "เปิดเว็บ wikipedia.org ให้หน่อย check", "expect": {"tool": "browser", "action": "open"}}
@@ -308,7 +308,7 @@
 {"id": "g0308", "split": "dev", "flavor": "long", "lang": "th", "cat": "browser", "utterance": "ดูแท็บที่เปิดทั้งหมด แล้วบอกผลให้ฟังด้วย", "expect": {"tool": "browser", "action": "tabs"}}
 {"id": "g0309", "split": "dev", "flavor": "weird", "lang": "th", "cat": "act", "utterance": "สลับไปหน้าต่าง Telegram ที", "expect": {"tool": "act", "action": "focus"}}
 {"id": "g0310", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "browser", "utterance": "พอดีว่า เพลงในแท็บต่อไป หน่อยได้มั้ย", "expect": {"tool": "browser", "action": "media_tab"}}
-{"id": "g0311", "split": "dev", "flavor": "long", "lang": "th", "cat": "recall_memory", "utterance": "จำได้ไหมว่าการประชุม แล้วค่อยบอกว่าทำอะไรไปบ้าง", "expect": {"tool": "recall_memory"}}
+{"id": "g0311", "split": "dev", "flavor": "long", "lang": "th", "cat": "recall_memory", "utterance": "จำได้ไหมว่า การประชุม แล้วค่อยบอกว่าทำอะไรไปบ้าง", "expect": {"tool": "recall_memory"}}
 {"id": "g0312", "split": "dev", "flavor": "short", "lang": "th", "cat": "files", "utterance": "เปิด budget.xlsx ดูหน่อย", "expect": {"tool": "files", "action": "read"}}
 {"id": "g0313", "split": "dev", "flavor": "weird", "lang": "th", "cat": "act", "utterance": "สลับไปหน้าต่าง Notepad น้า", "expect": {"tool": "act", "action": "focus"}}
 {"id": "g0314", "split": "dev", "flavor": "long", "lang": "th", "cat": "act", "utterance": "คลิกที่ไอคอนส่งในหน้าจอ เมื่อกี้เพิ่งเปิดเครื่องมา", "expect": {"tool": "act", "action": "visual_click"}}
@@ -327,11 +327,11 @@
 {"id": "g0327", "split": "dev", "flavor": "weird", "lang": "th", "cat": "self_inspect", "utterance": "ดูสถานะ hark หน่อย ดิ", "expect": {"tool": "self_inspect", "action": "status"}}
 {"id": "g0328", "split": "dev", "flavor": "short", "lang": "th", "cat": "dictate", "utterance": "สอนคำว่า ซีพีออลล์ เป็น Kathii", "expect": {"tool": "dictate", "action": "dictionary_add"}}
 {"id": "g0329", "split": "dev", "flavor": "long", "lang": "th", "cat": "act", "utterance": "เปิดโปรแกรม PowerShell ขึ้นมา ถ้าไม่ได้ก็บอกนะ", "expect": {"tool": "act", "action": "open"}}
-{"id": "g0330", "split": "dev", "flavor": "long", "lang": "th", "cat": "files", "utterance": "ขอดูเนื้อหาinvoice_2026.pdf ฉันทำงานมาทั้งวันแล้ว", "expect": {"tool": "files", "action": "read"}}
+{"id": "g0330", "split": "dev", "flavor": "long", "lang": "th", "cat": "files", "utterance": "ขอดูเนื้อหา invoice_2026.pdf ฉันทำงานมาทั้งวันแล้ว", "expect": {"tool": "files", "action": "read"}}
 {"id": "g0331", "split": "dev", "flavor": "long", "lang": "th", "cat": "act", "utterance": "หยุดเพลงชั่วคราว แล้วค่อยบอกว่าทำอะไรไปบ้าง", "expect": {"tool": "act", "action": "media"}}
 {"id": "g0332", "split": "dev", "flavor": "weird", "lang": "th", "cat": "files", "utterance": "ย้าย budget.xlsx ไป logs อ่ะ", "expect": {"tool": "files", "action": "move"}}
 {"id": "g0333", "split": "dev", "flavor": "long", "lang": "th", "cat": "act", "utterance": "กดปุ่ม Ctrl+Shift+T เมื่อกี้เพิ่งเปิดเครื่องมา", "expect": {"tool": "act", "action": "hotkey"}}
-{"id": "g0334", "split": "dev", "flavor": "plain", "lang": "th", "cat": "recall_memory", "utterance": "ฉันเคยบอกอะไรเกี่ยวกับการประชุม", "expect": {"tool": "recall_memory"}}
+{"id": "g0334", "split": "dev", "flavor": "plain", "lang": "th", "cat": "recall_memory", "utterance": "ฉันเคยบอกอะไรเกี่ยวกับ การประชุม", "expect": {"tool": "recall_memory"}}
 {"id": "g0335", "split": "dev", "flavor": "long", "lang": "th", "cat": "browser", "utterance": "โหลดหน้าใหม่ ฉันทำงานมาทั้งวันแล้ว", "expect": {"tool": "browser", "action": "reload"}}
 {"id": "g0336", "split": "dev", "flavor": "short", "lang": "th", "cat": "files", "utterance": "ดูว่าโฟลเดอร์ assets มีอะไรบ้าง", "expect": {"tool": "files", "action": "list"}}
 {"id": "g0337", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "browser", "utterance": "คือแบบ เปิดเว็บ google.com ให้หน่อย ให้หน่อยนะ", "expect": {"tool": "browser", "action": "open"}}
@@ -343,12 +343,12 @@
 {"id": "g0343", "split": "dev", "flavor": "long", "lang": "th", "cat": "act", "utterance": "เปิด Edge เมื่อกี้เพิ่งเปิดเครื่องมา", "expect": {"tool": "act", "action": "open"}}
 {"id": "g0344", "split": "dev", "flavor": "weird", "lang": "th", "cat": "browser", "utterance": "ไปที่แท็บ Excel close", "expect": {"tool": "browser", "action": "switch_tab"}}
 {"id": "g0345", "split": "dev", "flavor": "long", "lang": "th", "cat": "files", "utterance": "ย้อนกลับการแก้ไฟล์ล่าสุด ฉันทำงานมาทั้งวันแล้ว", "expect": {"tool": "files", "action": "undo"}}
-{"id": "g0346", "split": "dev", "flavor": "weird", "lang": "th", "cat": "ask_web", "utterance": "ค้นเว็บเรื่องราคาทองให้ที ดิ", "expect": {"tool": "ask_web"}}
+{"id": "g0346", "split": "dev", "flavor": "weird", "lang": "th", "cat": "ask_web", "utterance": "ค้นเว็บเรื่อง ราคาทอง ให้ที ดิ", "expect": {"tool": "ask_web"}}
 {"id": "g0347", "split": "dev", "flavor": "plain", "lang": "th", "cat": "files", "utterance": "grep callback ให้ที", "expect": {"tool": "files", "action": "grep"}}
 {"id": "g0348", "split": "dev", "flavor": "plain", "lang": "th", "cat": "files", "utterance": "ดูว่าโฟลเดอร์ tests มีอะไรบ้าง", "expect": {"tool": "files", "action": "list"}}
 {"id": "g0349", "split": "dev", "flavor": "plain", "lang": "th", "cat": "set_timer", "utterance": "ดูรายการเตือนทั้งหมด", "expect": {"tool": "set_timer", "action": "list"}}
 {"id": "g0350", "split": "dev", "flavor": "plain", "lang": "th", "cat": "files", "utterance": "สร้าง config.json ใส่ข้อความ meeting at 3pm", "expect": {"tool": "files", "action": "write"}}
-{"id": "g0351", "split": "dev", "flavor": "weird", "lang": "th", "cat": "files", "utterance": "move notes.txt เข้าdata show", "expect": {"tool": "files", "action": "move"}}
+{"id": "g0351", "split": "dev", "flavor": "weird", "lang": "th", "cat": "files", "utterance": "move notes.txt เข้า data show", "expect": {"tool": "files", "action": "move"}}
 {"id": "g0352", "split": "dev", "flavor": "weird", "lang": "th", "cat": "files", "utterance": "ย้อนกลับการแก้ไฟล์ล่าสุด open", "expect": {"tool": "files", "action": "undo"}}
 {"id": "g0353", "split": "dev", "flavor": "long", "lang": "th", "cat": "browser", "utterance": "ปิดแท็บปัจจุบัน ขอบใจล่วงหน้า", "expect": {"tool": "browser", "action": "close_tab"}}
 {"id": "g0354", "split": "dev", "flavor": "plain", "lang": "th", "cat": "act", "utterance": "คลิกขวาที่ ช่องค้นหา", "expect": {"tool": "act", "action": "right_click"}}
@@ -358,7 +358,7 @@
 {"id": "g0358", "split": "dev", "flavor": "short", "lang": "th", "cat": "read_aloud", "utterance": "อ่าน report.pdf ให้ฟังหน่อย", "expect": {"tool": "read_aloud", "action": "start"}}
 {"id": "g0359", "split": "dev", "flavor": "weird", "lang": "th", "cat": "screen", "utterance": "อ่านคลิปบอร์ดให้ที วะ", "expect": {"tool": "screen", "action": "clipboard"}}
 {"id": "g0360", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "screen", "utterance": "เมื่อกี้นะ มีอะไรดาวน์โหลดเสร็จแล้ว ให้หน่อยนะ", "expect": {"tool": "screen", "action": "downloads"}}
-{"id": "g0361", "split": "dev", "flavor": "weird", "lang": "th", "cat": "remember", "utterance": "บันทึกไว้ในความจำว่าฉันดื่มกาแฟทุกเช้า อ่ะ", "expect": {"tool": "remember"}}
+{"id": "g0361", "split": "dev", "flavor": "weird", "lang": "th", "cat": "remember", "utterance": "บันทึกไว้ในความจำว่า ฉันดื่มกาแฟทุกเช้า อ่ะ", "expect": {"tool": "remember"}}
 {"id": "g0362", "split": "dev", "flavor": "short", "lang": "th", "cat": "act", "utterance": "คลิกสองครั้งที่ ช่องค้นหา", "expect": {"tool": "act", "action": "double_click"}}
 {"id": "g0363", "split": "dev", "flavor": "plain", "lang": "th", "cat": "shell", "utterance": "รัน npm test ในโปรเจกต์นี้", "expect": {"tool": "shell"}}
 {"id": "g0364", "split": "dev", "flavor": "plain", "lang": "th", "cat": "files", "utterance": "mkdir tests", "expect": {"tool": "files", "action": "mkdir"}}
@@ -380,7 +380,7 @@
 {"id": "g0380", "split": "dev", "flavor": "long", "lang": "th", "cat": "screen", "utterance": "ดูรายการหน้าต่างทั้งหมด เมื่อกี้เพิ่งเปิดเครื่องมา", "expect": {"tool": "screen", "action": "list_windows"}}
 {"id": "g0381", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "read_aloud", "utterance": "แบบว่า ย้อนกลับไปตอนก่อนหน้า ทีสิ", "expect": {"tool": "read_aloud", "action": "previous"}}
 {"id": "g0382", "split": "dev", "flavor": "weird", "lang": "th", "cat": "set_timer", "utterance": "ไม่ต้องเตือนแล้ว ยกเลิก show", "expect": {"tool": "set_timer", "action": "cancel"}}
-{"id": "g0383", "split": "dev", "flavor": "weird", "lang": "th", "cat": "recall_memory", "utterance": "ฉันเคยบอกอะไรเกี่ยวกับงานเมื่อวาน อ่ะ", "expect": {"tool": "recall_memory"}}
+{"id": "g0383", "split": "dev", "flavor": "weird", "lang": "th", "cat": "recall_memory", "utterance": "ฉันเคยบอกอะไรเกี่ยวกับ งานเมื่อวาน อ่ะ", "expect": {"tool": "recall_memory"}}
 {"id": "g0384", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "browser", "utterance": "คือแบบ มีแท็บอะไรเปิดอยู่ ให้หน่อยนะ", "expect": {"tool": "browser", "action": "tabs"}}
 {"id": "g0385", "split": "dev", "flavor": "plain", "lang": "th", "cat": "files", "utterance": "grep router ให้ที", "expect": {"tool": "files", "action": "grep"}}
 {"id": "g0386", "split": "dev", "flavor": "short", "lang": "th", "cat": "browser", "utterance": "scroll หน้าเว็บขึ้น", "expect": {"tool": "browser", "action": "scroll"}}
@@ -390,7 +390,7 @@
 {"id": "g0390", "split": "dev", "flavor": "short", "lang": "th", "cat": "act", "utterance": "เพิ่มความสว่าง", "expect": {"tool": "act", "action": "system"}}
 {"id": "g0391", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "look", "utterance": "แบบว่า ดูหน้าจอหน่อย ช่วยหน่อย", "expect": {"tool": "look"}}
 {"id": "g0392", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "screen", "utterance": "แบบว่า ดูหน้าต่างที่ active ทีสิ", "expect": {"tool": "screen", "action": "window"}}
-{"id": "g0393", "split": "dev", "flavor": "plain", "lang": "th", "cat": "files", "utterance": "อ่านไฟล์settings.yaml", "expect": {"tool": "files", "action": "read"}}
+{"id": "g0393", "split": "dev", "flavor": "plain", "lang": "th", "cat": "files", "utterance": "อ่านไฟล์ settings.yaml", "expect": {"tool": "files", "action": "read"}}
 {"id": "g0394", "split": "dev", "flavor": "weird", "lang": "th", "cat": "screen", "utterance": "ดูองค์ประกอบในหน้าต่างนี้ อ่ะ", "expect": {"tool": "screen", "action": "ui"}}
 {"id": "g0395", "split": "dev", "flavor": "weird", "lang": "th", "cat": "browser", "utterance": "มีแท็บอะไรเปิดอยู่ น้า", "expect": {"tool": "browser", "action": "tabs"}}
 {"id": "g0396", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "act", "utterance": "คือว่า เลื่อนลงหน่อย ได้ไหม", "expect": {"tool": "act", "action": "scroll"}}
@@ -408,12 +408,12 @@
 {"id": "g0408", "split": "dev", "flavor": "long", "lang": "th", "cat": "browser", "utterance": "เล่นวิดีโอต่อในแท็บ แล้วค่อยบอกว่าทำอะไรไปบ้าง", "expect": {"tool": "browser", "action": "media_tab"}}
 {"id": "g0409", "split": "dev", "flavor": "weird", "lang": "th", "cat": "browser", "utterance": "กดปุ่ม Enter ในหน้าเว็บ show", "expect": {"tool": "browser", "action": "press"}}
 {"id": "g0410", "split": "dev", "flavor": "short", "lang": "th", "cat": "ask_web", "utterance": "ข่าว AI ราคาเท่าไหร่ตอนนี้", "expect": {"tool": "ask_web"}}
-{"id": "g0411", "split": "dev", "flavor": "plain", "lang": "th", "cat": "set_timer", "utterance": "เตือนอีก30นาที", "expect": {"tool": "set_timer", "action": "set"}}
+{"id": "g0411", "split": "dev", "flavor": "plain", "lang": "th", "cat": "set_timer", "utterance": "เตือนอีก 30 นาที", "expect": {"tool": "set_timer", "action": "set"}}
 {"id": "g0412", "split": "dev", "flavor": "weird", "lang": "th", "cat": "set_timer", "utterance": "อีก 10 นาทีเตือนด้วย show", "expect": {"tool": "set_timer", "action": "set"}}
 {"id": "g0413", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "act", "utterance": "เมื่อกี้นะ คลิกสองครั้งที่ ปุ่มบันทึก หน่อยได้มั้ย", "expect": {"tool": "act", "action": "double_click"}}
 {"id": "g0414", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "files", "utterance": "เอ่อ ย้าย main.py ไป assets ช่วยหน่อย", "expect": {"tool": "files", "action": "move"}}
 {"id": "g0415", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "browser", "utterance": "เมื่อกี้นะ scroll หน้าเว็บขึ้น ให้หน่อยนะ", "expect": {"tool": "browser", "action": "scroll"}}
-{"id": "g0416", "split": "dev", "flavor": "weird", "lang": "th", "cat": "ask_web", "utterance": "ช่วยสรุปyoutube.comให้หน่อย open", "expect": {"tool": "ask_web"}}
+{"id": "g0416", "split": "dev", "flavor": "weird", "lang": "th", "cat": "ask_web", "utterance": "ช่วยสรุป youtube.com ให้หน่อย open", "expect": {"tool": "ask_web"}}
 {"id": "g0417", "split": "dev", "flavor": "long", "lang": "th", "cat": "set_timer", "utterance": "ไม่ต้องเตือนแล้ว ยกเลิก ถ้าไม่ได้ก็บอกนะ", "expect": {"tool": "set_timer", "action": "cancel"}}
 {"id": "g0418", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "set_timer", "utterance": "เมื่อกี้นะ ดูรายการเตือนทั้งหมด ช่วยหน่อย", "expect": {"tool": "set_timer", "action": "list"}}
 {"id": "g0419", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "browser", "utterance": "คือว่า ไปที่แท็บ Chrome ทีสิ", "expect": {"tool": "browser", "action": "switch_tab"}}
@@ -431,7 +431,7 @@
 {"id": "g0431", "split": "dev", "flavor": "weird", "lang": "th", "cat": "read_aloud", "utterance": "พอแล้ว หยุดอ่าน ดิ", "expect": {"tool": "read_aloud", "action": "stop"}}
 {"id": "g0432", "split": "dev", "flavor": "long", "lang": "th", "cat": "browser", "utterance": "อ่านเนื้อหาในหน้าเว็บนี้ แล้วค่อยบอกว่าทำอะไรไปบ้าง", "expect": {"tool": "browser", "action": "read"}}
 {"id": "g0433", "split": "dev", "flavor": "weird", "lang": "th", "cat": "act", "utterance": "เล่นเพลงต่อ close", "expect": {"tool": "act", "action": "media"}}
-{"id": "g0434", "split": "dev", "flavor": "plain", "lang": "th", "cat": "shell", "utterance": "รันdocker ps", "expect": {"tool": "shell"}}
+{"id": "g0434", "split": "dev", "flavor": "plain", "lang": "th", "cat": "shell", "utterance": "รัน docker ps", "expect": {"tool": "shell"}}
 {"id": "g0435", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "browser", "utterance": "คือว่า กดปุ่ม ref 7 ทีสิ", "expect": {"tool": "browser", "action": "click"}}
 {"id": "g0436", "split": "dev", "flavor": "long", "lang": "th", "cat": "read_aloud", "utterance": "ย้อนกลับไปตอนก่อนหน้า เมื่อกี้เพิ่งเปิดเครื่องมา", "expect": {"tool": "read_aloud", "action": "previous"}}
 {"id": "g0437", "split": "dev", "flavor": "long", "lang": "th", "cat": "screen", "utterance": "เช็คสุขภาพเครื่อง เมื่อกี้เพิ่งเปิดเครื่องมา", "expect": {"tool": "screen", "action": "system"}}
@@ -441,7 +441,7 @@
 {"id": "g0441", "split": "dev", "flavor": "long", "lang": "th", "cat": "act", "utterance": "ไปที่ Spotify หน่อย ขอบใจล่วงหน้า", "expect": {"tool": "act", "action": "focus"}}
 {"id": "g0442", "split": "dev", "flavor": "weird", "lang": "th", "cat": "read_aloud", "utterance": "อ่านอันที่แล้ว open", "expect": {"tool": "read_aloud", "action": "previous"}}
 {"id": "g0443", "split": "dev", "flavor": "plain", "lang": "th", "cat": "read_aloud", "utterance": "อ่านอันต่อไป", "expect": {"tool": "read_aloud", "action": "next"}}
-{"id": "g0444", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "files", "utterance": "เมื่อกี้นะ ขอดูเนื้อหาconfig.json ช่วยหน่อย", "expect": {"tool": "files", "action": "read"}}
+{"id": "g0444", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "files", "utterance": "เมื่อกี้นะ ขอดูเนื้อหา config.json ช่วยหน่อย", "expect": {"tool": "files", "action": "read"}}
 {"id": "g0445", "split": "dev", "flavor": "short", "lang": "th", "cat": "act", "utterance": "กดคลิกขวาตรง ช่องค้นหา", "expect": {"tool": "act", "action": "right_click"}}
 {"id": "g0446", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "act", "utterance": "เมื่อกี้นะ ลาก ปุ่มยกเลิก ไปทางขวา หน่อยได้มั้ย", "expect": {"tool": "act", "action": "drag"}}
 {"id": "g0447", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "act", "utterance": "คือแบบ สลับไปหน้าต่าง Word ให้หน่อยนะ", "expect": {"tool": "act", "action": "focus"}}
@@ -454,7 +454,7 @@
 {"id": "g0454", "split": "dev", "flavor": "weird", "lang": "th", "cat": "dictate", "utterance": "ฉันพูดอะไรไว้บ้าง check", "expect": {"tool": "dictate", "action": "history"}}
 {"id": "g0455", "split": "dev", "flavor": "weird", "lang": "th", "cat": "browser", "utterance": "openแท็บใหม่", "expect": {"tool": "browser", "action": "new_tab"}}
 {"id": "g0456", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "look", "utterance": "คือแบบ ดูจอตอนนี้ หน่อยได้มั้ย", "expect": {"tool": "look"}}
-{"id": "g0457", "split": "dev", "flavor": "long", "lang": "th", "cat": "remember", "utterance": "จดไว้นะว่าฉันชอบตอบสั้นๆ ฉันทำงานมาทั้งวันแล้ว", "expect": {"tool": "remember"}}
+{"id": "g0457", "split": "dev", "flavor": "long", "lang": "th", "cat": "remember", "utterance": "จดไว้นะว่า ฉันชอบตอบสั้นๆ ฉันทำงานมาทั้งวันแล้ว", "expect": {"tool": "remember"}}
 {"id": "g0458", "split": "dev", "flavor": "weird", "lang": "th", "cat": "set_timer", "utterance": "ยกเลิกการเตือน check", "expect": {"tool": "set_timer", "action": "cancel"}}
 {"id": "g0459", "split": "dev", "flavor": "short", "lang": "th", "cat": "files", "utterance": "มีไฟล์อะไรใน tests", "expect": {"tool": "files", "action": "list"}}
 {"id": "g0460", "split": "dev", "flavor": "weird", "lang": "th", "cat": "self_inspect", "utterance": "ดูสถานะ hark หน่อย check", "expect": {"tool": "self_inspect", "action": "status"}}
@@ -467,7 +467,7 @@
 {"id": "g0467", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "act", "utterance": "คือว่า ปิดเสียงเพลง ทีสิ", "expect": {"tool": "act", "action": "media"}}
 {"id": "g0468", "split": "dev", "flavor": "weird", "lang": "th", "cat": "browser", "utterance": "ปิดแท็บปัจจุบัน ที", "expect": {"tool": "browser", "action": "close_tab"}}
 {"id": "g0469", "split": "dev", "flavor": "long", "lang": "th", "cat": "act", "utterance": "กดปุ่ม Alt+Tab เมื่อกี้เพิ่งเปิดเครื่องมา", "expect": {"tool": "act", "action": "hotkey"}}
-{"id": "g0470", "split": "dev", "flavor": "long", "lang": "th", "cat": "ask_web", "utterance": "ค้นเว็บเรื่องราคาทองให้ที ฉันทำงานมาทั้งวันแล้ว", "expect": {"tool": "ask_web"}}
+{"id": "g0470", "split": "dev", "flavor": "long", "lang": "th", "cat": "ask_web", "utterance": "ค้นเว็บเรื่อง ราคาทอง ให้ที ฉันทำงานมาทั้งวันแล้ว", "expect": {"tool": "ask_web"}}
 {"id": "g0471", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "browser", "utterance": "คือว่า คลิกที่ ref 1 ในหน้าเว็บ ทีสิ", "expect": {"tool": "browser", "action": "click"}}
 {"id": "g0472", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "files", "utterance": "พอดีว่า ใน index.html เขียนอะไรไว้ ได้ไหม", "expect": {"tool": "files", "action": "read"}}
 {"id": "g0473", "split": "dev", "flavor": "weird", "lang": "th", "cat": "files", "utterance": "grep cache ให้ที show", "expect": {"tool": "files", "action": "grep"}}
@@ -478,7 +478,7 @@
 {"id": "g0478", "split": "dev", "flavor": "weird", "lang": "th", "cat": "self_inspect", "utterance": "เช็คโควต้า API ให้ที close", "expect": {"tool": "self_inspect", "action": "status"}}
 {"id": "g0479", "split": "dev", "flavor": "weird", "lang": "th", "cat": "files", "utterance": "สร้างโฟลเดอร์ reports ที", "expect": {"tool": "files", "action": "mkdir"}}
 {"id": "g0480", "split": "dev", "flavor": "weird", "lang": "th", "cat": "browser", "utterance": "เล่นวิดีโอต่อในแท็บ น้า", "expect": {"tool": "browser", "action": "media_tab"}}
-{"id": "g0481", "split": "dev", "flavor": "plain", "lang": "th", "cat": "shell", "utterance": "รันgit status", "expect": {"tool": "shell"}}
+{"id": "g0481", "split": "dev", "flavor": "plain", "lang": "th", "cat": "shell", "utterance": "รัน git status", "expect": {"tool": "shell"}}
 {"id": "g0482", "split": "dev", "flavor": "long", "lang": "th", "cat": "screen", "utterance": "ดูประวัติคลิปบอร์ด ฉันทำงานมาทั้งวันแล้ว", "expect": {"tool": "screen", "action": "clip_history"}}
 {"id": "g0483", "split": "dev", "flavor": "weird", "lang": "th", "cat": "browser", "utterance": "ปิดแท็บนี้ ที", "expect": {"tool": "browser", "action": "close_tab"}}
 {"id": "g0484", "split": "dev", "flavor": "short", "lang": "th", "cat": "browser", "utterance": "พิมพ์ meeting at 3pm ลงช่อง ref 3", "expect": {"tool": "browser", "action": "fill"}}
@@ -497,10 +497,10 @@
 {"id": "g0497", "split": "dev", "flavor": "short", "lang": "th", "cat": "browser", "utterance": "กรอกช่อง ref 4 ว่า hello world", "expect": {"tool": "browser", "action": "fill"}}
 {"id": "g0498", "split": "dev", "flavor": "weird", "lang": "th", "cat": "act", "utterance": "เพลงต่อไป ดิ", "expect": {"tool": "act", "action": "media"}}
 {"id": "g0499", "split": "dev", "flavor": "long", "lang": "th", "cat": "screen", "utterance": "ดูไฟล์ดาวน์โหลดล่าสุด แล้วค่อยบอกว่าทำอะไรไปบ้าง", "expect": {"tool": "screen", "action": "downloads"}}
-{"id": "g0500", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "recall_memory", "utterance": "คือว่า จำได้ไหมว่าการย้ายไป Rust ช่วยหน่อย", "expect": {"tool": "recall_memory"}}
+{"id": "g0500", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "recall_memory", "utterance": "คือว่า จำได้ไหมว่า การย้ายไป Rust ช่วยหน่อย", "expect": {"tool": "recall_memory"}}
 {"id": "g0501", "split": "dev", "flavor": "long", "lang": "th", "cat": "browser", "utterance": "เลื่อนหน้าเว็บลง เมื่อกี้เพิ่งเปิดเครื่องมา", "expect": {"tool": "browser", "action": "scroll"}}
 {"id": "g0502", "split": "dev", "flavor": "weird", "lang": "th", "cat": "screen", "utterance": "วันนี้วันที่เท่าไหร่ อ่ะ", "expect": {"tool": "screen", "action": "time"}}
-{"id": "g0503", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "files", "utterance": "คือแบบ move package.json เข้าtests ได้ไหม", "expect": {"tool": "files", "action": "move"}}
+{"id": "g0503", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "files", "utterance": "คือแบบ move package.json เข้า tests ได้ไหม", "expect": {"tool": "files", "action": "move"}}
 {"id": "g0504", "split": "dev", "flavor": "long", "lang": "th", "cat": "act", "utterance": "พิมพ์ meeting at 3pm ลงไป เมื่อกี้เพิ่งเปิดเครื่องมา", "expect": {"tool": "act", "action": "type"}}
 {"id": "g0505", "split": "dev", "flavor": "long", "lang": "th", "cat": "browser", "utterance": "snapshot หน้านี้ แล้วบอกผลให้ฟังด้วย", "expect": {"tool": "browser", "action": "snapshot"}}
 {"id": "g0506", "split": "dev", "flavor": "weird", "lang": "th", "cat": "act", "utterance": "เลื่อนลงหน่อย น้า", "expect": {"tool": "act", "action": "scroll"}}
@@ -509,10 +509,10 @@
 {"id": "g0509", "split": "dev", "flavor": "long", "lang": "th", "cat": "act", "utterance": "ขยายหน้าต่าง แล้วค่อยบอกว่าทำอะไรไปบ้าง", "expect": {"tool": "act", "action": "window"}}
 {"id": "g0510", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "screen", "utterance": "แบบว่า ดูสถานะระบบให้หน่อย ทีสิ", "expect": {"tool": "screen", "action": "system"}}
 {"id": "g0511", "split": "dev", "flavor": "weird", "lang": "th", "cat": "files", "utterance": "grep timeout ให้ที show", "expect": {"tool": "files", "action": "grep"}}
-{"id": "g0512", "split": "dev", "flavor": "long", "lang": "th", "cat": "recall_memory", "utterance": "จำได้ไหมว่างานเมื่อวาน แล้วค่อยบอกว่าทำอะไรไปบ้าง", "expect": {"tool": "recall_memory"}}
+{"id": "g0512", "split": "dev", "flavor": "long", "lang": "th", "cat": "recall_memory", "utterance": "จำได้ไหมว่า งานเมื่อวาน แล้วค่อยบอกว่าทำอะไรไปบ้าง", "expect": {"tool": "recall_memory"}}
 {"id": "g0513", "split": "dev", "flavor": "short", "lang": "th", "cat": "screen", "utterance": "ดูประวัติคลิปบอร์ด", "expect": {"tool": "screen", "action": "clip_history"}}
-{"id": "g0514", "split": "dev", "flavor": "long", "lang": "th", "cat": "files", "utterance": "อ่านไฟล์index.html ฉันทำงานมาทั้งวันแล้ว", "expect": {"tool": "files", "action": "read"}}
-{"id": "g0515", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "shell", "utterance": "คือแบบ รันnpm run build หน่อยได้มั้ย", "expect": {"tool": "shell"}}
+{"id": "g0514", "split": "dev", "flavor": "long", "lang": "th", "cat": "files", "utterance": "อ่านไฟล์ index.html ฉันทำงานมาทั้งวันแล้ว", "expect": {"tool": "files", "action": "read"}}
+{"id": "g0515", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "shell", "utterance": "คือแบบ รัน npm run build หน่อยได้มั้ย", "expect": {"tool": "shell"}}
 {"id": "g0516", "split": "dev", "flavor": "plain", "lang": "th", "cat": "screen", "utterance": "ดูองค์ประกอบในหน้าต่างนี้", "expect": {"tool": "screen", "action": "ui"}}
 {"id": "g0517", "split": "dev", "flavor": "weird", "lang": "th", "cat": "browser", "utterance": "เปิดหน้า github.com ในเบราว์เซอร์ show", "expect": {"tool": "browser", "action": "open"}}
 {"id": "g0518", "split": "dev", "flavor": "plain", "lang": "th", "cat": "files", "utterance": "ย้าย index.html ไป src", "expect": {"tool": "files", "action": "move"}}
@@ -537,10 +537,10 @@
 {"id": "g0537", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "set_timer", "utterance": "แบบว่า ยกเลิกการเตือน ช่วยหน่อย", "expect": {"tool": "set_timer", "action": "cancel"}}
 {"id": "g0538", "split": "dev", "flavor": "plain", "lang": "th", "cat": "files", "utterance": "สร้าง README.md ใส่ข้อความ ขอบคุณครับ", "expect": {"tool": "files", "action": "write"}}
 {"id": "g0539", "split": "dev", "flavor": "weird", "lang": "th", "cat": "screen", "utterance": "กี่โมงแล้ว ที", "expect": {"tool": "screen", "action": "time"}}
-{"id": "g0540", "split": "dev", "flavor": "short", "lang": "th", "cat": "shell", "utterance": "รันnpm run build", "expect": {"tool": "shell"}}
+{"id": "g0540", "split": "dev", "flavor": "short", "lang": "th", "cat": "shell", "utterance": "รัน npm run build", "expect": {"tool": "shell"}}
 {"id": "g0541", "split": "dev", "flavor": "weird", "lang": "th", "cat": "screen", "utterance": "อ่าน UI tree ของหน้าต่างนี้ วะ", "expect": {"tool": "screen", "action": "ui"}}
 {"id": "g0542", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "screen", "utterance": "คือแบบ มีอะไรดาวน์โหลดเสร็จแล้ว หน่อยได้มั้ย", "expect": {"tool": "screen", "action": "downloads"}}
-{"id": "g0543", "split": "dev", "flavor": "plain", "lang": "th", "cat": "remember", "utterance": "จดไว้นะว่าฉันทำงานจากบ้านทุกวันศุกร์", "expect": {"tool": "remember"}}
+{"id": "g0543", "split": "dev", "flavor": "plain", "lang": "th", "cat": "remember", "utterance": "จดไว้นะว่า ฉันทำงานจากบ้านทุกวันศุกร์", "expect": {"tool": "remember"}}
 {"id": "g0544", "split": "dev", "flavor": "long", "lang": "th", "cat": "act", "utterance": "สลับไปหน้าต่าง Calculator ถ้าไม่ได้ก็บอกนะ", "expect": {"tool": "act", "action": "focus"}}
 {"id": "g0545", "split": "dev", "flavor": "short", "lang": "th", "cat": "self_inspect", "utterance": "เช็คโควต้า API", "expect": {"tool": "self_inspect", "action": "status"}}
 {"id": "g0546", "split": "dev", "flavor": "weird", "lang": "th", "cat": "browser", "utterance": "อ่านเนื้อหาในหน้าเว็บนี้ น้า", "expect": {"tool": "browser", "action": "read"}}
@@ -561,26 +561,26 @@
 {"id": "g0561", "split": "dev", "flavor": "short", "lang": "th", "cat": "browser", "utterance": "เปิด google.com ในแท็บใหม่", "expect": {"tool": "browser", "action": "new_tab"}}
 {"id": "g0562", "split": "dev", "flavor": "long", "lang": "th", "cat": "ask_web", "utterance": "เปิดดู google.com แล้วบอกว่ามีอะไร แล้วบอกผลให้ฟังด้วย", "expect": {"tool": "ask_web"}}
 {"id": "g0563", "split": "dev", "flavor": "long", "lang": "th", "cat": "read_aloud", "utterance": "ตอนนี้กำลังอ่านอะไรอยู่ ขอบใจล่วงหน้า", "expect": {"tool": "read_aloud", "action": "status"}}
-{"id": "g0564", "split": "dev", "flavor": "short", "lang": "th", "cat": "recall_memory", "utterance": "ฉันเคยบอกอะไรเกี่ยวกับโปรเจกต์ hark", "expect": {"tool": "recall_memory"}}
+{"id": "g0564", "split": "dev", "flavor": "short", "lang": "th", "cat": "recall_memory", "utterance": "ฉันเคยบอกอะไรเกี่ยวกับ โปรเจกต์ hark", "expect": {"tool": "recall_memory"}}
 {"id": "g0565", "split": "dev", "flavor": "short", "lang": "th", "cat": "screen", "utterance": "อ่านคลิปบอร์ดให้ที", "expect": {"tool": "screen", "action": "clipboard"}}
 {"id": "g0566", "split": "dev", "flavor": "weird", "lang": "th", "cat": "act", "utterance": "เปิด Chrome ที ที", "expect": {"tool": "act", "action": "open"}}
 {"id": "g0567", "split": "dev", "flavor": "long", "lang": "th", "cat": "screen", "utterance": "ดูรายการหน้าต่างทั้งหมด แล้วค่อยบอกว่าทำอะไรไปบ้าง", "expect": {"tool": "screen", "action": "list_windows"}}
 {"id": "g0568", "split": "dev", "flavor": "short", "lang": "th", "cat": "act", "utterance": "คลิกที่ไอคอนส่งในหน้าจอ", "expect": {"tool": "act", "action": "visual_click"}}
 {"id": "g0569", "split": "dev", "flavor": "plain", "lang": "th", "cat": "act", "utterance": "ปิดเสียงเพลง", "expect": {"tool": "act", "action": "media"}}
 {"id": "g0570", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "browser", "utterance": "เมื่อกี้นะ เพลงในแท็บต่อไป ได้ไหม", "expect": {"tool": "browser", "action": "media_tab"}}
-{"id": "g0571", "split": "dev", "flavor": "weird", "lang": "th", "cat": "ask_web", "utterance": "ข่าวราคา RTX 5090วันนี้มีอะไรบ้าง น้า", "expect": {"tool": "ask_web"}}
+{"id": "g0571", "split": "dev", "flavor": "weird", "lang": "th", "cat": "ask_web", "utterance": "ข่าว ราคา RTX 5090 วันนี้มีอะไรบ้าง น้า", "expect": {"tool": "ask_web"}}
 {"id": "g0572", "split": "dev", "flavor": "short", "lang": "th", "cat": "act", "utterance": "ลดเสียงลงหน่อย", "expect": {"tool": "act", "action": "system"}}
 {"id": "g0573", "split": "dev", "flavor": "weird", "lang": "th", "cat": "dictate", "utterance": "จดคำว่า ทรูมูฟ ให้เป็น TrueMove close", "expect": {"tool": "dictate", "action": "dictionary_add"}}
 {"id": "g0574", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "files", "utterance": "คือแบบ grep callback ให้ที ช่วยหน่อย", "expect": {"tool": "files", "action": "grep"}}
 {"id": "g0575", "split": "dev", "flavor": "short", "lang": "th", "cat": "act", "utterance": "กด Ctrl+S", "expect": {"tool": "act", "action": "hotkey"}}
 {"id": "g0576", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "files", "utterance": "เอ่อ ค้นหาไฟล์ package ในโปรเจกต์ ทีสิ", "expect": {"tool": "files", "action": "find"}}
-{"id": "g0577", "split": "dev", "flavor": "long", "lang": "th", "cat": "ask_web", "utterance": "หาราคา RTX 5090ล่าสุดหน่อย ฉันทำงานมาทั้งวันแล้ว", "expect": {"tool": "ask_web"}}
-{"id": "g0578", "split": "dev", "flavor": "long", "lang": "th", "cat": "files", "utterance": "อ่านไฟล์config.json ขอบใจล่วงหน้า", "expect": {"tool": "files", "action": "read"}}
+{"id": "g0577", "split": "dev", "flavor": "long", "lang": "th", "cat": "ask_web", "utterance": "หา ราคา RTX 5090 ล่าสุดหน่อย ฉันทำงานมาทั้งวันแล้ว", "expect": {"tool": "ask_web"}}
+{"id": "g0578", "split": "dev", "flavor": "long", "lang": "th", "cat": "files", "utterance": "อ่านไฟล์ config.json ขอบใจล่วงหน้า", "expect": {"tool": "files", "action": "read"}}
 {"id": "g0579", "split": "dev", "flavor": "weird", "lang": "th", "cat": "browser", "utterance": "ย้อนกลับไปหน้าก่อนหน้า ที", "expect": {"tool": "browser", "action": "back"}}
-{"id": "g0580", "split": "dev", "flavor": "long", "lang": "th", "cat": "set_timer", "utterance": "รอจนกว่าpytestจะปิด ถ้าไม่ได้ก็บอกนะ", "expect": {"tool": "set_timer", "action": "watch"}}
+{"id": "g0580", "split": "dev", "flavor": "long", "lang": "th", "cat": "set_timer", "utterance": "รอจนกว่า pytest จะปิด ถ้าไม่ได้ก็บอกนะ", "expect": {"tool": "set_timer", "action": "watch"}}
 {"id": "g0581", "split": "dev", "flavor": "short", "lang": "th", "cat": "read_aloud", "utterance": "พอแล้ว หยุดอ่าน", "expect": {"tool": "read_aloud", "action": "stop"}}
-{"id": "g0582", "split": "dev", "flavor": "weird", "lang": "th", "cat": "remember", "utterance": "บันทึกไว้ในความจำว่าฉันชอบตอบสั้นๆ อ่ะ", "expect": {"tool": "remember"}}
-{"id": "g0583", "split": "dev", "flavor": "plain", "lang": "th", "cat": "set_timer", "utterance": "เตือนอีก10นาที", "expect": {"tool": "set_timer", "action": "set"}}
+{"id": "g0582", "split": "dev", "flavor": "weird", "lang": "th", "cat": "remember", "utterance": "บันทึกไว้ในความจำว่า ฉันชอบตอบสั้นๆ อ่ะ", "expect": {"tool": "remember"}}
+{"id": "g0583", "split": "dev", "flavor": "plain", "lang": "th", "cat": "set_timer", "utterance": "เตือนอีก 10 นาที", "expect": {"tool": "set_timer", "action": "set"}}
 {"id": "g0584", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "browser", "utterance": "คือว่า กดปุ่ม ref 1 หน่อยได้มั้ย", "expect": {"tool": "browser", "action": "click"}}
 {"id": "g0585", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "browser", "utterance": "เมื่อกี้นะ มีแท็บอะไรเปิดอยู่ ให้หน่อยนะ", "expect": {"tool": "browser", "action": "tabs"}}
 {"id": "g0586", "split": "dev", "flavor": "plain", "lang": "th", "cat": "dictate", "utterance": "ดูประวัติที่ฉันพูดเมื่อเช้า", "expect": {"tool": "dictate", "action": "history"}}
@@ -592,8 +592,8 @@
 {"id": "g0592", "split": "dev", "flavor": "long", "lang": "th", "cat": "dictate", "utterance": "ฉันพูดอะไรไว้บ้าง แล้วบอกผลให้ฟังด้วย", "expect": {"tool": "dictate", "action": "history"}}
 {"id": "g0593", "split": "dev", "flavor": "short", "lang": "th", "cat": "act", "utterance": "คลิกสองครั้งที่ ปุ่มบันทึก", "expect": {"tool": "act", "action": "double_click"}}
 {"id": "g0594", "split": "dev", "flavor": "plain", "lang": "th", "cat": "act", "utterance": "กด Win+D ให้หน่อย", "expect": {"tool": "act", "action": "hotkey"}}
-{"id": "g0595", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "ask_web", "utterance": "เอ่อ ค้นเว็บเรื่องราคา RTX 5090ให้ที ได้ไหม", "expect": {"tool": "ask_web"}}
-{"id": "g0596", "split": "dev", "flavor": "weird", "lang": "th", "cat": "files", "utterance": "move index.html เข้าassets check", "expect": {"tool": "files", "action": "move"}}
+{"id": "g0595", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "ask_web", "utterance": "เอ่อ ค้นเว็บเรื่อง ราคา RTX 5090 ให้ที ได้ไหม", "expect": {"tool": "ask_web"}}
+{"id": "g0596", "split": "dev", "flavor": "weird", "lang": "th", "cat": "files", "utterance": "move index.html เข้า assets check", "expect": {"tool": "files", "action": "move"}}
 {"id": "g0597", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "files", "utterance": "พอดีว่า ย้อนกลับการแก้ไฟล์ล่าสุด ทีสิ", "expect": {"tool": "files", "action": "undo"}}
 {"id": "g0598", "split": "dev", "flavor": "weird", "lang": "th", "cat": "browser", "utterance": "ดูองค์ประกอบในหน้าเว็บ อ่ะ", "expect": {"tool": "browser", "action": "snapshot"}}
 {"id": "g0599", "split": "dev", "flavor": "weird", "lang": "th", "cat": "read_aloud", "utterance": "ช่วยอ่านออกเสียง config.json show", "expect": {"tool": "read_aloud", "action": "start"}}
@@ -617,14 +617,14 @@
 {"id": "g0617", "split": "dev", "flavor": "weird", "lang": "th", "cat": "act", "utterance": "ปักหมุดหน้าต่างนี้ อ่ะ", "expect": {"tool": "act", "action": "window"}}
 {"id": "g0618", "split": "dev", "flavor": "short", "lang": "th", "cat": "read_aloud", "utterance": "อ่าน index.html ให้ฟังหน่อย", "expect": {"tool": "read_aloud", "action": "start"}}
 {"id": "g0619", "split": "dev", "flavor": "long", "lang": "th", "cat": "browser", "utterance": "เปิด github.com ในแท็บใหม่ แล้วค่อยบอกว่าทำอะไรไปบ้าง", "expect": {"tool": "browser", "action": "new_tab"}}
-{"id": "g0620", "split": "dev", "flavor": "long", "lang": "th", "cat": "set_timer", "utterance": "รอจนกว่าcargo testจะปิด ขอบใจล่วงหน้า", "expect": {"tool": "set_timer", "action": "watch"}}
+{"id": "g0620", "split": "dev", "flavor": "long", "lang": "th", "cat": "set_timer", "utterance": "รอจนกว่า cargo test จะปิด ขอบใจล่วงหน้า", "expect": {"tool": "set_timer", "action": "watch"}}
 {"id": "g0621", "split": "dev", "flavor": "plain", "lang": "th", "cat": "act", "utterance": "กด Alt+Tab ให้หน่อย", "expect": {"tool": "act", "action": "hotkey"}}
 {"id": "g0622", "split": "dev", "flavor": "short", "lang": "th", "cat": "files", "utterance": "ค้นว่าคำ session อยู่ในไฟล์ไหน", "expect": {"tool": "files", "action": "grep"}}
 {"id": "g0623", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "self_inspect", "utterance": "เอ่อ ดูสถานะ hark หน่อย ทีสิ", "expect": {"tool": "self_inspect", "action": "status"}}
 {"id": "g0624", "split": "dev", "flavor": "plain", "lang": "th", "cat": "dictate", "utterance": "จดคำว่า วันนา ให้เป็น CP All", "expect": {"tool": "dictate", "action": "dictionary_add"}}
 {"id": "g0625", "split": "dev", "flavor": "weird", "lang": "th", "cat": "screen", "utterance": "ดูสถานะระบบให้หน่อย open", "expect": {"tool": "screen", "action": "system"}}
-{"id": "g0626", "split": "dev", "flavor": "plain", "lang": "th", "cat": "shell", "utterance": "รันpytest", "expect": {"tool": "shell"}}
-{"id": "g0627", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "recall_memory", "utterance": "แบบว่า ค้นความจำเรื่องการประชุม ทีสิ", "expect": {"tool": "recall_memory"}}
+{"id": "g0626", "split": "dev", "flavor": "plain", "lang": "th", "cat": "shell", "utterance": "รัน pytest", "expect": {"tool": "shell"}}
+{"id": "g0627", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "recall_memory", "utterance": "แบบว่า ค้นความจำเรื่อง การประชุม ทีสิ", "expect": {"tool": "recall_memory"}}
 {"id": "g0628", "split": "dev", "flavor": "short", "lang": "th", "cat": "browser", "utterance": "ไปที่แท็บ Edge", "expect": {"tool": "browser", "action": "switch_tab"}}
 {"id": "g0629", "split": "dev", "flavor": "long", "lang": "th", "cat": "self_inspect", "utterance": "เปลี่ยน turn_detection เป็น en เมื่อกี้เพิ่งเปิดเครื่องมา", "expect": {"tool": "self_inspect", "action": "configure"}}
 {"id": "g0630", "split": "dev", "flavor": "long", "lang": "th", "cat": "read_aloud", "utterance": "มีรายการอะไรให้อ่านบ้าง ฉันทำงานมาทั้งวันแล้ว", "expect": {"tool": "read_aloud", "action": "list"}}
@@ -633,7 +633,7 @@
 {"id": "g0633", "split": "dev", "flavor": "weird", "lang": "th", "cat": "files", "utterance": "undo การเขียนเมื่อกี้ open", "expect": {"tool": "files", "action": "undo"}}
 {"id": "g0634", "split": "dev", "flavor": "plain", "lang": "th", "cat": "files", "utterance": "เขียนไฟล์ README.md ว่า meeting at 3pm", "expect": {"tool": "files", "action": "write"}}
 {"id": "g0635", "split": "dev", "flavor": "plain", "lang": "th", "cat": "browser", "utterance": "เปิดหน้า google.com ในเบราว์เซอร์", "expect": {"tool": "browser", "action": "open"}}
-{"id": "g0636", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "files", "utterance": "คือว่า move app.log เข้าassets ทีสิ", "expect": {"tool": "files", "action": "move"}}
+{"id": "g0636", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "files", "utterance": "คือว่า move app.log เข้า assets ทีสิ", "expect": {"tool": "files", "action": "move"}}
 {"id": "g0637", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "set_timer", "utterance": "คือแบบ ยกเลิกการเตือน หน่อยได้มั้ย", "expect": {"tool": "set_timer", "action": "cancel"}}
 {"id": "g0638", "split": "dev", "flavor": "short", "lang": "th", "cat": "read_aloud", "utterance": "อ่าน google.com ให้ฟังที", "expect": {"tool": "read_aloud", "action": "start"}}
 {"id": "g0639", "split": "dev", "flavor": "weird", "lang": "th", "cat": "browser", "utterance": "มีแท็บอะไรเปิดอยู่ ที", "expect": {"tool": "browser", "action": "tabs"}}
@@ -642,7 +642,7 @@
 {"id": "g0642", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "read_aloud", "utterance": "แบบว่า ไม่ต้องอ่านต่อ ช่วยหน่อย", "expect": {"tool": "read_aloud", "action": "stop"}}
 {"id": "g0643", "split": "dev", "flavor": "weird", "lang": "th", "cat": "screen", "utterance": "เช็คสุขภาพเครื่อง close", "expect": {"tool": "screen", "action": "system"}}
 {"id": "g0644", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "self_inspect", "utterance": "พอดีว่า ตอนนี้ระบบตั้งค่าอะไรไว้บ้าง ช่วยหน่อย", "expect": {"tool": "self_inspect", "action": "status"}}
-{"id": "g0645", "split": "dev", "flavor": "plain", "lang": "th", "cat": "shell", "utterance": "รันnpm test", "expect": {"tool": "shell"}}
+{"id": "g0645", "split": "dev", "flavor": "plain", "lang": "th", "cat": "shell", "utterance": "รัน npm test", "expect": {"tool": "shell"}}
 {"id": "g0646", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "read_aloud", "utterance": "เมื่อกี้นะ อ่านอันที่แล้ว หน่อยได้มั้ย", "expect": {"tool": "read_aloud", "action": "previous"}}
 {"id": "g0647", "split": "dev", "flavor": "weird", "lang": "th", "cat": "files", "utterance": "undo การเขียนเมื่อกี้ วะ", "expect": {"tool": "files", "action": "undo"}}
 {"id": "g0648", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "set_timer", "utterance": "แบบว่า ช่วยจับเวลา 3 นาที หน่อยได้มั้ย", "expect": {"tool": "set_timer", "action": "set"}}
@@ -675,34 +675,34 @@
 {"id": "g0675", "split": "dev", "flavor": "plain", "lang": "th", "cat": "files", "utterance": "เปิด todo.md ดูหน่อย", "expect": {"tool": "files", "action": "read"}}
 {"id": "g0676", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "act", "utterance": "พอดีว่า พิมพ์ข้อความ hello world ทีสิ", "expect": {"tool": "act", "action": "type"}}
 {"id": "g0677", "split": "dev", "flavor": "short", "lang": "th", "cat": "dictate", "utterance": "จดคำว่า วันนา ให้เป็น Wanna", "expect": {"tool": "dictate", "action": "dictionary_add"}}
-{"id": "g0678", "split": "dev", "flavor": "plain", "lang": "th", "cat": "remember", "utterance": "จดไว้นะว่าฉันชอบตอบสั้นๆ", "expect": {"tool": "remember"}}
+{"id": "g0678", "split": "dev", "flavor": "plain", "lang": "th", "cat": "remember", "utterance": "จดไว้นะว่า ฉันชอบตอบสั้นๆ", "expect": {"tool": "remember"}}
 {"id": "g0679", "split": "dev", "flavor": "long", "lang": "th", "cat": "browser", "utterance": "กดปุ่ม ref 7 แล้วบอกผลให้ฟังด้วย", "expect": {"tool": "browser", "action": "click"}}
 {"id": "g0680", "split": "dev", "flavor": "long", "lang": "th", "cat": "browser", "utterance": "scroll หน้าเว็บขึ้น แล้วบอกผลให้ฟังด้วย", "expect": {"tool": "browser", "action": "scroll"}}
 {"id": "g0681", "split": "dev", "flavor": "long", "lang": "th", "cat": "act", "utterance": "พิมพ์ ขอบคุณครับ ลงไป ขอบใจล่วงหน้า", "expect": {"tool": "act", "action": "type"}}
 {"id": "g0682", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "dictate", "utterance": "คือแบบ จดคำว่า วันนา ให้เป็น Wanna ได้ไหม", "expect": {"tool": "dictate", "action": "dictionary_add"}}
 {"id": "g0683", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "read_aloud", "utterance": "แบบว่า อ่าน example.com ให้ฟังที ได้ไหม", "expect": {"tool": "read_aloud", "action": "start"}}
-{"id": "g0684", "split": "dev", "flavor": "plain", "lang": "th", "cat": "ask_web", "utterance": "หาราคา RTX 5090ล่าสุดหน่อย", "expect": {"tool": "ask_web"}}
+{"id": "g0684", "split": "dev", "flavor": "plain", "lang": "th", "cat": "ask_web", "utterance": "หา ราคา RTX 5090 ล่าสุดหน่อย", "expect": {"tool": "ask_web"}}
 {"id": "g0685", "split": "dev", "flavor": "long", "lang": "th", "cat": "set_timer", "utterance": "มีตัวจับเวลาอะไรตั้งไว้บ้าง เมื่อกี้เพิ่งเปิดเครื่องมา", "expect": {"tool": "set_timer", "action": "list"}}
 {"id": "g0686", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "screen", "utterance": "แบบว่า มีหน้าต่างอะไรเปิดอยู่บ้าง หน่อยได้มั้ย", "expect": {"tool": "screen", "action": "list_windows"}}
-{"id": "g0687", "split": "dev", "flavor": "plain", "lang": "th", "cat": "set_timer", "utterance": "บอกเมื่อcargo testรันเสร็จ", "expect": {"tool": "set_timer", "action": "watch"}}
+{"id": "g0687", "split": "dev", "flavor": "plain", "lang": "th", "cat": "set_timer", "utterance": "บอกเมื่อ cargo test รันเสร็จ", "expect": {"tool": "set_timer", "action": "watch"}}
 {"id": "g0688", "split": "dev", "flavor": "long", "lang": "th", "cat": "browser", "utterance": "ปิดเบราว์เซอร์อัตโนมัติ ฉันทำงานมาทั้งวันแล้ว", "expect": {"tool": "browser", "action": "close"}}
 {"id": "g0689", "split": "dev", "flavor": "plain", "lang": "th", "cat": "screen", "utterance": "อ่าน UI tree ของหน้าต่างนี้", "expect": {"tool": "screen", "action": "ui"}}
 {"id": "g0690", "split": "dev", "flavor": "weird", "lang": "th", "cat": "act", "utterance": "เปิดโหมดมืด ดิ", "expect": {"tool": "act", "action": "system"}}
 {"id": "g0691", "split": "dev", "flavor": "weird", "lang": "th", "cat": "files", "utterance": "หาไฟล์ชื่อ main.py วะ", "expect": {"tool": "files", "action": "find"}}
 {"id": "g0692", "split": "dev", "flavor": "plain", "lang": "th", "cat": "act", "utterance": "ล็อกหน้าจอ", "expect": {"tool": "act", "action": "system"}}
-{"id": "g0693", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "remember", "utterance": "เมื่อกี้นะ จำไว้ว่าฉันเกลียด mock test หน่อยได้มั้ย", "expect": {"tool": "remember"}}
-{"id": "g0694", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "remember", "utterance": "คือว่า บันทึกไว้ในความจำว่าฉันทำงานจากบ้านทุกวันศุกร์ หน่อยได้มั้ย", "expect": {"tool": "remember"}}
+{"id": "g0693", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "remember", "utterance": "เมื่อกี้นะ จำไว้ว่า ฉันเกลียด mock test หน่อยได้มั้ย", "expect": {"tool": "remember"}}
+{"id": "g0694", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "remember", "utterance": "คือว่า บันทึกไว้ในความจำว่า ฉันทำงานจากบ้านทุกวันศุกร์ หน่อยได้มั้ย", "expect": {"tool": "remember"}}
 {"id": "g0695", "split": "dev", "flavor": "long", "lang": "th", "cat": "screen", "utterance": "กี่โมงแล้ว แล้วค่อยบอกว่าทำอะไรไปบ้าง", "expect": {"tool": "screen", "action": "time"}}
 {"id": "g0696", "split": "dev", "flavor": "short", "lang": "th", "cat": "look", "utterance": "screenshot หน้าจอ", "expect": {"tool": "look"}}
 {"id": "g0697", "split": "dev", "flavor": "weird", "lang": "th", "cat": "read_aloud", "utterance": "หยุดอ่านก่อน check", "expect": {"tool": "read_aloud", "action": "stop"}}
 {"id": "g0698", "split": "dev", "flavor": "plain", "lang": "th", "cat": "browser", "utterance": "เปิด wikipedia.org ในแท็บใหม่", "expect": {"tool": "browser", "action": "new_tab"}}
 {"id": "g0699", "split": "dev", "flavor": "short", "lang": "th", "cat": "files", "utterance": "ค้นว่าคำ cache อยู่ในไฟล์ไหน", "expect": {"tool": "files", "action": "grep"}}
-{"id": "g0700", "split": "dev", "flavor": "plain", "lang": "th", "cat": "files", "utterance": "ขอดูเนื้อหาindex.html", "expect": {"tool": "files", "action": "read"}}
+{"id": "g0700", "split": "dev", "flavor": "plain", "lang": "th", "cat": "files", "utterance": "ขอดูเนื้อหา index.html", "expect": {"tool": "files", "action": "read"}}
 {"id": "g0701", "split": "dev", "flavor": "weird", "lang": "th", "cat": "act", "utterance": "มีโปรแกรมอะไรopenอยู่", "expect": {"tool": "act", "action": "apps"}}
 {"id": "g0702", "split": "dev", "flavor": "plain", "lang": "th", "cat": "act", "utterance": "ลาก ปุ่มยกเลิก ไปทางขวา", "expect": {"tool": "act", "action": "drag"}}
 {"id": "g0703", "split": "dev", "flavor": "long", "lang": "th", "cat": "browser", "utterance": "ปิดเบราว์เซอร์อัตโนมัติ แล้วบอกผลให้ฟังด้วย", "expect": {"tool": "browser", "action": "close"}}
 {"id": "g0704", "split": "dev", "flavor": "plain", "lang": "th", "cat": "read_aloud", "utterance": "อ่านถึงไหนแล้ว", "expect": {"tool": "read_aloud", "action": "status"}}
-{"id": "g0705", "split": "dev", "flavor": "short", "lang": "th", "cat": "files", "utterance": "move config.json เข้าreports", "expect": {"tool": "files", "action": "move"}}
+{"id": "g0705", "split": "dev", "flavor": "short", "lang": "th", "cat": "files", "utterance": "move config.json เข้า reports", "expect": {"tool": "files", "action": "move"}}
 {"id": "g0706", "split": "dev", "flavor": "short", "lang": "th", "cat": "act", "utterance": "ดับเบิลคลิก ปุ่มบันทึก", "expect": {"tool": "act", "action": "double_click"}}
 {"id": "g0707", "split": "dev", "flavor": "long", "lang": "th", "cat": "shell", "utterance": "รัน npm run build ในโปรเจกต์นี้ ขอบใจล่วงหน้า", "expect": {"tool": "shell"}}
 {"id": "g0708", "split": "dev", "flavor": "plain", "lang": "th", "cat": "screen", "utterance": "ตอนนี้หน้าต่างที่ใช้อยู่ชื่ออะไร", "expect": {"tool": "screen", "action": "window"}}
@@ -740,7 +740,7 @@
 {"id": "g0740", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "act", "utterance": "แบบว่า กดปุ่ม Alt+Tab หน่อยได้มั้ย", "expect": {"tool": "act", "action": "hotkey"}}
 {"id": "g0741", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "screen", "utterance": "คือแบบ ดูองค์ประกอบในหน้าต่างนี้ ช่วยหน่อย", "expect": {"tool": "screen", "action": "ui"}}
 {"id": "g0742", "split": "dev", "flavor": "plain", "lang": "th", "cat": "browser", "utterance": "เปิด youtube.com ในแท็บใหม่", "expect": {"tool": "browser", "action": "new_tab"}}
-{"id": "g0743", "split": "dev", "flavor": "long", "lang": "th", "cat": "files", "utterance": "อ่านไฟล์budget.xlsx ถ้าไม่ได้ก็บอกนะ", "expect": {"tool": "files", "action": "read"}}
+{"id": "g0743", "split": "dev", "flavor": "long", "lang": "th", "cat": "files", "utterance": "อ่านไฟล์ budget.xlsx ถ้าไม่ได้ก็บอกนะ", "expect": {"tool": "files", "action": "read"}}
 {"id": "g0744", "split": "dev", "flavor": "weird", "lang": "th", "cat": "read_aloud", "utterance": "ไปบทต่อไป ดิ", "expect": {"tool": "read_aloud", "action": "next"}}
 {"id": "g0745", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "files", "utterance": "คือว่า ดูว่าโฟลเดอร์ scripts มีอะไรบ้าง ให้หน่อยนะ", "expect": {"tool": "files", "action": "list"}}
 {"id": "g0746", "split": "dev", "flavor": "long", "lang": "th", "cat": "screen", "utterance": "ตอนนี้หน้าต่างที่ใช้อยู่ชื่ออะไร แล้วบอกผลให้ฟังด้วย", "expect": {"tool": "screen", "action": "window"}}
@@ -792,7 +792,7 @@
 {"id": "g0792", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "read_aloud", "utterance": "คือว่า หยุดอ่านก่อน ช่วยหน่อย", "expect": {"tool": "read_aloud", "action": "stop"}}
 {"id": "g0793", "split": "dev", "flavor": "plain", "lang": "th", "cat": "act", "utterance": "drag จาก ปุ่มยกเลิก ไป", "expect": {"tool": "act", "action": "drag"}}
 {"id": "g0794", "split": "dev", "flavor": "plain", "lang": "th", "cat": "files", "utterance": "หาไฟล์ชื่อ config.json", "expect": {"tool": "files", "action": "find"}}
-{"id": "g0795", "split": "dev", "flavor": "plain", "lang": "th", "cat": "set_timer", "utterance": "รอจนกว่าnpm testจะปิด", "expect": {"tool": "set_timer", "action": "watch"}}
+{"id": "g0795", "split": "dev", "flavor": "plain", "lang": "th", "cat": "set_timer", "utterance": "รอจนกว่า npm test จะปิด", "expect": {"tool": "set_timer", "action": "watch"}}
 {"id": "g0796", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "files", "utterance": "คือแบบ ย้าย invoice_2026.pdf ไป data ได้ไหม", "expect": {"tool": "files", "action": "move"}}
 {"id": "g0797", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "act", "utterance": "แบบว่า กดคลิกขวาตรง ปุ่มตกลง ให้หน่อยนะ", "expect": {"tool": "act", "action": "right_click"}}
 {"id": "g0798", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "act", "utterance": "แบบว่า ชี้ตำแหน่งที่ปุ่มยืนยัน ช่วยหน่อย", "expect": {"tool": "act", "action": "visual_point"}}
@@ -819,9 +819,9 @@
 {"id": "g0819", "split": "dev", "flavor": "weird", "lang": "th", "cat": "screen", "utterance": "ตอนนี้หน้าต่างที่ใช้อยู่ชื่ออะไร น้า", "expect": {"tool": "screen", "action": "window"}}
 {"id": "g0820", "split": "dev", "flavor": "weird", "lang": "th", "cat": "screen", "utterance": "ดูประวัติคลิปบอร์ด ดิ", "expect": {"tool": "screen", "action": "clip_history"}}
 {"id": "g0821", "split": "dev", "flavor": "plain", "lang": "th", "cat": "browser", "utterance": "ไปที่แท็บ PowerShell", "expect": {"tool": "browser", "action": "switch_tab"}}
-{"id": "g0822", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "files", "utterance": "พอดีว่า ขอดูเนื้อหาindex.html ทีสิ", "expect": {"tool": "files", "action": "read"}}
+{"id": "g0822", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "files", "utterance": "พอดีว่า ขอดูเนื้อหา index.html ทีสิ", "expect": {"tool": "files", "action": "read"}}
 {"id": "g0823", "split": "dev", "flavor": "plain", "lang": "th", "cat": "act", "utterance": "drag จาก ช่องค้นหา ไป", "expect": {"tool": "act", "action": "drag"}}
-{"id": "g0824", "split": "dev", "flavor": "short", "lang": "th", "cat": "files", "utterance": "move settings.yaml เข้าscripts", "expect": {"tool": "files", "action": "move"}}
+{"id": "g0824", "split": "dev", "flavor": "short", "lang": "th", "cat": "files", "utterance": "move settings.yaml เข้า scripts", "expect": {"tool": "files", "action": "move"}}
 {"id": "g0825", "split": "dev", "flavor": "weird", "lang": "th", "cat": "shell", "utterance": "execute cargo test show", "expect": {"tool": "shell"}}
 {"id": "g0826", "split": "dev", "flavor": "short", "lang": "th", "cat": "browser", "utterance": "พิมพ์ meeting at 3pm ลงช่อง ref 5", "expect": {"tool": "browser", "action": "fill"}}
 {"id": "g0827", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "self_inspect", "utterance": "เมื่อกี้นะ เช็คโควต้า API ให้ที หน่อยได้มั้ย", "expect": {"tool": "self_inspect", "action": "status"}}
@@ -836,7 +836,7 @@
 {"id": "g0836", "split": "dev", "flavor": "long", "lang": "th", "cat": "browser", "utterance": "ไปที่แท็บ Brave แล้วบอกผลให้ฟังด้วย", "expect": {"tool": "browser", "action": "switch_tab"}}
 {"id": "g0837", "split": "dev", "flavor": "plain", "lang": "th", "cat": "screen", "utterance": "เช็คสุขภาพเครื่อง", "expect": {"tool": "screen", "action": "system"}}
 {"id": "g0838", "split": "dev", "flavor": "long", "lang": "th", "cat": "read_aloud", "utterance": "อ่านถึงไหนแล้ว ถ้าไม่ได้ก็บอกนะ", "expect": {"tool": "read_aloud", "action": "status"}}
-{"id": "g0839", "split": "dev", "flavor": "weird", "lang": "th", "cat": "remember", "utterance": "บันทึกไว้ในความจำว่าฉันดื่มกาแฟทุกเช้า close", "expect": {"tool": "remember"}}
+{"id": "g0839", "split": "dev", "flavor": "weird", "lang": "th", "cat": "remember", "utterance": "บันทึกไว้ในความจำว่า ฉันดื่มกาแฟทุกเช้า close", "expect": {"tool": "remember"}}
 {"id": "g0840", "split": "dev", "flavor": "long", "lang": "th", "cat": "screen", "utterance": "ดูสถานะระบบให้หน่อย ขอบใจล่วงหน้า", "expect": {"tool": "screen", "action": "system"}}
 {"id": "g0841", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "read_aloud", "utterance": "คือว่า ช่วยอ่านออกเสียง README.md ช่วยหน่อย", "expect": {"tool": "read_aloud", "action": "start"}}
 {"id": "g0842", "split": "dev", "flavor": "long", "lang": "th", "cat": "act", "utterance": "กดที่ ปุ่มยกเลิก แล้วค่อยบอกว่าทำอะไรไปบ้าง", "expect": {"tool": "act", "action": "click"}}
@@ -844,23 +844,23 @@
 {"id": "g0844", "split": "dev", "flavor": "weird", "lang": "th", "cat": "clarify", "utterance": "ช่วยทำให้เสร็จหน่อย", "expect": {"clarify": true}}
 {"id": "g0845", "split": "dev", "flavor": "short", "lang": "th", "cat": "browser", "utterance": "กดปุ่ม Enter ในหน้าเว็บ", "expect": {"tool": "browser", "action": "press"}}
 {"id": "g0846", "split": "dev", "flavor": "long", "lang": "th", "cat": "act", "utterance": "คลิกตรง ปุ่มบันทึก ขอบใจล่วงหน้า", "expect": {"tool": "act", "action": "click"}}
-{"id": "g0847", "split": "dev", "flavor": "plain", "lang": "th", "cat": "ask_web", "utterance": "ข่าวหุ้นไทยวันนี้วันนี้มีอะไรบ้าง", "expect": {"tool": "ask_web"}}
+{"id": "g0847", "split": "dev", "flavor": "plain", "lang": "th", "cat": "ask_web", "utterance": "ข่าว หุ้นไทยวันนี้ วันนี้มีอะไรบ้าง", "expect": {"tool": "ask_web"}}
 {"id": "g0848", "split": "dev", "flavor": "plain", "lang": "th", "cat": "look", "utterance": "ดูหน้าจอหน่อย", "expect": {"tool": "look"}}
 {"id": "g0849", "split": "dev", "flavor": "weird", "lang": "th", "cat": "screen", "utterance": "วันนี้วันที่เท่าไหร่ ที", "expect": {"tool": "screen", "action": "time"}}
 {"id": "g0850", "split": "dev", "flavor": "weird", "lang": "th", "cat": "files", "utterance": "undo การเขียนเมื่อกี้ show", "expect": {"tool": "files", "action": "undo"}}
 {"id": "g0851", "split": "dev", "flavor": "long", "lang": "th", "cat": "act", "utterance": "เปิด Brave เมื่อกี้เพิ่งเปิดเครื่องมา", "expect": {"tool": "act", "action": "open"}}
 {"id": "g0852", "split": "dev", "flavor": "plain", "lang": "th", "cat": "act", "utterance": "ดับเบิลคลิก ปุ่มยกเลิก", "expect": {"tool": "act", "action": "double_click"}}
 {"id": "g0853", "split": "dev", "flavor": "long", "lang": "th", "cat": "browser", "utterance": "ดูแท็บที่เปิดทั้งหมด แล้วค่อยบอกว่าทำอะไรไปบ้าง", "expect": {"tool": "browser", "action": "tabs"}}
-{"id": "g0854", "split": "dev", "flavor": "weird", "lang": "th", "cat": "set_timer", "utterance": "เตือนอีก45นาที ดิ", "expect": {"tool": "set_timer", "action": "set"}}
+{"id": "g0854", "split": "dev", "flavor": "weird", "lang": "th", "cat": "set_timer", "utterance": "เตือนอีก 45 นาที ดิ", "expect": {"tool": "set_timer", "action": "set"}}
 {"id": "g0855", "split": "dev", "flavor": "weird", "lang": "th", "cat": "set_timer", "utterance": "มีตัวจับเวลาอะไรตั้งไว้บ้าง open", "expect": {"tool": "set_timer", "action": "list"}}
 {"id": "g0856", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "act", "utterance": "เอ่อ กดตกลงแล้วปิดหน้าต่าง ให้หน่อยนะ", "expect": {"tool": "act", "action": "chain"}}
 {"id": "g0857", "split": "dev", "flavor": "short", "lang": "th", "cat": "files", "utterance": "สร้างโฟลเดอร์ assets", "expect": {"tool": "files", "action": "mkdir"}}
 {"id": "g0858", "split": "dev", "flavor": "short", "lang": "th", "cat": "act", "utterance": "ไปที่ Calculator", "expect": {"tool": "act", "action": "focus"}}
 {"id": "g0859", "split": "dev", "flavor": "weird", "lang": "th", "cat": "read_aloud", "utterance": "ไม่ต้องอ่านต่อ วะ", "expect": {"tool": "read_aloud", "action": "stop"}}
 {"id": "g0860", "split": "dev", "flavor": "plain", "lang": "th", "cat": "act", "utterance": "สลับไปหน้าต่าง Word", "expect": {"tool": "act", "action": "focus"}}
-{"id": "g0861", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "set_timer", "utterance": "คือว่า รอจนกว่าnpm testจะปิด ทีสิ", "expect": {"tool": "set_timer", "action": "watch"}}
+{"id": "g0861", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "set_timer", "utterance": "คือว่า รอจนกว่า npm test จะปิด ทีสิ", "expect": {"tool": "set_timer", "action": "watch"}}
 {"id": "g0862", "split": "dev", "flavor": "plain", "lang": "th", "cat": "files", "utterance": "ใน settings.yaml เขียนอะไรไว้", "expect": {"tool": "files", "action": "read"}}
-{"id": "g0863", "split": "dev", "flavor": "plain", "lang": "th", "cat": "ask_web", "utterance": "ค้นเว็บเรื่องหุ้นไทยวันนี้ให้ที", "expect": {"tool": "ask_web"}}
+{"id": "g0863", "split": "dev", "flavor": "plain", "lang": "th", "cat": "ask_web", "utterance": "ค้นเว็บเรื่อง หุ้นไทยวันนี้ ให้ที", "expect": {"tool": "ask_web"}}
 {"id": "g0864", "split": "dev", "flavor": "short", "lang": "th", "cat": "files", "utterance": "สร้าง app.log ใส่ข้อความ test 123", "expect": {"tool": "files", "action": "write"}}
 {"id": "g0865", "split": "dev", "flavor": "plain", "lang": "th", "cat": "read_aloud", "utterance": "ไม่ต้องอ่านต่อ", "expect": {"tool": "read_aloud", "action": "stop"}}
 {"id": "g0866", "split": "dev", "flavor": "plain", "lang": "th", "cat": "act", "utterance": "พิมพ์ hello world ลงไป", "expect": {"tool": "act", "action": "type"}}
@@ -868,9 +868,9 @@
 {"id": "g0868", "split": "dev", "flavor": "weird", "lang": "th", "cat": "screen", "utterance": "ดูไฟล์ดาวน์โหลดล่าสุด show", "expect": {"tool": "screen", "action": "downloads"}}
 {"id": "g0869", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "browser", "utterance": "คือแบบ เปิดเว็บ wikipedia.org ให้หน่อย ได้ไหม", "expect": {"tool": "browser", "action": "open"}}
 {"id": "g0870", "split": "dev", "flavor": "plain", "lang": "th", "cat": "act", "utterance": "คลิกตรง ปุ่มส่ง", "expect": {"tool": "act", "action": "click"}}
-{"id": "g0871", "split": "dev", "flavor": "plain", "lang": "th", "cat": "recall_memory", "utterance": "ฉันเคยบอกอะไรเกี่ยวกับงานเมื่อวาน", "expect": {"tool": "recall_memory"}}
+{"id": "g0871", "split": "dev", "flavor": "plain", "lang": "th", "cat": "recall_memory", "utterance": "ฉันเคยบอกอะไรเกี่ยวกับ งานเมื่อวาน", "expect": {"tool": "recall_memory"}}
 {"id": "g0872", "split": "dev", "flavor": "weird", "lang": "th", "cat": "files", "utterance": "mkdir tests น้า", "expect": {"tool": "files", "action": "mkdir"}}
-{"id": "g0873", "split": "dev", "flavor": "short", "lang": "th", "cat": "files", "utterance": "move todo.md เข้าsrc", "expect": {"tool": "files", "action": "move"}}
+{"id": "g0873", "split": "dev", "flavor": "short", "lang": "th", "cat": "files", "utterance": "move todo.md เข้า src", "expect": {"tool": "files", "action": "move"}}
 {"id": "g0874", "split": "dev", "flavor": "weird", "lang": "th", "cat": "set_timer", "utterance": "เตือนเมื่อดาวน์โหลดเสร็จ น้า", "expect": {"tool": "set_timer", "action": "watch"}}
 {"id": "g0875", "split": "dev", "flavor": "plain", "lang": "th", "cat": "files", "utterance": "ค้นว่าคำ router อยู่ในไฟล์ไหน", "expect": {"tool": "files", "action": "grep"}}
 {"id": "g0876", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "files", "utterance": "เอ่อ หาไฟล์ชื่อ main.py ให้หน่อยนะ", "expect": {"tool": "files", "action": "find"}}
@@ -888,7 +888,7 @@
 {"id": "g0888", "split": "dev", "flavor": "weird", "lang": "th", "cat": "dictate", "utterance": "คำที่สอนไว้ในดิกมีอะไรบ้าง อ่ะ", "expect": {"tool": "dictate", "action": "dictionary_list"}}
 {"id": "g0889", "split": "dev", "flavor": "weird", "lang": "th", "cat": "browser", "utterance": "ดูองค์ประกอบในหน้าเว็บ น้า", "expect": {"tool": "browser", "action": "snapshot"}}
 {"id": "g0890", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "self_inspect", "utterance": "คือว่า เปลี่ยน theme เป็น snappy หน่อยได้มั้ย", "expect": {"tool": "self_inspect", "action": "configure"}}
-{"id": "g0891", "split": "dev", "flavor": "short", "lang": "th", "cat": "recall_memory", "utterance": "จำได้ไหมว่าการประชุม", "expect": {"tool": "recall_memory"}}
+{"id": "g0891", "split": "dev", "flavor": "short", "lang": "th", "cat": "recall_memory", "utterance": "จำได้ไหมว่า การประชุม", "expect": {"tool": "recall_memory"}}
 {"id": "g0892", "split": "dev", "flavor": "weird", "lang": "th", "cat": "act", "utterance": "คลิกที่ ปุ่มยกเลิก อ่ะ", "expect": {"tool": "act", "action": "click"}}
 {"id": "g0893", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "shell", "utterance": "คือว่า รัน git status ในโปรเจกต์นี้ ได้ไหม", "expect": {"tool": "shell"}}
 {"id": "g0894", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "browser", "utterance": "เอ่อ เปิดหน้า github.com ในเบราว์เซอร์ หน่อยได้มั้ย", "expect": {"tool": "browser", "action": "open"}}
@@ -898,7 +898,7 @@
 {"id": "g0898", "split": "dev", "flavor": "plain", "lang": "th", "cat": "files", "utterance": "เขียนไฟล์ budget.xlsx ว่า test 123", "expect": {"tool": "files", "action": "write"}}
 {"id": "g0899", "split": "dev", "flavor": "plain", "lang": "th", "cat": "files", "utterance": "สร้าง index.html ใส่ข้อความ ขอบคุณครับ", "expect": {"tool": "files", "action": "write"}}
 {"id": "g0900", "split": "dev", "flavor": "weird", "lang": "th", "cat": "self_inspect", "utterance": "ตอนนี้ระบบตั้งค่าอะไรไว้บ้าง วะ", "expect": {"tool": "self_inspect", "action": "status"}}
-{"id": "g0901", "split": "dev", "flavor": "weird", "lang": "th", "cat": "files", "utterance": "ขอดูเนื้อหาsettings.yaml check", "expect": {"tool": "files", "action": "read"}}
+{"id": "g0901", "split": "dev", "flavor": "weird", "lang": "th", "cat": "files", "utterance": "ขอดูเนื้อหา settings.yaml check", "expect": {"tool": "files", "action": "read"}}
 {"id": "g0902", "split": "dev", "flavor": "long", "lang": "th", "cat": "browser", "utterance": "เล่นวิดีโอต่อในแท็บ ฉันทำงานมาทั้งวันแล้ว", "expect": {"tool": "browser", "action": "media_tab"}}
 {"id": "g0903", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "browser", "utterance": "เอ่อ ดูแท็บที่เปิดทั้งหมด ให้หน่อยนะ", "expect": {"tool": "browser", "action": "tabs"}}
 {"id": "g0904", "split": "dev", "flavor": "weird", "lang": "th", "cat": "files", "utterance": "หาไฟล์ชื่อ budget.xlsx check", "expect": {"tool": "files", "action": "find"}}
@@ -914,14 +914,14 @@
 {"id": "g0914", "split": "dev", "flavor": "plain", "lang": "th", "cat": "dictate", "utterance": "เอาคำ กะทิ ออก", "expect": {"tool": "dictate", "action": "dictionary_remove"}}
 {"id": "g0915", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "act", "utterance": "คือแบบ เพิ่มความสว่าง ทีสิ", "expect": {"tool": "act", "action": "system"}}
 {"id": "g0916", "split": "dev", "flavor": "short", "lang": "th", "cat": "act", "utterance": "คลิกปุ่มตกลงแล้วพิมพ์ชื่อ", "expect": {"tool": "act", "action": "chain"}}
-{"id": "g0917", "split": "dev", "flavor": "weird", "lang": "th", "cat": "recall_memory", "utterance": "ฉันเคยบอกอะไรเกี่ยวกับการย้ายไป Rust close", "expect": {"tool": "recall_memory"}}
+{"id": "g0917", "split": "dev", "flavor": "weird", "lang": "th", "cat": "recall_memory", "utterance": "ฉันเคยบอกอะไรเกี่ยวกับ การย้ายไป Rust close", "expect": {"tool": "recall_memory"}}
 {"id": "g0918", "split": "dev", "flavor": "plain", "lang": "th", "cat": "files", "utterance": "หาไฟล์ชื่อ app.log", "expect": {"tool": "files", "action": "find"}}
 {"id": "g0919", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "files", "utterance": "คือว่า เขียนไฟล์ main.py ว่า meeting at 3pm หน่อยได้มั้ย", "expect": {"tool": "files", "action": "write"}}
 {"id": "g0920", "split": "dev", "flavor": "weird", "lang": "th", "cat": "read_aloud", "utterance": "ไปบทต่อไป อ่ะ", "expect": {"tool": "read_aloud", "action": "next"}}
 {"id": "g0921", "split": "dev", "flavor": "long", "lang": "th", "cat": "browser", "utterance": "เปิด wikipedia.org ในแท็บใหม่ แล้วบอกผลให้ฟังด้วย", "expect": {"tool": "browser", "action": "new_tab"}}
 {"id": "g0922", "split": "dev", "flavor": "short", "lang": "th", "cat": "screen", "utterance": "มีอะไรดาวน์โหลดเสร็จแล้ว", "expect": {"tool": "screen", "action": "downloads"}}
-{"id": "g0923", "split": "dev", "flavor": "short", "lang": "th", "cat": "files", "utterance": "อ่านไฟล์invoice_2026.pdf", "expect": {"tool": "files", "action": "read"}}
-{"id": "g0924", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "files", "utterance": "เมื่อกี้นะ ขอดูเนื้อหาinvoice_2026.pdf ให้หน่อยนะ", "expect": {"tool": "files", "action": "read"}}
+{"id": "g0923", "split": "dev", "flavor": "short", "lang": "th", "cat": "files", "utterance": "อ่านไฟล์ invoice_2026.pdf", "expect": {"tool": "files", "action": "read"}}
+{"id": "g0924", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "files", "utterance": "เมื่อกี้นะ ขอดูเนื้อหา invoice_2026.pdf ให้หน่อยนะ", "expect": {"tool": "files", "action": "read"}}
 {"id": "g0925", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "dictate", "utterance": "เอ่อ คำที่สอนไว้ในดิกมีอะไรบ้าง ให้หน่อยนะ", "expect": {"tool": "dictate", "action": "dictionary_list"}}
 {"id": "g0926", "split": "dev", "flavor": "plain", "lang": "th", "cat": "act", "utterance": "กดที่ ปุ่มส่ง", "expect": {"tool": "act", "action": "click"}}
 {"id": "g0927", "split": "dev", "flavor": "plain", "lang": "th", "cat": "files", "utterance": "เปิด config.json ดูหน่อย", "expect": {"tool": "files", "action": "read"}}
@@ -941,14 +941,14 @@
 {"id": "g0941", "split": "dev", "flavor": "short", "lang": "th", "cat": "browser", "utterance": "ดูองค์ประกอบในหน้าเว็บ", "expect": {"tool": "browser", "action": "snapshot"}}
 {"id": "g0942", "split": "dev", "flavor": "weird", "lang": "th", "cat": "read_aloud", "utterance": "อ่าน README.md ให้ฟังหน่อย อ่ะ", "expect": {"tool": "read_aloud", "action": "start"}}
 {"id": "g0943", "split": "dev", "flavor": "weird", "lang": "th", "cat": "act", "utterance": "พิมพ์ข้อความ hello world วะ", "expect": {"tool": "act", "action": "type"}}
-{"id": "g0944", "split": "dev", "flavor": "short", "lang": "th", "cat": "set_timer", "utterance": "รอจนกว่าcargo testจะปิด", "expect": {"tool": "set_timer", "action": "watch"}}
+{"id": "g0944", "split": "dev", "flavor": "short", "lang": "th", "cat": "set_timer", "utterance": "รอจนกว่า cargo test จะปิด", "expect": {"tool": "set_timer", "action": "watch"}}
 {"id": "g0945", "split": "dev", "flavor": "plain", "lang": "th", "cat": "set_timer", "utterance": "ยกเลิกตัวจับเวลา", "expect": {"tool": "set_timer", "action": "cancel"}}
 {"id": "g0946", "split": "dev", "flavor": "weird", "lang": "th", "cat": "browser", "utterance": "scroll หน้าเว็บขึ้น check", "expect": {"tool": "browser", "action": "scroll"}}
 {"id": "g0947", "split": "dev", "flavor": "long", "lang": "th", "cat": "read_aloud", "utterance": "อ่านอันที่แล้ว เมื่อกี้เพิ่งเปิดเครื่องมา", "expect": {"tool": "read_aloud", "action": "previous"}}
 {"id": "g0948", "split": "dev", "flavor": "weird", "lang": "th", "cat": "browser", "utterance": "ปิดหน้า automation น้า", "expect": {"tool": "browser", "action": "close"}}
 {"id": "g0949", "split": "dev", "flavor": "long", "lang": "th", "cat": "screen", "utterance": "ดูไฟล์ดาวน์โหลดล่าสุด แล้วบอกผลให้ฟังด้วย", "expect": {"tool": "screen", "action": "downloads"}}
 {"id": "g0950", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "act", "utterance": "เมื่อกี้นะ กดปุ่ม Alt+Tab ได้ไหม", "expect": {"tool": "act", "action": "hotkey"}}
-{"id": "g0951", "split": "dev", "flavor": "weird", "lang": "th", "cat": "recall_memory", "utterance": "ฉันเคยบอกอะไรเกี่ยวกับการย้ายไป Rust check", "expect": {"tool": "recall_memory"}}
+{"id": "g0951", "split": "dev", "flavor": "weird", "lang": "th", "cat": "recall_memory", "utterance": "ฉันเคยบอกอะไรเกี่ยวกับ การย้ายไป Rust check", "expect": {"tool": "recall_memory"}}
 {"id": "g0952", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "screen", "utterance": "คือว่า ดูประวัติคลิปบอร์ด ช่วยหน่อย", "expect": {"tool": "screen", "action": "clip_history"}}
 {"id": "g0953", "split": "dev", "flavor": "plain", "lang": "th", "cat": "self_inspect", "utterance": "ตอนนี้ระบบตั้งค่าอะไรไว้บ้าง", "expect": {"tool": "self_inspect", "action": "status"}}
 {"id": "g0954", "split": "dev", "flavor": "plain", "lang": "th", "cat": "browser", "utterance": "เว็บนี้เขียนว่าอะไร", "expect": {"tool": "browser", "action": "read"}}
@@ -969,10 +969,10 @@
 {"id": "g0969", "split": "dev", "flavor": "plain", "lang": "th", "cat": "act", "utterance": "คลิกตรง ช่องค้นหา", "expect": {"tool": "act", "action": "click"}}
 {"id": "g0970", "split": "dev", "flavor": "plain", "lang": "th", "cat": "screen", "utterance": "ดูหน้าต่างที่ active", "expect": {"tool": "screen", "action": "window"}}
 {"id": "g0971", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "read_aloud", "utterance": "พอดีว่า อ่านถึงไหนแล้ว ได้ไหม", "expect": {"tool": "read_aloud", "action": "status"}}
-{"id": "g0972", "split": "dev", "flavor": "weird", "lang": "th", "cat": "set_timer", "utterance": "บอกเมื่อdocker psรันเสร็จ open", "expect": {"tool": "set_timer", "action": "watch"}}
-{"id": "g0973", "split": "dev", "flavor": "plain", "lang": "th", "cat": "recall_memory", "utterance": "จำได้ไหมว่าการย้ายไป Rust", "expect": {"tool": "recall_memory"}}
+{"id": "g0972", "split": "dev", "flavor": "weird", "lang": "th", "cat": "set_timer", "utterance": "บอกเมื่อ docker ps รันเสร็จ open", "expect": {"tool": "set_timer", "action": "watch"}}
+{"id": "g0973", "split": "dev", "flavor": "plain", "lang": "th", "cat": "recall_memory", "utterance": "จำได้ไหมว่า การย้ายไป Rust", "expect": {"tool": "recall_memory"}}
 {"id": "g0974", "split": "dev", "flavor": "long", "lang": "th", "cat": "screen", "utterance": "ในคลิปบอร์ดมีอะไร ขอบใจล่วงหน้า", "expect": {"tool": "screen", "action": "clipboard"}}
-{"id": "g0975", "split": "dev", "flavor": "weird", "lang": "th", "cat": "shell", "utterance": "รันpytest ที", "expect": {"tool": "shell"}}
+{"id": "g0975", "split": "dev", "flavor": "weird", "lang": "th", "cat": "shell", "utterance": "รัน pytest ที", "expect": {"tool": "shell"}}
 {"id": "g0976", "split": "dev", "flavor": "plain", "lang": "th", "cat": "browser", "utterance": "กดปุ่ม ref 3", "expect": {"tool": "browser", "action": "click"}}
 {"id": "g0977", "split": "dev", "flavor": "long", "lang": "th", "cat": "dictate", "utterance": "จดคำว่า วันนา ให้เป็น CP All ถ้าไม่ได้ก็บอกนะ", "expect": {"tool": "dictate", "action": "dictionary_add"}}
 {"id": "g0978", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "browser", "utterance": "พอดีว่า กดปุ่ม Enter ในหน้าเว็บ ได้ไหม", "expect": {"tool": "browser", "action": "press"}}
@@ -991,10 +991,10 @@
 {"id": "g0991", "split": "dev", "flavor": "long", "lang": "th", "cat": "browser", "utterance": "เพลงในแท็บต่อไป ขอบใจล่วงหน้า", "expect": {"tool": "browser", "action": "media_tab"}}
 {"id": "g0992", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "browser", "utterance": "คือว่า refresh หน้านี้ ช่วยหน่อย", "expect": {"tool": "browser", "action": "reload"}}
 {"id": "g0993", "split": "dev", "flavor": "long", "lang": "th", "cat": "read_aloud", "utterance": "อ่านอันที่แล้ว แล้วบอกผลให้ฟังด้วย", "expect": {"tool": "read_aloud", "action": "previous"}}
-{"id": "g0994", "split": "dev", "flavor": "short", "lang": "th", "cat": "set_timer", "utterance": "รอจนกว่าnpm run buildจะปิด", "expect": {"tool": "set_timer", "action": "watch"}}
+{"id": "g0994", "split": "dev", "flavor": "short", "lang": "th", "cat": "set_timer", "utterance": "รอจนกว่า npm run build จะปิด", "expect": {"tool": "set_timer", "action": "watch"}}
 {"id": "g0995", "split": "dev", "flavor": "weird", "lang": "th", "cat": "read_aloud", "utterance": "อ่านไฟล์ package.json ให้ฟัง อ่ะ", "expect": {"tool": "read_aloud", "action": "start"}}
 {"id": "g0996", "split": "dev", "flavor": "short", "lang": "th", "cat": "act", "utterance": "กดคลิกขวาตรง ปุ่มบันทึก", "expect": {"tool": "act", "action": "right_click"}}
 {"id": "g0997", "split": "dev", "flavor": "long", "lang": "th", "cat": "browser", "utterance": "ไปที่แท็บ Excel เมื่อกี้เพิ่งเปิดเครื่องมา", "expect": {"tool": "browser", "action": "switch_tab"}}
 {"id": "g0998", "split": "dev", "flavor": "weird", "lang": "th", "cat": "browser", "utterance": "เปิด github.com ในแท็บใหม่ ที", "expect": {"tool": "browser", "action": "new_tab"}}
 {"id": "g0999", "split": "dev", "flavor": "weird", "lang": "th", "cat": "act", "utterance": "drag จาก ปุ่มตกลง ไป check", "expect": {"tool": "act", "action": "drag"}}
-{"id": "g1000", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "set_timer", "utterance": "แบบว่า บอกเมื่อnpm run buildรันเสร็จ ช่วยหน่อย", "expect": {"tool": "set_timer", "action": "watch"}}
+{"id": "g1000", "split": "dev", "flavor": "roundabout", "lang": "th", "cat": "set_timer", "utterance": "แบบว่า บอกเมื่อ npm run build รันเสร็จ ช่วยหน่อย", "expect": {"tool": "set_timer", "action": "watch"}}

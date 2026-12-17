@@ -18,6 +18,6 @@ impl Tool for ReadAloud {
     }
 
     fn routing_hint(&self) -> &'static str {
-        "Speak text ALOUD — อ่านให้ฟัง, อ่านออกเสียง, read it to me, next/stop/previous chapter. Never files: files only shows text, this speaks it."
+        "Speak text ALOUD — อ่านให้ฟัง, อ่านออกเสียง, read it to me, next/stop/previous. Any object (file name, URL, clipboard) spoken aloud is read_aloud start, not files."
     }
 }

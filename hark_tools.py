@@ -1167,7 +1167,7 @@ def _register_builtin_desktop_tools() -> None:
         default_enabled=True,
         async_reply=True,
         group="reader",
-        routing_hint="Speak text ALOUD — อ่านให้ฟัง, อ่านออกเสียง, read it to me, next/stop/previous chapter. Never files: files only shows text, this speaks it.",
+        routing_hint="Speak text ALOUD — อ่านให้ฟัง, อ่านออกเสียง, read it to me, next/stop/previous. Any object (file name, URL, clipboard) spoken aloud is read_aloud start, not files.",
         description="Read aloud: start (file/URL/clipboard), stop, next, previous, status, list. Use when the user asks to be read to (อ่านให้ฟัง); files(read) only shows text.",
         properties={
             "source": {**_S, "description": "File path, URL, or 'clipboard'."},
@@ -1303,8 +1303,8 @@ def _register_builtin_desktop_tools() -> None:
         default_enabled=True,
         async_reply=True,
         group="web",
-        routing_hint="The browser: the user's real Brave/Chrome/Edge tabs (tabs, switch_tab, close_tab, new_tab) and the automation page (open, read, click, fill, snapshot). NOT for launching apps (act open) and NOT for speaking text aloud (read_aloud).",
-        description="Web browser: real tabs (tabs/switch_tab/close_tab/new_tab) and the automation page (open/read/snapshot/click/fill).",
+        routing_hint="The browser page and its tabs: tabs (list), switch_tab, close_tab, new_tab, open, read, snapshot; then click/fill/type/press/select need the ref from the snapshot — a ref number always belongs to browser, never act. NOT for launching apps (act open).",
+        description="Browser page: tabs/switch_tab/close_tab/new_tab, open, read, snapshot, then ref-based click/fill/type/press/select. ref comes from the snapshot.",
         properties={
             "action": {**_S, "enum": sorted(_VALID_BROWSER_ACTIONS)},
             "url": {**_S},
