@@ -215,3 +215,14 @@ relaxing the comparison.
 
 The unused wasm surface (`src/wasm.rs`, `wasm-bindgen`, `cdylib`) was removed:
 the target is a local native app, and no build script referenced it.
+
+### Cleanup pass (2026-12-18)
+
+- The four duplicated PowerShell bridges in act/look/ask_web/screen were replaced
+  by `tools/ps_bridge.rs` (`run_ps` / `run_ps_in` / `scratch_base` / `parse_last_json_line`).
+  Net ~800 lines removed; each module keeps a one-line adapter for its result shaping.
+- Differential harness grew from 8 to 25 cases; six real Python/Rust drifts were
+  found and fixed (validation strings and validation order), not papered over.
+- `ask_web` query-only mode is now ported too (DuckDuckGo-lite snippets, snippet
+  answer + sources); live smoke test currently gets a DDG challenge page (HTTP 202)
+  and returns the documented `Web lookup failed: no results` payload.
