@@ -33,10 +33,10 @@
 {"id": "d33", "split": "dev", "lang": "th", "cat": "web", "utterance": "หาข่าว AI ล่าสุดหน่อย", "expect": {"tool": "ask_web"}}
 {"id": "d34", "split": "dev", "lang": "th", "cat": "timer", "utterance": "เตือนฉันอีก 5 นาที", "expect": {"tool": "set_timer", "action": "set"}}
 {"id": "d35", "split": "dev", "lang": "th", "cat": "timer", "utterance": "ยกเลิกตัวจับเวลาที่ตั้งไว้", "expect": {"tool": "set_timer", "action": "cancel"}}
-{"id": "d36", "split": "dev", "lang": "th", "cat": "call", "utterance": "วางสายได้เลย", "expect": {"tool": "end_call"}}
-{"id": "d37", "split": "dev", "lang": "th", "cat": "call", "utterance": "หยุดฟังก่อน 10 วินาที", "expect": {"tool": "pause_listening"}}
-{"id": "d38", "split": "dev", "lang": "th", "cat": "call", "utterance": "เปลี่ยนเสียงเป็น Kore", "expect": {"tool": "change_voice"}}
-{"id": "d39", "split": "dev", "lang": "th", "cat": "call", "utterance": "พูดสั้นๆ ตรงๆ กว่านี้", "expect": {"tool": "switch_persona"}}
+{"id": "d36", "split": "dev", "lang": "th", "cat": "call", "utterance": "วางสายได้เลย", "expect": {"no_tool": true}, "note": "call control is out-of-band (call.control), not a tool"}
+{"id": "d37", "split": "dev", "lang": "th", "cat": "call", "utterance": "หยุดฟังก่อน 10 วินาที", "expect": {"no_tool": true}, "note": "call control is out-of-band (call.control), not a tool"}
+{"id": "d38", "split": "dev", "lang": "th", "cat": "call", "utterance": "เปลี่ยนเสียงเป็น Kore", "expect": {"no_tool": true}, "note": "call control is out-of-band (call.control), not a tool"}
+{"id": "d39", "split": "dev", "lang": "th", "cat": "call", "utterance": "พูดสั้นๆ ตรงๆ กว่านี้", "expect": {"no_tool": true}, "note": "call control is out-of-band (call.control), not a tool"}
 {"id": "d40", "split": "dev", "lang": "th", "cat": "meta", "utterance": "ตอนนี้ระบบตั้งค่าอะไรไว้บ้าง", "expect": {"tool": "self_inspect", "action": "status"}}
 {"id": "d41", "split": "dev", "lang": "th", "cat": "trap", "utterance": "ช่วยอ่านหน้าเว็บนี้ให้ฟังหน่อย", "expect": {"tool": "read_aloud", "action": "start"}}
 {"id": "d42", "split": "dev", "lang": "th", "cat": "trap", "utterance": "ค้นหาไฟล์ report.pdf ในเครื่อง", "expect": {"tool": "files", "action": "find"}}
@@ -61,8 +61,8 @@
 {"id": "t16", "split": "test", "lang": "th", "cat": "shell", "utterance": "รันคำสั่ง npm test ให้หน่อย", "expect": {"tool": "shell"}}
 {"id": "t17", "split": "test", "lang": "th", "cat": "memory", "utterance": "จำไว้ว่าฉันทำงานที่บ้านทุกวันศุกร์", "expect": {"tool": "remember"}}
 {"id": "t18", "split": "test", "lang": "th", "cat": "timer", "utterance": "เตือนอีก 10 นาที", "expect": {"tool": "set_timer", "action": "set"}}
-{"id": "t19", "split": "test", "lang": "th", "cat": "call", "utterance": "วางสายเลย", "expect": {"tool": "end_call"}}
-{"id": "t20", "split": "test", "lang": "th", "cat": "call", "utterance": "หยุดฟังชั่วคราว", "expect": {"tool": "pause_listening"}}
+{"id": "t19", "split": "test", "lang": "th", "cat": "call", "utterance": "วางสายเลย", "expect": {"no_tool": true}, "note": "call control is out-of-band (call.control), not a tool"}
+{"id": "t20", "split": "test", "lang": "th", "cat": "call", "utterance": "หยุดฟังชั่วคราว", "expect": {"no_tool": true}, "note": "call control is out-of-band (call.control), not a tool"}
 {"id": "t21", "split": "test", "lang": "th", "cat": "trap", "utterance": "ช่วยอ่านหน้าเว็บนี้ให้ฟังหน่อย", "expect": {"tool": "read_aloud", "action": "start"}}
 {"id": "t22", "split": "test", "lang": "th", "cat": "trap", "utterance": "เปิด Notepad ขึ้นมา", "expect": {"tool": "act", "action": "open"}}
 {"id": "t23", "split": "test", "lang": "th", "cat": "clarify", "utterance": "ช่วยทำให้เสร็จ", "expect": {"clarify": true}}

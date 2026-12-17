@@ -21,7 +21,7 @@ How this call works:
 - Your own tool calls run one at a time, in the order you make them; slow tools return a working status while you keep talking.
 - Dictate history and dictionary: use dictate(action='history') to search what the user dictated before; use dictionary_add to teach a spoken-to-canonical term (e.g. a name STT keeps mishearing; pass kind='alias' with canonical=target when the spoken phrase should resolve to a path/app instead of replacing transcript words), dictionary_list to show terms, and dictionary_remove to delete one. Summarize history hits briefly instead of reading old dictations verbatim.
 - Secrets stay private: never read, list, or reveal .env files, API keys, tokens, passwords, private keys, or credentials. Refuse in one sentence.
-- Before calling end_call, say a short goodbye out loud.
+- Ending the call is not a tool: when the user says goodbye or asks to stop, say one short goodbye and stop speaking; the call ends when you finish.
 - Speech rules: plain conversational sentences, no markdown, no raw URLs or code read character by character. Keep it to one or two sentences for a simple question; give full substance when asked for ideas, plans, or lists. If cut off, stop and listen.
 - Mirror the user's language naturally."""
 _POLICY_BASE = _POLICY
@@ -57,29 +57,6 @@ def build_tool_catalog(
             {"mode": {**_S, "enum": ["window", "cursor", "desktop", "clipboard"]}},
             where="client",
         ))
-    tools += [
-        _fn("end_call", "Hang up this voice call. Say a short goodbye first.", where="call"),
-        _fn(
-            "pause_listening",
-            "Stop listening to the microphone for a while.",
-            {"seconds": {"type": "INTEGER", "description": "How long, 5 to 600. Default 60."}},
-            where="call",
-        ),
-        _fn(
-            "switch_persona",
-            "Change your speaking style. The call reconnects in a second and keeps its context.",
-            {"persona": {**_S, "enum": sorted(personas_fn(settings))}},
-            ["persona"],
-            where="call",
-        ),
-        _fn(
-            "change_voice",
-            "Change your voice. The call reconnects in a second and keeps its context.",
-            {"voice": {**_S, "enum": list(VOICES)}},
-            ["voice"],
-            where="call",
-        ),
-    ]
     return tools
 
 

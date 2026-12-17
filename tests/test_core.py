@@ -42,7 +42,7 @@ def test_session_locks_setup_and_never_returns_the_key(home, core, monkeypatch):
     assert setup["model"] == "models/gemini-4-live"
     assert setup["generationConfig"]["speechConfig"]["voiceConfig"]["prebuiltVoiceConfig"]["voiceName"] == "Kore"
     names = {d["name"] for d in setup["tools"][0]["functionDeclarations"]}
-    assert {"recall_memory", "end_call", "ask_web", "act"} <= names
+    assert {"recall_memory", "ask_web", "act"} <= names
     assert {r["name"] for r in out["tools"]} == names  # every declared tool has a client route
 
 
@@ -368,7 +368,7 @@ def test_the_journal_splits_running_from_finished_and_drops_the_old(home, core):
 
 def test_the_tool_descriptions_name_the_id_they_take(home, core):
     tools = {t["declaration"]["name"]: t["declaration"] for t in core.tool_catalog(core.load_settings())}
-    assert "recall_memory" in tools and "end_call" in tools
+    assert "recall_memory" in tools
 
 
 def test_the_event_log_is_trimmed_when_it_grows(home, core):

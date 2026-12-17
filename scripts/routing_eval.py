@@ -114,7 +114,7 @@ def grade(case: dict, calls: list[dict]) -> dict:
     first = calls[0] if calls else None
     got_tool = first.get("name") if first else None
     got_action = (first.get("args") or {}).get("action") if first else None
-    if exp.get("clarify"):
+    if exp.get("clarify") or exp.get("no_tool"):
         ok = first is None
         return {"ok": ok, "got_tool": got_tool, "got_action": got_action, "kind": "clarify"}
     ok_tool = got_tool == exp["tool"]
