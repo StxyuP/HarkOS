@@ -6,7 +6,6 @@ pub mod callstate;
 #[cfg(feature = "json-support")]
 pub mod contracts;
 #[cfg(feature = "json-support")]
-#[cfg(feature = "json-support")]
 pub mod tools;
 pub mod registry;
 pub mod orb;
@@ -18,8 +17,6 @@ pub mod settings;
 pub mod speech;
 pub mod text;
 pub mod theme;
-#[cfg(target_arch = "wasm32")]
-pub mod wasm;
 
 /// Resolves the `native/contracts` directory that holds the executed-truth fixtures.
 pub fn contracts_dir() -> std::path::PathBuf {

@@ -11,13 +11,12 @@ path = "src/main.rs"
 [lib]
 name = "hark_core"
 path = "src/lib.rs"
-crate-type = ["cdylib", "rlib"]  # cdylib for wasm; rlib keeps native bin/tests working
+crate-type = ["rlib"]
 
 [dependencies]
 serde = { version = "1", features = ["derive"], optional = true }
 serde_json = { version = "1", features = ["preserve_order"], optional = true }
 fancy-regex = "0.14"
-wasm-bindgen = "=0.2.108"  # pinned: must match wasm-bindgen CLI version exactly
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util"], optional = true }
 
 [features]
