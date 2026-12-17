@@ -21,7 +21,7 @@ fn look_declaration_matches_the_python_catalog() {
     let got = tools::catalog().into_iter().find(|d| d["name"] == "look").expect("look");
     let want = json!({
         "name": "look",
-        "description": "See screen or clipboard image (mode=window|cursor|desktop|clipboard). Check screen(action='window') first if vision isn't needed.",
+        "description": "See the screen or clipboard image (mode=window|cursor|desktop|clipboard). Pixels only: to click or type use act, for window/clipboard text use screen.",
         "parameters": {
             "type": "OBJECT",
             "properties": {

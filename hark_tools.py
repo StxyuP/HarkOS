@@ -1217,7 +1217,7 @@ def _register_builtin_desktop_tools() -> None:
         setting="file_tools",
         default_enabled=True,
         group="files",
-        routing_hint="Workspace files. read = show a file's text (path). list = one folder. find = search file NAMES only (pattern). grep = search text inside files. write/undo/mkdir/move = edits.",
+        routing_hint="Workspace files. read = show a file's text (path). list = one folder. find = search file NAMES only. grep = text inside files. write/undo/mkdir/move = edits. Never speaks text aloud (read_aloud does).",
         description="Files. read = show a file's text · list = one folder · find = search file NAMES only · grep = search text inside files · write/undo/mkdir/move = edits.",
         properties={
             "action": {**_S, "enum": ["read", "list", "find", "grep", "write", "undo", "mkdir", "move"]},
@@ -1303,8 +1303,8 @@ def _register_builtin_desktop_tools() -> None:
         default_enabled=True,
         async_reply=True,
         group="web",
-        routing_hint="The browser: the user's real Brave/Chrome/Edge tabs (tab_list, tab_switch, tab_close, tab_new) and the automation page (open, read, click, fill, snapshot). NOT for launching apps — use act(open).",
-        description="Web browser: real tabs (tab_list/tab_switch/tab_close/tab_new) and the automation page (open/read/snapshot/click/fill).",
+        routing_hint="The browser: the user's real Brave/Chrome/Edge tabs (tabs, switch_tab, close_tab, new_tab) and the automation page (open, read, click, fill, snapshot). NOT for launching apps (act open) and NOT for speaking text aloud (read_aloud).",
+        description="Web browser: real tabs (tabs/switch_tab/close_tab/new_tab) and the automation page (open/read/snapshot/click/fill).",
         properties={
             "action": {**_S, "enum": sorted(_VALID_BROWSER_ACTIONS)},
             "url": {**_S},
