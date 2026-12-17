@@ -238,8 +238,19 @@ def test_continuity_memcore_sync_helper(tmp_path: Path):
     captured: list[list[str]] = []
     res = store.sync_to_memcore(d, project="hark-calls", runner=lambda cmd: captured.append(cmd) or "mem-abc123")
     assert res["synced"] is True
-    assert captured and captured[0][0] == "remember"
+    assert res["project"] == "hark-calls"
+    assert captured and captured[0][0] == "save"
     assert "--project" in captured[0]
+    assert "--slug" in captured[0]
+    assert "--content" in captured[0]
+    assert "--type" in captured[0]
+    assert captured[0][captured[0].index("--type") + 1] == "fact"
+
+    # Short content is rejected before the CLI/runner is ever invoked.
+    captured.clear()
+    short = store.sync_to_memcore({"summary": "hi"}, project="hark-calls", runner=lambda cmd: captured.append(cmd) or "mem-abc123")
+    assert short == {"synced": False, "reason": "content_too_short"}
+    assert captured == []
 
 
 # =============================================================================

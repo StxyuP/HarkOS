@@ -7,6 +7,7 @@ atomic, bounded JSONL Call Digests and full Unicode Thai + English search.
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -24,6 +25,20 @@ DEFAULT_MAX_DIGESTS = 200
 _SPLIT_RE = re.compile(r"[\s,.;:!?()\[\]{}\"'/\\|<>+=*&^%$#@~`\-]+", re.UNICODE)
 
 
+def _slug_for(text: str) -> str:
+    """Derive a memcore slug (ASCII [a-z0-9-], 2..48 chars) from *text*.
+
+    Mirrors ``hark_memory._normalize_slug`` without importing it (continuity
+    stays stdlib + ``hark.core.paths`` only): clean to ASCII words joined by
+    ``-``; pure non-ASCII text (e.g. Thai) cleans to nothing, so fall back to
+    a deterministic ``hark-<sha1>`` slug so the same text maps to the same card.
+    """
+    cleaned = re.sub(r"[^a-z0-9]+", "-", str(text or "").strip().lower()).strip("-")
+    cleaned = re.sub(r"-{2,}", "-", cleaned)
+    if len(cleaned) >= 2:
+        return cleaned[:48].rstrip("-") or cleaned
+    digest = hashlib.sha1(str(text or "").strip().encode("utf-8")).hexdigest()[:10]
+    return f"hark-{digest}"
 
 
 def _default_store_path() -> Path:
@@ -250,8 +265,24 @@ class CallContinuityStore:
             body += f" | Open tasks: {', '.join(str(t) for t in tasks[:5])}"
         if files:
             body += f" | Files: {', '.join(str(f) for f in files[:5])}"
+        if len(body.strip()) < 12:
+            return {"synced": False, "reason": "content_too_short"}
 
-        cmd = ["remember", body[:1800], "--project", project, "--type", "note"]
+        # Installed memcore CLI (verified 2026-12-16): no remember/search
+        # subcommands; `save` requires --project/--slug/--type/--when/--content
+        # with type in fact/decision/preference/lesson/rule ('note' invalid).
+        # Brain is NOT passed here: the CLI resolves MEMCORE_BRAIN_DIR itself
+        # (memcore/store.py default_brain_root, cli.py --brain default None),
+        # and this subprocess inherits the environment, so an isolated brain
+        # via MEMCORE_BRAIN_DIR works without a --brain prefix in `cmd`.
+        cmd = [
+            "save",
+            "--project", project,
+            "--slug", _slug_for(body),
+            "--type", "fact",
+            "--when", "when recalling hark call knowledge",
+            "--content", body[:1800],
+        ]
         if runner is not None:
             try:
                 res = runner(cmd)
@@ -267,7 +298,7 @@ class CallContinuityStore:
                 [exe, *cmd],
                 capture_output=True,
                 text=True,
-                timeout=8,
+                timeout=20,
                 stdin=subprocess.DEVNULL,
                 encoding="utf-8",
                 errors="replace",
