@@ -1,0 +1,34 @@
+[package]
+name = "hark-core"
+version = "0.1.0"
+edition = "2021"
+description = "HarkOS native core: contract fixtures seam for the phased migration"
+
+[[bin]]
+name = "hark-core"
+path = "src/main.rs"
+
+[lib]
+name = "hark_core"
+path = "src/lib.rs"
+crate-type = ["cdylib", "rlib"]  # cdylib for wasm; rlib keeps native bin/tests working
+
+[dependencies]
+serde = { version = "1", features = ["derive"], optional = true }
+serde_json = { version = "1", features = ["preserve_order"], optional = true }
+fancy-regex = "0.14"
+wasm-bindgen = "=0.2.108"  # pinned: must match wasm-bindgen CLI version exactly
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util"], optional = true }
+
+[features]
+default = ["json-support", "pipe"]
+json-support = ["dep:serde", "dep:serde_json"]
+# The Named Pipe seam is native-only; the wasm build passes --no-default-features.
+pipe = ["dep:tokio", "json-support"]
+
+[profile.release]
+lto = true
+codegen-units = 1
+opt-level = 3
+debug = false
+incremental = false

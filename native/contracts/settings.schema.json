@@ -1,0 +1,167 @@
+{
+  "source": "executed import of hark/core/settings.py at HEAD eb941c0 (worktree baseline)",
+  "keys": [
+    "model",
+    "voice",
+    "persona",
+    "custom_instructions",
+    "google_search",
+    "system_checks",
+    "readonly_shell",
+    "shell_tools",
+    "mcp_tools",
+    "phone_tools",
+    "readonly_reviewer_model",
+    "turn_detection",
+    "share_chat_context",
+    "voice_approval",
+    "approval_mode",
+    "project_root",
+    "memory_project",
+    "memory_provider",
+    "tool_earcon",
+    "tool_queue",
+    "tool_queue_depth",
+    "call_journal",
+    "journal_project",
+    "journal_window_minutes",
+    "file_tools",
+    "file_edits",
+    "browser_tools",
+    "screen_look",
+    "desktop_tools",
+    "adaptive_endpointing",
+    "brain_mode",
+    "brain_base_url",
+    "brain_model",
+    "brain_api_key",
+    "brain_api_key_env",
+    "fs_access_mode",
+    "orb_skin",
+    "orb_intensity",
+    "vision_crop",
+    "trinity_memcore",
+    "trinity_skill_proof",
+    "trinity_trimtok",
+    "persona_warmth",
+    "persona_pushback",
+    "persona_verbosity",
+    "persona_playfulness",
+    "user_name",
+    "agent_name",
+    "primary_language",
+    "ui_language",
+    "hotkeys_enabled",
+    "hotkey_call",
+    "hotkey_mute",
+    "hotkey_dictate",
+    "hotkey_translate",
+    "hotkey_orb",
+    "hotkey_hud",
+    "hotkey_point_ask",
+    "dictate_default_mode",
+    "translate_target_lang",
+    "dictate_voice",
+    "app_mode",
+    "dictate_restore_clipboard",
+    "tts_voice",
+    "mission_max_steps",
+    "evolution_auto_capture",
+    "orb_floating",
+    "orb_gestures",
+    "deep_think_voice",
+    "visual_widgets_mode",
+    "custom_personas"
+  ],
+  "writable_is_all_default_keys": true,
+  "enum_settings": {
+    "turn_detection": [
+      "patient",
+      "balanced",
+      "snappy"
+    ],
+    "memory_provider": [
+      "auto",
+      "native",
+      "memcore",
+      "off"
+    ],
+    "brain_mode": [
+      "auto",
+      "openai_compat",
+      "gemini"
+    ],
+    "fs_access_mode": [
+      "project",
+      "workspace",
+      "user_home"
+    ],
+    "orb_skin": [
+      "obsidian-mist",
+      "liquid-aurora",
+      "acoustic-rings",
+      "constellation"
+    ],
+    "vision_crop": [
+      "window",
+      "cursor",
+      "desktop"
+    ],
+    "persona_warmth": [
+      "cool",
+      "balanced",
+      "warm"
+    ],
+    "persona_pushback": [
+      "gentle",
+      "candid",
+      "sharp"
+    ],
+    "persona_verbosity": [
+      "terse",
+      "natural",
+      "detailed"
+    ],
+    "persona_playfulness": [
+      "serious",
+      "subtle",
+      "playful"
+    ],
+    "primary_language": [
+      "auto",
+      "th",
+      "en"
+    ],
+    "ui_language": [
+      "th",
+      "en"
+    ],
+    "dictate_default_mode": [
+      "smart",
+      "verbatim",
+      "translate_en",
+      "rewrite"
+    ],
+    "app_mode": [
+      "assistant",
+      "dictate"
+    ],
+    "approval_mode": [
+      "confirm",
+      "yolo"
+    ],
+    "tts_voice": [
+      "auto",
+      "th-TH-PremwadeeNeural",
+      "th-TH-NiwatNeural",
+      "en-US-AriaNeural",
+      "en-US-GuyNeural"
+    ],
+    "visual_widgets_mode": [
+      "off",
+      "on_demand",
+      "smart_auto"
+    ]
+  },
+  "note": "Keys executed from DEFAULT_SETTINGS; trinity_*/evolution keys are HEAD baseline to be dropped during slices."
+}

@@ -1,0 +1,163 @@
+# HarkOS Native Migration Journal
+
+Branch: `feat/native-hybrid` · Worktree: `C:/Users/gugmn/Workspace/hark/hark-native` · Base: `eb941c0`
+
+## Status (2026-12-16)
+
+| Item | State | Evidence |
+|---|---|---|
+| Rust stable MSVC | installed | `rustc 1.100.1`, target `x86_64-pc-windows-msvc` |
+| .NET SDK | installed | `dotnet --list-sdks` → `8.0.428 [C:\Program Files\dotnet\sdk]` |
+| VS2022 BuildTools (VCTools + Win11 SDK 26100 + CMake) | installed | `dd_setup_20261216084610.log` completed; `vswhere` → `C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools`, MSVC `14.44.35207`, WinSDK `10.0.26100.0` |
+| Contract fixtures | present | `native/contracts/` — routes.inventory.json (71 api + 8 static), settings.schema.json (71 keys), catalog.fixture.json (19 tools) |
+| Baseline gate (worktree HEAD) | green (pre-compaction run) | `scripts/test.py --no-deps` 3/3 — re-run required before first commit |
+
+## Drift / notes
+
+- Worktree lives *inside* the main checkout (`hark/hark-native`), not beside it — `git worktree add` relative-path artifact. Registered correctly; keep, do not move mid-flight.
+- `docs/*` is gitignored (`.gitignore:17`) — migration artifacts go under `native/` so they are trackable and committable.
+- `C:` free space dropped 9.0G → 3.0G during VS install. Disk headroom is a preflight item, not an afterthought.
+
+## Skill-upgrade lessons (candidates)
+
+1. **winget elevated via `Start-Process -Verb RunAs` on the WindowsApps alias fails `0x8a150002` with no install log.** Fix that worked: download the bootstrapper (`vs_BuildTools.exe`) directly from the manifest URL, verify SHA256 against winget's published hash, then run elevated.
+2. **`Start-Process -ArgumentList` as one string breaks on paths with spaces/quotes.** Use an array.
+3. **VS installer outlives the 600s foreground cap.** Launch, then poll `dd_setup_*.log` + `tasklist` — never kill mid-install, never re-run.
+4. **`git worktree add <relative>` from inside a repo nests the tree inside the checkout.** Pass an absolute sibling path.
+5. **Preflight disk before toolchain installs** (`df -h /c`); VS workloads can consume several GB.
+
+## Phase 0 seam
+
+`HarkOS.Tests` console self-check reads `native/contracts/*.json` through `HarkOS.Core` loaders and asserts executed-truth literals (71 api routes, 8 static, 19 tools, 71 settings keys, writable == all keys). RED first (loader missing), then GREEN. `HarkOS.App` (WinUI 3) is created only after BuildTools verify — no empty project shells before their toolchain exists.
+
+## Phase 1 — WinUI 3 unpackaged tracer (2026-12-16)
+
+| Item | State | Evidence |
+|---|---|---|
+| `HarkOS.App` project | built | `dotnet build native/HarkOS.App/HarkOS.App.csproj -p:Platform=x64` → `Build succeeded. 0 Warning(s) 0 Error(s)` (77s) |
+| Packages | pinned | `Microsoft.WindowsAppSDK 1.8.260317003` + `Microsoft.Windows.SDK.BuildTools 10.0.26100.4654` (NU1605 if lower) |
+| Target | unpackaged | `net8.0-windows10.0.19041.0`, `WindowsPackageType=None`, `win-x64`, `app.manifest` asInvoker |
+| Output | present | `bin/x64/Debug/.../win-x64/HarkOS.App.exe` 149K, folder 38M (framework-dependent) |
+| Smoke | alive 8s | launched, still running at 8s, killed cleanly; no `HarkOS` left in `tasklist` |
+| Shell seam | green | `ShellModel` (6 views + 5 floating specs) via `HarkOS.Tests` 10/10 PASS |
+| Python gate | green | `scripts/test.py --no-deps` → `3/3 gates passed` |
+
+Seam decision: `HarkOS.Core.ShellModel` is the tested seam (pure logic from contracts + Tauri window specs); `MainWindow` only seeds `NavigationView` from it. No Python/Tauri wired yet — floating windows (orb/hud/dictate/lasso/quickpill) stay specs until their slices land. Nothing old deleted in Phase 1.
+
+## Skill-upgrade lessons (Phase 1 additions)
+
+6. **Pin `Microsoft.Windows.SDK.BuildTools` at or above the WindowsAppSDK transitive floor.** App SDK 1.8 (`1.8.260317003` → Base `1.8.251216001`) requires `>= 10.0.26100.4654`; pinning `10.0.26100.1742` fails restore with `NU1605` before any compile.
+7. **GUI smoke needs a timeout harness.** Launch in background, assert alive after a few seconds, kill explicitly — a bare foreground launch hangs the turn.
+
+## Phase 1.5 — Named Pipe seam (2026-12-16)
+
+| Item | State | Evidence |
+|---|---|---|
+| `native/hark-core/src/pipe.rs` | built | framing: 4-byte LE length + one JSON object; `v`/`id`/`method`/`params` in, `ok`/`result`/`error` out |
+| Version handshake | loud | a `v` mismatch or unknown method is answered `ok:false` with a reason, never a silent close |
+| Concurrency | fixed | next instance is created *before* the current one is handled; the first attempt failed `round_trip_over_a_real_pipe` with `All pipe instances are busy` (OS 231) |
+| Native-only | proven | behind the `pipe` feature; `build_wasm.py` passes `--no-default-features` and the bundle is still 1,479,622 B |
+| Rust tests | green | `cargo test --release` → 65 passed, `RUST_EXIT=0` (incl. 5 in `tests/pipe.rs`) |
+| Cross-language | proven | PowerShell client over the real pipe: `core.ping` ok, `contracts.routes` api=71 tools=19, unknown method answered with its reason |
+| `hark-core --serve` | built | opens `\.\pipe\hark-core-v1`; no-arg mode still prints `CONTRACTS OK` |
+| Python gate | green | `scripts/test.py --no-deps` → `3/3 gates passed` |
+
+Seam decision: the shell talks to Rust over the versioned pipe only — never to Python. The protocol was proven from a PowerShell client *before* any C# was written against it, so a framing mistake surfaces in a throwaway script rather than in the WinUI shell.
+
+### Known divergence to carry into the audio slice
+
+`resample` in `native/hark-core/src/audio.rs` returns an empty buffer where JS throws. Probed by evaluating the real `harkResample` from `src/engine/01_utils.js:259-278`:
+
+| input | from | to | JS | Rust |
+|---|---|---|---|---|
+| non-empty | 0 | 16000 | **RangeError: Invalid typed array length: Infinity** | empty, no error |
+| non-empty | 16000 | 0 | OK, length 0 | OK, length 0 |
+| empty | 0 | 16000 | OK, length 0 | OK, length 0 |
+| non-empty | 0 | 0 | OK, length 3 | OK, length 3 |
+
+Only the first row diverges. The browser caller is `src/engine/05_audio_store.js:134` (`fromRate = micCtx.sampleRate`, `toRate = GL_INPUT_RATE`, a constant), so `toRate=0` is unreachable; `fromRate=0` needs a device reporting a 0 Hz rate. On WASAPI that would mean audio vanishing with no diagnostic, so the audio slice must surface it itself — it cannot rely on this function failing loudly. Pinned by `resample_zero_rates_pin_the_known_js_divergence` in `tests/audio.rs`; signature deliberately left alone, since the caller and its error strategy only exist once WASAPI lands.
+
+## Skill-upgrade lessons (Phase 1.5 additions)
+
+8. **A gate can pass on a stale artifact.** Deleting `wasm.rs` + `build_wasm.py` left the Python gate at `3/3` because the 14:08 bundle was still on disk; hiding `out-wasm/` turned the same command into `exit 2`. When a build input is removed, invalidate its artifacts and re-run the gate before believing it.
+9. **Never read a build through `tail`.** `enable_all().expect(..)` was a type error and the build failed, but `| tail -4` dropped the error and the turn continued as if it had succeeded. Run the build bare and read its exit code.
+10. **Prove a claimed JS behaviour by executing the real source.** The `fromRate=0` RangeError was a guess until a probe extracted the function from `01_utils.js` and ran it; that probe also showed the `both=0` equal-rate row, which reasoning alone had missed.
+
+## Phase 2 — IPC seam proven both ways (2026-12-16)
+
+Rust `hark-core --serve` and C# `HarkCorePipeClient` now talk over `\\.\pipe\hark-core-v1`.
+`HarkOS.Tests` spawns the core itself, asserts over the real pipe, kills it: 26 assertions,
+ALL PASS, exit 0. Protocol is language-agnostic, checked from PowerShell and from C#.
+
+| Item | State | Evidence |
+|---|---|---|
+| Rust pipe server | 5/5 | `cargo test --release --test pipe`, incl. a real round trip |
+| C# client | 26 assertions | `HarkOS.Tests.exe` -> `ALL PASS`, exit 0 (re-run by hand) |
+| Rust suite | green | `cargo test --release` -> RUST_EXIT=0 |
+| wasm bundle | unchanged | 1,479,622 B; `pipe` stays behind its feature |
+| Python gate | green | `scripts/test.py --no-deps` -> 3/3 |
+
+## Baseline of the CURRENT app — measured, but HALF complete
+
+Re-measured independently rather than taken from the subagent's report.
+
+| Metric | Subagent | Re-measured | Verdict |
+|---|---|---|---|
+| Idle RAM @15s | 39.39 MB | 39.20 MB | matches (0.5%) |
+| Idle RAM @45s | 39.43 MB | 39.24 MB | matches |
+| Cold start (median) | 1121.1 ms | 1178.8 ms | within 5%, wider spread |
+| Cold start range | 1089-1150 ms | 1087-1765 ms | spread is real, not build load |
+| Child processes | none | none | confirmed |
+
+**This is `hark_serve.py` alone, not the shipping app.** `desktop/src-tauri` exists but has no
+`target/` and no built `.exe`, so the Tauri + WebView2 half could not be measured; the ~87 MB of
+`msedgewebview2.exe` on the box descends from `SearchHost.exe`, not from hark. No "native is
+lighter" claim can be made until the current shell is built and measured.
+
+Status route correction: the brief assumed `/status`; it is mounted at
+`/api/plugins/hark/status` (`hark_api.py:94` plus the plugin prefix). `/status` and `/api/status`
+both return 404.
+
+## Skill-upgrade lessons (Phase 2 additions)
+
+11. **A subagent's summary is a self-report.** The C# agent reported `ALL PASS`; it was true, but
+    only re-running `HarkOS.Tests.exe` by hand made it evidence. Re-measure any number that will
+    be used as a baseline.
+12. **A baseline that omits the part being replaced is not a baseline.** Measuring only the Python
+    server and calling it "the current app" would have produced a flattering but meaningless
+    before/after.
+
+## Phase 3 — Registry middleware port (2026-12-16)
+
+| Item | State | Evidence |
+|---|---|---|
+| `native/hark-core/src/registry.rs` | integrated | 1,596 LOC after rustfmt; Python contract `hark/tools/registry.py`; pure core logic with injected secret/policy/clock/approval/progress/scope/trimtok seams |
+| `native/hark-core/tests/registry.rs` | integrated | 2,741 LOC after rustfmt; executed-truth tests imported from standalone scratch crate |
+| `serde_json` insertion order | enabled | `Cargo.toml` uses `preserve_order`; lock adds `indexmap`, `equivalent`, `hashbrown`, `foldhash` |
+| Rust full suite | green | `cargo test -q` with xwin CRT/SDK + Rust LLD: all 12 test binaries passed; `registry` 43/43 |
+| Hark standalone gate | green | `python scripts/test.py --no-deps`: 886 passed, 110 skipped; all 3/3 gates passed |
+| Rust formatting | green | `rustfmt --edition 2021 --check native/hark-core/src/registry.rs native/hark-core/tests/registry.rs` |
+| Windows build support | scratch only | `xwin 0.10.0`, x86_64 desktop CRT+SDK, 308.97 MiB estimated installed; no Visual Studio instance installed |
+| Production caller switch | **not done** | `hark/tools/registry.py` remains imported by `hark/tools/__init__.py`, web_search.py, tool_dispatch.py, browser_dispatch.py, desktop_local.py, desktop_launcher.py, api/telemetry.py, and agent/runner.py |
+| Native pipe tool dispatch | **not wired** | `native/hark-core/src/pipe.rs:56-110` exposes `core.ping` and `contracts.*`; it has no registry/tool method |
+
+**No Python was deleted.** The registry port is verified and compiled inside hark-core, but the
+native shell cannot replace the Python tool pipeline until there is a parity-tested dispatch seam
+and all production callers switch. `desktop/src-tauri/src/lib.rs:129-178` still starts
+`hark-engine.exe` (the Python backend). Removing the module now would break imports.
+
+**Toolchain correction:** the Windows SDK bootstrapper unexpectedly installed Visual Studio Build
+Tools despite an SDK-only feature request. That Build Tools instance was removed; `vswhere` then
+reported `[]`, and the SDK installer rollback removed the SDK too. xwin was used instead, entirely
+under scratch. xwin's symlink step failed with Windows error 1314; rerunning with
+`--disable-symlinks` still failed, but supplied the needed CRT/SDK files in scratch. Cargo tests
+passed with `rust-lld.exe` and those files; no Visual Studio install remains.
+
+## Decision — WinUI 3 / C# shell dropped (2026-12-17)
+
+The target app is Tauri (Rust shell) + `hark-core` (Rust), so the C#
+`HarkOS.App` / `HarkOS.Core` / `HarkOS.Tests` projects and `global.json` are removed.
+The shell decision is final: one language for shell and core, linked in-process;
+the pipe stays as a test seam only. The Phase 0-2 C# work is kept in git history.
+Contracts under `native/contracts/` stay as migration fixtures until the web
+routes are formally retired; the route inventory is now a delete-list, not a target.

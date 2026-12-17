@@ -1,0 +1,184 @@
+//! Versioned Named Pipe server — the only channel the WinUI shell talks to.
+//!
+//! Framing: 4-byte little-endian length, then one JSON object.
+//! Request  `{ "v": 1, "id": <u64>, "method": "<name>", "params": {…} }`
+//! Response `{ "v": 1, "id": <u64>, "ok": true,  "result": {…} }`
+//!          `{ "v": 1, "id": <u64>, "ok": false, "error": "<text>" }`
+//!
+//! A version mismatch is answered with `ok: false` rather than a silent close,
+//! so a stale shell learns why it is talking to the wrong core.
+
+use std::io;
+
+use serde::{Deserialize, Serialize};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::windows::named_pipe::{ClientOptions, NamedPipeServer, ServerOptions};
+
+/// Pipe the shell connects to; the `-v1` suffix is the protocol version.
+pub const PIPE_NAME: &str = r"\\.\pipe\hark-core-v1";
+
+/// Protocol version both sides must agree on.
+pub const PROTOCOL_VERSION: u32 = 1;
+
+/// Largest frame accepted. A longer one is a framing error, not a slow client.
+const MAX_FRAME: usize = 8 * 1024 * 1024;
+
+#[derive(Debug, Deserialize)]
+pub struct Request {
+    pub v: u32,
+    pub id: u64,
+    pub method: String,
+    #[serde(default)]
+    pub params: serde_json::Value,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Response {
+    pub v: u32,
+    pub id: u64,
+    pub ok: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub result: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+impl Response {
+    fn ok(id: u64, result: serde_json::Value) -> Self {
+        Self { v: PROTOCOL_VERSION, id, ok: true, result: Some(result), error: None }
+    }
+
+    fn err(id: u64, error: impl Into<String>) -> Self {
+        Self { v: PROTOCOL_VERSION, id, ok: false, result: None, error: Some(error.into()) }
+    }
+}
+
+/// Routes one request. Every failure carries its reason; nothing returns a bare default.
+pub fn dispatch(req: &Request) -> Response {
+    if req.v != PROTOCOL_VERSION {
+        return Response::err(
+            req.id,
+            format!("protocol v{} unsupported, core speaks v{PROTOCOL_VERSION}", req.v),
+        );
+    }
+    let dir = crate::contracts_dir();
+    match req.method.as_str() {
+        "core.ping" => Response::ok(
+            req.id,
+            serde_json::json!({
+                "pong": true,
+                "protocol": PROTOCOL_VERSION,
+                "contracts_dir": dir.display().to_string(),
+            }),
+        ),
+        "contracts.routes" => match crate::contracts::load_routes(&dir) {
+            Ok(r) => Response::ok(
+                req.id,
+                serde_json::json!({
+                    "api_count": r.api_count,
+                    "static_count": r.static_count,
+                    "total_count": r.total_count,
+                    "api_routes": r.api_routes,
+                    "static_routes": r.static_routes,
+                    "tool_count": r.tool_count,
+                    "tools": r.tools,
+                }),
+            ),
+            Err(e) => Response::err(req.id, e.to_string()),
+        },
+        "contracts.settings" => match crate::contracts::load_settings(&dir) {
+            Ok(s) => Response::ok(
+                req.id,
+                serde_json::json!({
+                    "keys": s.keys,
+                    "writable_is_all_default_keys": s.writable_is_all_default_keys,
+                    "enum_settings": s.enum_settings,
+                }),
+            ),
+            Err(e) => Response::err(req.id, e.to_string()),
+        },
+        "contracts.catalog" => match crate::contracts::load_catalog(&dir) {
+            Ok(c) => Response::ok(
+                req.id,
+                serde_json::json!({
+                    "tool_count": c.tool_count,
+                    "route_count": c.route_count,
+                }),
+            ),
+            Err(e) => Response::err(req.id, e.to_string()),
+        },
+        other => Response::err(req.id, format!("unknown method: {other}")),
+    }
+}
+
+async fn read_frame<R: AsyncReadExt + Unpin>(r: &mut R) -> io::Result<Vec<u8>> {
+    let mut len = [0u8; 4];
+    r.read_exact(&mut len).await?;
+    let n = u32::from_le_bytes(len) as usize;
+    if n > MAX_FRAME {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("frame of {n} bytes exceeds the {MAX_FRAME}-byte limit"),
+        ));
+    }
+    let mut body = vec![0u8; n];
+    r.read_exact(&mut body).await?;
+    Ok(body)
+}
+
+async fn write_frame<W: AsyncWriteExt + Unpin>(w: &mut W, body: &[u8]) -> io::Result<()> {
+    w.write_all(&(body.len() as u32).to_le_bytes()).await?;
+    w.write_all(body).await?;
+    w.flush().await
+}
+
+async fn handle(mut server: NamedPipeServer) -> io::Result<()> {
+    loop {
+        let body = match read_frame(&mut server).await {
+            Ok(b) => b,
+            // A closed pipe is how a client normally leaves; not an error.
+            Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => return Ok(()),
+            Err(e) => return Err(e),
+        };
+        let response = match serde_json::from_slice::<Request>(&body) {
+            Ok(req) => dispatch(&req),
+            Err(e) => Response::err(0, format!("bad request frame: {e}")),
+        };
+        let out = serde_json::to_vec(&response).map_err(io::Error::other)?;
+        write_frame(&mut server, &out).await?;
+    }
+}
+
+/// Serves until the process is killed.
+///
+/// The next instance is created *before* the current one is handled, so a client
+/// arriving mid-conversation finds a free instance instead of ERROR_PIPE_BUSY.
+pub async fn serve() -> io::Result<()> {
+    let mut next = ServerOptions::new().first_pipe_instance(true).create(PIPE_NAME)?;
+    loop {
+        next.connect().await?;
+        let current = next;
+        // Created while `current` is still serving, so there is always one free instance.
+        next = ServerOptions::new().first_pipe_instance(false).create(PIPE_NAME)?;
+        tokio::spawn(async move {
+            if let Err(e) = handle(current).await {
+                eprintln!("pipe connection ended: {e}");
+            }
+        });
+    }
+}
+
+/// One request/response round trip, used by the tests and by tooling.
+pub async fn call(method: &str, params: serde_json::Value) -> io::Result<Response> {
+    let mut client = ClientOptions::new().open(PIPE_NAME)?;
+    let req = serde_json::json!({
+        "v": PROTOCOL_VERSION,
+        "id": 1,
+        "method": method,
+        "params": params,
+    });
+    let body = serde_json::to_vec(&req).map_err(io::Error::other)?;
+    write_frame(&mut client, &body).await?;
+    let resp = read_frame(&mut client).await?;
+    serde_json::from_slice(&resp).map_err(io::Error::other)
+}
