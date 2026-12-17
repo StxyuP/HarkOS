@@ -177,9 +177,13 @@ Ported (Rust handler + unit tests, declaration/hint untouched → parity 13/13):
 | set_timer | set, list, cancel | watch |
 | shell | run (argv/timeout/cap/classify/secret guard) | — |
 | dictate | dictionary_add/list/remove, history | — |
+| remember | append (memories.jsonl) | — |
+| recall_memory | token + substring recall | — |
+| read_aloud | start/resume/next/previous/status/list/stop (+ SAPI) | — |
+| screen | time, window, list_windows, ui, clipboard, downloads | clip_history, system |
 
-In flight (delegation deleg_1430af52): remember, recall_memory, clarify,
-read_aloud, screen (time/window/list_windows/ui/clipboard).
+Not a tool: `clarify` exists only as a routing-eval category (expected "ask, no
+tool call"), there is no clarify ToolSpec in hark_tools.py — dropped from the list.
 Not started: act, look, browser, ask_web.
 
 Host pitfall: `std::env::temp_dir()` is not writable from the cargo test binary on
