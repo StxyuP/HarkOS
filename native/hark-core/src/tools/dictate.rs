@@ -381,10 +381,17 @@ impl Tool for Dictate {
             "dictionary_add" => {
                 let spoken = str_arg(args, "spoken").trim().to_string();
                 let canonical = str_arg(args, "canonical").trim().to_string();
-                if spoken.is_empty() || canonical.is_empty() {
-                    return Err(
-                        "spoken and canonical are required to teach a dictionary term.".to_string(),
-                    );
+                if spoken.is_empty() {
+                    return Ok(json!({
+                        "error": "dictionary_add requires spoken term.",
+                        "code": "invalid_arg", "tool": "dictate"
+                    }));
+                }
+                if canonical.is_empty() {
+                    return Ok(json!({
+                        "error": "dictionary_add requires canonical term.",
+                        "code": "invalid_arg", "tool": "dictate"
+                    }));
                 }
                 let kind_raw = str_arg(args, "kind");
                 let kind = if kind_raw.trim().is_empty() {
@@ -397,7 +404,10 @@ impl Tool for Dictate {
             "dictionary_remove" => {
                 let spoken = str_arg(args, "spoken").trim().to_string();
                 if spoken.is_empty() {
-                    return Err("spoken is required to remove a dictionary term.".to_string());
+                    return Ok(json!({
+                        "error": "dictionary_remove requires spoken term.",
+                        "code": "invalid_arg", "tool": "dictate"
+                    }));
                 }
                 remove_term(&dictionary_path(), &spoken)
             }
@@ -518,13 +528,15 @@ mod tests {
     #[test]
     fn call_validates_arguments_before_touching_storage() {
         let tool = Dictate;
-        let err = tool
+        let out = tool
             .call(&json!({"action": "dictionary_add", "spoken": "  "}))
-            .unwrap_err();
-        assert!(err.contains("spoken and canonical are required"), "{err}");
+            .expect("validation payload");
+        assert_eq!(out["error"], "dictionary_add requires spoken term.");
 
-        let err = tool.call(&json!({"action": "dictionary_remove"})).unwrap_err();
-        assert!(err.contains("spoken is required"), "{err}");
+        let out = tool
+            .call(&json!({"action": "dictionary_remove"}))
+            .expect("validation payload");
+        assert_eq!(out["error"], "dictionary_remove requires spoken term.");
 
         let out = tool.call(&json!({"action": "nope"})).expect("validation payload");
         assert_eq!(out["code"], "invalid_arg");

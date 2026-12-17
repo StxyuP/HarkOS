@@ -173,20 +173,21 @@ impl Tool for Browser {
                 Ok(run_action("drag", drag_impl(ref_index, target_index)))
             }
             "press" => {
+                // Python's validate checks the ref first, then the key.
+                let ref_raw = args.get("ref");
+                if ref_raw.map(|v| v.is_null()).unwrap_or(true)
+                    || ref_raw.and_then(|v| v.as_str()) == Some("")
+                {
+                    return Ok(missing_ref_error("press"));
+                }
+                let Some(ref_index) = int_arg(ref_raw) else {
+                    return Ok(int_arg_error("ref"));
+                };
                 let key = or_empty(args, "key").trim().to_string();
                 if key.is_empty() {
                     return Ok(json!({"error": "key is required for press, for example 'Enter' or 'Escape'."}));
                 }
-                let mut ref_index: Option<i64> = None;
-                if let Some(v) = args.get("ref") {
-                    if !v.is_null() && v.as_str() != Some("") {
-                        match int_arg(Some(v)) {
-                            Some(i) => ref_index = Some(i),
-                            None => return Ok(int_arg_error("ref")),
-                        }
-                    }
-                }
-                Ok(run_action("press", press_impl(&key, ref_index)))
+                Ok(run_action("press", press_impl(&key, Some(ref_index))))
             }
             // Detach only: forget the active tab and snapshot; never close the user's browser.
             "close" => Ok(close_impl()),
@@ -3779,9 +3780,10 @@ mod tests {
         );
         let out = Browser.call(&json!({"action": "drag", "ref": "x", "target_ref": 2})).unwrap();
         assert_eq!(out["code"], "invalid_arg");
+        // Python validates ref before key for press (differential harness caught this).
         assert_eq!(
             Browser.call(&json!({"action": "press"})).unwrap()["error"],
-            "key is required for press, for example 'Enter' or 'Escape'."
+            "browser press requires ref from the latest snapshot."
         );
         let out = Browser.call(&json!({"action": "press", "key": "Enter", "ref": "x"})).unwrap();
         assert_eq!(out["code"], "invalid_arg");

@@ -109,6 +109,31 @@ case("browser.click without ref", "browser", {"action": "click"},
 case("act.invalid action", "act", {"action": "bogus"},
      lambda p, r: p.get("error") == r.get("error"))
 
+case("shell.echo stdout", "shell", {"command": "echo parity-ok"},
+     lambda p, r: "parity-ok" in p.get("stdout", "") and "parity-ok" in r.get("stdout", ""))
+
+case("browser.press without ref", "browser", {"action": "press"},
+     lambda p, r: p.get("error") == r.get("error"))
+
+case("browser.open bad scheme", "browser", {"action": "open", "url": "ftp://x"},
+     lambda p, r: p.get("error") == r.get("error"))
+
+case("self_inspect.configure forbidden", "self_inspect",
+     {"action": "configure", "key": "secret", "value": "x"},
+     lambda p, r: p.get("error") == r.get("error"))
+
+case("ask_web.missing arg", "ask_web", {},
+     lambda p, r: p.get("error") == r.get("error"))
+
+case("act.click without target", "act", {"action": "click"},
+     lambda p, r: p.get("error") == r.get("error"))
+
+case("files.write missing path", "files", {"action": "write"},
+     lambda p, r: p.get("error") == r.get("error"))
+
+case("dictate.dictionary_add missing", "dictate", {"action": "dictionary_add"},
+     lambda p, r: p.get("error") == r.get("error"))
+
 
 def main() -> int:
     if not EXE.exists():
