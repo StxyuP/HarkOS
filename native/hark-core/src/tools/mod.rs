@@ -26,6 +26,23 @@ pub trait Tool: Send + Sync {
     fn declaration(&self) -> Value;
     /// The one-line hint the policy prompt shows the model.
     fn routing_hint(&self) -> &'static str;
+
+    /// Run one call. A tool whose handler is not ported yet says so instead of
+    /// returning a silent default.
+    fn call(&self, _args: &Value) -> Result<Value, String> {
+        Err(format!("{}: handler not ported yet", self.name()))
+    }
+}
+
+/// Dispatch one tool call by name. Unknown names list what exists.
+pub fn dispatch(name: &str, args: &Value) -> Result<Value, String> {
+    for tool in all() {
+        if tool.name() == name {
+            return tool.call(args);
+        }
+    }
+    let names: Vec<&str> = all().iter().map(|t| t.name()).collect();
+    Err(format!("unknown tool: {name}. Known: {}", names.join(", ")))
 }
 
 /// Every registered tool, in catalog order (same order the Python catalog emits).

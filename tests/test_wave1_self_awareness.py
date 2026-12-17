@@ -37,3 +37,12 @@ def test_live_self_manifest_compact_and_lists_workspace(tmp_path: Path):
     assert len(text) <= 880
     assert "memcore" in text and "hark" in text and ".hidden" not in text
     assert "9/10" in text and "bsk_live" in text
+
+
+def test_self_inspect_status_runs_against_the_live_core():
+    """Regression: after the mission runner was removed the status path still
+    referenced active_missions and raised NameError."""
+    from hark.tools.self_inspect import run_self_inspect
+    out = run_self_inspect({"action": "status"})
+    assert out.get("status") == "ok", out
+    assert "active_tools" in out and "active_missions" not in out

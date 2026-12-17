@@ -274,7 +274,6 @@ def run_self_inspect(args: dict[str, Any], _context: Optional[dict[str, Any]] = 
         "workspace_projects": list_workspace_projects(workspace_root),
         "active_tools": active_tools,
         "disabled_tools": [{"tool": n, "setting": s} for n, s in disabled_tools],
-        "active_missions": len(active_missions),
         "pending_approvals": len(pending_approvals),
         "latency": latency,
     }

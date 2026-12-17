@@ -38,3 +38,21 @@ fn catalog_chars_is_reported_and_small() {
     let chars = tools::catalog_chars();
     assert!(chars > 5_000 && chars < 9_000, "catalog chars {chars}");
 }
+
+#[test]
+fn dispatch_runs_the_ported_self_inspect_status() {
+    let out = tools::dispatch("self_inspect", &json!({"action": "status"})).expect("status");
+    assert_eq!(out["status"], "ok");
+    assert_eq!(out["core"], "hark-core");
+    assert_eq!(out["tools"], 13);
+    assert!(out["catalog_chars"].as_u64().unwrap() > 5_000);
+}
+
+#[test]
+fn dispatch_reports_unported_handlers_instead_of_defaulting() {
+    let err = tools::dispatch("act", &json!({"action": "click"})).unwrap_err();
+    assert!(err.contains("not ported yet"), "{err}");
+    let err2 = tools::dispatch("nope", &json!({})).unwrap_err();
+    assert!(err2.contains("unknown tool: nope"), "{err2}");
+    assert!(err2.contains("self_inspect"), "{err2}");
+}
