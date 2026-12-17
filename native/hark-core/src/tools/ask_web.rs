@@ -22,14 +22,13 @@
 //!   `via` is `"search"`, sources are the top three result URLs, as in Python).
 
 use super::Tool;
+use super::ps_bridge;
 use serde_json::{json, Value};
-use std::fs;
 use std::io::Read;
+use std::fs;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, ToSocketAddrs};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 /// Per-page text/HTML cap (Python `_READER_MAX_BYTES`).
 const READER_MAX_BYTES: usize = 1_500_000;
@@ -965,184 +964,17 @@ fn read_capped(path: &Path, max: usize) -> Result<Vec<u8>, String> {
     Ok(buf)
 }
 
-/// Windows PowerShell 5.1 writes stdout in the console code page (CP874 here), which
-/// turns Thai UI labels into replacement characters, so the child is told to emit UTF-8.
-const PS_UTF8_PREAMBLE: &str = "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)\n$OutputEncoding = [System.Text.UTF8Encoding]::new($false)\n";
-
-/// `param()` must stay the script's first statement, so the encoding lines go right
-/// after it (or at the top when the script has no param block).
-fn with_utf8_preamble(script_body: &str) -> String {
-    let stripped = script_body.trim_start();
-    if stripped.starts_with("param") {
-        let lead_len = script_body.len() - stripped.len();
-        let lead = &script_body[..lead_len];
-        match stripped.find('\n') {
-            Some(i) => format!(
-                "{}{}\n{}{}",
-                lead,
-                &stripped[..i],
-                PS_UTF8_PREAMBLE,
-                &stripped[i + 1..]
-            ),
-            None => format!("{}{}\n{}", lead, stripped, PS_UTF8_PREAMBLE),
-        }
-    } else {
-        format!("{}{}", PS_UTF8_PREAMBLE, script_body)
-    }
-}
-
-/// Parse the last stdout line as JSON (PowerShell emits one JSON line after any noise).
-fn parse_last_json_line(raw: &str) -> Result<Value, String> {
-    let raw = raw.trim();
-    let last = raw.lines().last().unwrap_or("").trim();
-    match serde_json::from_str::<Value>(last) {
-        Ok(v) => Ok(v),
-        Err(_) => Err(cap_chars(raw, 400)),
-    }
-}
-
-fn unique_scratch_name() -> String {
-    static N: AtomicU64 = AtomicU64::new(0);
-    let n = N.fetch_add(1, Ordering::Relaxed);
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    format!("hark-askweb-{}-{}-{}", std::process::id(), n, nanos)
-}
-
-/// Bases tried in order: `HARK_PS_TMP`, the OS temp dir, then the crate's `target/tmp`
-/// (this host's system temp dir refuses directory creation from the cargo test binary).
-fn scratch_candidates() -> Vec<PathBuf> {
-    let mut bases: Vec<PathBuf> = Vec::new();
-    if let Some(v) = std::env::var_os("HARK_PS_TMP") {
-        if !v.is_empty() {
-            bases.push(PathBuf::from(v));
-        }
-    }
-    bases.push(std::env::temp_dir());
-    bases.push(
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("target")
-            .join("tmp"),
-    );
-    bases
-}
-
 fn make_scratch_dir() -> Result<PathBuf, String> {
-    let name = unique_scratch_name();
-    let mut last_err = String::new();
-    for base in scratch_candidates() {
-        let dir = base.join(&name);
-        match fs::create_dir_all(&dir) {
-            Ok(()) => return Ok(dir),
-            Err(e) => last_err = e.to_string(),
-        }
-    }
-    Err(format!(
-        "PowerShell launch failed: could not create scratch dir: {last_err}"
-    ))
+    ps_bridge::make_scratch_dir("hark-askweb")
 }
 
-struct PsRun {
-    stdout: String,
-    stderr: String,
-}
-
-/// Spawn the process hidden, read both pipes on threads so a grandchild holding a pipe
-/// cannot block the caller past the deadline, and kill it on timeout.
-fn run_ps_process(argv: &[String], timeout_s: f64, temp_dir: Option<&Path>) -> Result<PsRun, String> {
-    let mut cmd = Command::new(&argv[0]);
-    cmd.args(&argv[1..])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    if let Some(dir) = temp_dir {
-        // Point the child's %TEMP% at our writable scratch dir: this host's system
-        // temp dir can refuse writes from the cargo test binary / spawned children.
-        cmd.env("TEMP", dir).env("TMP", dir);
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| format!("PowerShell launch failed: {e}"))?;
-    let stdout_pipe = child.stdout.take();
-    let stderr_pipe = child.stderr.take();
-    let out_handle = std::thread::spawn(move || {
-        let mut buf = Vec::new();
-        if let Some(mut pipe) = stdout_pipe {
-            let _ = pipe.read_to_end(&mut buf);
-        }
-        buf
-    });
-    let err_handle = std::thread::spawn(move || {
-        let mut buf = Vec::new();
-        if let Some(mut pipe) = stderr_pipe {
-            let _ = pipe.read_to_end(&mut buf);
-        }
-        buf
-    });
-    let deadline = Instant::now() + Duration::from_secs_f64(timeout_s.max(0.0));
-    loop {
-        match child.try_wait() {
-            Ok(Some(_)) => break,
-            Ok(None) => {
-                if Instant::now() >= deadline {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return Err(format!("PowerShell timed out after {:.0}s", timeout_s));
-                }
-                std::thread::sleep(Duration::from_millis(10));
-            }
-            Err(e) => return Err(format!("PowerShell launch failed: {e}")),
-        }
-    }
-    let out = out_handle.join().unwrap_or_default();
-    let err = err_handle.join().unwrap_or_default();
-    Ok(PsRun {
-        stdout: String::from_utf8_lossy(&out).into_owned(),
-        stderr: String::from_utf8_lossy(&err).into_owned(),
-    })
-}
-
-/// Write the script + JSON payload into `dir`, run it hidden, parse the JSON line.
-fn ps_file_in(dir: &Path, script_body: &str, payload: &Value, timeout: f64) -> Result<Value, String> {
-    let ps1 = dir.join("run.ps1");
-    let argf = dir.join("args.json");
-    let text = with_utf8_preamble(script_body);
-    let mut bytes = Vec::with_capacity(text.len() + 3);
-    bytes.extend_from_slice(&[0xEF, 0xBB, 0xBF]); // utf-8-sig, as Python writes it
-    bytes.extend_from_slice(text.as_bytes());
-    fs::write(&ps1, bytes).map_err(|e| format!("PowerShell launch failed: {e}"))?;
-    let args_json =
-        serde_json::to_string(payload).map_err(|e| format!("PowerShell launch failed: {e}"))?;
-    fs::write(&argf, args_json.as_bytes()).map_err(|e| format!("PowerShell launch failed: {e}"))?;
-    let argv = vec![
-        "powershell".to_string(),
-        "-NoProfile".to_string(),
-        "-NonInteractive".to_string(),
-        "-ExecutionPolicy".to_string(),
-        "Bypass".to_string(),
-        "-File".to_string(),
-        ps1.to_string_lossy().to_string(),
-        argf.to_string_lossy().to_string(),
-    ];
-    let run = run_ps_process(&argv, timeout, Some(dir))?;
-    let raw = run.stdout.trim();
-    if raw.is_empty() {
-        let err = run.stderr.trim();
-        return Err(if err.is_empty() {
-            "PowerShell returned nothing".to_string()
-        } else {
-            cap_chars(err, 400)
-        });
-    }
-    parse_last_json_line(raw)
+fn ps_file_in(
+    dir: &Path,
+    script_body: &str,
+    payload: &Value,
+    timeout: f64,
+) -> Result<Value, String> {
+    ps_bridge::run_ps_in(dir, script_body, payload, Duration::from_secs_f64(timeout))
 }
 
 /// One HTTP GET with `Invoke-WebRequest`; the raw body goes to `$cfg.body_file`
@@ -1571,20 +1403,20 @@ mod tests {
 
     #[test]
     fn parse_last_json_line_reads_the_final_line_and_keeps_preamble_noise_out() {
-        let v = parse_last_json_line("WARNING: something\r\n{\"ok\":true,\"status\":200}\r\n").unwrap();
+        let v = ps_bridge::parse_last_json_line("WARNING: something\r\n{\"ok\":true,\"status\":200}\r\n").unwrap();
         assert_eq!(v["ok"], true);
         assert_eq!(v["status"], 200);
-        assert!(parse_last_json_line("not json at all").is_err());
+        assert!(ps_bridge::parse_last_json_line("not json at all").is_err());
     }
 
     #[test]
     fn with_utf8_preamble_keeps_param_first() {
         let script = "param([string]$ArgFile)\nWrite-Output 'x'\n";
-        let out = with_utf8_preamble(script);
+        let out = ps_bridge::with_utf8_preamble(script);
         assert!(out.starts_with("param([string]$ArgFile)\n"), "{out}");
         assert!(out.contains("OutputEncoding"), "{out}");
         assert!(out.trim_end().ends_with("Write-Output 'x'"), "{out}");
-        let plain = with_utf8_preamble("Write-Output 'x'\n");
+        let plain = ps_bridge::with_utf8_preamble("Write-Output 'x'\n");
         assert!(plain.starts_with("[Console]::OutputEncoding"), "{plain}");
     }
 
