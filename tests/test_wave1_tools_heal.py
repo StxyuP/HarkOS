@@ -10,11 +10,11 @@ from hark.tools.self_inspect import (
 )
 
 
-def test_live_catalog_consolidated_to_18_tools_and_35pct_smaller():
+def test_live_catalog_consolidated_to_17_tools_and_35pct_smaller():
     settings = {**hark_core.load_settings(), "browser_tools": True, "screen_look": True}
     cat = hark_core.tool_catalog(settings)
     names = [t["declaration"]["name"] for t in cat]
-    assert len(names) == 19, f"Expected 19 tools (18 Wave 1 + dictate A3, forge removed), got {len(names)}: {names}"
+    assert len(names) == 18, f"Expected 18 tools (17 Wave 1 + dictate A3, forge/mcp removed), got {len(names)}: {names}"
     for hidden in (
         "read_file", "grep_project", "edit_line", "undo_edit",
         "desktop_open", "media_control", "desktop_context", "system_check", "evolve", "forge",
@@ -51,23 +51,6 @@ def test_fuzzy_workspace_path_heals_phonetic_and_typos(tmp_path: Path):
     assert matched2 == tmp_path / "memcore"
     no_match, suggs = resolve_fuzzy_workspace_path("zzz_unknown", tmp_path)
     assert no_match is None and isinstance(suggs, list)
-
-
-def test_mcp_call_attaches_expected_schema_on_validation_error(monkeypatch):
-    import hark_mcp
-    schema = {"type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"]}
-    monkeypatch.setattr(hark_mcp, "load_mcp_servers", lambda _h=None: {"github": {"command": "echo", "args": []}})
-
-    def fake_rpc(_cfg, method, _params=None, **_kw):
-        if method == "tools/list":
-            return {"tools": [{"name": "search_repositories", "description": "Search", "inputSchema": schema}]}
-        return {"isError": True, "content": [{"type": "text", "text": "Invalid input: query required"}]}
-
-    monkeypatch.setattr(hark_mcp, "_rpc_exchange", fake_rpc)
-    hark_mcp._SCHEMA_CACHE.clear()
-    res = hark_mcp.call_server_tool("github", "search_repositories", {"q": "hark"})
-    assert res["status"] == "error"
-    assert res["expected_schema"] == schema
 
 
 def test_step2_tool_schemas_and_screen_windows_alias():

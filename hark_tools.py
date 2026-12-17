@@ -427,22 +427,6 @@ def _forge_validate(args: dict[str, Any], _ctx: Any) -> Optional[dict[str, Any]]
     return None
 
 
-def _local_mcp_validate(args: dict[str, Any], _ctx: Any) -> Optional[dict[str, Any]]:
-    action = str((args or {}).get("action") or "list").strip().lower()
-    valid = {"list", "call", "add", "remove", "enable", "disable"}
-    if action not in valid:
-        return _invalid("local_mcp", f"local_mcp action must be one of: {', '.join(sorted(valid))}.")
-    if action in ("call", "remove", "enable", "disable") and not str(args.get("server") or args.get("name") or "").strip():
-        return {"error": f"local_mcp action='{action}' requires server.", "code": "missing_arg", "tool": "local_mcp"}
-    if action == "call" and not str(args.get("tool") or "").strip():
-        return {"error": "local_mcp action='call' requires tool.", "code": "missing_arg", "tool": "local_mcp"}
-    if action == "add" and not str(args.get("name") or args.get("server") or "").strip():
-        return {"error": "local_mcp action='add' requires name.", "code": "missing_arg", "tool": "local_mcp"}
-    if action == "add" and not str(args.get("command") or "").strip() and not str(args.get("url") or "").strip():
-        return {"error": "local_mcp action='add' requires command or url.", "code": "missing_arg", "tool": "local_mcp"}
-    return None
-
-
 def v3_dictate(args: dict[str, Any], _context: Optional[dict[str, Any]] = None) -> dict[str, Any]:
     """Voice surface for the dictate engine: history search + dictionary teach/list/remove."""
     action = str((args or {}).get("action") or "").strip().lower()
@@ -1032,54 +1016,6 @@ def _resolve_youtube_video_id(query: str) -> Optional[str]:
 
 
 
-def _local_mcp_mutating(args: dict[str, Any], _context: dict[str, Any]) -> bool:
-    """MCP calls can perform arbitrary actions; only listing is safe unattended."""
-    return str(args.get("action") or "list").strip().lower() != "list"
-
-
-def local_mcp(args: dict[str, Any], _context: Optional[dict[str, Any]] = None) -> dict[str, Any]:
-    """Standalone local MCP client: list configured stdio MCP servers/tools or call one."""
-    core = _core()
-    mcp_mod = core._mcp()
-    home = core._home()
-    action = str(args.get("action") or "list").strip().lower()
-    server = str(args.get("server") or "").strip()
-    if action == "list":
-        return mcp_mod.list_server_tools(server, home_dir=home)
-    if action == "call":
-        tool = str(args.get("tool") or "").strip()
-        raw_args = args.get("arguments")
-        if isinstance(raw_args, str) and raw_args.strip():
-            try:
-                parsed_args = json.loads(raw_args)
-            except ValueError:
-                return {"error": "arguments must be a valid JSON object."}
-        elif isinstance(raw_args, dict):
-            parsed_args = raw_args
-        else:
-            parsed_args = {}
-        return mcp_mod.call_server_tool(server, tool, parsed_args, home_dir=home)
-    if action == "add":
-        raw_args = args.get("args")
-        if isinstance(raw_args, str):
-            raw_args = [part for part in raw_args.replace(",", " ").split() if part]
-        raw_env = args.get("env")
-        return mcp_mod.add_mcp_server(
-            str(args.get("name") or server),
-            str(args.get("command") or ""),
-            raw_args if isinstance(raw_args, list) else [],
-            raw_env if isinstance(raw_env, dict) else {},
-            home_dir=home,
-            url=str(args.get("url") or ""),
-            auth=str(args.get("auth") or ""),
-        )
-    if action == "remove":
-        return mcp_mod.remove_mcp_server(str(args.get("name") or server), home_dir=home)
-    if action in ("enable", "disable"):
-        return mcp_mod.set_mcp_enabled(str(args.get("name") or server), action == "enable", home_dir=home)
-    return {"error": "action must be list, call, add, remove, enable, or disable."}
-
-
 # ── Canonical v3 Tools: files, shell, act, screen, mission, evolve ──────────────────────────────
 
 def _ensure_hark_pkg() -> None:
@@ -1279,32 +1215,6 @@ def _register_builtin_desktop_tools() -> None:
             "limit": {"type": "INTEGER"},
         },
         handler=desktop_context,
-    ))
-    REGISTRY.register(ToolSpec(
-        name="local_mcp",
-        label="Used local MCP",
-        setting="mcp_tools",
-        default_enabled=True,
-        async_reply=True,
-        group="mcp",
-        routing_hint="List, call, add, enable/disable MCP servers.",
-        description="MCP servers: list, call, add, remove, on/off.",
-        properties={
-            "action": {**_S, "enum": ["list", "call", "add", "remove", "enable", "disable"]},
-            "server": {**_S},
-            "name": {**_S},
-            "command": {**_S},
-            "url": {**_S},
-            "auth": {**_S},
-            "args": {**_S},
-            "env": {**_S},
-            "tool": {**_S},
-            "arguments": {**_S},
-        },
-        required=("action",),
-        mutating=_local_mcp_mutating,
-        validate=_local_mcp_validate,
-        handler=local_mcp,
     ))
     REGISTRY.register(ToolSpec(
         name="set_timer",

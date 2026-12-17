@@ -413,7 +413,6 @@ function harkTools(env, store, link, wire) {
     look: 'Looked at the screen',
     ask_web: 'Searched the web',
     read_aloud: 'Read aloud',
-    local_mcp: 'Used a local MCP tool',
     set_timer: 'Set a timer',
     files: 'Files',
     shell: 'Shell',

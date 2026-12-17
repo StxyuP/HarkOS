@@ -67,7 +67,6 @@ def test_linux_ignores_relative_xdg_data_home(tmp_path):
 def test_path_contracts_are_derived_from_one_root(tmp_path):
     paths = resolve_user_paths({"HARK_HOME": str(tmp_path / "profile")}, tmp_path, "linux")
     assert paths.config_file == paths.root / "config.json"
-    assert paths.mcp_config_file == paths.root / "mcp.json"
     assert paths.api_keys_file == paths.root / "keys.json"
     assert paths.continuity_file == paths.root / "sessions.jsonl"
 

@@ -140,13 +140,6 @@ def test_condense_messages_is_speakable():
     assert rows[1]["text"] == "[calling terminal]"
 
 
-def test_local_mcp_tool_is_toggled_by_settings(home, core):
-    names_on = {t["declaration"]["name"] for t in core.tool_catalog(core.DEFAULT_SETTINGS)}
-    assert "local_mcp" in names_on
-    names_off = {t["declaration"]["name"] for t in core.tool_catalog({**core.DEFAULT_SETTINGS, "mcp_tools": False})}
-    assert "local_mcp" not in names_off
-
-
 def test_external_memory_never_imports_private_hermes_modules(home, core, monkeypatch):
     monkeypatch.setattr(core, "_active_memory_provider_name", lambda: "honcho")
     out = core.recall_memory("how I like apps to look")

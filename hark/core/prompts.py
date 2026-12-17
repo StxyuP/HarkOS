@@ -280,20 +280,6 @@ def build_system_instruction(
             parts.append(manifest)
     except Exception:
         pass
-    mcp = context.get("mcp") if settings.get("mcp_tools", True) else None
-    if isinstance(mcp, list) and mcp:
-        rows = []
-        for entry in mcp[:12]:
-            if not isinstance(entry, dict):
-                continue
-            server = re.sub(r"[^\w.\-]", "", str(entry.get("server") or ""))[:60]
-            names = [re.sub(r"[^\w.\-]", "", str(n))[:80] for n in (entry.get("tools") or [])[:30]]
-            names = [n for n in names if n]
-            if server and names:
-                rows.append(f"- {server}: {', '.join(names)}")
-        if rows:
-            parts.append("Local MCP servers configured (use local_mcp action='list' or action='call' to invoke them):\n"
-                         + "\n".join(rows))
     parts.append(
         "Autonomous recovery & tool chaining: "
         "(1) For real Windows browser tabs (Brave/Chrome/Edge/Firefox) ALWAYS use act(action='tab'); reserve browser() only for automated scraping/forms. "

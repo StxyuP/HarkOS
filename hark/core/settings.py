@@ -64,7 +64,6 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "system_checks": False,
     "readonly_shell": False,
     "shell_tools": True,
-    "mcp_tools": True,
     "phone_tools": True,
     "readonly_reviewer_model": "gemini-3.5-flash-lite",
     "turn_detection": "balanced",

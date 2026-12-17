@@ -31,10 +31,6 @@ class UserPaths:
         return self.root / "config.json"
 
     @property
-    def mcp_config_file(self) -> Path:
-        return self.root / "mcp.json"
-
-    @property
     def api_keys_file(self) -> Path:
         return self.root / "keys.json"
 
@@ -53,7 +49,7 @@ def _absolute(path: Path) -> Path:
 def _legacy_profile_exists(path: Path) -> bool:
     """Recognize known HARK files without claiming an unrelated ~/.hark directory."""
     markers = (
-        "config.json", "mcp.json", "keys.json", "sessions.jsonl",
+        "config.json", "keys.json", "sessions.jsonl",
         "dictionary.json", "vectors.sqlite", "profile.yaml", "timers.json", "evolution", "snapshots", "hark",
     )
     try:

@@ -468,10 +468,6 @@ def _pool():
     return _load_sibling("hark_pool", "hark_pool.py")
 
 
-def _mcp():
-    return _load_sibling("hark_mcp", "hark_mcp.py")
-
-
 def _tts():
     return _load_sibling("hark_tts", "hark_tts.py")
 

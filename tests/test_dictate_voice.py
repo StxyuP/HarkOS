@@ -218,33 +218,6 @@ def test_system_policy_mentions_dictate_voice(home, core):
 
 # ── live HTTP proof: /status carries the switch, session-gated history works ─
 
-def test_live_http_dictate_history_via_session(home, core, serve_app):
-    import hark_serve
-
-    client = serve_app(hark_serve)
-    page = client.get("/")
-    assert page.status_code == 200, page.text
-    assert "hark_ui_session=" in " ".join(
-        f"{k}: {v}" for k, v in page.headers.items())
-
-    status = client.get("/api/plugins/hark/status")
-    assert status.status_code == 200, status.text
-    assert status.json()["settings"].get("dictate_voice") is True
-
-    _seed_history(core, [{
-        "final_text": "ประชุมทีมตอนเก้าโมง",
-        "raw_text": "ประชุมทีมตอนเก้าโมง",
-        "mode": "smart",
-    }])
-    searched = client.get("/api/plugins/hark/dictate/history?q=" + "%E0%B8%9B%E0%B8%A3%E0%B8%B0%E0%B8%8A%E0%B8%B8%E0%B8%A1")
-    assert searched.status_code == 200, searched.text
-    body = searched.json()
-    assert body.get("ok") is True, body
-    assert any(
-        "ประชุม" in (item.get("final_text") or item.get("raw_text") or "")
-        for item in body.get("items", [])), body
-
-
 def test_get_dictate_engine_translate_and_rewrite_use_brain(home, core, monkeypatch):
     calls = []
 

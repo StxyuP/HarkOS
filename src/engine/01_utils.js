@@ -226,7 +226,6 @@ function harkSettingsSections(status) {
             key: 'approval_mode', kind: 'select', label: 'Approval mode', hint: 'Confirm parks changes for approval; YOLO auto-runs everything.', value: s.approval_mode || 'confirm',
             choices: [{ id: 'confirm', label: 'Confirm' }, { id: 'yolo', label: 'YOLO' }]
           },
-          { key: 'mcp_tools', kind: 'toggle', label: 'MCP tools', hint: 'Use the servers connected to this profile.', value: on('mcp_tools') },
           { key: 'phone_tools', kind: 'toggle', label: 'iPhone tools', hint: 'Alarms, timers and reminders.', value: on('phone_tools') },
           { key: 'desktop_tools', kind: 'toggle', label: 'Desktop & media tools', hint: 'Open websites, control media playback, and read stories aloud.', value: on('desktop_tools') },
           { key: 'system_checks', kind: 'toggle', label: 'System checks', hint: 'Time, disk, memory, git status.', value: on('system_checks') },

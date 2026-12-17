@@ -6,7 +6,6 @@ import pytest
 
 from hark.core.policy import classify_shell_command
 from hark.tools.files import fs_grep, fs_list
-from hark_tools import _local_mcp_mutating
 
 
 @pytest.mark.parametrize("command", [
@@ -24,15 +23,6 @@ def test_shell_classifier_fails_closed_on_unparsed_execution_syntax(command):
 def test_shell_classifier_keeps_simple_read_commands_automatic():
     result = classify_shell_command("git status")
     assert result["mutating"] is False
-
-
-@pytest.mark.parametrize("action", ["call", "add", "remove", "unknown"])
-def test_local_mcp_non_list_actions_are_mutating(action):
-    assert _local_mcp_mutating({"action": action}, {}) is True
-
-
-def test_local_mcp_listing_is_read_only():
-    assert _local_mcp_mutating({"action": "list"}, {}) is False
 
 
 def test_file_scans_do_not_follow_symlink_directories_or_files(tmp_path):

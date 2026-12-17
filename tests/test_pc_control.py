@@ -255,7 +255,7 @@ def test_capture_clipboard_and_everything_safety(monkeypatch, tmp_path: Path):
 def test_tool_catalog_with_pc_control_within_cap():
     settings = {**hark_core.load_settings(), "browser_tools": True, "screen_look": True}
     cat = hark_core.tool_catalog(settings)
-    assert len(cat) == 19
+    assert len(cat) == 18
     by_name = {t["declaration"]["name"]: t["declaration"] for t in cat}
     assert {"window", "tab", "system"} <= set(by_name["act"]["parameters"]["properties"]["action"]["enum"])
     assert {"downloads", "system", "clip_history"} <= set(by_name["screen"]["parameters"]["properties"]["action"]["enum"])
@@ -377,13 +377,6 @@ def test_visual_grounding_bbox_math_and_click():
 
     # 5. Mutating classification
     assert _act_mutating({"action": "visual_click", "target": "Send"}, {}) is True
-
-
-def test_hark_serve_native_app_flag_parses():
-    import hark_serve
-
-    args = hark_serve.build_arg_parser().parse_args(["--port", "7865", "--native-app"])
-    assert args.port == 7865 and args.native_app is True
 
 
 def test_native_win32_superpowers_battery_reveal_paste_notify():

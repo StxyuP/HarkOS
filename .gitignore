@@ -31,3 +31,7 @@ desktop/release/
 .preview/
 app/
 HarkOS.lnk
+
+# local git worktrees (same repo)
+hark-native/
+hark-p2secrets/
