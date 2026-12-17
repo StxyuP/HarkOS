@@ -120,7 +120,7 @@ def _infer_app_focus(active_app: str) -> str:
     if not low:
         return ""
     if any(k in low for k in ("code", "cursor", "pycharm", "terminal", "powershell", "wt", "idea")):
-        return "coding (prefer files/shell/mission)"
+        return "coding (prefer files/shell)"
     if any(k in low for k in ("youtube", "spotify", "music")):
         return "media (prefer browser media_tab)"
     if any(k in low for k in ("chrome", "edge", "firefox", "brave")):
@@ -252,10 +252,6 @@ def run_self_inspect(args: dict[str, Any], _context: Optional[dict[str, Any]] = 
     workspace_root = core._project_root()
     pool_status = core._pool().POOL.status() if hasattr(core._pool(), "POOL") else {}
     pending_approvals = [it.to_dict() for it in core.APPROVAL_QUEUE.list_pending()]
-    active_missions = [
-        m for m in core.MISSION_RUNNER.list_missions()
-        if m.get("state") not in ("done", "failed", "cancelled", "interrupted")
-    ]
     latency: dict[str, Any] = {}
     try:
         from hark.core.telemetry import latency_summary

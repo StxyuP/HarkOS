@@ -116,7 +116,6 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "app_mode": "assistant",
     "dictate_restore_clipboard": True,
     "tts_voice": "auto",
-    "mission_max_steps": 20,
     "orb_floating": False,
     "orb_gestures": True,
     "deep_think_voice": False,
@@ -166,7 +165,6 @@ _ENUM_SETTINGS: dict[str, tuple[str, ...]] = {
 _INT_RANGES = {
     "tool_queue_depth": (1, 32),
     "journal_window_minutes": (1, 120),
-    "mission_max_steps": (5, 40),
     "orb_intensity": (0, 100),
 }
 _SECRET_SETTING_KEYS = frozenset({"api_key", "brain_api_key"})

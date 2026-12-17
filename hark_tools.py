@@ -342,37 +342,6 @@ def _screen_validate(args: dict[str, Any], _ctx: Any) -> Optional[dict[str, Any]
     return None
 
 
-_MISSION_AGENTS = {
-    "generalist", "researcher", "architect", "implementer",
-    "tester", "security", "reviewer", "verifier",
-}
-
-
-def _mission_validate(args: dict[str, Any], _ctx: Any) -> Optional[dict[str, Any]]:
-    action = str((args or {}).get("action") or "").strip().lower()
-    valid = {"start", "status", "steer", "cancel", "rollback"}
-    if action not in valid:
-        return _invalid("mission", f"mission action must be one of: {', '.join(sorted(valid))}.")
-    if action == "start":
-        if not str(args.get("goal") or "").strip():
-            return _invalid("mission", "goal is required to start a mission.")
-        raw = args.get("max_steps")
-        if raw is not None and raw != "":
-            if isinstance(raw, bool) or not isinstance(raw, (int, float)):
-                return _invalid("mission", "max_steps must be a number of steps (1-50), for example 20.")
-            args["max_steps"] = max(1, min(int(raw), 50))
-        agent_id = str(args.get("agent_id") or "").strip()
-        if agent_id and agent_id not in _MISSION_AGENTS:
-            return _invalid("mission", f"agent_id must be one of: {', '.join(sorted(_MISSION_AGENTS))}.")
-    if action == "steer":
-        if not str(args.get("mission_id") or "").strip() or not str(args.get("instruction") or "").strip():
-            return _invalid("mission", "mission_id and instruction are required to steer.")
-    if action in ("cancel", "rollback"):
-        if not str(args.get("mission_id") or "").strip():
-            return _invalid("mission", f"mission_id is required to {action}.")
-    return None
-
-
 def _forge_validate(args: dict[str, Any], _ctx: Any) -> Optional[dict[str, Any]]:
     """Validate the forge action shape before the gate parks or runs it."""
     import json as _json
@@ -1016,7 +985,7 @@ def _resolve_youtube_video_id(query: str) -> Optional[str]:
 
 
 
-# ── Canonical v3 Tools: files, shell, act, screen, mission, evolve ──────────────────────────────
+# ── Canonical v3 Tools: files, shell, act, screen, evolve ───────────────────────────────────────
 
 def _ensure_hark_pkg() -> None:
     root = str(Path(__file__).resolve().parent)
@@ -1080,10 +1049,6 @@ def v3_screen(args: dict[str, Any], context: Optional[dict[str, Any]] = None) ->
     )
 
 
-def v3_mission(args: dict[str, Any], _context: Optional[dict[str, Any]] = None) -> dict[str, Any]:
-    return _dispatch_mod.v3_mission(args, _context, core_resolver=_core)
-
-
 def _edit_line_validate(args: dict[str, Any], _ctx: Any) -> Optional[dict[str, Any]]:
     """Gate edit_line before parking: shape and target text must check out."""
     if not str(args.get("path") or "").strip():
@@ -1096,7 +1061,7 @@ def _edit_line_validate(args: dict[str, Any], _ctx: Any) -> Optional[dict[str, A
     if not str(args.get("new") or ""):
         return _invalid("edit_line", "new is required: the replacement text.")
     if len(str(args.get("old") or "")) > 4000 or len(str(args.get("new") or "")) > 4000:
-        return _invalid("edit_line", "That change is too big for a spoken edit. Use files(action='edit') or mission.")
+        return _invalid("edit_line", "That change is too big for a spoken edit. Use files(action='edit').")
     try:
         from hark_files import _FILE_MAX_BYTES, project_file
 
@@ -1107,7 +1072,7 @@ def _edit_line_validate(args: dict[str, Any], _ctx: Any) -> Optional[dict[str, A
         return _invalid("edit_line", f"No file at {args.get('path')}.")
     try:
         if target.stat().st_size > _FILE_MAX_BYTES:
-            return _invalid("edit_line", "That file is too big for a spoken edit. Change it with files(action='edit') or mission.")
+            return _invalid("edit_line", "That file is too big for a spoken edit. Change it with files(action='edit').")
         text = target.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as exc:
         return _invalid("edit_line", f"Could not read it: {exc}")
@@ -1369,27 +1334,6 @@ def _register_builtin_desktop_tools() -> None:
         required=("action",),
         validate=_screen_validate,
         handler=v3_screen,
-    ))
-    REGISTRY.register(ToolSpec(
-        name="mission",
-        label="Managed mission",
-        setting="desktop_tools",
-        default_enabled=True,
-        async_reply=True,
-        group="missions",
-        routing_hint="Delegate multi-step coding, testing, or research work to background MissionRunner so voice stays free. Pass agent_id to pin a specialist when the user names one; omit it to auto-route.",
-        description="Background MissionRunner: start/status/steer/cancel/rollback.",
-        properties={
-            "action": {**_S, "enum": ["start", "status", "steer", "cancel", "rollback"]},
-            "goal": {**_S},
-            "agent_id": {**_S, "enum": ["generalist", "researcher", "architect", "implementer", "tester", "security", "reviewer", "verifier"]},
-            "mission_id": {**_S},
-            "instruction": {**_S},
-            "max_steps": {"type": "INTEGER"},
-        },
-        required=("action",),
-        validate=_mission_validate,
-        handler=v3_mission,
     ))
     from hark.tools.self_inspect import run_self_inspect, self_inspect_mutating, self_inspect_validate
     REGISTRY.register(ToolSpec(

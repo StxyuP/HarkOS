@@ -1,4 +1,4 @@
-"""Canonical v3 tool dispatchers: files, shell, act, screen, mission."""
+"""Canonical v3 tool dispatchers: files, shell, act, screen."""
 
 from __future__ import annotations
 
@@ -590,51 +590,3 @@ def v3_screen(
     return {"error": "screen action must be window, list_windows, ui, clipboard, clip_history, downloads, system, time, or capture."}
 
 
-def v3_mission(
-    args: dict[str, Any],
-    _context: Optional[dict[str, Any]] = None,
-    *,
-    core_resolver: Optional[Callable[[], Any]] = None,
-) -> dict[str, Any]:
-    """Canonical v3 autonomous mission tool: start, status, steer, cancel, rollback."""
-    core = _resolve_core(core_resolver)
-    if core is None:
-        return {"error": "core unavailable"}
-    action = str(args.get("action") or "status").strip().lower()
-    mid = str(args.get("mission_id") or "").strip()
-    if action == "start":
-        goal = str(args.get("goal") or "").strip()
-        if not goal:
-            return {"error": "goal is required to start a mission."}
-        try:
-            max_steps = max(1, min(int(args.get("max_steps") or 20), 50))
-        except (TypeError, ValueError):
-            return {"error": "max_steps must be a number of steps (1-50), for example 20."}
-        agent_id = str(args.get("agent_id") or "").strip() or None
-        try:
-            new_id = core.start_mission(goal, max_steps=max_steps, agent_id=agent_id)
-        except ValueError as exc:
-            return {"error": str(exc)}
-        rec = core.MISSION_RUNNER.get_mission(new_id)
-        return {"status": "started", "mission_id": new_id, "mission": rec.to_dict() if rec else {"id": new_id}}
-    if action == "status":
-        if mid:
-            rec = core.MISSION_RUNNER.get_mission(mid)
-            return rec.to_dict() if rec else {"error": f"Unknown mission '{mid}'."}
-        return {"status": "ok", "missions": core.MISSION_RUNNER.list_missions()}
-    if action == "steer":
-        instruction = str(args.get("instruction") or "").strip()
-        if not mid or not instruction:
-            return {"error": "mission_id and instruction are required to steer."}
-        ok = core.MISSION_RUNNER.steer(mid, instruction)
-        return {"status": "steered" if ok else "not_running", "ok": ok, "mission_id": mid}
-    if action == "cancel":
-        if not mid:
-            return {"error": "mission_id is required to cancel."}
-        ok = core.MISSION_RUNNER.cancel(mid)
-        return {"status": "cancelled" if ok else "not_running", "ok": ok, "mission_id": mid}
-    if action == "rollback":
-        if not mid:
-            return {"error": "mission_id is required to rollback."}
-        return core.MISSION_RUNNER.rollback(mid)
-    return {"error": "mission action must be start, status, steer, cancel, or rollback."}

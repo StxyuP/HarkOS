@@ -282,7 +282,7 @@ def edit_project_file(args: dict[str, Any]) -> dict[str, Any]:
         return _missing(args.get("path"))
     try:
         if path.stat().st_size > _FILE_MAX_BYTES:
-            return {"error": "That file is too big for a spoken edit. Change it with files(action='edit') or mission."}
+            return {"error": "That file is too big for a spoken edit. Change it with files(action='edit')."}
         text = path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as exc:
         return {"error": f"Could not read it: {exc}"}
@@ -293,7 +293,7 @@ def edit_project_file(args: dict[str, Any]) -> dict[str, Any]:
         if not old:
             return {"error": "old is required: the exact text to replace."}
         if len(old) > 4000 or len(new) > 4000:
-            return {"error": "That change is too big for a spoken edit. Use files(action='edit') or mission."}
+            return {"error": "That change is too big for a spoken edit. Use files(action='edit')."}
         count = text.count(old)
         if count == 0:
             return {"error": "That exact text is not in the file. read_file first, then copy it exactly."}
@@ -307,7 +307,7 @@ def edit_project_file(args: dict[str, Any]) -> dict[str, Any]:
         if not new:
             return {"error": "new is required: the line to add."}
         if len(new) > 4000:
-            return {"error": "That change is too big for a spoken edit. Use files(action='edit') or mission."}
+            return {"error": "That change is too big for a spoken edit. Use files(action='edit')."}
         updated = text + ("" if not text or text.endswith("\n") else "\n") + new + "\n"
         line = updated.count("\n")
         before, after = "", new

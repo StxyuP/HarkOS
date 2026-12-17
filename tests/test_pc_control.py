@@ -255,7 +255,7 @@ def test_capture_clipboard_and_everything_safety(monkeypatch, tmp_path: Path):
 def test_tool_catalog_with_pc_control_within_cap():
     settings = {**hark_core.load_settings(), "browser_tools": True, "screen_look": True}
     cat = hark_core.tool_catalog(settings)
-    assert len(cat) == 18
+    assert len(cat) == 17
     by_name = {t["declaration"]["name"]: t["declaration"] for t in cat}
     assert {"window", "tab", "system"} <= set(by_name["act"]["parameters"]["properties"]["action"]["enum"])
     assert {"downloads", "system", "clip_history"} <= set(by_name["screen"]["parameters"]["properties"]["action"]["enum"])

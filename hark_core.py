@@ -43,10 +43,6 @@ if _existing_hark is not None and hasattr(_existing_hark, "__path__") and _HARK_
 
 from hark.core.events import PROGRESS_BUS  # noqa: E402
 from hark.core.approvals import APPROVAL_QUEUE, APPROVAL_SCOPES, UI_SESSIONS  # noqa: E402,F401
-from hark.agent.runner import MissionRunner  # noqa: E402
-from hark.agent.specialists import (  # noqa: E402
-    list_agents as _list_specialists, route_agent, restrict_tool_parameters,
-)
 from hark.agent.dictate import DictateEngine, VALID_MODES as DICTATE_MODES  # noqa: E402
 from hark.llm.brain import BrainClient, BrainConfig  # noqa: E402
 
@@ -657,7 +653,6 @@ def _dictate_llm_fn(system_prompt: str, user_text: str) -> str:
         return user_text
 
 
-MISSION_RUNNER = MissionRunner(restore_on_init=False)
 DICTATE_ENGINE = DictateEngine(llm_fn=_dictate_llm_fn)
 COMMAND_BUS: Any = None
 _RUNTIME_LOCK = threading.Lock()
@@ -716,115 +711,6 @@ def get_dictate_engine() -> DictateEngine:
         return eng
 
 
-def list_agents() -> list[dict[str, Any]]:
-    """Return the public specialist catalog exposed by HARK."""
-    return _list_specialists()
-
-
-def start_mission(
-    goal: str, *, max_steps: Optional[int] = None, agent_id: Optional[str] = None,
-    brain: Any = None, tool_executor: Any = None,
-) -> str:
-    """Start a background mission using one bounded specialist profile."""
-    settings = load_settings()
-    steps = max(5, min(int(max_steps if max_steps is not None else settings.get("mission_max_steps", 20)), 40))
-    use_brain = brain or get_brain_client(settings)
-    agent = route_agent(goal, requested_id=agent_id)
-
-    def _exec_tool(name: str, args: dict[str, Any], approved: bool = False) -> dict[str, Any]:
-        ctx: dict[str, Any] = {"approved": bool(approved), "mission": True}
-        return run_server_tool(name, args, ctx)
-
-    def _load_skill(_mission_goal: str) -> Any:
-        return None
-
-    def _mission_tool_schemas(
-        allowed_tools: Optional[frozenset[str]] = None,
-        allowed_tool_actions: Optional[dict[str, frozenset[str]]] = None,
-    ) -> list[dict[str, Any]]:
-        out: list[dict[str, Any]] = []
-        for entry in _tools().REGISTRY.catalog(settings):
-            decl = entry.get("declaration") or {}
-            name = str(decl.get("name") or "").strip()
-            if not name or name in ("mission", "look"):
-                continue
-            if allowed_tools is not None and name not in allowed_tools:
-                continue
-            fn_obj: dict[str, Any] = {
-                "name": name,
-                "description": str(decl.get("description") or ""),
-            }
-            if decl.get("parameters"):
-                fn_obj["parameters"] = copy.deepcopy(decl["parameters"])
-            action_scope = (allowed_tool_actions or {}).get(name)
-            if action_scope is not None and isinstance(fn_obj.get("parameters"), dict):
-                fn_obj["parameters"] = restrict_tool_parameters(fn_obj["parameters"], action_scope)
-            out.append({"type": "function", "function": fn_obj})
-        return out
-
-    return MISSION_RUNNER.start_mission(
-        goal=goal,
-        brain=use_brain,
-        tool_executor=tool_executor or _exec_tool,
-        skill_loader=_load_skill,
-        progress_bus=PROGRESS_BUS,
-        approval_queue=APPROVAL_QUEUE,
-        max_steps=steps,
-        verifier=_mission_verifier,
-        tools=_mission_tool_schemas(agent.allowed_tools, dict(agent.allowed_tool_actions)),
-        agent_id=agent.id,
-        system_prompt=agent.instructions,
-        allowed_tools=agent.allowed_tools,
-        allowed_tool_actions=dict(agent.allowed_tool_actions),
-    )
-
-
-def _mission_verifier(rec: Any) -> tuple[bool, str]:
-    """A mission cannot call itself done on its own word: work must end in a clean step and an answer."""
-    steps = getattr(rec, "steps", None) or []
-    clean = [s for s in steps if s.get("tool") and not s.get("error")]
-    if not clean:
-        return False, ("No tool ran without an error, so nothing was actually done. "
-                       "Report what failed instead of saying it is finished.")
-    if steps and steps[-1].get("error"):
-        return False, f"The last action failed: {steps[-1]['error']}. Say so instead of reporting success."
-
-    def _is_mutating(step: dict[str, Any]) -> bool:
-        # Runner-recorded steps always carry args; minimal records without
-        # args expose no callable surface to classify (legacy unit stubs).
-        if not isinstance(step.get("args"), dict):
-            return False
-        try:
-            spec = _tools().REGISTRY.get(str(step.get("tool") or ""))
-            return bool(spec and spec.resolve_mutating(dict(step.get("args") or {}), {"mission": True}))
-        except Exception:
-            return False
-
-    for step in steps:
-        if not isinstance(step, dict) or step.get("error"):
-            continue
-        out = step.get("output") if isinstance(step.get("output"), dict) else None
-        check = out.get("verification") if out and isinstance(out.get("verification"), dict) else None
-        if check and check.get("ok") is False:
-            return False, (f"The action '{step.get('tool')}' reported success but its result could not be verified: "
-                           f"{check.get('error') or 'postcondition failed'}. Say so instead of reporting success.")
-        if out and out.get("outcome") in {"unknown", "command_completed_unverified"}:
-            return False, (f"The action '{step.get('tool')}' completed but its effect could not be verified "
-                           f"(outcome={out.get('outcome')}). Say so instead of reporting success.")
-        if check and check.get("effect_confirmed") is False and check.get("command_completed") is True:
-            return False, (f"The action '{step.get('tool')}' completed but its effect could not be verified. "
-                           "Say so instead of reporting success.")
-        if _is_mutating(step):
-            passed = bool(check) and (check.get("effect_confirmed") is True
-                                      or (check.get("ok") is True and check.get("effect_confirmed") is not False))
-            if not passed:
-                return False, (f"The mutating action '{step.get('tool')}' has no passed postcondition verification, "
-                               "so its effect could not be verified. Say so instead of reporting success.")
-    if not str(getattr(rec, "result", "") or "").strip():
-        return False, "The mission ended without a written result, so the user cannot tell what happened."
-    return True, ""
-
-
 def ambient_state() -> dict[str, Any]:
     """Fast zero-screenshot ambient snapshot for HUD and SSE."""
     tools = _tools()
@@ -837,12 +723,10 @@ def ambient_state() -> dict[str, Any]:
         clip_chars = 0 if (clip.get("refused") or clip.get("error")) else int(clip.get("chars") or len(str(clip.get("text") or "")))
     except Exception:
         clip_chars = 0
-    active = [m for m in MISSION_RUNNER.list_missions() if m["state"] not in ("done", "failed", "cancelled", "interrupted")]
     guard = getattr(tools, "MOUSE_GUARD", None)
     return {
         "window": win or "(none)",
         "clipboard_chars": clip_chars,
-        "active_missions": active,
         "mouse_yielded": bool(getattr(guard, "yielded", False)),
         "mouse_yield_reason": str(getattr(guard, "reason", "") or ""),
     }
@@ -853,9 +737,6 @@ def status() -> dict[str, Any]:
     settings = load_settings()
     eff_brain = _effective_brain_mode(str(settings.get("brain_mode") or "auto"))
     dictate_eng = get_dictate_engine()
-    active_missions = [
-        m for m in MISSION_RUNNER.list_missions() if m["state"] not in ("done", "failed", "cancelled", "interrupted")
-    ]
     persona_table = personas(settings)
     persona_rows = [
         {
@@ -883,7 +764,6 @@ def status() -> dict[str, Any]:
                 "base_url": settings.get("brain_base_url", ""),
             },
             "approvals_pending": [item.to_dict() for item in APPROVAL_QUEUE.list_pending()],
-            "active_missions": active_missions,
             "orb_skin": settings.get("orb_skin", "obsidian-mist"),
             "dictate": {
                 "recording": dictate_eng.recorder.is_recording,

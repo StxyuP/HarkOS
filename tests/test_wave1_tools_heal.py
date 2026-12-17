@@ -10,11 +10,11 @@ from hark.tools.self_inspect import (
 )
 
 
-def test_live_catalog_consolidated_to_17_tools_and_35pct_smaller():
+def test_live_catalog_consolidated_to_16_tools_and_35pct_smaller():
     settings = {**hark_core.load_settings(), "browser_tools": True, "screen_look": True}
     cat = hark_core.tool_catalog(settings)
     names = [t["declaration"]["name"] for t in cat]
-    assert len(names) == 18, f"Expected 18 tools (17 Wave 1 + dictate A3, forge/mcp removed), got {len(names)}: {names}"
+    assert len(names) == 17, f"Expected 17 tools (16 Wave 1 + dictate A3, forge/mcp/mission removed), got {len(names)}: {names}"
     for hidden in (
         "read_file", "grep_project", "edit_line", "undo_edit",
         "desktop_open", "media_control", "desktop_context", "system_check", "evolve", "forge",

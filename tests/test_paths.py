@@ -98,12 +98,10 @@ def test_auxiliary_runtime_stores_share_the_resolved_user_root(tmp_path, monkeyp
     monkeypatch.setenv("HARK_HOME", str(root))
 
     from hark.agent.dictate import _default_base_dir
-    from hark.agent.runner import _default_snapshot_root
     from hark.llm.embeddings import _default_vector_db_path
     from hark_tools import _default_timer_path
 
     assert _default_base_dir() == root
-    assert _default_snapshot_root() == root / "snapshots"
     assert _default_vector_db_path() == root / "vectors.sqlite"
     assert _default_timer_path() == root / "timers.json"
 

@@ -86,23 +86,6 @@ def test_an_approved_shell_command_runs(home, core, monkeypatch):
     assert out == {"ok": True} and seen == [True]
 
 
-def test_a_mission_cannot_call_itself_done_without_one_clean_tool(home, core):
-    class Rec:
-        steps = [{"tool": "shell", "error": "boom"}]
-
-    ok, note = core._mission_verifier(Rec())
-
-    assert ok is False and "nothing was actually done" in note
-
-
-def test_a_mission_that_did_work_passes_verification(home, core):
-    class Rec:
-        steps = [{"tool": "read_file", "error": "missing"}, {"tool": "shell", "error": ""}]
-        result = "Renamed the file and left a backup."
-
-    assert core._mission_verifier(Rec()) == (True, "")
-
-
 def test_the_call_is_told_to_stay_short_and_to_ask_before_a_risky_click(home, core, monkeypatch):
     monkeypatch.setenv("HARK_STANDALONE", "1")
     text = core.build_system_instruction(core.DEFAULT_SETTINGS, persona="hermes", context={})
@@ -140,25 +123,6 @@ def test_files_write_parks_with_its_diff_and_the_digest(home, core, monkeypatch)
     assert target.read_text(encoding="utf-8") == "bye\n", "an approved write must actually land"
 
 
-def test_a_mission_parks_its_own_approval_so_nothing_runs_twice(home, core, monkeypatch):
-    """MissionRunner re-runs the tool after approval; a pipeline callback would double it."""
-    tools = core._tools()
-    used: list[str] = []
-
-    class Queue:
-        def propose(self, *a, **k):
-            used.append("proposed")
-            return None
-
-    monkeypatch.setattr(tools.REGISTRY.pipeline(), "approval_queue", Queue())
-    monkeypatch.setattr(core, "load_settings", lambda: {**core.DEFAULT_SETTINGS, "desktop_tools": True})
-
-    out = core.run_server_tool("shell", {"command": "rm -rf /tmp/x"}, {"mission": True})
-
-    assert out["status"] == "needs_approval" and "approval_id" not in out
-    assert used == [], "the runner owns the queue for a mission"
-
-
 def test_an_act_mutating_follows_the_effect_not_the_name(home, core):
     tools = core._tools()
     mutating = tools._act_mutating
@@ -174,24 +138,6 @@ def test_an_act_mutating_follows_the_effect_not_the_name(home, core):
     assert mutating({"action": "type", "text": "hello"}, {}) is True
     assert mutating({"action": "click", "id": "btnDelete"}, {}) is True
     assert mutating({"action": "click", "x": "10", "y": "20"}, {}) is True
-
-
-def test_a_mission_that_ends_on_a_failure_is_not_done(home, core):
-    class Rec:
-        steps = [{"tool": "shell", "error": ""}, {"tool": "read_file", "error": "missing"}]
-        result = "done"
-
-    ok, note = core._mission_verifier(Rec())
-    assert ok is False and "last action failed" in note
-
-
-def test_a_mission_without_an_answer_is_not_done(home, core):
-    class Rec:
-        steps = [{"tool": "shell", "error": ""}]
-        result = "  "
-
-    ok, note = core._mission_verifier(Rec())
-    assert ok is False and "without a written result" in note
 
 
 def test_a_write_is_verified_against_the_file_on_disk(home, core, monkeypatch):
@@ -225,17 +171,6 @@ def test_a_write_whose_result_does_not_match_is_not_verified(home, core, monkeyp
     # a writer that lies about its digest must fail verification
     forged = {**out, "digest": "0" * 64}
     assert real({}, forged, {})["ok"] is False
-
-
-def test_a_mission_with_a_failed_postcondition_is_not_done(home, core):
-    class Rec:
-        steps = [{"tool": "files", "error": "",
-                  "output": {"status": "applied", "verification": {"ok": False, "error": "digest mismatch"}}}]
-        result = "wrote the file"
-
-    ok, note = core._mission_verifier(Rec())
-    assert ok is False and "could not be verified" in note
-
 
 
 def test_a_failed_verify_hook_marks_the_tool_call_failed(home, core, monkeypatch):

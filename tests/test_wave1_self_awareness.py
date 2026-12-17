@@ -19,7 +19,7 @@ def test_system_instruction_zero_drift_no_dead_hermes_tools():
     for forbidden in ("read_thread", "ask_hermes", "list_mcp_tools", "use_mcp_tool"):
         assert forbidden not in prompt
     active_names = {t["declaration"]["name"] for t in hark_core.tool_catalog(settings)}
-    for name in ("files", "shell", "screen", "act", "mission"):
+    for name in ("files", "shell", "screen", "act"):
         if name in active_names:
             assert name in prompt
 

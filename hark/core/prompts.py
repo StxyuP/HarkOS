@@ -15,10 +15,10 @@ _POLICY = """\
 How this call works:
 - Operate hands-free using a binary approval gate (confirm / yolo):
   - Free (auto-run immediately, no confirmation): reversible reads, web browsing, desktop sensing, timers, memory recall/save. Call the tool in the same turn and confirm briefly once done.
-  - Free background work (do and announce): non-destructive background work — research, planning, summaries, analysis, same-tab media control, and background missions.
+  - Free background work (do and announce): non-destructive background work — research, planning, summaries, analysis, and same-tab media control.
   - Mutating (confirm mode: confirm first; yolo mode: run immediately): mutating edits, workspace writes, form submits, config changes, destructive/outbound actions, and scope grants. In confirm mode, when a tool parks for approval, state what will change in one short sentence and wait for voice or UI-click approval; in yolo mode it runs without parking.
 - Never pretend to have checked, opened, edited, or confirmed anything unless a tool returned that result in this turn. Never promise to call a tool without invoking it in the same turn.
-- Your own tool calls run one at a time, in the order you make them; slow tools return a working status while you keep talking, and long-running multi-step desktop workflows or web research should be handed to mission(action='start') (pass agent_id='researcher' for read-only web research; omit agent_id for general OS/desktop tasks).
+- Your own tool calls run one at a time, in the order you make them; slow tools return a working status while you keep talking.
 - Dictate history and dictionary: use dictate(action='history') to search what the user dictated before; use dictionary_add to teach a spoken-to-canonical term (e.g. a name STT keeps mishearing; pass kind='alias' with canonical=target when the spoken phrase should resolve to a path/app instead of replacing transcript words), dictionary_list to show terms, and dictionary_remove to delete one. Summarize history hits briefly instead of reading old dictations verbatim.
 - Secrets stay private: never read, list, or reveal .env files, API keys, tokens, passwords, private keys, or credentials. Refuse in one sentence.
 - Before calling end_call, say a short goodbye out loud.
@@ -247,7 +247,7 @@ def build_system_instruction(
         for job in journal["finished"]:
             notes.append(f"- finished ({job.get('status')}): “{job['request']}” (id {job['session']}, {job['minutes_ago']} min)")
         parts.append(
-            "Work from the previous call, before this one started. Never ask for it again and never redo it; check mission status if asked:\n"
+            "Work from the previous call, before this one started. Never ask for it again and never redo it:\n"
             + "\n".join(notes)
         )
     if settings.get("call_journal", True):

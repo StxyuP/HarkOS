@@ -36,12 +36,6 @@ def _humanize_event(ev: dict[str, Any]) -> tuple[str, str]:
         }
         title = titles.get(sub_step, f"Desktop action · {sub_step or 'act'}")
         return title, detail or sub_step
-    if kind == "mission":
-        if step == "done":
-            return "Mission Complete", detail or "Background task finished."
-        if step == "failed":
-            return "Mission Stopped", detail or "Background task failed."
-        return f"Mission · {step or 'running'}", detail or "Executing background steps"
     if kind == "dictate":
         labels = {
             "recording": "Listening for dictation",
@@ -81,7 +75,7 @@ class PresentationState:
         self._lock = threading.RLock()
         self.phase: str = "idle"
         self.headline: str = "HarkOS Ready"
-        self.subtitle: str = "Type /help, a quick OS command, or !mission"
+        self.subtitle: str = "Type /help or a quick OS command"
         self.pct: float = 0.0
         self.timeline: deque[dict[str, Any]] = deque(maxlen=max(4, int(max_steps)))
         self.summary_card: Optional[dict[str, Any]] = None
@@ -121,14 +115,7 @@ class PresentationState:
                 self.headline = title[:90]
                 self.subtitle = (subtitle or step)[:160]
 
-            if kind == "mission" and step in ("done", "failed") and detail:
-                self.summary_card = _summary_from_detail(
-                    "Mission Summary" if step == "done" else "Mission Failed",
-                    detail,
-                    badge="DONE" if step == "done" else "FAILED",
-                    phase="done" if step == "done" else "error",
-                )
-            elif kind == "timer" and step == "fired":
+            if kind == "timer" and step == "fired":
                 self.summary_card = _summary_from_detail(
                     "Alert Triggered",
                     detail or "Timer or watcher finished.",
@@ -262,35 +249,10 @@ def _record_result(
 
 
 def run_hud_command(raw: str, *, core: Any = None, state: Optional[PresentationState] = None) -> dict[str, Any]:
-    """Execute a fast Mini System HUD command (/snap, /tab, /vol, /doc, /dl, !mission, or brain query)."""
+    """Execute a fast Mini System HUD command (/snap, /tab, /vol, /doc, /dl, or brain query)."""
     text = str(raw or "").strip()
     if not text:
         return {"status": "noop"}
-
-    # Background mission trigger: !<goal>
-    if text.startswith("!"):
-        goal = text[1:].strip()
-        if not goal:
-            return {"error": "Provide a mission goal after '!', for example: !check disk space."}
-        if core is None or not callable(getattr(core, "start_mission", None)):
-            res = {"error": "Background missions require an active core runtime."}
-            return _record_result(state, kind="mission", step="failed", headline="Mission", res=res)
-        if state is not None:
-            state.ingest_event({"kind": "mission", "step": "start", "detail": goal, "status": "working", "pct": 15})
-        try:
-            mid = core.start_mission(goal)
-        except ValueError as exc:
-            return _record_result(state, kind="mission", step="failed", headline="Mission", res={"error": str(exc)})
-        res = {"status": "started", "mission_id": mid, "goal": goal}
-        return _record_result(
-            state,
-            kind="mission",
-            step="running",
-            headline="Mission Started",
-            res=res,
-            bullets=[f"Goal: {goal}", f"ID: {mid}", "Live progress will update here as steps complete."],
-            badge="RUNNING",
-        )
 
     # Slash command (also accept bare 'help' / '?')
     if text.lower() in ("help", "?"):
@@ -310,7 +272,7 @@ def run_hud_command(raw: str, *, core: Any = None, state: Optional[PresentationS
                 "/tab [list|switch|close|new|detach] [query] · real Chrome/Brave/Edge tabs",
                 "/vol [0-100] [app] · /mute [app] · /bright [0-100] · /dark · /dnd · /lock",
                 "/dl [query] · /doc (CPU/RAM/ports) · /clip [copy text] · /apps [q] · /open <app>",
-                "/watch <process|download> [target] · !<goal> (background mission)",
+                "/watch <process|download> [target]",
             ]
             res = {"status": "ok", "command": "help"}
             return _record_result(state, kind="act", step="act.help", headline="HUD Command Reference", res=res, bullets=bullets, badge="HELP")
@@ -498,7 +460,7 @@ def run_hud_command(raw: str, *, core: Any = None, state: Optional[PresentationS
         except Exception as exc:
             return _record_result(state, kind="tool", step="brain", headline="Brain Query", res={"error": str(exc)})
 
-    hint = {"status": "ok", "hint": "Use /help for commands or prefix with ! to launch a background mission."}
+    hint = {"status": "ok", "hint": "Use /help for commands."}
     if state is not None:
-        state.set_summary("Quick Command Hint", ["Prefix with / (e.g. /snap left, /tab, /vol 50, /doc, /dl) or ! to start a mission."], badge="TIP", phase="idle")
+        state.set_summary("Quick Command Hint", ["Prefix with / (e.g. /snap left, /tab, /vol 50, /doc, /dl)."], badge="TIP", phase="idle")
     return hint

@@ -418,10 +418,6 @@ class ToolPipeline:
             call_ctx["approved"] = True
             call_ctx["approval_source"] = source
         if mutating and not approved:
-            if call_ctx.get("mission"):
-                return {"status": "needs_approval", "mutating": True, "approval_mode": approval_mode,
-                        "summary": f"{spec.progress_label or spec.label} ({spec.name})",
-                        "detail": f"Mutating action requested for {spec.name}"}
             retry = lambda item, ok: ok and self.execute(                                              
                 spec.name, args, {**call_ctx, "approved": True, "approval_source": getattr(item, "decision_source", None) or "ui_click"})
             parked = _propose(self.approval_queue, spec, call_args, mutating, retry)
@@ -453,9 +449,6 @@ class ToolPipeline:
                     spec.name, call_args,
                     {**call_ctx, "approved": True, "approval_source": "scope_grant", **carry},
                 )
-            if call_ctx.get("mission"):
-                return result
-
             def retry_handler(item: Any, ok: bool, _carry: dict[str, Any] = carry) -> Any:
                 if not ok:
                     return None
