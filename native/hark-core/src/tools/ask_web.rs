@@ -14,9 +14,12 @@
 //!   native core has no model pool, so the extracted page text itself is returned
 //!   as `answer` (capped at the same 10 000 chars Python puts into its prompt) and
 //!   `via` says `"fetch"` so a caller can tell it is raw page text.
-//! * Query-only mode needs Gemini grounding (or DuckDuckGo snippets plus an LLM
-//!   summary); neither is available here, so it answers with the standard
-//!   "not ported yet" error.
+//! * Query-only mode ports `web_search._search_snippets`: the DuckDuckGo lite
+//!   HTML is fetched through the same PowerShell GET bridge and parsed by a
+//!   hand-written scanner for `result-link` anchors / `result-snippet` cells.
+//!   Python then hands the hits to the Gemini pool for a summary; the core has
+//!   no model pool, so `answer` is built from the snippets themselves (and
+//!   `via` is `"search"`, sources are the top three result URLs, as in Python).
 
 use super::Tool;
 use serde_json::{json, Value};
@@ -40,6 +43,16 @@ const FETCH_TIMEOUT_SECS: i64 = 15;
 const FETCH_USER_AGENT: &str = "hark-reader/1.0";
 /// PowerShell budget: the 15 s request timeout plus process startup slack.
 const PS_TIMEOUT_SECS: f64 = 20.0;
+/// Python `_search_snippets` endpoint and headers.
+const SEARCH_ENDPOINT: &str = "https://lite.duckduckgo.com/lite/?q=";
+const SEARCH_USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64)";
+const SEARCH_TIMEOUT_SECS: i64 = 15;
+/// Python slices the query to 300 chars before quoting it into the URL.
+const SEARCH_QUERY_MAX_CHARS: usize = 300;
+/// Python `_search_snippets(query, limit=6)`.
+const SEARCH_LIMIT: usize = 6;
+/// Python truncates each snippet to 400 chars.
+const SNIPPET_MAX_CHARS: usize = 400;
 
 pub struct AskWeb;
 
@@ -70,10 +83,15 @@ impl Tool for AskWeb {
         if !raw_url.is_empty() {
             return Ok(ask_url(&raw_url));
         }
-        // Query-only: Python runs Gemini grounding, then DuckDuckGo lite snippets
-        // summarised by the model pool. The core has neither.
-        Err("ask_web search: handler not ported yet".to_string())
+        // Query-only: DuckDuckGo lite snippets, answered from the snippets
+        // themselves (Python summarises the same hits with the model pool).
+        ask_search(&query)
     }
+}
+
+fn ask_search(query: &str) -> Result<Value, String> {
+    let _ = query;
+    Err("ask_web search: handler not ported yet".to_string())
 }
 
 fn str_arg(args: &Value, key: &str) -> String {

@@ -11,11 +11,15 @@
 //!     `std::net::TcpStream`: `open`, `read`, `snapshot`, `scroll`, `back`, `forward`, `reload`,
 //!     `media_tab`. `read`/`snapshot` read the main frame only (child frames are reported via
 //!     `iframes_skipped`), unlike Python which walks every frame.
-//! Not ported (explicit `browser <action>: handler not ported yet`): ref-based input `click`,
-//! `fill`, `type`, `press`, `select`, `check`, `hover`, `drag`, `upload` (they need trusted
-//! input dispatch through the CDP Input/DOM domains and the action contract in
-//! browser_contract.py), and `close` (over CDP it would close the user's real browser; Python
-//! closes its own Playwright context).
+//!   - Ref-based input over CDP `Input.*` / `DOM.*`: `click`, `fill`, `type`, `press`, `select`,
+//!     `check`, `hover`, `drag`, `upload`. Refs are the `data-hark-ref` attribute the snapshot JS
+//!     stamps on each element; trusted mouse/key events go through `Input.dispatchMouseEvent` /
+//!     `Input.dispatchKeyEvent` / `Input.insertText`, uploads through `DOM.setFileInputFiles`.
+//!     Result shapes follow hark/tools/browser_contract.py (`action_completed_result`,
+//!     `action_rejected_result`, `action_unknown_result`) with `driver: "cdp"`.
+//!   - `close` detaches only: it forgets the remembered active tab and snapshot and never closes
+//!     the user's browser or tabs (Python closes its own Playwright context instead).
+//! Not ported: nothing — every action in the enum is handled.
 
 use super::Tool;
 use fancy_regex::Regex;
@@ -125,17 +129,31 @@ impl Tool for Browser {
             "forward" => Ok(run_action("forward", history_impl(true))),
             "reload" => Ok(run_action("reload", reload_impl())),
             "media_tab" => Ok(run_action("media_tab", media_tab_impl(args))),
-            // Ref-based input: Python dispatch validates the ref arguments first, then the
-            // session performs the (here unported) trusted input dispatch.
+            // Ref-based input: validate the ref arguments here (browser_dispatch.py), then
+            // resolve the snapshot ref and dispatch trusted input over CDP.
             "click" | "fill" | "select" | "check" | "upload" | "hover" | "type" => {
                 let ref_raw = args.get("ref");
                 if ref_raw.map(|v| v.is_null()).unwrap_or(true) {
                     return Ok(json!({"error": "ref is required: the number the last snapshot returned."}));
                 }
-                if int_arg(ref_raw).is_none() {
+                let Some(ref_index) = int_arg(ref_raw) else {
                     return Ok(int_arg_error("ref"));
-                }
-                Err(format!("browser {action}: handler not ported yet"))
+                };
+                let res = match action.as_str() {
+                    "click" => click_impl(ref_index),
+                    "fill" => fill_impl(ref_index, &or_empty(args, "text")),
+                    "select" => select_impl(ref_index, &or_empty(args, "text")),
+                    "check" => {
+                        let raw = or_empty(args, "text");
+                        let state = if raw.is_empty() { "true".to_string() } else { raw };
+                        check_impl(ref_index, &state)
+                    }
+                    "upload" => upload_impl(ref_index, args.get("text")),
+                    "hover" => hover_impl(ref_index),
+                    "type" => type_impl(ref_index, &or_empty(args, "text")),
+                    _ => unreachable!("validated above"),
+                };
+                Ok(run_action(&action, res))
             }
             "drag" => {
                 let ref_raw = args.get("ref");
@@ -146,27 +164,32 @@ impl Tool for Browser {
                 if target_raw.map(|v| v.is_null()).unwrap_or(true) {
                     return Ok(json!({"error": "target_ref is required: the drop-target ref number from the last snapshot."}));
                 }
-                if int_arg(ref_raw).is_none() {
+                let Some(ref_index) = int_arg(ref_raw) else {
                     return Ok(int_arg_error("ref"));
-                }
-                if int_arg(target_raw).is_none() {
+                };
+                let Some(target_index) = int_arg(target_raw) else {
                     return Ok(json!({"error": "target_ref must be the integer ref number from the latest snapshot.", "code": "invalid_arg"}));
-                }
-                Err("browser drag: handler not ported yet".to_string())
+                };
+                Ok(run_action("drag", drag_impl(ref_index, target_index)))
             }
             "press" => {
                 let key = or_empty(args, "key").trim().to_string();
                 if key.is_empty() {
                     return Ok(json!({"error": "key is required for press, for example 'Enter' or 'Escape'."}));
                 }
+                let mut ref_index: Option<i64> = None;
                 if let Some(v) = args.get("ref") {
-                    if !v.is_null() && v.as_str() != Some("") && int_arg(Some(v)).is_none() {
-                        return Ok(int_arg_error("ref"));
+                    if !v.is_null() && v.as_str() != Some("") {
+                        match int_arg(Some(v)) {
+                            Some(i) => ref_index = Some(i),
+                            None => return Ok(int_arg_error("ref")),
+                        }
                     }
                 }
-                Err("browser press: handler not ported yet".to_string())
+                Ok(run_action("press", press_impl(&key, ref_index)))
             }
-            "close" => Err("browser close: handler not ported yet".to_string()),
+            // Detach only: forget the active tab and snapshot; never close the user's browser.
+            "close" => Ok(close_impl()),
             _ => unreachable!("validated above"),
         }
     }
@@ -177,8 +200,8 @@ impl Tool for Browser {
 // ---------------------------------------------------------------------------
 
 /// Python `str(value or "")` for the scalar shapes the browser args carry.
-fn or_empty(args: &Value, key: &str) -> String {
-    match args.get(key) {
+fn scalar_string(v: Option<&Value>) -> String {
+    match v {
         None | Some(Value::Null) => String::new(),
         Some(Value::String(s)) => s.clone(),
         Some(Value::Bool(b)) => {
@@ -197,6 +220,10 @@ fn or_empty(args: &Value, key: &str) -> String {
         }
         Some(_) => String::new(),
     }
+}
+
+fn or_empty(args: &Value, key: &str) -> String {
+    scalar_string(args.get(key))
 }
 
 /// Python `_int_arg`: a whole number (int, integral float, or integer string), else None.
@@ -408,6 +435,8 @@ struct SessionState {
     active_tab: Option<String>,
     snapshot_url: Option<String>,
     snapshot_labels: Vec<String>,
+    /// One flag per snapshot ref: false once an action consumed that ref (Python `_drop_ref`).
+    snapshot_live: Vec<bool>,
 }
 
 fn state() -> &'static Mutex<SessionState> {
@@ -431,12 +460,28 @@ fn clear_snapshot() {
     let mut st = lock_state();
     st.snapshot_url = None;
     st.snapshot_labels.clear();
+    st.snapshot_live.clear();
 }
 
 fn set_snapshot(url: String, labels: Vec<String>) {
     let mut st = lock_state();
     st.snapshot_url = Some(url);
+    st.snapshot_live = vec![true; labels.len()];
     st.snapshot_labels = labels;
+}
+
+/// Python `_drop_ref`: remove one ref before dispatch so an ambiguous outcome cannot replay it.
+fn drop_ref(index: i64) {
+    if index < 0 {
+        return;
+    }
+    let mut st = lock_state();
+    if let Some(slot) = st.snapshot_live.get_mut(index as usize) {
+        *slot = false;
+    }
+    if let Some(slot) = st.snapshot_labels.get_mut(index as usize) {
+        slot.clear();
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1936,6 +1981,1391 @@ fn media_tab_impl(args: &Value) -> Result<Value, String> {
 }
 
 // ---------------------------------------------------------------------------
+// Ref-based input over CDP (port of BrowserSession.click/fill/type/press/
+// select/check/hover/drag/upload + browser_contract.py result shapes)
+// ---------------------------------------------------------------------------
+
+const MAX_UPLOAD_FILES: usize = 20;
+
+fn js_quote(s: &str) -> String {
+    serde_json::to_string(s).unwrap_or_else(|_| "\"\"".to_string())
+}
+
+fn ref_selector(ref_index: i64) -> String {
+    format!("[data-hark-ref=\"{ref_index}\"]")
+}
+
+// --- result contract (browser_contract.py) ---------------------------------
+
+fn completed_result(
+    action: &str,
+    target: i64,
+    driver: &str,
+    reported_ok: Option<bool>,
+    effect_confirmed: bool,
+    verification: Value,
+) -> Value {
+    let confirmed = effect_confirmed;
+    let mut checks = match verification {
+        Value::Object(m) => m,
+        _ => serde_json::Map::new(),
+    };
+    checks.insert("command_completed".to_string(), json!(true));
+    checks.insert("reported_ok".to_string(), json!(reported_ok));
+    checks.insert("effect_confirmed".to_string(), json!(confirmed));
+    checks.insert(
+        "verification_level".to_string(),
+        json!(if confirmed {
+            "effect_confirmed"
+        } else {
+            "command_acknowledged"
+        }),
+    );
+    let mut result = serde_json::Map::new();
+    result.insert(
+        "status".to_string(),
+        json!(if action == "click" { "clicked" } else { "filled" }),
+    );
+    result.insert("driver".to_string(), json!(driver));
+    result.insert("ref".to_string(), json!(target));
+    result.insert(
+        "outcome".to_string(),
+        json!(if confirmed {
+            "effect_confirmed"
+        } else {
+            "command_completed_unverified"
+        }),
+    );
+    result.insert("dispatch_state".to_string(), json!("dispatched"));
+    result.insert("retry_safe".to_string(), json!(false));
+    result.insert("retryable".to_string(), json!(false));
+    result.insert(
+        "recovery_action".to_string(),
+        json!(if confirmed { "none" } else { "snapshot_and_inspect" }),
+    );
+    result.insert("verification".to_string(), Value::Object(checks));
+    if !confirmed {
+        result.insert(
+            "recovery_hint".to_string(),
+            json!("The command completed but the page-level effect is not confirmed. Take a fresh snapshot and inspect the current page state; do not repeat the action automatically."),
+        );
+    }
+    Value::Object(result)
+}
+
+/// `BrowserActionRejected.as_result()` wrapped by browser_dispatch's error prefix.
+fn rejected_result(action: &str, detail: &str, target: i64) -> Value {
+    let mut result = serde_json::Map::new();
+    result.insert(
+        "error".to_string(),
+        json!(format!(
+            "browser {action} failed: BrowserActionRejected: {detail}"
+        )),
+    );
+    result.insert(
+        "code".to_string(),
+        json!("browser_action_rejected_before_dispatch"),
+    );
+    result.insert("action".to_string(), json!(action));
+    result.insert("outcome".to_string(), json!("rejected_before_dispatch"));
+    result.insert("dispatch_state".to_string(), json!("not_dispatched"));
+    result.insert("action_dispatched".to_string(), json!(false));
+    result.insert("retry_safe".to_string(), json!(false));
+    result.insert("retryable".to_string(), json!(false));
+    result.insert("recovery_action".to_string(), json!("snapshot_and_inspect"));
+    result.insert(
+        "recovery_hint".to_string(),
+        json!("No input was dispatched. Take a fresh snapshot, inspect the target and its current state, then make a new decision before acting."),
+    );
+    result.insert(
+        "verification".to_string(),
+        json!({
+            "command_completed": false, "reported_ok": null, "effect_confirmed": false,
+            "verification_level": "validation_rejected",
+        }),
+    );
+    result.insert("driver".to_string(), json!("cdp"));
+    result.insert("ref".to_string(), json!(target));
+    Value::Object(result)
+}
+
+/// `BrowserActionOutcomeUnknown.as_result()` wrapped by browser_dispatch's error prefix.
+fn unknown_result(action: &str, detail: &str, target: i64) -> Value {
+    let mut result = serde_json::Map::new();
+    result.insert(
+        "error".to_string(),
+        json!(format!(
+            "browser {action} failed: BrowserActionOutcomeUnknown: {action} outcome unknown: {detail}"
+        )),
+    );
+    result.insert(
+        "code".to_string(),
+        json!("browser_action_outcome_unknown"),
+    );
+    result.insert("action".to_string(), json!(action));
+    result.insert("outcome".to_string(), json!("unknown"));
+    result.insert("dispatch_state".to_string(), json!("unknown"));
+    result.insert("retry_safe".to_string(), json!(false));
+    result.insert("retryable".to_string(), json!(false));
+    result.insert("recovery_action".to_string(), json!("snapshot_and_inspect"));
+    result.insert(
+        "recovery_hint".to_string(),
+        json!("The action may have completed before the error. Take a fresh snapshot and inspect the current page state; do not repeat the action automatically."),
+    );
+    result.insert(
+        "verification".to_string(),
+        json!({
+            "command_completed": false, "reported_ok": null, "effect_confirmed": false,
+            "verification_level": "unknown",
+        }),
+    );
+    result.insert("driver".to_string(), json!("cdp"));
+    result.insert("ref".to_string(), json!(target));
+    Value::Object(result)
+}
+
+/// Python `BrowserSession._consumed`: refs are dead, take a fresh snapshot.
+fn consumed(mut result: Value) -> Value {
+    if let Some(obj) = result.as_object_mut() {
+        obj.insert("snapshot_consumed".to_string(), json!(true));
+    }
+    result
+}
+
+// --- page scripts (each carries a /*hark:<name>:<ref>*/ token the tests match) ---
+
+fn elem_probe_expr(ref_index: i64) -> String {
+    format!(
+        r#"(() => {{ /*hark:probe:{ref}*/ const el = document.querySelector({sel}); if (!el) return {{found: false}}; const r = el.getBoundingClientRect(); const a = el.getAttribute('aria-checked'); const checked = (typeof el.checked === 'boolean') ? !!el.checked : (a === 'true' ? true : (a === 'false' ? false : null)); return {{found: true, connected: !!el.isConnected, tag: (el.tagName || '').toLowerCase(), type: String(el.type || ''), role: String(el.getAttribute('role') || ''), readOnly: !!el.readOnly, disabled: !!el.disabled, contentEditable: !!el.isContentEditable, x: r.x + r.width / 2, y: r.y + r.height / 2, width: r.width, height: r.height, visible: !!(r.width > 0 && r.height > 0), checked: checked}}; }})()"#,
+        ref = ref_index,
+        sel = js_quote(&ref_selector(ref_index)),
+    )
+}
+
+fn focus_expr(ref_index: i64) -> String {
+    format!(
+        r#"(() => {{ /*hark:focus:{ref}*/ const el = document.querySelector({sel}); if (!el) return false; el.focus(); return true; }})()"#,
+        ref = ref_index,
+        sel = js_quote(&ref_selector(ref_index)),
+    )
+}
+
+fn focus_select_expr(ref_index: i64) -> String {
+    format!(
+        r#"(() => {{ /*hark:focus-select:{ref}*/ const el = document.querySelector({sel}); if (!el) return false; el.focus(); const tag = (el.tagName || '').toLowerCase(); if (tag === 'input' || tag === 'textarea') {{ if (typeof el.select === 'function') el.select(); else if (typeof el.setSelectionRange === 'function') el.setSelectionRange(0, String(el.value || '').length); }} else {{ const r = document.createRange(); r.selectNodeContents(el); const s = window.getSelection(); if (s) {{ s.removeAllRanges(); s.addRange(r); }} }} return true; }})()"#,
+        ref = ref_index,
+        sel = js_quote(&ref_selector(ref_index)),
+    )
+}
+
+fn value_expr(ref_index: i64) -> String {
+    format!(
+        r#"(() => {{ /*hark:value:{ref}*/ const el = document.querySelector({sel}); if (!el) return null; const v = (el.value !== undefined && el.value !== null) ? el.value : ((el.innerText !== undefined && el.innerText !== null) ? el.innerText : ''); return String(v); }})()"#,
+        ref = ref_index,
+        sel = js_quote(&ref_selector(ref_index)),
+    )
+}
+
+fn options_expr(ref_index: i64) -> String {
+    format!(
+        r#"(() => {{ /*hark:options:{ref}*/ const el = document.querySelector({sel}); if (!el) return []; return Array.from(el.options || []).map(o => ({{value: String(o.value ?? ''), label: String(o.label ?? o.text ?? '').trim(), disabled: !!o.disabled}})); }})()"#,
+        ref = ref_index,
+        sel = js_quote(&ref_selector(ref_index)),
+    )
+}
+
+fn set_select_value_expr(ref_index: i64, value: &str) -> String {
+    format!(
+        r#"(() => {{ /*hark:set-value:{ref}*/ const el = document.querySelector({sel}); if (!el) return false; el.value = {val}; el.dispatchEvent(new Event('input', {{bubbles: true}})); el.dispatchEvent(new Event('change', {{bubbles: true}})); return true; }})()"#,
+        ref = ref_index,
+        sel = js_quote(&ref_selector(ref_index)),
+        val = js_quote(value),
+    )
+}
+
+fn upload_kind_expr(ref_index: i64) -> String {
+    format!(
+        r#"(() => {{ /*hark:upload-kind:{ref}*/ const el = document.querySelector({sel}); if (!el) return ''; return [el.tagName.toLowerCase(), el.type || '', el.disabled ? 'dis' : '', el.multiple ? 'multi' : '', el.accept || ''].join('|'); }})()"#,
+        ref = ref_index,
+        sel = js_quote(&ref_selector(ref_index)),
+    )
+}
+
+fn files_expr(ref_index: i64) -> String {
+    format!(
+        r#"(() => {{ /*hark:files:{ref}*/ const el = document.querySelector({sel}); if (!el) return []; return Array.from(el.files || []).map(f => String(f.name || '')); }})()"#,
+        ref = ref_index,
+        sel = js_quote(&ref_selector(ref_index)),
+    )
+}
+
+// --- ref resolution ---------------------------------------------------------
+
+#[derive(Debug, Clone)]
+struct RefElement {
+    tag: String,
+    etype: String,
+    role: String,
+    read_only: bool,
+    disabled: bool,
+    content_editable: bool,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+    visible: bool,
+    checked: Option<bool>,
+}
+
+fn ref_element_from_probe(v: &Value) -> Option<RefElement> {
+    if v.get("found").and_then(|x| x.as_bool()) != Some(true) {
+        return None;
+    }
+    if v.get("connected").and_then(|x| x.as_bool()) == Some(false) {
+        return None;
+    }
+    Some(RefElement {
+        tag: v
+            .get("tag")
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .to_string(),
+        etype: v
+            .get("type")
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .to_string(),
+        role: v
+            .get("role")
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .to_string(),
+        read_only: v.get("readOnly").and_then(|x| x.as_bool()).unwrap_or(false),
+        disabled: v.get("disabled").and_then(|x| x.as_bool()).unwrap_or(false),
+        content_editable: v
+            .get("contentEditable")
+            .and_then(|x| x.as_bool())
+            .unwrap_or(false),
+        x: v.get("x").and_then(|x| x.as_f64()).unwrap_or(0.0),
+        y: v.get("y").and_then(|x| x.as_f64()).unwrap_or(0.0),
+        width: v.get("width").and_then(|x| x.as_f64()).unwrap_or(0.0),
+        height: v.get("height").and_then(|x| x.as_f64()).unwrap_or(0.0),
+        visible: v.get("visible").and_then(|x| x.as_bool()).unwrap_or(false),
+        checked: v.get("checked").and_then(|x| x.as_bool()),
+    })
+}
+
+/// Python `_handle_for_ref`: snapshot must be current, the ref live, the element connected.
+fn lookup_ref(cdp: &mut Cdp, page_url: &str, ref_index: i64) -> Result<RefElement, String> {
+    let (snap_url, live) = {
+        let st = lock_state();
+        (
+            st.snapshot_url.clone(),
+            if ref_index >= 0 {
+                st.snapshot_live
+                    .get(ref_index as usize)
+                    .copied()
+                    .unwrap_or(false)
+            } else {
+                false
+            },
+        )
+    };
+    if snap_url.is_none() || snap_url.as_deref() != Some(page_url) {
+        clear_snapshot();
+        return Err("Snapshot is stale; take a new snapshot before acting.".to_string());
+    }
+    if !live {
+        return Err("Unknown or stale ref; take a new snapshot and use one of its refs.".to_string());
+    }
+    let v = cdp.eval(&elem_probe_expr(ref_index))?;
+    match ref_element_from_probe(&v) {
+        Some(e) => Ok(e),
+        None => {
+            drop_ref(ref_index);
+            Err("Ref is stale: its element was replaced in the page; take a new snapshot.".to_string())
+        }
+    }
+}
+
+/// Python `_invalidate_if_navigated`: drop the snapshot when the page moved away from it.
+fn invalidate_if_navigated(cdp: &mut Cdp) -> bool {
+    let snap_url = lock_state().snapshot_url.clone();
+    let Some(snap_url) = snap_url else {
+        return false;
+    };
+    match page_info(cdp) {
+        Ok((u, _)) => {
+            if u != snap_url {
+                clear_snapshot();
+                true
+            } else {
+                false
+            }
+        }
+        Err(_) => false,
+    }
+}
+
+fn probe_visible(cdp: &mut Cdp, ref_index: i64) -> bool {
+    match cdp.eval(&elem_probe_expr(ref_index)) {
+        Ok(v) => ref_element_from_probe(&v)
+            .map(|e| e.visible)
+            .unwrap_or(false),
+        Err(_) => false,
+    }
+}
+
+fn focus_ref(cdp: &mut Cdp, ref_index: i64) -> Result<(), String> {
+    match cdp.eval(&focus_expr(ref_index))? {
+        Value::Bool(true) => Ok(()),
+        _ => Err("element is no longer in the page".to_string()),
+    }
+}
+
+fn focus_select_ref(cdp: &mut Cdp, ref_index: i64) -> Result<(), String> {
+    match cdp.eval(&focus_select_expr(ref_index))? {
+        Value::Bool(true) => Ok(()),
+        _ => Err("element is no longer in the page".to_string()),
+    }
+}
+
+/// Read `el.value ?? el.innerText ?? ''`; None when the element is gone or the read fails.
+fn read_value(cdp: &mut Cdp, ref_index: i64) -> Option<String> {
+    match cdp.eval(&value_expr(ref_index)) {
+        Ok(Value::String(s)) => Some(s),
+        Ok(Value::Null) | Err(_) => None,
+        Ok(other) => Some(other.to_string()),
+    }
+}
+
+// --- mouse / keyboard input -------------------------------------------------
+
+fn mouse_move(cdp: &mut Cdp, x: f64, y: f64, buttons: i64) -> Result<(), String> {
+    cdp.call(
+        "Input.dispatchMouseEvent",
+        json!({"type": "mouseMoved", "x": x, "y": y, "button": "none", "buttons": buttons}),
+    )?;
+    Ok(())
+}
+
+fn mouse_press(cdp: &mut Cdp, x: f64, y: f64) -> Result<(), String> {
+    cdp.call(
+        "Input.dispatchMouseEvent",
+        json!({"type": "mousePressed", "x": x, "y": y, "button": "left", "buttons": 1, "clickCount": 1}),
+    )?;
+    Ok(())
+}
+
+fn mouse_release(cdp: &mut Cdp, x: f64, y: f64) -> Result<(), String> {
+    cdp.call(
+        "Input.dispatchMouseEvent",
+        json!({"type": "mouseReleased", "x": x, "y": y, "button": "left", "buttons": 0, "clickCount": 1}),
+    )?;
+    Ok(())
+}
+
+fn click_point(cdp: &mut Cdp, x: f64, y: f64) -> Result<(), String> {
+    mouse_move(cdp, x, y, 0)?;
+    mouse_press(cdp, x, y)?;
+    mouse_release(cdp, x, y)
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct KeySpec {
+    key: String,
+    code: String,
+    vk: i64,
+    text: Option<String>,
+    modifiers: i64,
+}
+
+/// CDP modifiers bitmask: Alt=1, Ctrl=2, Meta=4, Shift=8 (ControlOrMeta = Control on Windows).
+fn modifier_bit(name: &str) -> Option<i64> {
+    match name.trim().to_lowercase().as_str() {
+        "alt" => Some(1),
+        "control" | "ctrl" | "controlormeta" | "commandormeta" => Some(2),
+        "meta" | "command" | "cmd" => Some(4),
+        "shift" => Some(8),
+        _ => None,
+    }
+}
+
+fn char_key_spec(c: char) -> KeySpec {
+    let mut code = String::new();
+    let mut vk: i64 = 0;
+    if c.is_ascii_alphabetic() {
+        code = format!("Key{}", c.to_ascii_uppercase());
+        vk = c.to_ascii_uppercase() as i64;
+    } else if c.is_ascii_digit() {
+        code = format!("Digit{c}");
+        vk = c as i64;
+    } else if c == ' ' {
+        code = "Space".to_string();
+        vk = 32;
+    }
+    KeySpec {
+        key: c.to_string(),
+        code,
+        vk,
+        text: Some(c.to_string()),
+        modifiers: 0,
+    }
+}
+
+fn named_key_spec(name: &str) -> Option<KeySpec> {
+    let lower = name.trim().to_lowercase();
+    if let Some(rest) = lower.strip_prefix('f') {
+        if let Ok(n) = rest.parse::<u32>() {
+            if (1..=12).contains(&n) {
+                return Some(KeySpec {
+                    key: format!("F{n}"),
+                    code: format!("F{n}"),
+                    vk: 111 + n as i64,
+                    text: None,
+                    modifiers: 0,
+                });
+            }
+        }
+    }
+    let (key, code, vk, text): (&str, &str, i64, Option<&str>) = match lower.as_str() {
+        "enter" | "return" => ("Enter", "Enter", 13, Some("\r")),
+        "escape" | "esc" => ("Escape", "Escape", 27, None),
+        "tab" => ("Tab", "Tab", 9, None),
+        "backspace" => ("Backspace", "Backspace", 8, None),
+        "delete" | "del" => ("Delete", "Delete", 46, None),
+        "insert" => ("Insert", "Insert", 45, None),
+        "home" => ("Home", "Home", 36, None),
+        "end" => ("End", "End", 35, None),
+        "pageup" => ("PageUp", "PageUp", 33, None),
+        "pagedown" => ("PageDown", "PageDown", 34, None),
+        "arrowup" | "up" => ("ArrowUp", "ArrowUp", 38, None),
+        "arrowdown" | "down" => ("ArrowDown", "ArrowDown", 40, None),
+        "arrowleft" | "left" => ("ArrowLeft", "ArrowLeft", 37, None),
+        "arrowright" | "right" => ("ArrowRight", "ArrowRight", 39, None),
+        "space" => (" ", "Space", 32, Some(" ")),
+        "shift" => ("Shift", "ShiftLeft", 16, None),
+        "control" | "ctrl" => ("Control", "ControlLeft", 17, None),
+        "alt" => ("Alt", "AltLeft", 18, None),
+        "meta" | "command" | "cmd" => ("Meta", "MetaLeft", 91, None),
+        _ => return None,
+    };
+    Some(KeySpec {
+        key: key.to_string(),
+        code: code.to_string(),
+        vk,
+        text: text.map(|s| s.to_string()),
+        modifiers: 0,
+    })
+}
+
+/// Parse one Playwright-style key/chord: `Enter`, `a`, `Control+a`, `Shift+Tab`, `+`.
+fn parse_key_spec(spec: &str) -> Result<KeySpec, String> {
+    let s = spec.trim();
+    if s.is_empty() {
+        // A bare space is the Space key; Python/Playwright accepts it as " ".
+        if !spec.is_empty() && spec.chars().all(|c| c == ' ') {
+            return Ok(char_key_spec(' '));
+        }
+        return Err("empty key".to_string());
+    }
+    let (mod_part, key_name): (String, String) = if s == "+" {
+        (String::new(), "+".to_string())
+    } else if let Some(stripped) = s.strip_suffix("++") {
+        (stripped.to_string(), "+".to_string())
+    } else {
+        match s.rfind('+') {
+            Some(i) => (s[..i].to_string(), s[i + 1..].to_string()),
+            None => (String::new(), s.to_string()),
+        }
+    };
+    let mut modifiers: i64 = 0;
+    if !mod_part.is_empty() {
+        for part in mod_part.split('+') {
+            match modifier_bit(part) {
+                Some(bit) => modifiers |= bit,
+                None => return Err(format!("unknown key: {spec}")),
+            }
+        }
+    }
+    let key_name = key_name.trim();
+    let mut out = if key_name.chars().count() == 1 {
+        char_key_spec(key_name.chars().next().unwrap())
+    } else {
+        named_key_spec(key_name).ok_or_else(|| format!("unknown key: {spec}"))?
+    };
+    out.modifiers = modifiers;
+    if modifiers & 8 != 0 {
+        // Shift+letter produces the uppercase character (key and text).
+        if out.key.chars().count() == 1 {
+            let c = out.key.chars().next().unwrap();
+            if c.is_ascii_alphabetic() {
+                out.key = c.to_ascii_uppercase().to_string();
+                if let Some(t) = out.text.clone() {
+                    if t.chars().count() == 1 {
+                        let tc = t.chars().next().unwrap();
+                        if tc.is_ascii_alphabetic() {
+                            out.text = Some(tc.to_ascii_uppercase().to_string());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if modifiers & (1 | 2 | 4) != 0 {
+        out.text = None;
+    }
+    Ok(out)
+}
+
+/// Comma-separated press sequence: `Control+a, Enter` -> ["Control+a", "Enter"].
+fn parse_key_sequence(key: &str) -> Vec<String> {
+    key.split(',')
+        .map(|k| k.trim().to_string())
+        .filter(|k| !k.is_empty())
+        .collect()
+}
+
+fn dispatch_key(cdp: &mut Cdp, spec: &KeySpec) -> Result<(), String> {
+    let mut down = json!({
+        "type": "keyDown", "key": spec.key, "code": spec.code,
+        "windowsVirtualKeyCode": spec.vk, "nativeVirtualKeyCode": spec.vk,
+        "modifiers": spec.modifiers,
+    });
+    if let Some(t) = &spec.text {
+        down["text"] = json!(t);
+        down["unmodifiedText"] = json!(t);
+    }
+    cdp.call("Input.dispatchKeyEvent", down)?;
+    cdp.call(
+        "Input.dispatchKeyEvent",
+        json!({
+            "type": "keyUp", "key": spec.key, "code": spec.code,
+            "windowsVirtualKeyCode": spec.vk, "nativeVirtualKeyCode": spec.vk,
+            "modifiers": spec.modifiers,
+        }),
+    )?;
+    Ok(())
+}
+
+/// Type text key-by-key (key events fire, unlike fill).
+fn type_chars(cdp: &mut Cdp, text: &str) -> Result<(), String> {
+    for ch in text.chars() {
+        let spec = match ch {
+            '\n' | '\r' => parse_key_spec("Enter")?,
+            '\t' => parse_key_spec("Tab")?,
+            c => char_key_spec(c),
+        };
+        dispatch_key(cdp, &spec)?;
+    }
+    Ok(())
+}
+
+// --- per-action validation (pure; mirrors BrowserSession.* pre-dispatch checks) ---
+
+fn fill_rejection(e: &RefElement) -> Option<String> {
+    if e.tag == "select" {
+        return Some("ref points to a <select>; fill cannot set dropdowns — use browser action='select' with ref and text=<option label or value>.".to_string());
+    }
+    if e.disabled {
+        return Some("ref points to a disabled element; it cannot be filled.".to_string());
+    }
+    if e.read_only {
+        return Some("ref points to a readonly element; it cannot be filled.".to_string());
+    }
+    let etype = e.etype.as_str();
+    if matches!(etype, "checkbox" | "radio" | "file")
+        || matches!(e.role.as_str(), "switch" | "checkbox" | "radio")
+    {
+        let label = if matches!(etype, "checkbox" | "radio" | "file") {
+            etype
+        } else {
+            e.role.as_str()
+        };
+        let hint = if label == "file" {
+            "use browser action='upload' with ref and text=<local file path; comma-separate paths for multiple>"
+        } else {
+            "use browser action='check' with ref and text='true' or 'false' (or click only to toggle)"
+        };
+        return Some(format!("ref points to a {label}; fill cannot set it — {hint}."));
+    }
+    if etype == "password" {
+        return Some("ref points to a password field; browser fill refuses to type secrets. Ask the user to type it, or use press on visible fields only.".to_string());
+    }
+    None
+}
+
+fn type_rejection(e: &RefElement) -> Option<String> {
+    let tag = e.tag.as_str();
+    if tag != "input" && tag != "textarea" && !e.content_editable {
+        return Some("ref does not point to a text entry (input, textarea, or contenteditable). Use fill to set a value, click to activate, or press with ref for keys.".to_string());
+    }
+    if tag == "select" {
+        return Some("ref points to a <select>; type cannot set dropdowns — use browser action='select' with ref and text=<option label or value>.".to_string());
+    }
+    if matches!(e.etype.as_str(), "checkbox" | "radio" | "file") {
+        let hint = if e.etype == "file" {
+            "use browser action='upload' with ref and text=<local file path>"
+        } else {
+            "use browser action='check' with ref and text='true' or 'false'"
+        };
+        return Some(format!(
+            "ref points to a {}; type cannot set it — {hint}.",
+            e.etype
+        ));
+    }
+    if e.disabled {
+        return Some("ref points to a disabled element; it cannot be typed into.".to_string());
+    }
+    if e.read_only {
+        return Some("ref points to a readonly element; it cannot be typed into.".to_string());
+    }
+    if e.etype == "password" {
+        return Some("ref points to a password field; browser type refuses to type secrets. Ask the user to type it, or use press on visible fields only.".to_string());
+    }
+    None
+}
+
+fn effective_check_kind(e: &RefElement) -> String {
+    if e.tag == "input" && (e.etype == "checkbox" || e.etype == "radio") {
+        return e.etype.clone();
+    }
+    match e.role.as_str() {
+        "switch" | "checkbox" | "radio" => e.role.clone(),
+        _ => String::new(),
+    }
+}
+
+fn check_state_arg(text: &str) -> Option<bool> {
+    match text.trim().to_lowercase().as_str() {
+        "true" | "1" | "yes" | "on" | "check" | "checked" => Some(true),
+        "false" | "0" | "no" | "off" | "uncheck" | "unchecked" => Some(false),
+        _ => None,
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct SelectOption {
+    value: String,
+    label: String,
+    disabled: bool,
+}
+
+fn parse_select_options(v: &Value) -> Vec<SelectOption> {
+    let mut out = Vec::new();
+    let Some(items) = v.as_array() else {
+        return out;
+    };
+    for item in items {
+        if !item.is_object() {
+            continue;
+        }
+        out.push(SelectOption {
+            value: item
+                .get("value")
+                .and_then(|x| x.as_str())
+                .unwrap_or("")
+                .to_string(),
+            label: item
+                .get("label")
+                .and_then(|x| x.as_str())
+                .unwrap_or("")
+                .to_string(),
+            disabled: item
+                .get("disabled")
+                .and_then(|x| x.as_bool())
+                .unwrap_or(false),
+        });
+    }
+    out
+}
+
+/// Pick one option: exact value, then exact label, then case-insensitive label.
+fn choose_option(options: &[SelectOption], wanted: &str) -> Result<SelectOption, String> {
+    let exact_value: Vec<&SelectOption> = options.iter().filter(|o| o.value == wanted).collect();
+    let exact_label: Vec<&SelectOption> = options.iter().filter(|o| o.label == wanted).collect();
+    let folded: Vec<&SelectOption> = options
+        .iter()
+        .filter(|o| o.label.to_lowercase() == wanted.to_lowercase())
+        .collect();
+    let matches = if !exact_value.is_empty() {
+        exact_value
+    } else if !exact_label.is_empty() {
+        exact_label
+    } else {
+        folded
+    };
+    let available = options
+        .iter()
+        .take(20)
+        .map(|o| format!("{}={}", o.label, o.value))
+        .collect::<Vec<_>>()
+        .join(", ");
+    if matches.is_empty() {
+        return Err(format!("no option matching '{wanted}'. Available: {available}."));
+    }
+    let mut values: Vec<&str> = matches.iter().map(|o| o.value.as_str()).collect();
+    values.sort_unstable();
+    values.dedup();
+    if values.len() > 1 {
+        return Err(format!(
+            "option '{wanted}' is ambiguous (more than one value matches). Available: {available}. Use an exact option value."
+        ));
+    }
+    let chosen = matches[0].clone();
+    if chosen.disabled {
+        return Err(format!(
+            "option '{}' is disabled and cannot be selected.",
+            chosen.label
+        ));
+    }
+    Ok(chosen)
+}
+
+fn parse_upload_paths(text: Option<&Value>) -> Vec<String> {
+    let raw: Vec<String> = match text {
+        Some(Value::Array(items)) => items
+            .iter()
+            .map(|v| scalar_string(Some(v)).trim().to_string())
+            .collect(),
+        other => scalar_string(other)
+            .split(',')
+            .map(|p| p.trim().to_string())
+            .collect(),
+    };
+    raw.into_iter().filter(|p| !p.is_empty()).collect()
+}
+
+/// ntpath.isabs-like: `/x`, `\\server\share`, `C:\x`, `C:/x`.
+fn is_abs_path(p: &str) -> bool {
+    if p.starts_with('/') || p.starts_with('\\') {
+        return true;
+    }
+    let b = p.as_bytes();
+    b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && (b[2] == b'/' || b[2] == b'\\')
+}
+
+fn parse_upload_kind(v: &Value) -> (bool, String) {
+    let s = v.as_str().unwrap_or("");
+    let parts: Vec<&str> = s.split('|').collect();
+    let multi = parts.get(3).copied() == Some("multi");
+    let accept = if parts.len() > 4 {
+        parts[4..].join("|")
+    } else {
+        String::new()
+    };
+    (multi, accept)
+}
+
+// --- CDP action cores (take an open Cdp; exercised by the mock-server tests) ---
+
+fn click_cdp(cdp: &mut Cdp, ref_index: i64) -> Result<Value, String> {
+    let (before_url, before_title) = page_info(cdp)?;
+    let elem = match lookup_ref(cdp, &before_url, ref_index) {
+        Ok(e) => e,
+        Err(detail) => return Ok(rejected_result("click", &detail, ref_index)),
+    };
+    // Consume the snapshot before dispatch: a timeout may happen after the click landed.
+    clear_snapshot();
+    if let Err(e) = click_point(cdp, elem.x, elem.y) {
+        clear_snapshot();
+        return Ok(unknown_result("click", &e, ref_index));
+    }
+    std::thread::sleep(Duration::from_millis(150));
+    let target_visible = probe_visible(cdp, ref_index);
+    let (after_url, after_title) = match page_info(cdp) {
+        Ok(x) => x,
+        Err(e) => {
+            clear_snapshot();
+            return Ok(unknown_result("click", &e, ref_index));
+        }
+    };
+    clear_snapshot();
+    let url_changed = after_url != before_url;
+    let title_changed = after_title != before_title;
+    let mut result = completed_result(
+        "click",
+        ref_index,
+        "cdp",
+        Some(true),
+        false,
+        json!({
+            "dispatched": true,
+            "url_changed": url_changed,
+            "title_changed": title_changed,
+            "target_visible": target_visible,
+            "observable_change": url_changed || title_changed || !target_visible,
+        }),
+    );
+    result["url"] = json!(after_url);
+    Ok(consumed(result))
+}
+
+fn hover_cdp(cdp: &mut Cdp, ref_index: i64) -> Result<Value, String> {
+    let (before_url, before_title) = page_info(cdp)?;
+    let elem = match lookup_ref(cdp, &before_url, ref_index) {
+        Ok(e) => e,
+        Err(detail) => return Ok(rejected_result("hover", &detail, ref_index)),
+    };
+    // Hover only reveals UI; keep the snapshot so revealed items stay reachable.
+    if let Err(e) = mouse_move(cdp, elem.x, elem.y, 0) {
+        return Ok(unknown_result("hover", &e, ref_index));
+    }
+    std::thread::sleep(Duration::from_millis(150));
+    let target_visible = probe_visible(cdp, ref_index);
+    let (after_url, after_title) = match page_info(cdp) {
+        Ok(x) => x,
+        Err(e) => return Ok(unknown_result("hover", &e, ref_index)),
+    };
+    let url_changed = after_url != before_url;
+    let title_changed = after_title != before_title;
+    let mut result = completed_result(
+        "hover",
+        ref_index,
+        "cdp",
+        Some(true),
+        false,
+        json!({
+            "dispatched": true,
+            "url_changed": url_changed,
+            "title_changed": title_changed,
+            "target_visible": target_visible,
+            "observable_change": url_changed || title_changed || !target_visible,
+        }),
+    );
+    result["url"] = json!(after_url);
+    Ok(result)
+}
+
+fn type_cdp(cdp: &mut Cdp, ref_index: i64, text: &str) -> Result<Value, String> {
+    let (page_url, _) = page_info(cdp)?;
+    let elem = match lookup_ref(cdp, &page_url, ref_index) {
+        Ok(e) => e,
+        Err(detail) => return Ok(rejected_result("type", &detail, ref_index)),
+    };
+    if let Some(detail) = type_rejection(&elem) {
+        return Ok(rejected_result("type", &detail, ref_index));
+    }
+    drop_ref(ref_index);
+    if let Err(e) = focus_ref(cdp, ref_index) {
+        invalidate_if_navigated(cdp);
+        return Ok(unknown_result("type", &e, ref_index));
+    }
+    if let Err(e) = type_chars(cdp, text) {
+        invalidate_if_navigated(cdp);
+        return Ok(unknown_result("type", &e, ref_index));
+    }
+    let value = read_value(cdp, ref_index);
+    let value_observed = value.is_some();
+    let value = value.unwrap_or_default();
+    let navigated = invalidate_if_navigated(cdp);
+    // Typing appends; success is that the typed text is present.
+    let confirmed = value_observed && value.contains(text);
+    let result = completed_result(
+        "type",
+        ref_index,
+        "cdp",
+        Some(confirmed),
+        confirmed,
+        json!({"ok": confirmed, "value": value, "typed": text, "value_observed": value_observed}),
+    );
+    Ok(if navigated { consumed(result) } else { result })
+}
+
+fn fill_cdp(cdp: &mut Cdp, ref_index: i64, text: &str) -> Result<Value, String> {
+    let (page_url, _) = page_info(cdp)?;
+    let elem = match lookup_ref(cdp, &page_url, ref_index) {
+        Ok(e) => e,
+        Err(detail) => return Ok(rejected_result("fill", &detail, ref_index)),
+    };
+    if let Some(detail) = fill_rejection(&elem) {
+        return Ok(rejected_result("fill", &detail, ref_index));
+    }
+    // Drop only this ref before dispatch so an ambiguous timeout cannot replay it.
+    drop_ref(ref_index);
+    if let Err(e) = focus_select_ref(cdp, ref_index) {
+        invalidate_if_navigated(cdp);
+        return Ok(unknown_result("fill", &e, ref_index));
+    }
+    let inserted = if text.is_empty() {
+        // Clear the selection with a Backspace key event (insertText ignores empty text).
+        parse_key_spec("Backspace").and_then(|spec| dispatch_key(cdp, &spec))
+    } else {
+        cdp.call("Input.insertText", json!({"text": text})).map(|_| ())
+    };
+    if let Err(e) = inserted {
+        invalidate_if_navigated(cdp);
+        return Ok(unknown_result("fill", &e, ref_index));
+    }
+    let value = read_value(cdp, ref_index);
+    let value_observed = value.is_some();
+    let value = value.unwrap_or_default();
+    let navigated = invalidate_if_navigated(cdp);
+    let value_matches = value_observed && value == text;
+    let result = completed_result(
+        "fill",
+        ref_index,
+        "cdp",
+        Some(value_matches),
+        value_matches,
+        json!({"ok": value_matches, "value": value, "value_observed": value_observed}),
+    );
+    Ok(if navigated { consumed(result) } else { result })
+}
+
+fn select_cdp(cdp: &mut Cdp, ref_index: i64, text: &str) -> Result<Value, String> {
+    let wanted = text.trim().to_string();
+    if wanted.is_empty() {
+        return Ok(rejected_result(
+            "select",
+            "text is required: the option label or value shown in the snapshot.",
+            ref_index,
+        ));
+    }
+    let (page_url, _) = page_info(cdp)?;
+    if let Err(detail) = lookup_ref(cdp, &page_url, ref_index) {
+        return Ok(rejected_result("select", &detail, ref_index));
+    }
+    let raw_options = cdp.eval(&options_expr(ref_index)).unwrap_or(Value::Null);
+    let options = parse_select_options(&raw_options);
+    if options.is_empty() {
+        return Ok(rejected_result(
+            "select",
+            "ref does not point to a native <select> with options. Use fill for text inputs or click for checkboxes, radios, and custom dropdowns.",
+            ref_index,
+        ));
+    }
+    let choice = match choose_option(&options, &wanted) {
+        Ok(c) => c,
+        Err(detail) => return Ok(rejected_result("select", &detail, ref_index)),
+    };
+    drop_ref(ref_index);
+    if let Err(e) = cdp.eval(&set_select_value_expr(ref_index, &choice.value)) {
+        invalidate_if_navigated(cdp);
+        return Ok(unknown_result("select", &e, ref_index));
+    }
+    let observed = read_value(cdp, ref_index).unwrap_or_default();
+    let confirmed = observed == choice.value;
+    let navigated = invalidate_if_navigated(cdp);
+    let result = completed_result(
+        "select",
+        ref_index,
+        "cdp",
+        Some(confirmed),
+        confirmed,
+        json!({
+            "ok": confirmed,
+            "value": observed,
+            "label": choice.label,
+            "requested": wanted,
+            "value_observed": !observed.is_empty() || confirmed,
+        }),
+    );
+    Ok(if navigated { consumed(result) } else { result })
+}
+
+fn check_cdp(cdp: &mut Cdp, ref_index: i64, text: &str) -> Result<Value, String> {
+    let Some(wanted) = check_state_arg(text) else {
+        return Ok(rejected_result(
+            "check",
+            "text must be 'true' or 'false' (the desired checked state).",
+            ref_index,
+        ));
+    };
+    let (page_url, _) = page_info(cdp)?;
+    let elem = match lookup_ref(cdp, &page_url, ref_index) {
+        Ok(e) => e,
+        Err(detail) => return Ok(rejected_result("check", &detail, ref_index)),
+    };
+    let effective = effective_check_kind(&elem);
+    if effective.is_empty() {
+        return Ok(rejected_result(
+            "check",
+            "ref does not point to a checkbox, radio, or switch. Use fill for text inputs, select for native dropdowns, or click to toggle.",
+            ref_index,
+        ));
+    }
+    if elem.disabled {
+        return Ok(rejected_result(
+            "check",
+            "ref points to a disabled element; it cannot be changed.",
+            ref_index,
+        ));
+    }
+    if effective == "radio" && !wanted {
+        return Ok(rejected_result(
+            "check",
+            "a radio cannot be unchecked directly; check another radio in the same group instead.",
+            ref_index,
+        ));
+    }
+    drop_ref(ref_index);
+    let current = elem.checked.unwrap_or(false);
+    if current != wanted {
+        if let Err(e) = click_point(cdp, elem.x, elem.y) {
+            invalidate_if_navigated(cdp);
+            return Ok(unknown_result("check", &e, ref_index));
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let after = cdp
+        .eval(&elem_probe_expr(ref_index))
+        .ok()
+        .and_then(|v| ref_element_from_probe(&v));
+    let (checked, observed_ok) = match after {
+        Some(e) => (e.checked.unwrap_or(false), true),
+        None => (false, false),
+    };
+    let confirmed = observed_ok && checked == wanted;
+    let navigated = invalidate_if_navigated(cdp);
+    let result = completed_result(
+        "check",
+        ref_index,
+        "cdp",
+        Some(confirmed),
+        confirmed,
+        json!({
+            "ok": confirmed,
+            "checked": checked,
+            "type": effective,
+            "requested": wanted,
+            "value_observed": observed_ok,
+        }),
+    );
+    Ok(if navigated { consumed(result) } else { result })
+}
+
+fn set_file_input(cdp: &mut Cdp, ref_index: i64, paths: &[String]) -> Result<(), String> {
+    let doc = cdp.call("DOM.getDocument", json!({"depth": 0}))?;
+    let root = doc
+        .get("root")
+        .and_then(|r| r.get("nodeId"))
+        .and_then(|v| v.as_i64())
+        .unwrap_or(0);
+    if root <= 0 {
+        return Err("DOM.getDocument returned no root node".to_string());
+    }
+    let q = cdp.call(
+        "DOM.querySelector",
+        json!({"nodeId": root, "selector": ref_selector(ref_index)}),
+    )?;
+    let node_id = q.get("nodeId").and_then(|v| v.as_i64()).unwrap_or(0);
+    if node_id <= 0 {
+        return Err("file input element not found for upload".to_string());
+    }
+    cdp.call(
+        "DOM.setFileInputFiles",
+        json!({"files": paths, "nodeId": node_id}),
+    )?;
+    Ok(())
+}
+
+fn upload_cdp(cdp: &mut Cdp, ref_index: i64, text: Option<&Value>) -> Result<Value, String> {
+    let paths = parse_upload_paths(text);
+    if paths.is_empty() {
+        return Ok(rejected_result(
+            "upload",
+            "text is required: a local file path (comma-separate paths, or pass a list, for multiple files).",
+            ref_index,
+        ));
+    }
+    if paths.len() > MAX_UPLOAD_FILES {
+        return Ok(rejected_result(
+            "upload",
+            &format!(
+                "too many files ({}); upload at most {MAX_UPLOAD_FILES} at once.",
+                paths.len()
+            ),
+            ref_index,
+        ));
+    }
+    let (page_url, _) = page_info(cdp)?;
+    let elem = match lookup_ref(cdp, &page_url, ref_index) {
+        Ok(e) => e,
+        Err(detail) => return Ok(rejected_result("upload", &detail, ref_index)),
+    };
+    if elem.tag != "input" || elem.etype != "file" {
+        return Ok(rejected_result(
+            "upload",
+            "ref does not point to a file input. Use fill for text inputs, select for native dropdowns, check for checkbox/radio/switch, or click to toggle.",
+            ref_index,
+        ));
+    }
+    if elem.disabled {
+        return Ok(rejected_result(
+            "upload",
+            "ref points to a disabled file input; it cannot receive files.",
+            ref_index,
+        ));
+    }
+    let kind = cdp.eval(&upload_kind_expr(ref_index)).unwrap_or(Value::Null);
+    let (multi, accept) = parse_upload_kind(&kind);
+    if !multi && paths.len() > 1 {
+        return Ok(rejected_result(
+            "upload",
+            &format!(
+                "this file input accepts a single file, but {} paths were given. Pass one path or use a multiple file input.",
+                paths.len()
+            ),
+            ref_index,
+        ));
+    }
+    // Validate every local path before dispatch: a partially valid upload must never
+    // become an ambiguous outcome.
+    for path in &paths {
+        if !is_abs_path(path) {
+            return Ok(rejected_result(
+                "upload",
+                &format!(
+                    "file path must be absolute: '{path}'. Resolve it first (for example with files action='list')."
+                ),
+                ref_index,
+            ));
+        }
+        if !Path::new(path).is_file() {
+            return Ok(rejected_result(
+                "upload",
+                &format!("file path does not exist or is not a file: {path}."),
+                ref_index,
+            ));
+        }
+    }
+    let names: Vec<String> = paths
+        .iter()
+        .map(|p| {
+            Path::new(p)
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("")
+                .to_string()
+        })
+        .collect();
+    drop_ref(ref_index);
+    if let Err(e) = set_file_input(cdp, ref_index, &paths) {
+        invalidate_if_navigated(cdp);
+        return Ok(unknown_result("upload", &e, ref_index));
+    }
+    let (observed, observed_ok) = match cdp.eval(&files_expr(ref_index)) {
+        Ok(Value::Array(items)) => (
+            items
+                .iter()
+                .map(|x| x.as_str().unwrap_or("").to_string())
+                .collect::<Vec<_>>(),
+            true,
+        ),
+        _ => (Vec::new(), false),
+    };
+    let confirmed = observed_ok && observed == names;
+    let navigated = invalidate_if_navigated(cdp);
+    let result = completed_result(
+        "upload",
+        ref_index,
+        "cdp",
+        Some(confirmed),
+        confirmed,
+        json!({
+            "ok": confirmed,
+            "files": observed,
+            "requested": names,
+            "accept": accept,
+            "multiple": multi,
+            "value_observed": observed_ok,
+        }),
+    );
+    Ok(if navigated { consumed(result) } else { result })
+}
+
+fn drag_cdp(cdp: &mut Cdp, ref_index: i64, target_ref: i64) -> Result<Value, String> {
+    let (before_url, before_title) = page_info(cdp)?;
+    let src = match lookup_ref(cdp, &before_url, ref_index) {
+        Ok(e) => e,
+        Err(detail) => return Ok(rejected_result("drag", &detail, ref_index)),
+    };
+    let dst = match lookup_ref(cdp, &before_url, target_ref) {
+        Ok(e) => e,
+        Err(detail) => return Ok(rejected_result("drag", &detail, ref_index)),
+    };
+    if ref_index == target_ref {
+        return Ok(rejected_result(
+            "drag",
+            "source and target refs are the same element.",
+            ref_index,
+        ));
+    }
+    clear_snapshot();
+    let dispatched = (|| -> Result<(), String> {
+        if src.width <= 0.0 || src.height <= 0.0 || dst.width <= 0.0 || dst.height <= 0.0 {
+            return Err("source or target has no bounding box (not visible).".to_string());
+        }
+        mouse_move(cdp, src.x, src.y, 0)?;
+        mouse_press(cdp, src.x, src.y)?;
+        std::thread::sleep(Duration::from_millis(60));
+        let steps = 12;
+        for i in 1..=steps {
+            let t = i as f64 / steps as f64;
+            let x = src.x + (dst.x - src.x) * t;
+            let y = src.y + (dst.y - src.y) * t;
+            mouse_move(cdp, x, y, 1)?;
+        }
+        std::thread::sleep(Duration::from_millis(60));
+        mouse_release(cdp, dst.x, dst.y)?;
+        std::thread::sleep(Duration::from_millis(150));
+        Ok(())
+    })();
+    if let Err(e) = dispatched {
+        clear_snapshot();
+        return Ok(unknown_result("drag", &e, ref_index));
+    }
+    let (after_url, after_title) = match page_info(cdp) {
+        Ok(x) => x,
+        Err(e) => {
+            clear_snapshot();
+            return Ok(unknown_result("drag", &e, ref_index));
+        }
+    };
+    clear_snapshot();
+    let url_changed = after_url != before_url;
+    let title_changed = after_title != before_title;
+    let mut result = completed_result(
+        "drag",
+        ref_index,
+        "cdp",
+        Some(true),
+        false,
+        json!({
+            "dispatched": true,
+            "target_ref": target_ref,
+            "url_changed": url_changed,
+            "title_changed": title_changed,
+            "observable_change": url_changed || title_changed,
+        }),
+    );
+    result["url"] = json!(after_url);
+    Ok(consumed(result))
+}
+
+fn press_cdp(cdp: &mut Cdp, key: &str, ref_index: Option<i64>) -> Result<Value, String> {
+    let pressed_key = key.trim().to_string();
+    let keys = parse_key_sequence(&pressed_key);
+    let specs: Vec<KeySpec> = keys
+        .iter()
+        .map(|k| parse_key_spec(k))
+        .collect::<Result<Vec<_>, _>>()?;
+    match ref_index {
+        None => {
+            clear_snapshot();
+            for spec in &specs {
+                dispatch_key(cdp, spec)?;
+            }
+            let (url, _) = page_info(cdp)?;
+            let out = json!({"status": "pressed", "key": pressed_key, "keys": keys, "url": url});
+            Ok(consumed(out))
+        }
+        Some(idx) => {
+            let (before_url, before_title) = page_info(cdp)?;
+            if let Err(detail) = lookup_ref(cdp, &before_url, idx) {
+                return Ok(rejected_result("press", &detail, idx));
+            }
+            clear_snapshot();
+            if let Err(e) = focus_ref(cdp, idx) {
+                clear_snapshot();
+                return Ok(unknown_result("press", &e, idx));
+            }
+            for spec in &specs {
+                if let Err(e) = dispatch_key(cdp, spec) {
+                    clear_snapshot();
+                    return Ok(unknown_result("press", &e, idx));
+                }
+            }
+            std::thread::sleep(Duration::from_millis(150));
+            let (after_url, after_title) = match page_info(cdp) {
+                Ok(x) => x,
+                Err(e) => {
+                    clear_snapshot();
+                    return Ok(unknown_result("press", &e, idx));
+                }
+            };
+            clear_snapshot();
+            let url_changed = after_url != before_url;
+            let title_changed = after_title != before_title;
+            let mut result = completed_result(
+                "press",
+                idx,
+                "cdp",
+                Some(true),
+                false,
+                json!({
+                    "dispatched": true,
+                    "key": pressed_key,
+                    "keys": keys,
+                    "url_changed": url_changed,
+                    "title_changed": title_changed,
+                }),
+            );
+            result["url"] = json!(after_url);
+            Ok(consumed(result))
+        }
+    }
+}
+
+// --- action entry points (connect to the active tab, then run the CDP core) ---
+
+fn with_active_cdp<F>(f: F) -> Result<Value, String>
+where
+    F: FnOnce(&mut Cdp) -> Result<Value, String>,
+{
+    let base = cdp_base()?;
+    let targets = list_targets(&base)?;
+    let target = active_or_first(&targets)?;
+    let mut cdp = Cdp::connect(&target, &base, Duration::from_secs(5))?;
+    f(&mut cdp)
+}
+
+fn click_impl(ref_index: i64) -> Result<Value, String> {
+    with_active_cdp(|cdp| click_cdp(cdp, ref_index))
+}
+
+fn hover_impl(ref_index: i64) -> Result<Value, String> {
+    with_active_cdp(|cdp| hover_cdp(cdp, ref_index))
+}
+
+fn type_impl(ref_index: i64, text: &str) -> Result<Value, String> {
+    with_active_cdp(|cdp| type_cdp(cdp, ref_index, text))
+}
+
+fn fill_impl(ref_index: i64, text: &str) -> Result<Value, String> {
+    with_active_cdp(|cdp| fill_cdp(cdp, ref_index, text))
+}
+
+fn select_impl(ref_index: i64, text: &str) -> Result<Value, String> {
+    with_active_cdp(|cdp| select_cdp(cdp, ref_index, text))
+}
+
+fn check_impl(ref_index: i64, text: &str) -> Result<Value, String> {
+    with_active_cdp(|cdp| check_cdp(cdp, ref_index, text))
+}
+
+fn upload_impl(ref_index: i64, text: Option<&Value>) -> Result<Value, String> {
+    with_active_cdp(|cdp| upload_cdp(cdp, ref_index, text))
+}
+
+fn drag_impl(ref_index: i64, target_ref: i64) -> Result<Value, String> {
+    with_active_cdp(|cdp| drag_cdp(cdp, ref_index, target_ref))
+}
+
+fn press_impl(key: &str, ref_index: Option<i64>) -> Result<Value, String> {
+    with_active_cdp(|cdp| press_cdp(cdp, key, ref_index))
+}
+
+/// `browser close`: detach only. The CDP driver does not own the user's browser, so closing
+/// it would kill their real tabs; forget the remembered active tab and snapshot instead.
+fn close_impl() -> Value {
+    clear_snapshot();
+    set_active(None);
+    json!({"status": "closed", "driver": "cdp"})
+}
+
+// ---------------------------------------------------------------------------
 // tests (pure helpers + local mock servers; no live browser in the default run)
 // ---------------------------------------------------------------------------
 
@@ -1943,6 +3373,8 @@ fn media_tab_impl(args: &Value) -> Result<Value, String> {
 mod tests {
     use super::*;
     use std::net::TcpListener;
+    use std::sync::atomic::AtomicUsize;
+    use std::sync::Arc;
 
     fn read_http_request(stream: &mut TcpStream) -> String {
         let mut buf: Vec<u8> = Vec::new();
@@ -2307,39 +3739,37 @@ mod tests {
             .unwrap()
             .starts_with("browser action must be open, read, scroll"));
 
-        let out = Browser.call(&json!({"action": "click"})).unwrap();
+        for action in ["click", "fill", "type", "select", "check", "hover", "upload"] {
+            let out = Browser.call(&json!({"action": action})).unwrap();
+            assert_eq!(
+                out["error"], "ref is required: the number the last snapshot returned.",
+                "{action}"
+            );
+            let out = Browser.call(&json!({"action": action, "ref": "abc"})).unwrap();
+            assert_eq!(out["code"], "invalid_arg", "{action}");
+            assert_eq!(
+                out["error"], "ref must be the integer ref number from the latest snapshot.",
+                "{action}"
+            );
+        }
+        let out = Browser.call(&json!({"action": "drag", "ref": 1})).unwrap();
         assert_eq!(
             out["error"],
-            "ref is required: the number the last snapshot returned."
-        );
-        let out = Browser.call(&json!({"action": "click", "ref": "abc"})).unwrap();
-        assert_eq!(out["code"], "invalid_arg");
-        assert_eq!(
-            out["error"],
-            "ref must be the integer ref number from the latest snapshot."
-        );
-        assert_eq!(
-            Browser.call(&json!({"action": "click", "ref": 3})).unwrap_err(),
-            "browser click: handler not ported yet"
-        );
-        assert_eq!(
-            Browser.call(&json!({"action": "fill", "ref": 1, "text": "x"})).unwrap_err(),
-            "browser fill: handler not ported yet"
-        );
-        assert_eq!(
-            Browser.call(&json!({"action": "type", "ref": 1, "text": "x"})).unwrap_err(),
-            "browser type: handler not ported yet"
-        );
-        assert_eq!(
-            Browser.call(&json!({"action": "drag", "ref": 1})).unwrap()["error"],
             "target_ref is required: the drop-target ref number from the last snapshot."
         );
         let out = Browser.call(&json!({"action": "drag", "ref": 1, "target_ref": "z"})).unwrap();
         assert_eq!(out["code"], "invalid_arg");
         assert_eq!(
-            Browser.call(&json!({"action": "drag", "ref": 1, "target_ref": 2})).unwrap_err(),
-            "browser drag: handler not ported yet"
+            out["error"],
+            "target_ref must be the integer ref number from the latest snapshot."
         );
+        let out = Browser.call(&json!({"action": "drag", "target_ref": 2})).unwrap();
+        assert_eq!(
+            out["error"],
+            "ref is required: the number the last snapshot returned."
+        );
+        let out = Browser.call(&json!({"action": "drag", "ref": "x", "target_ref": 2})).unwrap();
+        assert_eq!(out["code"], "invalid_arg");
         assert_eq!(
             Browser.call(&json!({"action": "press"})).unwrap()["error"],
             "key is required for press, for example 'Enter' or 'Escape'."
@@ -2347,28 +3777,8 @@ mod tests {
         let out = Browser.call(&json!({"action": "press", "key": "Enter", "ref": "x"})).unwrap();
         assert_eq!(out["code"], "invalid_arg");
         assert_eq!(
-            Browser.call(&json!({"action": "press", "key": "Enter"})).unwrap_err(),
-            "browser press: handler not ported yet"
-        );
-        assert_eq!(
-            Browser.call(&json!({"action": "close"})).unwrap_err(),
-            "browser close: handler not ported yet"
-        );
-        assert_eq!(
-            Browser.call(&json!({"action": "upload", "ref": 2})).unwrap_err(),
-            "browser upload: handler not ported yet"
-        );
-        assert_eq!(
-            Browser.call(&json!({"action": "select", "ref": 2, "text": "a"})).unwrap_err(),
-            "browser select: handler not ported yet"
-        );
-        assert_eq!(
-            Browser.call(&json!({"action": "check", "ref": 2})).unwrap_err(),
-            "browser check: handler not ported yet"
-        );
-        assert_eq!(
-            Browser.call(&json!({"action": "hover", "ref": 2})).unwrap_err(),
-            "browser hover: handler not ported yet"
+            out["error"],
+            "ref must be the integer ref number from the latest snapshot."
         );
     }
 
@@ -2539,6 +3949,1414 @@ mod tests {
         let err = cdp.eval("1+1").expect_err("timeout");
         assert!(err.contains("websocket read"), "{err}");
         let _ = handle.join();
+    }
+
+    // --- ref-based input: pure helpers ---
+
+    fn test_state_lock() -> std::sync::MutexGuard<'static, ()> {
+        static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+        LOCK.get_or_init(|| Mutex::new(()))
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn ref_elem(tag: &str, etype: &str, role: &str) -> RefElement {
+        RefElement {
+            tag: tag.to_string(),
+            etype: etype.to_string(),
+            role: role.to_string(),
+            read_only: false,
+            disabled: false,
+            content_editable: false,
+            x: 0.0,
+            y: 0.0,
+            width: 10.0,
+            height: 10.0,
+            visible: true,
+            checked: None,
+        }
+    }
+
+    #[test]
+    fn result_contract_shapes_match_python() {
+        let c = completed_result("click", 3, "cdp", Some(true), false, json!({"dispatched": true}));
+        assert_eq!(c["status"], "clicked");
+        assert_eq!(c["driver"], "cdp");
+        assert_eq!(c["ref"], 3);
+        assert_eq!(c["outcome"], "command_completed_unverified");
+        assert_eq!(c["dispatch_state"], "dispatched");
+        assert_eq!(c["retry_safe"], false);
+        assert_eq!(c["retryable"], false);
+        assert_eq!(c["recovery_action"], "snapshot_and_inspect");
+        assert!(c["recovery_hint"]
+            .as_str()
+            .unwrap()
+            .starts_with("The command completed but the page-level effect is not confirmed."));
+        assert_eq!(c["verification"]["command_completed"], true);
+        assert_eq!(c["verification"]["reported_ok"], true);
+        assert_eq!(c["verification"]["effect_confirmed"], false);
+        assert_eq!(c["verification"]["verification_level"], "command_acknowledged");
+        assert_eq!(c["verification"]["dispatched"], true);
+
+        let c2 = completed_result("fill", 1, "cdp", Some(true), true, json!({"ok": true}));
+        assert_eq!(c2["status"], "filled", "Python contract: non-click status is filled");
+        assert_eq!(c2["outcome"], "effect_confirmed");
+        assert_eq!(c2["recovery_action"], "none");
+        assert!(c2.get("recovery_hint").is_none());
+        assert_eq!(c2["verification"]["verification_level"], "effect_confirmed");
+        assert_eq!(c2["verification"]["effect_confirmed"], true);
+
+        let r = rejected_result("click", "Snapshot is stale; take a new snapshot before acting.", 2);
+        assert_eq!(
+            r["error"],
+            "browser click failed: BrowserActionRejected: Snapshot is stale; take a new snapshot before acting."
+        );
+        assert_eq!(r["code"], "browser_action_rejected_before_dispatch");
+        assert_eq!(r["action"], "click");
+        assert_eq!(r["outcome"], "rejected_before_dispatch");
+        assert_eq!(r["dispatch_state"], "not_dispatched");
+        assert_eq!(r["action_dispatched"], false);
+        assert_eq!(r["retry_safe"], false);
+        assert_eq!(r["retryable"], false);
+        assert_eq!(r["recovery_action"], "snapshot_and_inspect");
+        assert!(r["recovery_hint"]
+            .as_str()
+            .unwrap()
+            .starts_with("No input was dispatched."));
+        assert_eq!(r["verification"]["verification_level"], "validation_rejected");
+        assert_eq!(r["verification"]["command_completed"], false);
+        assert_eq!(r["verification"]["reported_ok"], Value::Null);
+        assert_eq!(r["driver"], "cdp");
+        assert_eq!(r["ref"], 2);
+
+        let u = unknown_result("click", "websocket read: timed out", 4);
+        assert_eq!(
+            u["error"],
+            "browser click failed: BrowserActionOutcomeUnknown: click outcome unknown: websocket read: timed out"
+        );
+        assert_eq!(u["code"], "browser_action_outcome_unknown");
+        assert_eq!(u["action"], "click");
+        assert_eq!(u["outcome"], "unknown");
+        assert_eq!(u["dispatch_state"], "unknown");
+        assert_eq!(u["recovery_action"], "snapshot_and_inspect");
+        assert_eq!(u["verification"]["verification_level"], "unknown");
+        assert_eq!(u["driver"], "cdp");
+        assert_eq!(u["ref"], 4);
+
+        let mut res = json!({"status": "pressed"});
+        res = consumed(res);
+        assert_eq!(res["snapshot_consumed"], true);
+    }
+
+    #[test]
+    fn key_specs_parse_named_chords_and_chars() {
+        let enter = parse_key_spec("Enter").unwrap();
+        assert_eq!(enter.key, "Enter");
+        assert_eq!(enter.code, "Enter");
+        assert_eq!(enter.vk, 13);
+        assert_eq!(enter.text.as_deref(), Some("\r"));
+        assert_eq!(enter.modifiers, 0);
+
+        let chord = parse_key_spec("Control+a").unwrap();
+        assert_eq!(chord.key, "a");
+        assert_eq!(chord.code, "KeyA");
+        assert_eq!(chord.vk, 65);
+        assert_eq!(chord.modifiers, 2);
+        assert!(chord.text.is_none(), "ctrl suppresses text");
+
+        let shifted = parse_key_spec("Shift+Tab").unwrap();
+        assert_eq!(shifted.key, "Tab");
+        assert_eq!(shifted.code, "Tab");
+        assert_eq!(shifted.modifiers, 8);
+
+        let upper = parse_key_spec("Shift+b").unwrap();
+        assert_eq!(upper.key, "B");
+        assert_eq!(upper.text.as_deref(), Some("B"));
+        assert_eq!(upper.modifiers, 8);
+
+        let plain = parse_key_spec("x").unwrap();
+        assert_eq!(plain.key, "x");
+        assert_eq!(plain.text.as_deref(), Some("x"));
+        assert_eq!(plain.modifiers, 0);
+
+        assert_eq!(parse_key_spec("ArrowDown").unwrap().vk, 40);
+        assert_eq!(parse_key_spec("Escape").unwrap().vk, 27);
+        assert_eq!(parse_key_spec("F5").unwrap().vk, 116);
+        assert_eq!(parse_key_spec(" ").unwrap().code, "Space");
+        assert_eq!(parse_key_spec("+").unwrap().key, "+");
+        let ctrl_plus = parse_key_spec("Control++").unwrap();
+        assert_eq!(ctrl_plus.key, "+");
+        assert_eq!(ctrl_plus.modifiers, 2);
+        assert!(parse_key_spec("NotAKey").is_err());
+        assert!(parse_key_spec("Bogus+a").is_err());
+        assert!(parse_key_spec("").is_err());
+
+        assert_eq!(
+            parse_key_sequence(" Control+a , Enter ,, "),
+            vec!["Control+a".to_string(), "Enter".to_string()]
+        );
+        assert!(parse_key_sequence("").is_empty());
+    }
+
+    #[test]
+    fn fill_type_and_check_validation_messages_match_python() {
+        // fill
+        assert_eq!(
+            fill_rejection(&ref_elem("select", "select-one", "")).unwrap(),
+            "ref points to a <select>; fill cannot set dropdowns — use browser action='select' with ref and text=<option label or value>."
+        );
+        let mut disabled = ref_elem("input", "text", "");
+        disabled.disabled = true;
+        assert_eq!(
+            fill_rejection(&disabled).unwrap(),
+            "ref points to a disabled element; it cannot be filled."
+        );
+        let mut ro = ref_elem("input", "text", "");
+        ro.read_only = true;
+        assert_eq!(
+            fill_rejection(&ro).unwrap(),
+            "ref points to a readonly element; it cannot be filled."
+        );
+        assert_eq!(
+            fill_rejection(&ref_elem("input", "checkbox", "")).unwrap(),
+            "ref points to a checkbox; fill cannot set it — use browser action='check' with ref and text='true' or 'false' (or click only to toggle)."
+        );
+        assert_eq!(
+            fill_rejection(&ref_elem("input", "file", "")).unwrap(),
+            "ref points to a file; fill cannot set it — use browser action='upload' with ref and text=<local file path; comma-separate paths for multiple>."
+        );
+        assert_eq!(
+            fill_rejection(&ref_elem("div", "", "switch")).unwrap(),
+            "ref points to a switch; fill cannot set it — use browser action='check' with ref and text='true' or 'false' (or click only to toggle)."
+        );
+        assert_eq!(
+            fill_rejection(&ref_elem("input", "password", "")).unwrap(),
+            "ref points to a password field; browser fill refuses to type secrets. Ask the user to type it, or use press on visible fields only."
+        );
+        assert!(fill_rejection(&ref_elem("input", "text", "")).is_none());
+        assert!(fill_rejection(&ref_elem("textarea", "", "")).is_none());
+
+        // type
+        assert_eq!(
+            type_rejection(&ref_elem("button", "", "")).unwrap(),
+            "ref does not point to a text entry (input, textarea, or contenteditable). Use fill to set a value, click to activate, or press with ref for keys."
+        );
+        assert_eq!(
+            type_rejection(&ref_elem("input", "file", "")).unwrap(),
+            "ref points to a file; type cannot set it — use browser action='upload' with ref and text=<local file path>."
+        );
+        assert_eq!(
+            type_rejection(&ref_elem("input", "radio", "")).unwrap(),
+            "ref points to a radio; type cannot set it — use browser action='check' with ref and text='true' or 'false'."
+        );
+        assert_eq!(
+            type_rejection(&disabled).unwrap(),
+            "ref points to a disabled element; it cannot be typed into."
+        );
+        assert_eq!(
+            type_rejection(&ro).unwrap(),
+            "ref points to a readonly element; it cannot be typed into."
+        );
+        assert_eq!(
+            type_rejection(&ref_elem("input", "password", "")).unwrap(),
+            "ref points to a password field; browser type refuses to type secrets. Ask the user to type it, or use press on visible fields only."
+        );
+        assert!(type_rejection(&ref_elem("input", "text", "")).is_none());
+        let mut ce = ref_elem("div", "", "");
+        ce.content_editable = true;
+        assert!(type_rejection(&ce).is_none());
+
+        // check state + kind
+        assert_eq!(check_state_arg("true"), Some(true));
+        assert_eq!(check_state_arg(" YES "), Some(true));
+        assert_eq!(check_state_arg("on"), Some(true));
+        assert_eq!(check_state_arg("false"), Some(false));
+        assert_eq!(check_state_arg("0"), Some(false));
+        assert_eq!(check_state_arg("unchecked"), Some(false));
+        assert_eq!(check_state_arg("maybe"), None);
+        assert_eq!(effective_check_kind(&ref_elem("input", "checkbox", "")), "checkbox");
+        assert_eq!(effective_check_kind(&ref_elem("input", "radio", "")), "radio");
+        assert_eq!(effective_check_kind(&ref_elem("div", "", "switch")), "switch");
+        assert_eq!(effective_check_kind(&ref_elem("input", "text", "checkbox")), "checkbox");
+        assert_eq!(effective_check_kind(&ref_elem("input", "text", "")), "");
+        assert_eq!(effective_check_kind(&ref_elem("button", "", "")), "");
+    }
+
+    #[test]
+    fn select_option_matching_and_upload_paths() {
+        let options = parse_select_options(&json!([
+            {"value": "th", "label": "Thailand", "disabled": false},
+            {"value": "jp", "label": "Japan", "disabled": false},
+            {"value": "jp2", "label": "japan", "disabled": false},
+            {"value": "old", "label": "Retired", "disabled": true}
+        ]));
+        assert_eq!(options.len(), 4);
+        assert_eq!(choose_option(&options, "th").unwrap().label, "Thailand");
+        assert_eq!(choose_option(&options, "Thailand").unwrap().value, "th");
+        // case-insensitive label matches two distinct values -> ambiguous
+        let err = choose_option(&options, "JAPAN").unwrap_err();
+        assert_eq!(
+            err,
+            "option 'JAPAN' is ambiguous (more than one value matches). Available: Thailand=th, Japan=jp, japan=jp2, Retired=old. Use an exact option value."
+        );
+        // exact label resolves the tie
+        assert_eq!(choose_option(&options, "Japan").unwrap().value, "jp");
+        assert_eq!(
+            choose_option(&options, "Narnia").unwrap_err(),
+            "no option matching 'Narnia'. Available: Thailand=th, Japan=jp, japan=jp2, Retired=old."
+        );
+        assert_eq!(
+            choose_option(&options, "old").unwrap_err(),
+            "option 'Retired' is disabled and cannot be selected."
+        );
+        assert!(parse_select_options(&json!({"nope": 1})).is_empty());
+        assert!(parse_select_options(&json!([1, "x"])).is_empty());
+
+        assert_eq!(
+            parse_upload_paths(Some(&json!(" C:/a.txt , D:/b.txt ,, "))),
+            vec!["C:/a.txt".to_string(), "D:/b.txt".to_string()]
+        );
+        assert_eq!(
+            parse_upload_paths(Some(&json!(["C:/a.txt", "", " D:/b.txt "]))),
+            vec!["C:/a.txt".to_string(), "D:/b.txt".to_string()]
+        );
+        assert!(parse_upload_paths(Some(&Value::Null)).is_empty());
+        assert!(parse_upload_paths(None).is_empty());
+        assert!(parse_upload_paths(Some(&json!("  ,  "))).is_empty());
+
+        assert!(is_abs_path("C:/x/a.txt"));
+        assert!(is_abs_path("C:\\x\\a.txt"));
+        assert!(is_abs_path("/home/a.txt"));
+        assert!(is_abs_path("\\\\server\\share\\a.txt"));
+        assert!(!is_abs_path("a.txt"));
+        assert!(!is_abs_path("sub/a.txt"));
+        assert!(!is_abs_path("C:a.txt"));
+        assert_eq!(parse_upload_kind(&json!("input|file||multi|image/*")), (true, "image/*".to_string()));
+        assert_eq!(parse_upload_kind(&json!("input|file||")), (false, String::new()));
+        assert_eq!(parse_upload_kind(&Value::Null), (false, String::new()));
+    }
+
+    #[test]
+    fn probe_expr_and_element_parsing() {
+        let expr = elem_probe_expr(3);
+        assert!(expr.starts_with("(() => { /*hark:probe:3*/"), "{expr}");
+        assert!(expr.contains(r#"document.querySelector("[data-hark-ref=\"3\"]")"#), "{expr}");
+        assert!(expr.contains("getBoundingClientRect"), "{expr}");
+        assert!(focus_expr(1).contains("/*hark:focus:1*/"));
+        assert!(focus_select_expr(1).contains("/*hark:focus-select:1*/"));
+        assert!(value_expr(1).contains("/*hark:value:1*/"));
+        assert!(options_expr(1).contains("/*hark:options:1*/"));
+        assert!(set_select_value_expr(1, "jp").contains("/*hark:set-value:1*/"));
+        assert!(set_select_value_expr(1, "jp").contains("\"jp\""));
+        assert!(upload_kind_expr(1).contains("/*hark:upload-kind:1*/"));
+        assert!(files_expr(1).contains("/*hark:files:1*/"));
+
+        assert!(ref_element_from_probe(&json!({"found": false})).is_none());
+        assert!(ref_element_from_probe(&json!({"found": true, "connected": false})).is_none());
+        let e = ref_element_from_probe(&json!({
+            "found": true, "connected": true, "tag": "input", "type": "checkbox", "role": "",
+            "readOnly": false, "disabled": false, "contentEditable": false,
+            "x": 5.0, "y": 6.0, "width": 10.0, "height": 4.0, "visible": true, "checked": true
+        }))
+        .unwrap();
+        assert_eq!(e.tag, "input");
+        assert_eq!(e.etype, "checkbox");
+        assert_eq!(e.x, 5.0);
+        assert_eq!(e.y, 6.0);
+        assert_eq!(e.width, 10.0);
+        assert_eq!(e.checked, Some(true));
+    }
+
+    // --- ref-based input: local mock CDP server ---
+
+    fn try_read_client_frame(stream: &mut TcpStream) -> Option<(u8, Vec<u8>)> {
+        let mut h = [0u8; 2];
+        stream.read_exact(&mut h).ok()?;
+        let opcode = h[0] & 0x0F;
+        let masked = h[1] & 0x80 != 0;
+        let mut len = (h[1] & 0x7F) as usize;
+        if len == 126 {
+            let mut b = [0u8; 2];
+            stream.read_exact(&mut b).ok()?;
+            len = u16::from_be_bytes(b) as usize;
+        } else if len == 127 {
+            let mut b = [0u8; 8];
+            stream.read_exact(&mut b).ok()?;
+            len = u64::from_be_bytes(b) as usize;
+        }
+        let mut mask = [0u8; 4];
+        if masked {
+            stream.read_exact(&mut mask).ok()?;
+        }
+        let mut payload = vec![0u8; len];
+        stream.read_exact(&mut payload).ok()?;
+        if masked {
+            for (i, b) in payload.iter_mut().enumerate() {
+                *b ^= mask[i % 4];
+            }
+        }
+        Some((opcode, payload))
+    }
+
+    type MockCalls = Arc<Mutex<Vec<Value>>>;
+
+    /// One-connection CDP mock: the handler returns the `result` object for each request
+    /// (or `{"__cdp_error": "message"}` to answer with a CDP error).
+    fn spawn_mock_cdp<F>(handler: F) -> (String, MockCalls, std::thread::JoinHandle<()>)
+    where
+        F: Fn(&Value) -> Value + Send + 'static,
+    {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = listener.local_addr().unwrap().port();
+        let calls: MockCalls = Arc::new(Mutex::new(Vec::new()));
+        let calls_thread = calls.clone();
+        let handle = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("accept");
+            let _ = read_http_request(&mut stream);
+            stream
+                .write_all(b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n")
+                .expect("handshake reply");
+            while let Some((opcode, payload)) = try_read_client_frame(&mut stream) {
+                if opcode == 0x8 {
+                    break;
+                }
+                if opcode != 0x1 {
+                    continue;
+                }
+                let Ok(msg) = serde_json::from_slice::<Value>(&payload) else {
+                    continue;
+                };
+                let id = msg.get("id").cloned().unwrap_or(Value::Null);
+                calls_thread.lock().unwrap().push(msg.clone());
+                let result = handler(&msg);
+                let resp = match result.get("__cdp_error").and_then(|v| v.as_str()) {
+                    Some(err) => json!({"id": id, "error": {"message": err}}),
+                    None => json!({"id": id, "result": result}),
+                };
+                let text = serde_json::to_string(&resp).expect("encode reply");
+                write_server_frame(&mut stream, true, 0x1, text.as_bytes());
+            }
+        });
+        (format!("ws://127.0.0.1:{port}/devtools/page/T1"), calls, handle)
+    }
+
+    fn connect_mock(url: &str) -> Cdp {
+        let parsed = parse_ws_url(url).expect("ws url");
+        let ws = WsConn::connect(&parsed, Duration::from_secs(3)).expect("connect");
+        Cdp::new(ws)
+    }
+
+    fn eval_value(v: Value) -> Value {
+        json!({"result": {"type": "object", "value": v}})
+    }
+
+    fn page_info_reply(url: &str, title: &str) -> Value {
+        eval_value(json!({"url": url, "title": title}))
+    }
+
+    fn probe_reply(fields: Value) -> Value {
+        eval_value(fields)
+    }
+
+    fn base_probe(tag: &str, etype: &str) -> Value {
+        json!({
+            "found": true, "connected": true, "tag": tag, "type": etype, "role": "",
+            "readOnly": false, "disabled": false, "contentEditable": false,
+            "x": 50.0, "y": 40.0, "width": 20.0, "height": 20.0, "visible": true,
+            "checked": null
+        })
+    }
+
+    fn method_of(m: &Value) -> &str {
+        m["method"].as_str().unwrap_or("")
+    }
+
+    fn expr_of(m: &Value) -> &str {
+        m["params"]["expression"].as_str().unwrap_or("")
+    }
+
+    fn count_method(calls: &MockCalls, method: &str) -> usize {
+        calls
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|m| method_of(m) == method)
+            .count()
+    }
+
+    #[test]
+    fn click_over_mock_cdp_dispatches_mouse_and_returns_contract() {
+        let _guard = test_state_lock();
+        clear_snapshot();
+        let (url, calls, handle) = spawn_mock_cdp(|msg| match method_of(msg) {
+            "Runtime.evaluate" => {
+                let expr = expr_of(msg);
+                if expr.contains("location.href") {
+                    page_info_reply("https://example.com/", "Example")
+                } else if expr.contains("/*hark:probe:0*/") {
+                    probe_reply(base_probe("button", ""))
+                } else {
+                    eval_value(Value::Null)
+                }
+            }
+            _ => json!({}),
+        });
+        set_snapshot("https://example.com/".to_string(), vec!["Go".to_string()]);
+        let mut cdp = connect_mock(&url);
+        let out = click_cdp(&mut cdp, 0).expect("click");
+        drop(cdp);
+        handle.join().unwrap();
+
+        assert_eq!(out["status"], "clicked");
+        assert_eq!(out["driver"], "cdp");
+        assert_eq!(out["ref"], 0);
+        assert_eq!(out["outcome"], "command_completed_unverified");
+        assert_eq!(out["dispatch_state"], "dispatched");
+        assert_eq!(out["retry_safe"], false);
+        assert_eq!(out["recovery_action"], "snapshot_and_inspect");
+        assert_eq!(out["verification"]["command_completed"], true);
+        assert_eq!(out["verification"]["reported_ok"], true);
+        assert_eq!(out["verification"]["effect_confirmed"], false);
+        assert_eq!(out["verification"]["verification_level"], "command_acknowledged");
+        assert_eq!(out["verification"]["dispatched"], true);
+        assert_eq!(out["verification"]["url_changed"], false);
+        assert_eq!(out["verification"]["title_changed"], false);
+        assert_eq!(out["verification"]["target_visible"], true);
+        assert_eq!(out["verification"]["observable_change"], false);
+        assert_eq!(out["url"], "https://example.com/");
+        assert_eq!(out["snapshot_consumed"], true);
+        assert!(lock_state().snapshot_url.is_none(), "click consumes the snapshot");
+
+        let recorded = calls.lock().unwrap();
+        let mouse: Vec<&Value> = recorded
+            .iter()
+            .filter(|m| method_of(m) == "Input.dispatchMouseEvent")
+            .collect();
+        assert_eq!(mouse.len(), 3);
+        assert_eq!(mouse[0]["params"]["type"], "mouseMoved");
+        assert_eq!(mouse[0]["params"]["x"], 50.0);
+        assert_eq!(mouse[0]["params"]["y"], 40.0);
+        assert_eq!(mouse[1]["params"]["type"], "mousePressed");
+        assert_eq!(mouse[1]["params"]["button"], "left");
+        assert_eq!(mouse[1]["params"]["buttons"], 1);
+        assert_eq!(mouse[1]["params"]["clickCount"], 1);
+        assert_eq!(mouse[1]["params"]["x"], 50.0);
+        assert_eq!(mouse[2]["params"]["type"], "mouseReleased");
+        assert_eq!(mouse[2]["params"]["buttons"], 0);
+    }
+
+    #[test]
+    fn click_rejects_stale_snapshot_and_unknown_ref_without_dispatch() {
+        let _guard = test_state_lock();
+        clear_snapshot();
+        let (url, calls, handle) = spawn_mock_cdp(|msg| match method_of(msg) {
+            "Runtime.evaluate" => {
+                let expr = expr_of(msg);
+                if expr.contains("location.href") {
+                    page_info_reply("https://example.com/", "Example")
+                } else if expr.contains("/*hark:probe:") {
+                    probe_reply(base_probe("button", ""))
+                } else {
+                    eval_value(Value::Null)
+                }
+            }
+            _ => json!({}),
+        });
+        let mut cdp = connect_mock(&url);
+
+        // no snapshot at all -> stale rejection
+        let out = click_cdp(&mut cdp, 0).expect("rejected");
+        assert_eq!(out["code"], "browser_action_rejected_before_dispatch");
+        assert_eq!(out["outcome"], "rejected_before_dispatch");
+        assert_eq!(out["dispatch_state"], "not_dispatched");
+        assert_eq!(out["action_dispatched"], false);
+        assert_eq!(out["verification"]["verification_level"], "validation_rejected");
+        assert_eq!(out["ref"], 0);
+        assert_eq!(
+            out["error"],
+            "browser click failed: BrowserActionRejected: Snapshot is stale; take a new snapshot before acting."
+        );
+
+        // snapshot exists but the ref index is unknown
+        set_snapshot("https://example.com/".to_string(), vec!["Go".to_string()]);
+        let out = click_cdp(&mut cdp, 5).expect("rejected");
+        assert_eq!(
+            out["error"],
+            "browser click failed: BrowserActionRejected: Unknown or stale ref; take a new snapshot and use one of its refs."
+        );
+        assert!(lock_state().snapshot_url.is_some(), "unknown ref keeps the snapshot");
+
+        // snapshot url differs from the page url -> stale, snapshot cleared
+        set_snapshot("https://other.test/".to_string(), vec!["Go".to_string()]);
+        let out = click_cdp(&mut cdp, 0).expect("rejected");
+        assert_eq!(
+            out["error"],
+            "browser click failed: BrowserActionRejected: Snapshot is stale; take a new snapshot before acting."
+        );
+        assert!(lock_state().snapshot_url.is_none());
+        drop(cdp);
+        handle.join().unwrap();
+        assert_eq!(count_method(&calls, "Input.dispatchMouseEvent"), 0);
+
+        // element missing from the page -> stale ref, that ref is dropped
+        let (url2, calls2, handle2) = spawn_mock_cdp(|msg| match method_of(msg) {
+            "Runtime.evaluate" => {
+                let expr = expr_of(msg);
+                if expr.contains("location.href") {
+                    page_info_reply("https://example.com/", "Example")
+                } else if expr.contains("/*hark:probe:") {
+                    eval_value(json!({"found": false}))
+                } else {
+                    eval_value(Value::Null)
+                }
+            }
+            _ => json!({}),
+        });
+        set_snapshot("https://example.com/".to_string(), vec!["Go".to_string(), "Next".to_string()]);
+        let mut cdp2 = connect_mock(&url2);
+        let out = click_cdp(&mut cdp2, 0).expect("rejected");
+        assert_eq!(
+            out["error"],
+            "browser click failed: BrowserActionRejected: Ref is stale: its element was replaced in the page; take a new snapshot."
+        );
+        assert_eq!(lock_state().snapshot_live, vec![false, true]);
+        drop(cdp2);
+        handle2.join().unwrap();
+        assert_eq!(count_method(&calls2, "Input.dispatchMouseEvent"), 0);
+    }
+
+    #[test]
+    fn click_reports_outcome_unknown_when_dispatch_fails() {
+        let _guard = test_state_lock();
+        clear_snapshot();
+        let (url, calls, handle) = spawn_mock_cdp(|msg| match method_of(msg) {
+            "Runtime.evaluate" => {
+                let expr = expr_of(msg);
+                if expr.contains("location.href") {
+                    page_info_reply("https://example.com/", "Example")
+                } else if expr.contains("/*hark:probe:0*/") {
+                    probe_reply(base_probe("button", ""))
+                } else {
+                    eval_value(Value::Null)
+                }
+            }
+            "Input.dispatchMouseEvent" => {
+                if msg["params"]["type"] == "mousePressed" {
+                    json!({"__cdp_error": "cannot dispatch"})
+                } else {
+                    json!({})
+                }
+            }
+            _ => json!({}),
+        });
+        set_snapshot("https://example.com/".to_string(), vec!["Go".to_string()]);
+        let mut cdp = connect_mock(&url);
+        let out = click_cdp(&mut cdp, 0).expect("unknown");
+        drop(cdp);
+        handle.join().unwrap();
+        assert_eq!(out["code"], "browser_action_outcome_unknown");
+        assert_eq!(out["outcome"], "unknown");
+        assert_eq!(out["ref"], 0);
+        assert_eq!(
+            out["error"],
+            "browser click failed: BrowserActionOutcomeUnknown: click outcome unknown: CDP Input.dispatchMouseEvent failed: cannot dispatch"
+        );
+        assert!(lock_state().snapshot_url.is_none());
+        assert!(count_method(&calls, "Input.dispatchMouseEvent") >= 1);
+    }
+
+    #[test]
+    fn fill_over_mock_cdp_inserts_text_and_confirms_value() {
+        let _guard = test_state_lock();
+        clear_snapshot();
+        let (url, calls, handle) = spawn_mock_cdp(|msg| match method_of(msg) {
+            "Runtime.evaluate" => {
+                let expr = expr_of(msg);
+                if expr.contains("location.href") {
+                    page_info_reply("https://example.com/form", "Form")
+                } else if expr.contains("/*hark:probe:0*/") {
+                    probe_reply(base_probe("input", "text"))
+                } else if expr.contains("/*hark:focus-select:0*/") {
+                    eval_value(json!(true))
+                } else if expr.contains("/*hark:value:0*/") {
+                    json!({"result": {"type": "string", "value": "hello world"}})
+                } else {
+                    eval_value(Value::Null)
+                }
+            }
+            "Input.insertText" => json!({}),
+            _ => json!({}),
+        });
+        set_snapshot("https://example.com/form".to_string(), vec!["Name".to_string()]);
+        let mut cdp = connect_mock(&url);
+        let out = fill_cdp(&mut cdp, 0, "hello world").expect("fill");
+        drop(cdp);
+        handle.join().unwrap();
+
+        assert_eq!(out["status"], "filled");
+        assert_eq!(out["driver"], "cdp");
+        assert_eq!(out["ref"], 0);
+        assert_eq!(out["outcome"], "effect_confirmed");
+        assert_eq!(out["recovery_action"], "none");
+        assert!(out.get("recovery_hint").is_none());
+        assert_eq!(out["verification"]["ok"], true);
+        assert_eq!(out["verification"]["value"], "hello world");
+        assert_eq!(out["verification"]["value_observed"], true);
+        assert_eq!(out["verification"]["effect_confirmed"], true);
+        assert_eq!(out["verification"]["verification_level"], "effect_confirmed");
+        assert!(out.get("snapshot_consumed").is_none(), "no navigation happened");
+        assert_eq!(lock_state().snapshot_url.as_deref(), Some("https://example.com/form"));
+        assert_eq!(lock_state().snapshot_live, vec![false], "fill drops only its own ref");
+
+        let recorded = calls.lock().unwrap();
+        let insert: Vec<&Value> = recorded
+            .iter()
+            .filter(|m| method_of(m) == "Input.insertText")
+            .collect();
+        assert_eq!(insert.len(), 1);
+        assert_eq!(insert[0]["params"]["text"], "hello world");
+        assert!(recorded
+            .iter()
+            .any(|m| method_of(m) == "Runtime.evaluate" && expr_of(m).contains("/*hark:focus-select:0*/")));
+        assert!(recorded
+            .iter()
+            .any(|m| method_of(m) == "Runtime.evaluate" && expr_of(m).contains("/*hark:value:0*/")));
+    }
+
+    #[test]
+    fn fill_empty_text_clears_with_backspace_and_rejects_before_dispatch() {
+        let _guard = test_state_lock();
+        clear_snapshot();
+        let (url, calls, handle) = spawn_mock_cdp(|msg| match method_of(msg) {
+            "Runtime.evaluate" => {
+                let expr = expr_of(msg);
+                if expr.contains("location.href") {
+                    page_info_reply("https://example.com/", "T")
+                } else if expr.contains("/*hark:probe:0*/") {
+                    probe_reply(base_probe("input", "text"))
+                } else if expr.contains("/*hark:focus-select:0*/") {
+                    eval_value(json!(true))
+                } else if expr.contains("/*hark:value:0*/") {
+                    json!({"result": {"type": "string", "value": ""}})
+                } else {
+                    eval_value(Value::Null)
+                }
+            }
+            _ => json!({}),
+        });
+        set_snapshot("https://example.com/".to_string(), vec!["Name".to_string()]);
+        let mut cdp = connect_mock(&url);
+        let out = fill_cdp(&mut cdp, 0, "").expect("fill");
+        assert_eq!(out["outcome"], "effect_confirmed");
+        assert_eq!(out["verification"]["value"], "");
+        assert_eq!(count_method(&calls, "Input.insertText"), 0);
+        let recorded = calls.lock().unwrap();
+        let keys: Vec<&Value> = recorded
+            .iter()
+            .filter(|m| method_of(m) == "Input.dispatchKeyEvent")
+            .collect();
+        assert_eq!(keys.len(), 2);
+        assert_eq!(keys[0]["params"]["key"], "Backspace");
+        assert_eq!(keys[0]["params"]["type"], "keyDown");
+        assert_eq!(keys[1]["params"]["type"], "keyUp");
+        drop(recorded);
+        drop(cdp);
+        handle.join().unwrap();
+
+        // a <select> ref is rejected before any focus/insert
+        let (url2, calls2, handle2) = spawn_mock_cdp(|msg| match method_of(msg) {
+            "Runtime.evaluate" => {
+                let expr = expr_of(msg);
+                if expr.contains("location.href") {
+                    page_info_reply("https://example.com/", "T")
+                } else if expr.contains("/*hark:probe:0*/") {
+                    probe_reply(base_probe("select", "select-one"))
+                } else {
+                    eval_value(Value::Null)
+                }
+            }
+            _ => json!({}),
+        });
+        set_snapshot("https://example.com/".to_string(), vec!["Country".to_string()]);
+        let mut cdp2 = connect_mock(&url2);
+        let out = fill_cdp(&mut cdp2, 0, "x").expect("rejected");
+        assert_eq!(out["code"], "browser_action_rejected_before_dispatch");
+        assert_eq!(
+            out["error"],
+            "browser fill failed: BrowserActionRejected: ref points to a <select>; fill cannot set dropdowns — use browser action='select' with ref and text=<option label or value>."
+        );
+        assert_eq!(lock_state().snapshot_live, vec![true], "rejection keeps the ref live");
+        drop(cdp2);
+        handle2.join().unwrap();
+        assert_eq!(count_method(&calls2, "Input.insertText"), 0);
+        assert_eq!(count_method(&calls2, "Input.dispatchKeyEvent"), 0);
+    }
+
+    #[test]
+    fn type_over_mock_cdp_fires_key_events_and_confirms() {
+        let _guard = test_state_lock();
+        clear_snapshot();
+        let (url, calls, handle) = spawn_mock_cdp(|msg| match method_of(msg) {
+            "Runtime.evaluate" => {
+                let expr = expr_of(msg);
+                if expr.contains("location.href") {
+                    page_info_reply("https://example.com/", "T")
+                } else if expr.contains("/*hark:probe:0*/") {
+                    probe_reply(base_probe("textarea", "textarea"))
+                } else if expr.contains("/*hark:focus:0*/") {
+                    eval_value(json!(true))
+                } else if expr.contains("/*hark:value:0*/") {
+                    json!({"result": {"type": "string", "value": "ab"}})
+                } else {
+                    eval_value(Value::Null)
+                }
+            }
+            "Input.dispatchKeyEvent" => json!({}),
+            _ => json!({}),
+        });
+        set_snapshot("https://example.com/".to_string(), vec!["Notes".to_string()]);
+        let mut cdp = connect_mock(&url);
+        let out = type_cdp(&mut cdp, 0, "ab").expect("type");
+        drop(cdp);
+        handle.join().unwrap();
+
+        assert_eq!(out["status"], "filled");
+        assert_eq!(out["outcome"], "effect_confirmed");
+        assert_eq!(out["verification"]["ok"], true);
+        assert_eq!(out["verification"]["typed"], "ab");
+        assert_eq!(out["verification"]["value"], "ab");
+        assert_eq!(out["verification"]["value_observed"], true);
+        assert!(out.get("snapshot_consumed").is_none());
+        assert_eq!(lock_state().snapshot_live, vec![false]);
+        let recorded = calls.lock().unwrap();
+        let keys: Vec<&Value> = recorded
+            .iter()
+            .filter(|m| method_of(m) == "Input.dispatchKeyEvent")
+            .collect();
+        assert_eq!(keys.len(), 4, "keyDown+keyUp per character");
+        assert_eq!(keys[0]["params"]["type"], "keyDown");
+        assert_eq!(keys[0]["params"]["key"], "a");
+        assert_eq!(keys[0]["params"]["text"], "a");
+        assert_eq!(keys[0]["params"]["code"], "KeyA");
+        assert_eq!(keys[1]["params"]["type"], "keyUp");
+        assert!(keys[1]["params"].get("text").is_none());
+        assert_eq!(keys[2]["params"]["key"], "b");
+        assert_eq!(keys[2]["params"]["text"], "b");
+        assert_eq!(keys[3]["params"]["type"], "keyUp");
+    }
+
+    #[test]
+    fn type_rejects_non_text_targets_before_dispatch() {
+        let _guard = test_state_lock();
+        clear_snapshot();
+        let (url, calls, handle) = spawn_mock_cdp(|msg| match method_of(msg) {
+            "Runtime.evaluate" => {
+                let expr = expr_of(msg);
+                if expr.contains("location.href") {
+                    page_info_reply("https://example.com/", "T")
+                } else if expr.contains("/*hark:probe:0*/") {
+                    probe_reply(base_probe("input", "checkbox"))
+                } else {
+                    eval_value(Value::Null)
+                }
+            }
+            _ => json!({}),
+        });
+        set_snapshot("https://example.com/".to_string(), vec!["Agree".to_string()]);
+        let mut cdp = connect_mock(&url);
+        let out = type_cdp(&mut cdp, 0, "hi").expect("rejected");
+        drop(cdp);
+        handle.join().unwrap();
+        assert_eq!(out["code"], "browser_action_rejected_before_dispatch");
+        assert_eq!(
+            out["error"],
+            "browser type failed: BrowserActionRejected: ref points to a checkbox; type cannot set it — use browser action='check' with ref and text='true' or 'false'."
+        );
+        assert_eq!(count_method(&calls, "Input.dispatchKeyEvent"), 0);
+        assert_eq!(lock_state().snapshot_live, vec![true]);
+    }
+
+    #[test]
+    fn press_sequence_sends_key_events_and_marks_snapshot_consumed() {
+        let _guard = test_state_lock();
+        clear_snapshot();
+        let (url, calls, handle) = spawn_mock_cdp(|msg| match method_of(msg) {
+            "Runtime.evaluate" => {
+                if expr_of(msg).contains("location.href") {
+                    page_info_reply("https://example.com/", "T")
+                } else {
+                    eval_value(Value::Null)
+                }
+            }
+            _ => json!({}),
+        });
+        set_snapshot("https://example.com/".to_string(), vec!["x".to_string()]);
+        let mut cdp = connect_mock(&url);
+        let out = press_cdp(&mut cdp, "Control+a, Enter", None).expect("press");
+        drop(cdp);
+        handle.join().unwrap();
+
+        assert_eq!(out["status"], "pressed");
+        assert_eq!(out["key"], "Control+a, Enter");
+        assert_eq!(out["keys"], json!(["Control+a", "Enter"]));
+        assert_eq!(out["url"], "https://example.com/");
+        assert_eq!(out["snapshot_consumed"], true);
+        assert!(lock_state().snapshot_url.is_none());
+        let recorded = calls.lock().unwrap();
+        let keys: Vec<&Value> = recorded
+            .iter()
+            .filter(|m| method_of(m) == "Input.dispatchKeyEvent")
+            .collect();
+        assert_eq!(keys.len(), 4);
+        assert_eq!(keys[0]["params"]["type"], "keyDown");
+        assert_eq!(keys[0]["params"]["key"], "a");
+        assert_eq!(keys[0]["params"]["code"], "KeyA");
+        assert_eq!(keys[0]["params"]["modifiers"], 2);
+        assert!(keys[0]["params"].get("text").is_none(), "ctrl suppresses text");
+        assert_eq!(keys[1]["params"]["type"], "keyUp");
+        assert_eq!(keys[1]["params"]["modifiers"], 2);
+        assert_eq!(keys[2]["params"]["key"], "Enter");
+        assert_eq!(keys[2]["params"]["text"], "\r");
+        assert_eq!(keys[2]["params"]["windowsVirtualKeyCode"], 13);
+        assert_eq!(keys[3]["params"]["type"], "keyUp");
+    }
+
+    #[test]
+    fn press_with_ref_focuses_then_returns_completed_result() {
+        let _guard = test_state_lock();
+        clear_snapshot();
+        let (url, calls, handle) = spawn_mock_cdp(|msg| match method_of(msg) {
+            "Runtime.evaluate" => {
+                let expr = expr_of(msg);
+                if expr.contains("location.href") {
+                    page_info_reply("https://example.com/", "T")
+                } else if expr.contains("/*hark:probe:0*/") {
+                    probe_reply(base_probe("input", "text"))
+                } else if expr.contains("/*hark:focus:0*/") {
+                    eval_value(json!(true))
+                } else {
+                    eval_value(Value::Null)
+                }
+            }
+            "Input.dispatchKeyEvent" => json!({}),
+            _ => json!({}),
+        });
+        set_snapshot("https://example.com/".to_string(), vec!["Search".to_string()]);
+        let mut cdp = connect_mock(&url);
+        let out = press_cdp(&mut cdp, "Enter", Some(0)).expect("press");
+        drop(cdp);
+        handle.join().unwrap();
+
+        assert_eq!(out["status"], "filled", "Python contract: non-click completed status");
+        assert_eq!(out["outcome"], "command_completed_unverified");
+        assert_eq!(out["ref"], 0);
+        assert_eq!(out["verification"]["dispatched"], true);
+        assert_eq!(out["verification"]["key"], "Enter");
+        assert_eq!(out["verification"]["keys"], json!(["Enter"]));
+        assert_eq!(out["verification"]["url_changed"], false);
+        assert_eq!(out["url"], "https://example.com/");
+        assert_eq!(out["snapshot_consumed"], true);
+        assert!(lock_state().snapshot_url.is_none());
+        let recorded = calls.lock().unwrap();
+        let focus_pos = recorded
+            .iter()
+            .position(|m| method_of(m) == "Runtime.evaluate" && expr_of(m).contains("/*hark:focus:0*/"))
+            .expect("focus eval");
+        let key_pos = recorded
+            .iter()
+            .position(|m| method_of(m) == "Input.dispatchKeyEvent")
+            .expect("key event");
+        assert!(focus_pos < key_pos, "focus happens before the key events");
+        drop(recorded);
+        assert_eq!(count_method(&calls, "Input.dispatchKeyEvent"), 2);
+    }
+
+    #[test]
+    fn select_over_mock_cdp_sets_option_value_and_confirms() {
+        let _guard = test_state_lock();
+        clear_snapshot();
+        let (url, calls, handle) = spawn_mock_cdp(|msg| match method_of(msg) {
+            "Runtime.evaluate" => {
+                let expr = expr_of(msg);
+                if expr.contains("location.href") {
+                    page_info_reply("https://example.com/", "T")
+                } else if expr.contains("/*hark:probe:0*/") {
+                    probe_reply(base_probe("select", "select-one"))
+                } else if expr.contains("/*hark:options:0*/") {
+                    eval_value(json!([
+                        {"value": "th", "label": "Thailand", "disabled": false},
+                        {"value": "jp", "label": "Japan", "disabled": false}
+                    ]))
+                } else if expr.contains("/*hark:set-value:0*/") {
+                    eval_value(json!(true))
+                } else if expr.contains("/*hark:value:0*/") {
+                    json!({"result": {"type": "string", "value": "jp"}})
+                } else {
+                    eval_value(Value::Null)
+                }
+            }
+            _ => json!({}),
+        });
+        set_snapshot("https://example.com/".to_string(), vec!["Country".to_string()]);
+        let mut cdp = connect_mock(&url);
+        let out = select_cdp(&mut cdp, 0, " japan ").expect("select");
+        drop(cdp);
+        handle.join().unwrap();
+
+        assert_eq!(out["status"], "filled");
+        assert_eq!(out["outcome"], "effect_confirmed");
+        assert_eq!(out["verification"]["ok"], true);
+        assert_eq!(out["verification"]["value"], "jp");
+        assert_eq!(out["verification"]["label"], "Japan");
+        assert_eq!(out["verification"]["requested"], "japan");
+        assert_eq!(out["verification"]["value_observed"], true);
+        assert!(out.get("snapshot_consumed").is_none());
+        assert_eq!(lock_state().snapshot_live, vec![false]);
+        let recorded = calls.lock().unwrap();
+        let setv = recorded
+            .iter()
+            .find(|m| method_of(m) == "Runtime.evaluate" && expr_of(m).contains("/*hark:set-value:0*/"))
+            .expect("set-value eval");
+        assert!(expr_of(setv).contains("\"jp\""), "{}", expr_of(setv));
+    }
+
+    #[test]
+    fn select_rejects_empty_text_unknown_option_and_non_select() {
+        let _guard = test_state_lock();
+        clear_snapshot();
+        let (url, calls, handle) = spawn_mock_cdp(|msg| match method_of(msg) {
+            "Runtime.evaluate" => {
+                let expr = expr_of(msg);
+                if expr.contains("location.href") {
+                    page_info_reply("https://example.com/", "T")
+                } else if expr.contains("/*hark:probe:0*/") {
+                    probe_reply(base_probe("select", "select-one"))
+                } else if expr.contains("/*hark:options:0*/") {
+                    eval_value(json!([
+                        {"value": "th", "label": "Thailand", "disabled": false},
+                        {"value": "jp", "label": "Japan", "disabled": false}
+                    ]))
+                } else {
+                    eval_value(Value::Null)
+                }
+            }
+            _ => json!({}),
+        });
+        set_snapshot("https://example.com/".to_string(), vec!["Country".to_string()]);
+        let mut cdp = connect_mock(&url);
+
+        let out = select_cdp(&mut cdp, 0, "   ").expect("rejected");
+        assert_eq!(
+            out["error"],
+            "browser select failed: BrowserActionRejected: text is required: the option label or value shown in the snapshot."
+        );
+        let out = select_cdp(&mut cdp, 0, "Narnia").expect("rejected");
+        assert_eq!(
+            out["error"],
+            "browser select failed: BrowserActionRejected: no option matching 'Narnia'. Available: Thailand=th, Japan=jp."
+        );
+        assert_eq!(lock_state().snapshot_live, vec![true]);
+        drop(cdp);
+        handle.join().unwrap();
+        assert_eq!(
+            count_method(&calls, "Runtime.evaluate"),
+            3,
+            "empty text made no CDP call; the unknown-option probe made three evals"
+        );
+
+        // options list empty -> not a native select
+        let (url2, calls2, handle2) = spawn_mock_cdp(|msg| match method_of(msg) {
+            "Runtime.evaluate" => {
+                let expr = expr_of(msg);
+                if expr.contains("location.href") {
+                    page_info_reply("https://example.com/", "T")
+                } else if expr.contains("/*hark:probe:0*/") {
+                    probe_reply(base_probe("div", ""))
+                } else if expr.contains("/*hark:options:0*/") {
+                    eval_value(json!([]))
+                } else {
+                    eval_value(Value::Null)
+                }
+            }
+            _ => json!({}),
+        });
+        set_snapshot("https://example.com/".to_string(), vec!["Custom".to_string()]);
+        let mut cdp2 = connect_mock(&url2);
+        let out = select_cdp(&mut cdp2, 0, "x").expect("rejected");
+        assert_eq!(
+            out["error"],
+            "browser select failed: BrowserActionRejected: ref does not point to a native <select> with options. Use fill for text inputs or click for checkboxes, radios, and custom dropdowns."
+        );
+        drop(cdp2);
+        handle2.join().unwrap();
+        assert_eq!(count_method(&calls2, "Input.dispatchMouseEvent"), 0);
+    }
+
+    #[test]
+    fn check_over_mock_cdp_clicks_only_when_state_differs() {
+        let _guard = test_state_lock();
+        clear_snapshot();
+        let checked_state = Arc::new(AtomicUsize::new(0));
+        let checked_handler = checked_state.clone();
+        let (url, calls, handle) = spawn_mock_cdp(move |msg| match method_of(msg) {
+            "Runtime.evaluate" => {
+                let expr = expr_of(msg);
+                if expr.contains("location.href") {
+                    page_info_reply("https://example.com/", "T")
+                } else if expr.contains("/*hark:probe:0*/") {
+                    let mut probe = base_probe("input", "checkbox");
+                    probe["checked"] = json!(checked_handler.load(Ordering::SeqCst) > 0);
+                    probe_reply(probe)
+                } else {
+                    eval_value(Value::Null)
+                }
+            }
+            "Input.dispatchMouseEvent" => {
+                if msg["params"]["type"] == "mouseReleased" {
+                    checked_handler.store(1, Ordering::SeqCst);
+                }
+                json!({})
+            }
+            _ => json!({}),
+        });
+        set_snapshot("https://example.com/".to_string(), vec!["Agree".to_string()]);
+        let mut cdp = connect_mock(&url);
+        let out = check_cdp(&mut cdp, 0, "true").expect("check");
+        drop(cdp);
+        handle.join().unwrap();
+
+        assert_eq!(out["status"], "filled");
+        assert_eq!(out["outcome"], "effect_confirmed");
+        assert_eq!(out["verification"]["ok"], true);
+        assert_eq!(out["verification"]["checked"], true);
+        assert_eq!(out["verification"]["type"], "checkbox");
+        assert_eq!(out["verification"]["requested"], true);
+        assert_eq!(out["verification"]["value_observed"], true);
+        assert!(out.get("snapshot_consumed").is_none());
+        assert_eq!(lock_state().snapshot_live, vec![false]);
+        assert_eq!(count_method(&calls, "Input.dispatchMouseEvent"), 3);
+
+        // already checked + wanted true -> no click dispatched
+        clear_snapshot();
+        let (url2, calls2, handle2) = spawn_mock_cdp(|msg| match method_of(msg) {
+            "Runtime.evaluate" => {
+                let expr = expr_of(msg);
+                if expr.contains("location.href") {
+                    page_info_reply("https://example.com/", "T")
+                } else if expr.contains("/*hark:probe:0*/") {
+                    let mut probe = base_probe("input", "checkbox");
+                    probe["checked"] = json!(true);
+                    probe_reply(probe)
+                } else {
+                    eval_value(Value::Null)
+                }
+            }
+            _ => json!({}),
+        });
+        set_snapshot("https://example.com/".to_string(), vec!["Agree".to_string()]);
+        let mut cdp2 = connect_mock(&url2);
+        let out = check_cdp(&mut cdp2, 0, "checked").expect("check");
+        drop(cdp2);
+        handle2.join().unwrap();
+        assert_eq!(out["outcome"], "effect_confirmed");
+        assert_eq!(out["verification"]["checked"], true);
+        assert_eq!(count_method(&calls2, "Input.dispatchMouseEvent"), 0);
+
+        // invalid text / radio uncheck / disabled are rejected
+        let (url3, calls3, handle3) = spawn_mock_cdp(|msg| match method_of(msg) {
+            "Runtime.evaluate" => {
+                let expr = expr_of(msg);
+                if expr.contains("location.href") {
+                    page_info_reply("https://example.com/", "T")
+                } else if expr.contains("/*hark:probe:0*/") {
+                    probe_reply(base_probe("input", "radio"))
+                } else {
+                    eval_value(Value::Null)
+                }
+            }
+            _ => json!({}),
+        });
+        set_snapshot("https://example.com/".to_string(), vec!["One".to_string()]);
+        let mut cdp3 = connect_mock(&url3);
+        let out = check_cdp(&mut cdp3, 0, "maybe").expect("rejected");
+        assert_eq!(
+            out["error"],
+            "browser check failed: BrowserActionRejected: text must be 'true' or 'false' (the desired checked state)."
+        );
+        let out = check_cdp(&mut cdp3, 0, "false").expect("rejected");
+        assert_eq!(
+            out["error"],
+            "browser check failed: BrowserActionRejected: a radio cannot be unchecked directly; check another radio in the same group instead."
+        );
+        drop(cdp3);
+        handle3.join().unwrap();
+        assert_eq!(count_method(&calls3, "Input.dispatchMouseEvent"), 0);
+    }
+
+    #[test]
+    fn hover_over_mock_cdp_moves_mouse_and_keeps_snapshot() {
+        let _guard = test_state_lock();
+        clear_snapshot();
+        let (url, calls, handle) = spawn_mock_cdp(|msg| match method_of(msg) {
+            "Runtime.evaluate" => {
+                let expr = expr_of(msg);
+                if expr.contains("location.href") {
+                    page_info_reply("https://example.com/", "T")
+                } else if expr.contains("/*hark:probe:0*/") {
+                    probe_reply(base_probe("button", ""))
+                } else {
+                    eval_value(Value::Null)
+                }
+            }
+            "Input.dispatchMouseEvent" => json!({}),
+            _ => json!({}),
+        });
+        set_snapshot("https://example.com/".to_string(), vec!["Menu".to_string()]);
+        let mut cdp = connect_mock(&url);
+        let out = hover_cdp(&mut cdp, 0).expect("hover");
+        drop(cdp);
+        handle.join().unwrap();
+
+        assert_eq!(out["status"], "filled");
+        assert_eq!(out["outcome"], "command_completed_unverified");
+        assert_eq!(out["ref"], 0);
+        assert_eq!(out["verification"]["dispatched"], true);
+        assert_eq!(out["verification"]["target_visible"], true);
+        assert_eq!(out["verification"]["observable_change"], false);
+        assert_eq!(out["url"], "https://example.com/");
+        assert!(out.get("snapshot_consumed").is_none(), "hover is a reveal, not a mutation");
+        assert_eq!(lock_state().snapshot_url.as_deref(), Some("https://example.com/"));
+        assert_eq!(lock_state().snapshot_live, vec![true]);
+        let recorded = calls.lock().unwrap();
+        let mouse: Vec<&Value> = recorded
+            .iter()
+            .filter(|m| method_of(m) == "Input.dispatchMouseEvent")
+            .collect();
+        assert_eq!(mouse.len(), 1);
+        assert_eq!(mouse[0]["params"]["type"], "mouseMoved");
+        assert_eq!(mouse[0]["params"]["x"], 50.0);
+        assert_eq!(mouse[0]["params"]["y"], 40.0);
+    }
+
+    #[test]
+    fn drag_over_mock_cdp_presses_moves_and_releases() {
+        let _guard = test_state_lock();
+        clear_snapshot();
+        let (url, calls, handle) = spawn_mock_cdp(|msg| match method_of(msg) {
+            "Runtime.evaluate" => {
+                let expr = expr_of(msg);
+                if expr.contains("location.href") {
+                    page_info_reply("https://example.com/", "T")
+                } else if expr.contains("/*hark:probe:0*/") {
+                    let mut p = base_probe("div", "");
+                    p["x"] = json!(10.0);
+                    p["y"] = json!(20.0);
+                    probe_reply(p)
+                } else if expr.contains("/*hark:probe:1*/") {
+                    let mut p = base_probe("div", "");
+                    p["x"] = json!(110.0);
+                    p["y"] = json!(20.0);
+                    probe_reply(p)
+                } else {
+                    eval_value(Value::Null)
+                }
+            }
+            "Input.dispatchMouseEvent" => json!({}),
+            _ => json!({}),
+        });
+        set_snapshot("https://example.com/".to_string(), vec!["Card".to_string(), "Drop".to_string()]);
+        let mut cdp = connect_mock(&url);
+        let out = drag_cdp(&mut cdp, 0, 1).expect("drag");
+        drop(cdp);
+        handle.join().unwrap();
+
+        assert_eq!(out["status"], "filled");
+        assert_eq!(out["outcome"], "command_completed_unverified");
+        assert_eq!(out["ref"], 0);
+        assert_eq!(out["verification"]["dispatched"], true);
+        assert_eq!(out["verification"]["target_ref"], 1);
+        assert_eq!(out["verification"]["url_changed"], false);
+        assert_eq!(out["verification"]["observable_change"], false);
+        assert_eq!(out["url"], "https://example.com/");
+        assert_eq!(out["snapshot_consumed"], true);
+        assert!(lock_state().snapshot_url.is_none());
+        let recorded = calls.lock().unwrap();
+        let mouse: Vec<&Value> = recorded
+            .iter()
+            .filter(|m| method_of(m) == "Input.dispatchMouseEvent")
+            .collect();
+        // move to src, press, 12 move steps, release
+        assert_eq!(mouse.len(), 15);
+        assert_eq!(mouse[0]["params"]["type"], "mouseMoved");
+        assert_eq!(mouse[0]["params"]["buttons"], 0);
+        assert_eq!(mouse[1]["params"]["type"], "mousePressed");
+        assert_eq!(mouse[1]["params"]["x"], 10.0);
+        assert_eq!(mouse[1]["params"]["y"], 20.0);
+        for step in &mouse[2..14] {
+            assert_eq!(step["params"]["type"], "mouseMoved");
+            assert_eq!(step["params"]["buttons"], 1);
+        }
+        assert_eq!(mouse[13]["params"]["x"], 110.0);
+        assert_eq!(mouse[14]["params"]["type"], "mouseReleased");
+        assert_eq!(mouse[14]["params"]["x"], 110.0);
+        assert_eq!(mouse[14]["params"]["y"], 20.0);
+        drop(recorded);
+
+        // same ref for source and target -> rejected before any dispatch
+        let (url2, calls2, handle2) = spawn_mock_cdp(|msg| match method_of(msg) {
+            "Runtime.evaluate" => {
+                let expr = expr_of(msg);
+                if expr.contains("location.href") {
+                    page_info_reply("https://example.com/", "T")
+                } else if expr.contains("/*hark:probe:0*/") {
+                    probe_reply(base_probe("div", ""))
+                } else {
+                    eval_value(Value::Null)
+                }
+            }
+            _ => json!({}),
+        });
+        set_snapshot("https://example.com/".to_string(), vec!["Card".to_string()]);
+        let mut cdp2 = connect_mock(&url2);
+        let out = drag_cdp(&mut cdp2, 0, 0).expect("rejected");
+        assert_eq!(out["code"], "browser_action_rejected_before_dispatch");
+        assert_eq!(
+            out["error"],
+            "browser drag failed: BrowserActionRejected: source and target refs are the same element."
+        );
+        assert_eq!(lock_state().snapshot_live, vec![true]);
+        drop(cdp2);
+        handle2.join().unwrap();
+        assert_eq!(count_method(&calls2, "Input.dispatchMouseEvent"), 0);
+    }
+
+    #[test]
+    fn upload_over_mock_cdp_sets_files_and_confirms() {
+        let _guard = test_state_lock();
+        clear_snapshot();
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("target")
+            .join("tmp")
+            .join(unique_scratch_name());
+        std::fs::create_dir_all(&dir).expect("scratch dir");
+        let file = dir.join("report.txt");
+        std::fs::write(&file, b"hi").expect("write file");
+        let file_str = file.to_string_lossy().to_string();
+
+        let (url, calls, handle) = spawn_mock_cdp(|msg| match method_of(msg) {
+            "Runtime.evaluate" => {
+                let expr = expr_of(msg);
+                if expr.contains("location.href") {
+                    page_info_reply("https://example.com/", "T")
+                } else if expr.contains("/*hark:probe:0*/") {
+                    let mut p = base_probe("input", "file");
+                    p["visible"] = json!(false);
+                    p["width"] = json!(0.0);
+                    p["height"] = json!(0.0);
+                    probe_reply(p)
+                } else if expr.contains("/*hark:upload-kind:0*/") {
+                    json!({"result": {"type": "string", "value": "input|file||multi|image/*"}})
+                } else if expr.contains("/*hark:files:0*/") {
+                    eval_value(json!(["report.txt"]))
+                } else {
+                    eval_value(Value::Null)
+                }
+            }
+            "DOM.getDocument" => json!({"root": {"nodeId": 1}}),
+            "DOM.querySelector" => json!({"nodeId": 7}),
+            "DOM.setFileInputFiles" => json!({}),
+            _ => json!({}),
+        });
+        set_snapshot("https://example.com/".to_string(), vec!["Attach".to_string()]);
+        let mut cdp = connect_mock(&url);
+        let out = upload_cdp(&mut cdp, 0, Some(&json!(file_str))).expect("upload");
+        drop(cdp);
+        handle.join().unwrap();
+
+        assert_eq!(out["status"], "filled");
+        assert_eq!(out["outcome"], "effect_confirmed");
+        assert_eq!(out["verification"]["ok"], true);
+        assert_eq!(out["verification"]["files"], json!(["report.txt"]));
+        assert_eq!(out["verification"]["requested"], json!(["report.txt"]));
+        assert_eq!(out["verification"]["accept"], "image/*");
+        assert_eq!(out["verification"]["multiple"], true);
+        assert_eq!(out["verification"]["value_observed"], true);
+        assert!(out.get("snapshot_consumed").is_none());
+        assert_eq!(lock_state().snapshot_live, vec![false]);
+        let recorded = calls.lock().unwrap();
+        let setf = recorded
+            .iter()
+            .find(|m| method_of(m) == "DOM.setFileInputFiles")
+            .expect("setFileInputFiles");
+        assert_eq!(setf["params"]["files"], json!([file_str]));
+        assert_eq!(setf["params"]["nodeId"], 7);
+        let q = recorded
+            .iter()
+            .find(|m| method_of(m) == "DOM.querySelector")
+            .expect("querySelector");
+        assert_eq!(q["params"]["selector"], "[data-hark-ref=\"0\"]");
+        assert_eq!(q["params"]["nodeId"], 1);
+        drop(recorded);
+        let _ = std::fs::remove_dir_all(&dir);
+
+        // non-absolute path, missing file and a non-file ref are rejected before dispatch
+        let (url2, calls2, handle2) = spawn_mock_cdp(|msg| match method_of(msg) {
+            "Runtime.evaluate" => {
+                let expr = expr_of(msg);
+                if expr.contains("location.href") {
+                    page_info_reply("https://example.com/", "T")
+                } else if expr.contains("/*hark:probe:0*/") {
+                    probe_reply(base_probe("input", "file"))
+                } else if expr.contains("/*hark:upload-kind:0*/") {
+                    json!({"result": {"type": "string", "value": "input|file||"}})
+                } else {
+                    eval_value(Value::Null)
+                }
+            }
+            _ => json!({}),
+        });
+        set_snapshot("https://example.com/".to_string(), vec!["Attach".to_string()]);
+        let mut cdp2 = connect_mock(&url2);
+        let out = upload_cdp(&mut cdp2, 0, Some(&json!("relative/a.txt"))).expect("rejected");
+        assert_eq!(
+            out["error"],
+            "browser upload failed: BrowserActionRejected: file path must be absolute: 'relative/a.txt'. Resolve it first (for example with files action='list')."
+        );
+        let missing = dir.join("missing.txt").to_string_lossy().to_string();
+        let out = upload_cdp(&mut cdp2, 0, Some(&json!(missing))).expect("rejected");
+        assert_eq!(
+            out["error"],
+            format!(
+                "browser upload failed: BrowserActionRejected: file path does not exist or is not a file: {missing}."
+            )
+        );
+        let out = upload_cdp(&mut cdp2, 0, Some(&json!(""))).expect("rejected");
+        assert_eq!(
+            out["error"],
+            "browser upload failed: BrowserActionRejected: text is required: a local file path (comma-separate paths, or pass a list, for multiple files)."
+        );
+        let out = upload_cdp(&mut cdp2, 0, Some(&json!("C:/a.txt, C:/b.txt"))).expect("rejected");
+        assert_eq!(
+            out["error"],
+            "browser upload failed: BrowserActionRejected: this file input accepts a single file, but 2 paths were given. Pass one path or use a multiple file input."
+        );
+        assert_eq!(lock_state().snapshot_live, vec![true]);
+        drop(cdp2);
+        handle2.join().unwrap();
+        assert_eq!(count_method(&calls2, "DOM.setFileInputFiles"), 0);
+    }
+
+    #[test]
+    fn close_detaches_local_session_without_touching_the_browser() {
+        let _guard = test_state_lock();
+        set_snapshot("https://example.com/".to_string(), vec!["Go".to_string()]);
+        set_active(Some("A".to_string()));
+        let out = Browser.call(&json!({"action": "close"})).unwrap();
+        assert_eq!(out["status"], "closed");
+        assert_eq!(out["driver"], "cdp");
+        assert!(lock_state().snapshot_url.is_none());
+        assert!(lock_state().snapshot_live.is_empty());
+        assert!(current_active().is_none());
     }
 
     // --- PowerShell HTTP bridge against a local mock /json/list ---

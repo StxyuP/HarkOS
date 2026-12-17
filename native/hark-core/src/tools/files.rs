@@ -11,6 +11,7 @@ use std::fs;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use std::sync::OnceLock;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Read cap for one `read` call (lines), matching Python `_FILE_MAX_LINES`.
 const FILE_MAX_LINES: i64 = 400;
@@ -83,8 +84,56 @@ impl Tool for Files {
                 let limit = int_arg(args, "limit", 30);
                 Ok(fs_grep(&pattern, &root, &glob, ignore_case, limit))
             }
-            "write" | "undo" | "mkdir" | "move" => {
-                Err(format!("files {action}: handler not ported yet"))
+            "write" => {
+                if path.is_empty() {
+                    return Ok(json!({"error": "files action='write' requires path.", "code": "missing_arg"}));
+                }
+                let raw_mode = str_arg(args, "mode");
+                let mode = if raw_mode.is_empty() {
+                    "edit".to_string()
+                } else {
+                    raw_mode.trim().to_lowercase()
+                };
+                let old = str_arg(args, "old");
+                let new = str_arg(args, "new");
+                let edits = args.get("edits").and_then(|v| v.as_array()).cloned();
+                // hark_tools.py::_files_validate — create/append without content is refused.
+                if (mode == "create" || mode == "append")
+                    && new.is_empty()
+                    && !edits.as_ref().map(|e| !e.is_empty()).unwrap_or(false)
+                {
+                    return Ok(json!({
+                        "error": format!("files write mode='{mode}' requires new content."),
+                        "code": "invalid_arg"
+                    }));
+                }
+                let expected = args
+                    .get("expected_digest")
+                    .filter(|v| !v.is_null())
+                    .map(|v| v.as_str().map(|s| s.to_string()).unwrap_or_else(|| v.to_string()));
+                Ok(fs_write(&path, &mode, &old, &new, edits.as_deref(), expected.as_deref()))
+            }
+            "undo" => {
+                if path.is_empty() {
+                    return Ok(json!({"error": "files action='undo' requires path.", "code": "missing_arg"}));
+                }
+                Ok(fs_undo(&path))
+            }
+            "mkdir" => {
+                if path.is_empty() {
+                    return Ok(json!({"error": "files action='mkdir' requires path.", "code": "missing_arg"}));
+                }
+                Ok(fs_mkdir(&path))
+            }
+            "move" => {
+                let dst = str_arg(args, "dst").trim().to_string();
+                if path.is_empty() || dst.is_empty() {
+                    return Ok(json!({
+                        "error": "files action='move' requires path and dst.",
+                        "code": "missing_arg"
+                    }));
+                }
+                Ok(fs_move(&path, &dst))
             }
             _ => Ok(json!({
                 "error": "files action must be list, find, read, grep, write, undo, mkdir, or move (edit is accepted as write with mode=edit)."
@@ -1086,6 +1135,660 @@ fn fs_grep(pattern: &str, root: &str, glob: &str, ignore_case: bool, limit: i64)
 }
 
 // ---------------------------------------------------------------------------
+// write / undo / mkdir / move (ported from hark/tools/files.py)
+// ---------------------------------------------------------------------------
+
+/// Microsecond UTC stamp in Python's `%Y%m%d-%H%M%S-%f` shape (local time in Python;
+/// the core has no tz database, so UTC stands in — ordering by name is unaffected).
+fn now_stamp() -> String {
+    let d = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default();
+    let secs = d.as_secs() as i64;
+    let micros = d.subsec_micros();
+    let days = secs.div_euclid(86_400);
+    let rem = secs.rem_euclid(86_400);
+    let (y, m, dd) = civil_from_days(days);
+    format!(
+        "{:04}{:02}{:02}-{:02}{:02}{:02}-{:06}",
+        y,
+        m,
+        dd,
+        rem / 3600,
+        (rem % 3600) / 60,
+        rem % 60,
+        micros
+    )
+}
+
+/// Howard Hinnant's civil-from-days (days since 1970-01-01 -> y, m, d).
+fn civil_from_days(z: i64) -> (i64, i64, i64) {
+    let z = z + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    (if m <= 2 { y + 1 } else { y }, m, d)
+}
+
+const SHA256_K: [u32; 64] = [
+    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+];
+
+/// Python `_sha256(text)` — hex digest of the UTF-8 bytes (hand-rolled, no new crates).
+fn sha256_hex(text: &str) -> String {
+    let data = text.as_bytes();
+    let mut h: [u32; 8] = [
+        0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
+    ];
+    let mut msg = data.to_vec();
+    let bit_len = (data.len() as u64).wrapping_mul(8);
+    msg.push(0x80);
+    while msg.len() % 64 != 56 {
+        msg.push(0);
+    }
+    msg.extend_from_slice(&bit_len.to_be_bytes());
+    for chunk in msg.chunks(64) {
+        let mut w = [0u32; 64];
+        for i in 0..16 {
+            w[i] = u32::from_be_bytes([chunk[i * 4], chunk[i * 4 + 1], chunk[i * 4 + 2], chunk[i * 4 + 3]]);
+        }
+        for i in 16..64 {
+            let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
+            let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
+            w[i] = w[i - 16]
+                .wrapping_add(s0)
+                .wrapping_add(w[i - 7])
+                .wrapping_add(s1);
+        }
+        let (mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut hh) =
+            (h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7]);
+        for i in 0..64 {
+            let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
+            let ch = (e & f) ^ ((!e) & g);
+            let t1 = hh
+                .wrapping_add(s1)
+                .wrapping_add(ch)
+                .wrapping_add(SHA256_K[i])
+                .wrapping_add(w[i]);
+            let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
+            let maj = (a & b) ^ (a & c) ^ (b & c);
+            let t2 = s0.wrapping_add(maj);
+            hh = g;
+            g = f;
+            f = e;
+            e = d.wrapping_add(t1);
+            d = c;
+            c = b;
+            b = a;
+            a = t1.wrapping_add(t2);
+        }
+        h[0] = h[0].wrapping_add(a);
+        h[1] = h[1].wrapping_add(b);
+        h[2] = h[2].wrapping_add(c);
+        h[3] = h[3].wrapping_add(d);
+        h[4] = h[4].wrapping_add(e);
+        h[5] = h[5].wrapping_add(f);
+        h[6] = h[6].wrapping_add(g);
+        h[7] = h[7].wrapping_add(hh);
+    }
+    h.iter().map(|v| format!("{v:08x}")).collect()
+}
+
+/// Python `_apply_hunks`: create / append / one-or-many `old -> new` hunks.
+fn apply_hunks(
+    original: &str,
+    op: &str,
+    old: &str,
+    new: &str,
+    edits: Option<&[Value]>,
+) -> Result<String, String> {
+    if op == "create" {
+        return Ok(new.to_string());
+    }
+    if op == "append" {
+        let sep = if original.is_empty() || original.ends_with('\n') {
+            ""
+        } else {
+            "\n"
+        };
+        return Ok(format!("{original}{sep}{new}"));
+    }
+    let hunks: Vec<(String, String, bool)> = match edits {
+        Some(list) if !list.is_empty() => list
+            .iter()
+            .map(|h| {
+                (
+                    str_arg(h, "old"),
+                    str_arg(h, "new"),
+                    bool_arg(h, "replace_all", false),
+                )
+            })
+            .collect(),
+        _ => vec![(old.to_string(), new.to_string(), false)],
+    };
+    let mut updated = original.to_string();
+    for (idx, (tgt, rep, replace_all)) in hunks.iter().enumerate() {
+        let idx = idx + 1;
+        if tgt.is_empty() {
+            return Err(format!("Edit hunk #{idx} requires non-empty 'old' text."));
+        }
+        let cnt = updated.matches(tgt.as_str()).count();
+        if cnt == 0 {
+            return Err(format!("Edit hunk #{idx} target not found."));
+        }
+        if cnt > 1 && !*replace_all {
+            return Err(format!(
+                "Edit hunk #{idx} matched {cnt} times; provide more context or replace_all=True."
+            ));
+        }
+        updated = if *replace_all {
+            updated.replace(tgt.as_str(), rep)
+        } else {
+            updated.replacen(tgt.as_str(), rep, 1)
+        };
+    }
+    Ok(updated)
+}
+
+/// Python `str.splitlines(keepends=True)` over the common line boundaries.
+fn split_keepends(text: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut cur = String::new();
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\n' => {
+                cur.push('\n');
+                out.push(std::mem::take(&mut cur));
+            }
+            '\r' => {
+                cur.push('\r');
+                if chars.peek() == Some(&'\n') {
+                    cur.push(chars.next().unwrap());
+                }
+                out.push(std::mem::take(&mut cur));
+            }
+            '\u{000b}' | '\u{000c}' | '\u{001c}' | '\u{001d}' | '\u{001e}' | '\u{0085}'
+            | '\u{2028}' | '\u{2029}' => {
+                cur.push(c);
+                out.push(std::mem::take(&mut cur));
+            }
+            _ => cur.push(c),
+        }
+    }
+    if !cur.is_empty() {
+        out.push(cur);
+    }
+    out
+}
+
+/// One diff opcode, difflib-shaped: tag 0 equal, 1 replace, 2 delete, 3 insert.
+#[derive(Clone, Copy)]
+struct DiffOp {
+    tag: u8,
+    i1: usize,
+    i2: usize,
+    j1: usize,
+    j2: usize,
+}
+
+/// Line opcodes from an LCS over the differing middle (common prefix/suffix trimmed).
+fn diff_opcodes(a: &[String], b: &[String]) -> Vec<DiffOp> {
+    let mut pre = 0;
+    while pre < a.len() && pre < b.len() && a[pre] == b[pre] {
+        pre += 1;
+    }
+    let mut suf = 0;
+    while suf < a.len() - pre && suf < b.len() - pre && a[a.len() - 1 - suf] == b[b.len() - 1 - suf]
+    {
+        suf += 1;
+    }
+    let am = &a[pre..a.len() - suf];
+    let bm = &b[pre..b.len() - suf];
+
+    // (tag, a index, b index) per line of the middle section.
+    let mut mid: Vec<(u8, usize, usize)> = Vec::new();
+    if am.len().saturating_mul(bm.len()) <= 4_000_000 {
+        let (n, m) = (am.len(), bm.len());
+        let mut lcs = vec![0u32; (n + 1) * (m + 1)];
+        for i in (0..n).rev() {
+            for j in (0..m).rev() {
+                lcs[i * (m + 1) + j] = if am[i] == bm[j] {
+                    lcs[(i + 1) * (m + 1) + j + 1] + 1
+                } else {
+                    lcs[(i + 1) * (m + 1) + j].max(lcs[i * (m + 1) + j + 1])
+                };
+            }
+        }
+        let (mut i, mut j) = (0usize, 0usize);
+        while i < n && j < m {
+            if am[i] == bm[j] {
+                mid.push((0, i, j));
+                i += 1;
+                j += 1;
+            } else if lcs[(i + 1) * (m + 1) + j] >= lcs[i * (m + 1) + j + 1] {
+                mid.push((2, i, j));
+                i += 1;
+            } else {
+                mid.push((3, i, j));
+                j += 1;
+            }
+        }
+        while i < n {
+            mid.push((2, i, j));
+            i += 1;
+        }
+        while j < m {
+            mid.push((3, i, j));
+            j += 1;
+        }
+    } else {
+        // Too big for the DP table: one whole-block replacement hunk.
+        for i in 0..am.len() {
+            mid.push((2, i, 0));
+        }
+        for j in 0..bm.len() {
+            mid.push((3, am.len(), j));
+        }
+    }
+
+    let mut ops: Vec<DiffOp> = Vec::new();
+    if pre > 0 {
+        ops.push(DiffOp { tag: 0, i1: 0, i2: pre, j1: 0, j2: pre });
+    }
+    let mut k = 0usize;
+    while k < mid.len() {
+        if mid[k].0 == 0 {
+            let mut e = k;
+            while e + 1 < mid.len() && mid[e + 1].0 == 0 {
+                e += 1;
+            }
+            ops.push(DiffOp {
+                tag: 0,
+                i1: mid[k].1 + pre,
+                i2: mid[e].1 + pre + 1,
+                j1: mid[k].2 + pre,
+                j2: mid[e].2 + pre + 1,
+            });
+            k = e + 1;
+        } else {
+            let a_start = mid[k].1 + pre;
+            let b_start = mid[k].2 + pre;
+            let (mut dels, mut inss) = (0usize, 0usize);
+            let mut e = k;
+            while e < mid.len() && mid[e].0 != 0 {
+                if mid[e].0 == 2 {
+                    dels += 1;
+                } else {
+                    inss += 1;
+                }
+                e += 1;
+            }
+            let tag = if dels > 0 && inss > 0 {
+                1
+            } else if dels > 0 {
+                2
+            } else {
+                3
+            };
+            ops.push(DiffOp {
+                tag,
+                i1: a_start,
+                i2: a_start + dels,
+                j1: b_start,
+                j2: b_start + inss,
+            });
+            k = e;
+        }
+    }
+    if suf > 0 {
+        ops.push(DiffOp {
+            tag: 0,
+            i1: a.len() - suf,
+            i2: a.len(),
+            j1: b.len() - suf,
+            j2: b.len(),
+        });
+    }
+    ops
+}
+
+/// difflib `_format_range_unified`.
+fn format_range(start: usize, stop: usize) -> String {
+    let start = start as i64;
+    let stop = stop as i64;
+    let mut beginning = start + 1;
+    let length = stop - start;
+    if length == 1 {
+        return beginning.to_string();
+    }
+    if length == 0 {
+        beginning -= 1;
+    }
+    format!("{beginning},{length}")
+}
+
+/// difflib `SequenceMatcher.get_grouped_opcodes(n)` over the opcode list.
+fn grouped_opcodes(codes: &[DiffOp], n: usize) -> Vec<Vec<DiffOp>> {
+    let mut codes: Vec<DiffOp> = if codes.is_empty() {
+        vec![DiffOp { tag: 0, i1: 0, i2: 1, j1: 0, j2: 1 }]
+    } else {
+        codes.to_vec()
+    };
+    if codes[0].tag == 0 {
+        let c = codes[0];
+        codes[0] = DiffOp {
+            tag: 0,
+            i1: c.i1.max(c.i2.saturating_sub(n)),
+            i2: c.i2,
+            j1: c.j1.max(c.j2.saturating_sub(n)),
+            j2: c.j2,
+        };
+    }
+    let last_idx = codes.len() - 1;
+    if codes[last_idx].tag == 0 {
+        let c = codes[last_idx];
+        codes[last_idx] = DiffOp {
+            tag: 0,
+            i1: c.i1,
+            i2: c.i2.min(c.i1 + n),
+            j1: c.j1,
+            j2: c.j2.min(c.j1 + n),
+        };
+    }
+    let nn = n + n;
+    let mut groups: Vec<Vec<DiffOp>> = Vec::new();
+    let mut group: Vec<DiffOp> = Vec::new();
+    for mut op in codes {
+        if op.tag == 0 && op.i2 - op.i1 > nn {
+            group.push(DiffOp {
+                tag: 0,
+                i1: op.i1,
+                i2: (op.i1 + n).min(op.i2),
+                j1: op.j1,
+                j2: (op.j1 + n).min(op.j2),
+            });
+            groups.push(std::mem::take(&mut group));
+            op.i1 = op.i1.max(op.i2.saturating_sub(n));
+            op.j1 = op.j1.max(op.j2.saturating_sub(n));
+        }
+        group.push(op);
+    }
+    if !(group.len() == 1 && group[0].tag == 0) {
+        groups.push(group);
+    }
+    groups
+}
+
+/// difflib `unified_diff(..., n=3)` over two texts (header uses `a/{name}` / `b/{name}`).
+fn unified_diff(original: &str, updated: &str, name: &str) -> String {
+    let a = split_keepends(original);
+    let b = split_keepends(updated);
+    let groups = grouped_opcodes(&diff_opcodes(&a, &b), 3);
+    let mut out = String::new();
+    for (gi, group) in groups.iter().enumerate() {
+        if gi == 0 {
+            out.push_str(&format!("--- a/{name}\n+++ b/{name}\n"));
+        }
+        let first = group[0];
+        let last = group[group.len() - 1];
+        out.push_str(&format!(
+            "@@ -{} +{} @@\n",
+            format_range(first.i1, last.i2),
+            format_range(first.j1, last.j2)
+        ));
+        for op in group {
+            match op.tag {
+                0 => {
+                    for line in &a[op.i1..op.i2] {
+                        out.push(' ');
+                        out.push_str(line);
+                    }
+                }
+                2 => {
+                    for line in &a[op.i1..op.i2] {
+                        out.push('-');
+                        out.push_str(line);
+                    }
+                }
+                3 => {
+                    for line in &b[op.j1..op.j2] {
+                        out.push('+');
+                        out.push_str(line);
+                    }
+                }
+                _ => {
+                    for line in &a[op.i1..op.i2] {
+                        out.push('-');
+                        out.push_str(line);
+                    }
+                    for line in &b[op.j1..op.j2] {
+                        out.push('+');
+                        out.push_str(line);
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Python `Path.read_text(encoding="utf-8", errors="replace")` without newline translation.
+fn read_text_lossy(path: &Path) -> Result<String, String> {
+    let raw = fs::read(path).map_err(|e| e.to_string())?;
+    Ok(String::from_utf8_lossy(&raw).to_string())
+}
+
+fn fs_write(
+    path: &str,
+    op: &str,
+    old: &str,
+    new: &str,
+    edits: Option<&[Value]>,
+    expected_digest: Option<&str>,
+) -> Value {
+    if !matches!(op, "edit" | "create" | "append") {
+        return json!({"error": format!("Unsupported mode '{op}'. Use edit, create, or append.")});
+    }
+    let target = match resolve_scoped_path(path) {
+        Ok(p) => p,
+        Err(e) => return json!({"error": e}),
+    };
+    let existed = target.is_file();
+    if op == "edit" && !existed {
+        return json!({"error": format!("Cannot edit missing file: {path}")});
+    }
+    if op == "create" && existed {
+        return json!({
+            "error": format!(
+                "File already exists: {path}. Use mode='edit' or 'append' to change it, or 'move' it aside first."
+            )
+        });
+    }
+    let original = if existed {
+        match read_text_lossy(&target) {
+            Ok(t) => t,
+            Err(e) => return json!({"error": format!("Could not read file: {e}")}),
+        }
+    } else {
+        String::new()
+    };
+    let digest = sha256_hex(&original);
+    let updated = match apply_hunks(&original, op, old, new, edits) {
+        Ok(u) => u,
+        Err(e) => return json!({"error": e}),
+    };
+    let name = file_name_of(&target);
+    let diff_text: String = unified_diff(&original, &updated, &name).chars().take(4000).collect();
+    if let Some(want) = expected_digest {
+        if want != digest {
+            return json!({
+                "error": "File changed since preview (TOCTOU digest mismatch). Re-read and retry."
+            });
+        }
+    }
+    let mut backup_name: Option<String> = None;
+    let written: Result<(), String> = (|| {
+        if let Some(parent) = target.parent() {
+            if !parent.as_os_str().is_empty() {
+                fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+            }
+        }
+        if existed {
+            // Backup lives beside the target: `<name>.bak-<stamp>` (fs_undo reads these).
+            let backup = target.with_file_name(format!("{name}.bak-{}", now_stamp()));
+            fs::write(&backup, original.as_bytes()).map_err(|e| e.to_string())?;
+            backup_name = Some(file_name_of(&backup));
+        }
+        fs::write(&target, updated.as_bytes()).map_err(|e| e.to_string())?;
+        Ok(())
+    })();
+    if let Err(e) = written {
+        return json!({"error": format!("Could not write file: {e}")});
+    }
+    json!({
+        "status": "applied",
+        "path": target.to_string_lossy(),
+        "mode": op,
+        "backup": backup_name,
+        "digest": sha256_hex(&updated),
+        "diff": diff_text,
+    })
+}
+
+fn fs_mkdir(path: &str) -> Value {
+    let target = match resolve_scoped_path(path) {
+        Ok(p) => p,
+        Err(e) => return json!({"error": e}),
+    };
+    if target.is_file() {
+        return json!({"error": format!("Cannot create directory over existing file: {path}")});
+    }
+    if target.is_dir() {
+        return json!({"status": "exists", "path": target.to_string_lossy()});
+    }
+    if let Err(e) = fs::create_dir_all(&target) {
+        return json!({"error": format!("Could not create directory: {e}")});
+    }
+    json!({"status": "created", "path": target.to_string_lossy()})
+}
+
+fn fs_move(src_path: &str, dst_path: &str) -> Value {
+    let src = match resolve_scoped_path(src_path) {
+        Ok(p) => p,
+        Err(e) => return json!({"error": e}),
+    };
+    let dst = match resolve_scoped_path(dst_path) {
+        Ok(p) => p,
+        Err(e) => return json!({"error": e}),
+    };
+    if !src.exists() {
+        return json!({"error": format!("Source not found: {src_path}")});
+    }
+    if dst.exists() {
+        return json!({
+            "error": format!("Destination already exists (move will not overwrite): {dst_path}")
+        });
+    }
+    let moved: Result<(), String> = (|| {
+        if let Some(parent) = dst.parent() {
+            if !parent.as_os_str().is_empty() {
+                fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+            }
+        }
+        fs::rename(&src, &dst).map_err(|e| e.to_string())?;
+        Ok(())
+    })();
+    if let Err(e) = moved {
+        return json!({"error": format!("Could not move: {e}")});
+    }
+    json!({
+        "status": "moved",
+        "path": src.to_string_lossy(),
+        "dst": dst.to_string_lossy(),
+    })
+}
+
+fn fs_undo(path: &str) -> Value {
+    let target = match resolve_scoped_path(path) {
+        Ok(p) => p,
+        Err(e) => return json!({"error": e}),
+    };
+    let parent = match target.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p.to_path_buf(),
+        _ => PathBuf::from("."),
+    };
+    let name = file_name_of(&target);
+    let prefix = format!("{name}.bak-");
+    // Python: sorted(parent.glob(f"{name}.bak-*")) minus `.used`, files, not symlinks.
+    let mut backups: Vec<PathBuf> = Vec::new();
+    if let Ok(rd) = fs::read_dir(&parent) {
+        for entry in rd.filter_map(|e| e.ok()) {
+            let p = entry.path();
+            let fname = file_name_of(&p);
+            if !fname.starts_with(&prefix) || fname.ends_with(".used") {
+                continue;
+            }
+            if p.is_file() && !is_symlink(&p) {
+                backups.push(p);
+            }
+        }
+    }
+    let sort_key = |p: &PathBuf| {
+        let n = file_name_of(p);
+        if cfg!(windows) {
+            n.to_lowercase()
+        } else {
+            n
+        }
+    };
+    backups.sort_by_key(sort_key);
+    let newest = match backups.pop() {
+        Some(b) => b,
+        None => return json!({"error": format!("No backup found for {path}.")}),
+    };
+    let newest_name = file_name_of(&newest);
+    let restored: Result<(), String> = (|| {
+        if target.is_file() {
+            // Keep what is being replaced aside as `<name>.redo-<stamp>`.
+            let current = fs::read(&target).map_err(|e| e.to_string())?;
+            let redo = target.with_file_name(format!("{name}.redo-{}", now_stamp()));
+            fs::write(&redo, &current).map_err(|e| e.to_string())?;
+        }
+        let content = fs::read(&newest).map_err(|e| e.to_string())?;
+        if let Some(p) = target.parent() {
+            if !p.as_os_str().is_empty() {
+                fs::create_dir_all(p).map_err(|e| e.to_string())?;
+            }
+        }
+        fs::write(&target, &content).map_err(|e| e.to_string())?;
+        let used = newest.with_file_name(format!("{newest_name}.used"));
+        fs::rename(&newest, &used).map_err(|e| e.to_string())?;
+        Ok(())
+    })();
+    if let Err(e) = restored {
+        return json!({"error": format!("Could not restore backup: {e}")});
+    }
+    json!({
+        "status": "restored",
+        "path": target.to_string_lossy(),
+        "from": newest_name,
+    })
+}
+
+// ---------------------------------------------------------------------------
 // tests
 // ---------------------------------------------------------------------------
 
@@ -1335,7 +2038,7 @@ mod tests {
     }
 
     #[test]
-    fn call_routes_actions_and_reports_unported_edits() {
+    fn call_routes_actions_and_edit_alias() {
         let root = fixture("call");
         let r = root.to_string_lossy().to_string();
 
@@ -1356,16 +2059,318 @@ mod tests {
         let missing = super::super::dispatch("files", &json!({"action": "read"})).expect("missing path is an error payload");
         assert_eq!(missing["code"], "missing_arg");
 
-        for action in ["write", "undo", "mkdir", "move"] {
-            let err = super::super::dispatch("files", &json!({"action": action, "path": r})).unwrap_err();
-            assert_eq!(err, format!("files {action}: handler not ported yet"));
-        }
-        let edit_err = super::super::dispatch("files", &json!({"action": "edit", "path": r})).unwrap_err();
-        assert_eq!(edit_err, "files write: handler not ported yet");
+        // write -> undo -> mkdir -> move all run through dispatch now.
+        let target = root.join("call_edit.txt").to_string_lossy().to_string();
+        let created = super::super::dispatch("files", &json!({"action": "write", "path": target, "mode": "create", "new": "one\n"}))
+            .expect("write ok");
+        assert_eq!(created["status"], "applied", "{created}");
+        let edited = super::super::dispatch("files", &json!({"action": "edit", "path": target, "old": "one", "new": "two"}))
+            .expect("edit alias ok");
+        assert_eq!(edited["status"], "applied", "{edited}");
+        assert_eq!(fs::read_to_string(&target).unwrap(), "two\n");
+        let undone = super::super::dispatch("files", &json!({"action": "undo", "path": target})).expect("undo ok");
+        assert_eq!(undone["status"], "restored", "{undone}");
+        assert_eq!(fs::read_to_string(&target).unwrap(), "one\n");
+        let made = super::super::dispatch("files", &json!({"action": "mkdir", "path": root.join("call_dir").to_string_lossy()}))
+            .expect("mkdir ok");
+        assert_eq!(made["status"], "created", "{made}");
+        let moved = super::super::dispatch("files", &json!({
+            "action": "move",
+            "path": root.join("call_dir").to_string_lossy(),
+            "dst": root.join("call_dir2").to_string_lossy()
+        }))
+        .expect("move ok");
+        assert_eq!(moved["status"], "moved", "{moved}");
 
         let bogus = super::super::dispatch("files", &json!({"action": "dance"})).expect("unknown action is an error payload");
         assert!(bogus["error"].as_str().unwrap().contains("files action must be"), "{bogus}");
 
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn write_create_edit_append_roundtrip_with_read() {
+        let root = make_temp("write");
+        let p = root.join("note.txt").to_string_lossy().to_string();
+
+        // create: no backup, digest of the new text.
+        let created = fs_write(&p, "create", "", "hello world\nsecond line\n", None, None);
+        assert_eq!(created["status"], "applied", "{created}");
+        assert_eq!(created["mode"], "create");
+        assert!(created["backup"].is_null(), "{created}");
+        assert_eq!(created["digest"], sha256_hex("hello world\nsecond line\n"));
+        let back = fs_read(&p, 1, 400);
+        assert_eq!(back["lines"], 2, "{back}");
+        assert!(back["text"].as_str().unwrap().contains("hello world"));
+
+        // edit: old -> new, backup keeps the previous text.
+        let edited = fs_write(&p, "edit", "second line", "SECOND line", None, None);
+        assert_eq!(edited["status"], "applied", "{edited}");
+        let backup = edited["backup"].as_str().expect("backup name");
+        assert!(backup.starts_with("note.txt.bak-"), "{backup}");
+        let backup_text = fs::read_to_string(root.join(backup)).unwrap();
+        assert_eq!(backup_text, "hello world\nsecond line\n");
+        assert_eq!(fs::read_to_string(&p).unwrap(), "hello world\nSECOND line\n");
+        let diff = edited["diff"].as_str().unwrap();
+        assert!(diff.starts_with("--- a/note.txt\n+++ b/note.txt\n@@ -"), "{diff}");
+        assert!(diff.contains("-second line\n+SECOND line\n"), "{diff}");
+
+        // append adds a newline separator when the file does not end with one.
+        let appended = fs_write(&p, "append", "", "third", None, None);
+        assert_eq!(appended["status"], "applied", "{appended}");
+        assert_eq!(fs::read_to_string(&p).unwrap(), "hello world\nSECOND line\nthird");
+
+        // create over an existing file is refused; edit of a missing file too.
+        let again = fs_write(&p, "create", "", "x", None, None);
+        assert!(
+            again["error"].as_str().unwrap().starts_with("File already exists: "),
+            "{again}"
+        );
+        let missing = fs_write(&root.join("nope.txt").to_string_lossy(), "edit", "a", "b", None, None);
+        assert!(
+            missing["error"].as_str().unwrap().starts_with("Cannot edit missing file: "),
+            "{missing}"
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn write_edits_list_hunk_errors_and_digest_guard() {
+        let root = make_temp("hunks");
+        let p = root.join("multi.txt").to_string_lossy().to_string();
+        fs_write(&p, "create", "", "a one\nb two\nc two\nd three\n", None, None);
+
+        // Multi-hunk edits, second hunk replaces every occurrence.
+        let edits = json!([
+            {"old": "a one", "new": "A ONE"},
+            {"old": "two", "new": "TWO", "replace_all": true}
+        ]);
+        let ok = fs_write(&p, "edit", "", "", Some(edits.as_array().unwrap()), None);
+        assert_eq!(ok["status"], "applied", "{ok}");
+        assert_eq!(fs::read_to_string(&p).unwrap(), "A ONE\nb TWO\nc TWO\nd three\n");
+
+        // Hunk errors mirror the Python texts.
+        let miss = fs_write(&p, "edit", "zzz", "y", None, None);
+        assert_eq!(miss["error"], "Edit hunk #1 target not found.", "{miss}");
+        let dup = fs_write(&p, "edit", "TWO", "x", None, None);
+        assert_eq!(
+            dup["error"],
+            "Edit hunk #1 matched 2 times; provide more context or replace_all=True.",
+            "{dup}"
+        );
+        let empty = fs_write(&p, "edit", "", "x", None, None);
+        assert_eq!(empty["error"], "Edit hunk #1 requires non-empty 'old' text.", "{empty}");
+        let bad_mode = fs_write(&p, "replace", "a", "b", None, None);
+        assert_eq!(bad_mode["error"], "Unsupported mode 'replace'. Use edit, create, or append.", "{bad_mode}");
+
+        // TOCTOU guard: a stale expected_digest refuses the write and leaves the file alone.
+        let stale = fs_write(&p, "edit", "d three", "d FOUR", None, Some("deadbeef"));
+        assert_eq!(
+            stale["error"],
+            "File changed since preview (TOCTOU digest mismatch). Re-read and retry.",
+            "{stale}"
+        );
+        assert_eq!(fs::read_to_string(&p).unwrap(), "A ONE\nb TWO\nc TWO\nd three\n");
+        let good_digest = sha256_hex("A ONE\nb TWO\nc TWO\nd three\n");
+        let fresh = fs_write(&p, "edit", "d three", "d FOUR", None, Some(&good_digest));
+        assert_eq!(fresh["status"], "applied", "{fresh}");
+        assert_eq!(fs::read_to_string(&p).unwrap(), "A ONE\nb TWO\nc TWO\nd FOUR\n");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn undo_restores_newest_backup_and_marks_it_used() {
+        let root = make_temp("undo");
+        let p = root.join("doc.txt").to_string_lossy().to_string();
+        fs_write(&p, "create", "", "v1\n", None, None);
+        let w2 = fs_write(&p, "edit", "v1", "v2", None, None);
+        let bak2 = w2["backup"].as_str().unwrap().to_string();
+        let w3 = fs_write(&p, "edit", "v2", "v3", None, None);
+        let bak3 = w3["backup"].as_str().unwrap().to_string();
+        assert_ne!(bak2, bak3, "each write stamps its own backup");
+        assert_eq!(fs::read_to_string(&p).unwrap(), "v3\n");
+
+        // Newest backup wins: v3 -> v2, and a .redo-* copy of v3 is kept aside.
+        let first = fs_undo(&p);
+        assert_eq!(first["status"], "restored", "{first}");
+        assert_eq!(first["from"], bak3.as_str());
+        assert_eq!(fs::read_to_string(&p).unwrap(), "v2\n");
+        assert!(root.join(format!("{bak3}.used")).is_file(), "backup marked used");
+        let redos: Vec<String> = fs::read_dir(&root)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name().to_string_lossy().to_string())
+            .filter(|n| n.starts_with("doc.txt.redo-"))
+            .collect();
+        assert_eq!(redos.len(), 1, "{redos:?}");
+        assert_eq!(fs::read_to_string(root.join(&redos[0])).unwrap(), "v3\n");
+
+        // Second undo falls back to the older backup (v2 -> v1).
+        let second = fs_undo(&p);
+        assert_eq!(second["status"], "restored", "{second}");
+        assert_eq!(second["from"], bak2.as_str());
+        assert_eq!(fs::read_to_string(&p).unwrap(), "v1\n");
+
+        // Nothing left to restore.
+        let third = fs_undo(&p);
+        assert_eq!(third["error"], format!("No backup found for {p}."), "{third}");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn mkdir_creates_parents_and_reports_existing() {
+        let root = make_temp("mkdir");
+        let deep = root.join("a").join("b").join("c");
+        let made = fs_mkdir(&deep.to_string_lossy());
+        assert_eq!(made["status"], "created", "{made}");
+        assert!(deep.is_dir());
+
+        let again = fs_mkdir(&deep.to_string_lossy());
+        assert_eq!(again["status"], "exists", "{again}");
+
+        write(&root, "plain.txt", "x\n");
+        let over_file = fs_mkdir(&root.join("plain.txt").to_string_lossy());
+        assert_eq!(
+            over_file["error"].as_str().unwrap(),
+            format!("Cannot create directory over existing file: {}", root.join("plain.txt").to_string_lossy()),
+            "{over_file}"
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn move_renames_files_and_dirs_without_overwriting() {
+        let root = make_temp("move");
+        write(&root, "src.txt", "payload\n");
+        write(&root, "keep.txt", "keep\n");
+        write(&root, "dir/inner.txt", "inner\n");
+
+        // File rename into a not-yet-existing folder.
+        let src = root.join("src.txt").to_string_lossy().to_string();
+        let dst = root.join("nested").join("dst.txt").to_string_lossy().to_string();
+        let moved = fs_move(&src, &dst);
+        assert_eq!(moved["status"], "moved", "{moved}");
+        assert_eq!(moved["dst"], dst.as_str());
+        assert!(!root.join("src.txt").exists());
+        assert_eq!(fs::read_to_string(&dst).unwrap(), "payload\n");
+
+        // Directory rename.
+        let dir_src = root.join("dir").to_string_lossy().to_string();
+        let dir_dst = root.join("dir2").to_string_lossy().to_string();
+        let dir_moved = fs_move(&dir_src, &dir_dst);
+        assert_eq!(dir_moved["status"], "moved", "{dir_moved}");
+        assert!(root.join("dir2").join("inner.txt").is_file());
+
+        // Refusals: destination exists, source missing.
+        let clash = fs_move(&dst, &root.join("keep.txt").to_string_lossy());
+        assert!(
+            clash["error"].as_str().unwrap().starts_with("Destination already exists (move will not overwrite): "),
+            "{clash}"
+        );
+        let absent = fs_move(&root.join("ghost.txt").to_string_lossy(), &root.join("ghost2.txt").to_string_lossy());
+        assert!(
+            absent["error"].as_str().unwrap().starts_with("Source not found: "),
+            "{absent}"
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn secret_paths_are_refused_for_every_mutation() {
+        let root = make_temp("secret");
+        let env = root.join(".env").to_string_lossy().to_string();
+        let secret_dir = root.join("my_secret_notes").join("a.txt").to_string_lossy().to_string();
+
+        let w = fs_write(&env, "create", "", "KEY=1\n", None, None);
+        assert_eq!(w["error"], format!("Access denied by secret blocklist: {env}"), "{w}");
+        assert!(!root.join(".env").exists());
+
+        let w2 = fs_write(&secret_dir, "create", "", "x\n", None, None);
+        assert!(w2["error"].as_str().unwrap().starts_with("Access denied by secret blocklist: "), "{w2}");
+
+        let m = fs_mkdir(&root.join("keys.json").to_string_lossy());
+        assert!(m["error"].as_str().unwrap().starts_with("Access denied by secret blocklist: "), "{m}");
+        assert!(!root.join("keys.json").exists());
+
+        write(&root, "ok.txt", "fine\n");
+        let mv = fs_move(&root.join("ok.txt").to_string_lossy(), &root.join("id_rsa").to_string_lossy());
+        assert!(mv["error"].as_str().unwrap().starts_with("Access denied by secret blocklist: "), "{mv}");
+        let mv2 = fs_move(&env, &root.join("plain.txt").to_string_lossy());
+        assert!(mv2["error"].as_str().unwrap().starts_with("Access denied by secret blocklist: "), "{mv2}");
+
+        let u = fs_undo(&root.join("credentials").to_string_lossy());
+        assert!(u["error"].as_str().unwrap().starts_with("Access denied by secret blocklist: "), "{u}");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn call_reports_missing_args_for_mutations() {
+        let root = make_temp("missing");
+        let p = root.join("f.txt").to_string_lossy().to_string();
+
+        for action in ["write", "undo", "mkdir"] {
+            let out = super::super::dispatch("files", &json!({"action": action})).expect("payload");
+            assert_eq!(out["code"], "missing_arg", "{out}");
+            assert_eq!(out["error"], format!("files action='{action}' requires path."), "{out}");
+        }
+        let move_no_dst = super::super::dispatch("files", &json!({"action": "move", "path": p})).expect("payload");
+        assert_eq!(move_no_dst["code"], "missing_arg", "{move_no_dst}");
+        assert_eq!(move_no_dst["error"], "files action='move' requires path and dst.");
+        let move_no_path = super::super::dispatch("files", &json!({"action": "move", "dst": p})).expect("payload");
+        assert_eq!(move_no_path["error"], "files action='move' requires path and dst.");
+
+        // create/append without content is refused before touching the disk.
+        let no_new = super::super::dispatch("files", &json!({"action": "write", "path": p, "mode": "create"}))
+            .expect("payload");
+        assert_eq!(no_new["error"], "files write mode='create' requires new content.", "{no_new}");
+        assert!(!root.join("f.txt").exists());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn sha256_and_unified_diff_match_known_shapes() {
+        // SHA-256 test vectors (FIPS 180-2).
+        assert_eq!(
+            sha256_hex(""),
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
+        assert_eq!(
+            sha256_hex("abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+
+        // Identical texts produce no diff at all (difflib yields nothing).
+        assert_eq!(unified_diff("same\n", "same\n", "x.txt"), "");
+
+        // Single-line change with context lines around it.
+        let d = unified_diff("l1\nl2\nl3\nl4\nl5\n", "l1\nl2\nL3\nl4\nl5\n", "x.txt");
+        assert_eq!(
+            d,
+            "--- a/x.txt\n+++ b/x.txt\n@@ -1,5 +1,5 @@\n l1\n l2\n-l3\n+L3\n l4\n l5\n"
+        );
+
+        // Two changes far apart split into two hunks.
+        let long_a: String = (1..=20).map(|i| format!("line {i}\n")).collect();
+        let long_b = long_a.replacen("line 2\n", "LINE 2\n", 1).replacen("line 19\n", "LINE 19\n", 1);
+        let d2 = unified_diff(&long_a, &long_b, "long.txt");
+        assert_eq!(d2.matches("@@ -").count(), 2, "{d2}");
+        assert!(d2.contains("-line 2\n+LINE 2\n"), "{d2}");
+        assert!(d2.contains("-line 19\n+LINE 19\n"), "{d2}");
+
+        // Timestamp helper: fixed epoch days map to the right calendar date.
+        assert_eq!(civil_from_days(0), (1970, 1, 1));
+        assert_eq!(civil_from_days(19_723), (2024, 1, 1));
+        let stamp = now_stamp();
+        assert_eq!(stamp.len(), 22, "{stamp}");
+        assert_eq!(stamp.chars().nth(8), Some('-'));
+        assert_eq!(stamp.chars().nth(15), Some('-'));
+        assert!(stamp.chars().enumerate().all(|(i, c)| i == 8 || i == 15 || c.is_ascii_digit()), "{stamp}");
     }
 }
