@@ -1266,8 +1266,8 @@ def _register_builtin_desktop_tools() -> None:
         default_enabled=True,
         async_reply=True,
         group="desktop",
-        routing_hint="Apps, window snap/pin/monitor, OS (volume/brightness/dark_mode/dnd/lock/sleep/kill/copy), UI click/double_click/right_click/drag/scroll/type/hotkey by named control. Browser tabs are browser(action=tab_*), not act.",
-        description="Desktop input: open/apps/focus/click/double_click/right_click/drag/scroll/type/hotkey/media/window/system. click/double_click/right_click/drag take the named control directly — do NOT call look first.",
+        routing_hint="Apps, window snap/pin/monitor, OS (volume/brightness/dark_mode/dnd/lock/sleep/kill/copy), UI click/double_click/right_click/drag/scroll/type/hotkey by named control (finds the control itself — no look or screen first). Browser tabs are browser(tabs/switch_tab/close_tab/new_tab), not act.",
+        description="Desktop input: open/apps/focus/click/double_click/right_click/drag/scroll/type/hotkey/media/window/system. click/double_click/right_click/drag resolve the named control themselves — no look and no screen(ui) first.",
         properties={
             "action": {**_S, "enum": ["open", "apps", "focus", "click", "double_click", "right_click",
                                       "drag", "scroll", "type", "hotkey", "media", "window", "system", "visual_click", "visual_point", "chain"]},

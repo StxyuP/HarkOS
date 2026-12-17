@@ -1,0 +1,3382 @@
+[
+  {
+    "ok": false,
+    "tool_ok": true,
+    "got_tool": "browser",
+    "got_action": "new_tab",
+    "kind": "call",
+    "error": null,
+    "id": "g0638",
+    "split": "dev",
+    "cat": "browser",
+    "flavor": "long",
+    "utterance": "โหลดหน้าใหม่ แล้วค่อยบอกว่าทำอะไรไปบ้าง",
+    "expect": {
+      "tool": "browser",
+      "action": "reload"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "browser",
+    "got_action": "reload",
+    "kind": "call",
+    "error": null,
+    "id": "g0262",
+    "split": "dev",
+    "cat": "browser",
+    "flavor": "roundabout",
+    "utterance": "คือว่า refresh หน้านี้ ช่วยหน่อย",
+    "expect": {
+      "tool": "browser",
+      "action": "reload"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "act",
+    "got_action": "hotkey",
+    "kind": "call",
+    "error": null,
+    "id": "g0760",
+    "split": "dev",
+    "cat": "act",
+    "flavor": "roundabout",
+    "utterance": "พอดีว่า กดWin+Dให้หน่อย ให้หน่อยนะ",
+    "expect": {
+      "tool": "act",
+      "action": "hotkey"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "files",
+    "got_action": "write",
+    "kind": "call",
+    "error": null,
+    "id": "g0368",
+    "split": "dev",
+    "cat": "files",
+    "flavor": "plain",
+    "utterance": "สร้าง config.json ใส่ข้อความ meeting at 3pm",
+    "expect": {
+      "tool": "files",
+      "action": "write"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "dictate",
+    "got_action": "dictionary_remove",
+    "kind": "call",
+    "error": null,
+    "id": "g0815",
+    "split": "dev",
+    "cat": "dictate",
+    "flavor": "long",
+    "utterance": "ลบคำว่า ทรูมูฟ ออกจากดิก ขอบใจล่วงหน้า",
+    "expect": {
+      "tool": "dictate",
+      "action": "dictionary_remove"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "files",
+    "got_action": "grep",
+    "kind": "call",
+    "error": null,
+    "id": "g0708",
+    "split": "dev",
+    "cat": "files",
+    "flavor": "short",
+    "utterance": "ค้นว่าคำcacheอยู่ในไฟล์ไหน",
+    "expect": {
+      "tool": "files",
+      "action": "grep"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "browser",
+    "got_action": "tabs",
+    "kind": "call",
+    "error": null,
+    "id": "g0966",
+    "split": "dev",
+    "cat": "browser",
+    "flavor": "weird",
+    "utterance": "ดูแท็บที่เปิดทั้งหมด ที",
+    "expect": {
+      "tool": "browser",
+      "action": "tabs"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "act",
+    "got_action": "open",
+    "kind": "call",
+    "error": null,
+    "id": "g0862",
+    "split": "dev",
+    "cat": "act",
+    "flavor": "long",
+    "utterance": "เปิดBrave เมื่อกี้เพิ่งเปิดเครื่องมา",
+    "expect": {
+      "tool": "act",
+      "action": "open"
+    }
+  },
+  {
+    "ok": false,
+    "tool_ok": false,
+    "got_tool": "read_aloud",
+    "got_action": "start",
+    "kind": "call",
+    "error": null,
+    "id": "g0758",
+    "split": "dev",
+    "cat": "screen",
+    "flavor": "weird",
+    "utterance": "อ่านคลิปบอร์ดให้ที close",
+    "expect": {
+      "tool": "screen",
+      "action": "clipboard"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "ask_web",
+    "got_action": null,
+    "kind": "call",
+    "error": null,
+    "id": "g0668",
+    "split": "dev",
+    "cat": "ask_web",
+    "flavor": "roundabout",
+    "utterance": "เมื่อกี้นะ หุ้นไทยวันนี้ ราคาเท่าไหร่ตอนนี้ ให้หน่อยนะ",
+    "expect": {
+      "tool": "ask_web"
+    }
+  },
+  {
+    "ok": false,
+    "tool_ok": true,
+    "got_tool": "act",
+    "got_action": "system",
+    "kind": "call",
+    "error": null,
+    "id": "g0945",
+    "split": "dev",
+    "cat": "act",
+    "flavor": "weird",
+    "utterance": "ย่อหน้าต่างนี้ ที",
+    "expect": {
+      "tool": "act",
+      "action": "window"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "files",
+    "got_action": "find",
+    "kind": "call",
+    "error": null,
+    "id": "g0543",
+    "split": "dev",
+    "cat": "files",
+    "flavor": "roundabout",
+    "utterance": "คือแบบ หาไฟล์ชื่อbudget.xlsx หน่อยได้มั้ย",
+    "expect": {
+      "tool": "files",
+      "action": "find"
+    }
+  },
+  {
+    "ok": false,
+    "tool_ok": true,
+    "got_tool": "set_timer",
+    "got_action": "list",
+    "kind": "call",
+    "error": null,
+    "id": "g0030",
+    "split": "dev",
+    "cat": "set_timer",
+    "flavor": "roundabout",
+    "utterance": "เมื่อกี้นะ ยกเลิกการเตือน ทีสิ",
+    "expect": {
+      "tool": "set_timer",
+      "action": "cancel"
+    }
+  },
+  {
+    "ok": false,
+    "tool_ok": false,
+    "got_tool": "act",
+    "got_action": "hotkey",
+    "kind": "call",
+    "error": null,
+    "id": "g0861",
+    "split": "dev",
+    "cat": "files",
+    "flavor": "weird",
+    "utterance": "undo การเขียนเมื่อกี้ show",
+    "expect": {
+      "tool": "files",
+      "action": "undo"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "look",
+    "got_action": null,
+    "kind": "call",
+    "error": null,
+    "id": "g0477",
+    "split": "dev",
+    "cat": "look",
+    "flavor": "roundabout",
+    "utterance": "คือแบบ ดูจอตอนนี้ หน่อยได้มั้ย",
+    "expect": {
+      "tool": "look"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "screen",
+    "got_action": "system",
+    "kind": "call",
+    "error": null,
+    "id": "g0795",
+    "split": "dev",
+    "cat": "screen",
+    "flavor": "roundabout",
+    "utterance": "คือว่า ดูสถานะระบบให้หน่อย ช่วยหน่อย",
+    "expect": {
+      "tool": "screen",
+      "action": "system"
+    }
+  },
+  {
+    "ok": false,
+    "tool_ok": false,
+    "got_tool": "screen",
+    "got_action": "list_windows",
+    "kind": "call",
+    "error": null,
+    "id": "g0994",
+    "split": "dev",
+    "cat": "act",
+    "flavor": "roundabout",
+    "utterance": "คือว่า ดูแอปที่กำลังรัน ให้หน่อยนะ",
+    "expect": {
+      "tool": "act",
+      "action": "apps"
+    }
+  },
+  {
+    "ok": false,
+    "tool_ok": true,
+    "got_tool": "act",
+    "got_action": "open",
+    "kind": "call",
+    "error": null,
+    "id": "g0256",
+    "split": "dev",
+    "cat": "act",
+    "flavor": "plain",
+    "utterance": "ไปที่Notepadหน่อย",
+    "expect": {
+      "tool": "act",
+      "action": "focus"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "act",
+    "got_action": "open",
+    "kind": "call",
+    "error": null,
+    "id": "g0665",
+    "split": "dev",
+    "cat": "act",
+    "flavor": "roundabout",
+    "utterance": "แบบว่า เปิดFile Explorer ให้หน่อยนะ",
+    "expect": {
+      "tool": "act",
+      "action": "open"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "ask_web",
+    "got_action": null,
+    "kind": "call",
+    "error": null,
+    "id": "g0054",
+    "split": "dev",
+    "cat": "ask_web",
+    "flavor": "weird",
+    "utterance": "ค้นเว็บเรื่องราคาทองให้ที ดิ",
+    "expect": {
+      "tool": "ask_web"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "dictate",
+    "got_action": "dictionary_remove",
+    "kind": "call",
+    "error": null,
+    "id": "g0923",
+    "split": "dev",
+    "cat": "dictate",
+    "flavor": "short",
+    "utterance": "ลบคำว่า ซีพีออลล์ ออกจากดิก",
+    "expect": {
+      "tool": "dictate",
+      "action": "dictionary_remove"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "screen",
+    "got_action": "downloads",
+    "kind": "call",
+    "error": null,
+    "id": "g0161",
+    "split": "dev",
+    "cat": "screen",
+    "flavor": "roundabout",
+    "utterance": "เมื่อกี้นะ มีอะไรดาวน์โหลดเสร็จแล้ว ให้หน่อยนะ",
+    "expect": {
+      "tool": "screen",
+      "action": "downloads"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "self_inspect",
+    "got_action": "configure",
+    "kind": "call",
+    "error": null,
+    "id": "g0116",
+    "split": "dev",
+    "cat": "self_inspect",
+    "flavor": "plain",
+    "utterance": "เปลี่ยน screen_look เป็น true",
+    "expect": {
+      "tool": "self_inspect",
+      "action": "configure"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "browser",
+    "got_action": "snapshot",
+    "kind": "call",
+    "error": null,
+    "id": "g0381",
+    "split": "dev",
+    "cat": "browser",
+    "flavor": "roundabout",
+    "utterance": "แบบว่า snapshot หน้านี้ ให้หน่อยนะ",
+    "expect": {
+      "tool": "browser",
+      "action": "snapshot"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "self_inspect",
+    "got_action": "status",
+    "kind": "call",
+    "error": null,
+    "id": "g0481",
+    "split": "dev",
+    "cat": "self_inspect",
+    "flavor": "weird",
+    "utterance": "ดูสถานะ hark หน่อย check",
+    "expect": {
+      "tool": "self_inspect",
+      "action": "status"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "browser",
+    "got_action": "close_tab",
+    "kind": "call",
+    "error": null,
+    "id": "g0890",
+    "split": "dev",
+    "cat": "browser",
+    "flavor": "weird",
+    "utterance": "ปิดแท็บปัจจุบัน น้า",
+    "expect": {
+      "tool": "browser",
+      "action": "close_tab"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "set_timer",
+    "got_action": "cancel",
+    "kind": "call",
+    "error": null,
+    "id": "g0253",
+    "split": "dev",
+    "cat": "set_timer",
+    "flavor": "weird",
+    "utterance": "ยกเลิกการเตือน น้า",
+    "expect": {
+      "tool": "set_timer",
+      "action": "cancel"
+    }
+  },
+  {
+    "ok": false,
+    "tool_ok": false,
+    "got_tool": "dictate",
+    "got_action": "history",
+    "kind": "call",
+    "error": null,
+    "id": "g0390",
+    "split": "dev",
+    "cat": "read_aloud",
+    "flavor": "long",
+    "utterance": "อ่านอันที่แล้ว แล้วค่อยบอกว่าทำอะไรไปบ้าง",
+    "expect": {
+      "tool": "read_aloud",
+      "action": "previous"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "files",
+    "got_action": "find",
+    "kind": "call",
+    "error": null,
+    "id": "g0557",
+    "split": "dev",
+    "cat": "files",
+    "flavor": "plain",
+    "utterance": "มีไฟล์test_อยู่ที่ไหน",
+    "expect": {
+      "tool": "files",
+      "action": "find"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "read_aloud",
+    "got_action": "start",
+    "kind": "call",
+    "error": null,
+    "id": "g0105",
+    "split": "dev",
+    "cat": "read_aloud",
+    "flavor": "short",
+    "utterance": "อ่านmain.pyให้ฟังหน่อย",
+    "expect": {
+      "tool": "read_aloud",
+      "action": "start"
+    }
+  },
+  {
+    "ok": false,
+    "tool_ok": false,
+    "got_tool": null,
+    "got_action": null,
+    "kind": "call",
+    "error": null,
+    "id": "g0588",
+    "split": "dev",
+    "cat": "dictate",
+    "flavor": "short",
+    "utterance": "สอนคำว่า ซีพีออลล์ เป็น Kathii",
+    "expect": {
+      "tool": "dictate",
+      "action": "dictionary_add"
+    }
+  },
+  {
+    "ok": false,
+    "tool_ok": false,
+    "got_tool": "recall_memory",
+    "got_action": null,
+    "kind": "call",
+    "error": null,
+    "id": "g0983",
+    "split": "dev",
+    "cat": "read_aloud",
+    "flavor": "roundabout",
+    "utterance": "พอดีว่า อ่านถึงไหนแล้ว ได้ไหม",
+    "expect": {
+      "tool": "read_aloud",
+      "action": "status"
+    }
+  },
+  {
+    "ok": false,
+    "tool_ok": false,
+    "got_tool": null,
+    "got_action": null,
+    "kind": "call",
+    "error": null,
+    "id": "g0014",
+    "split": "dev",
+    "cat": "read_aloud",
+    "flavor": "long",
+    "utterance": "หยุดอ่านก่อน เมื่อกี้เพิ่งเปิดเครื่องมา",
+    "expect": {
+      "tool": "read_aloud",
+      "action": "stop"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "screen",
+    "got_action": "clip_history",
+    "kind": "call",
+    "error": null,
+    "id": "g0749",
+    "split": "dev",
+    "cat": "screen",
+    "flavor": "plain",
+    "utterance": "คลิปบอร์ดก่อนหน้านี้มีอะไร",
+    "expect": {
+      "tool": "screen",
+      "action": "clip_history"
+    }
+  },
+  {
+    "ok": false,
+    "tool_ok": true,
+    "got_tool": "act",
+    "got_action": "open",
+    "kind": "call",
+    "error": null,
+    "id": "g0222",
+    "split": "dev",
+    "cat": "act",
+    "flavor": "weird",
+    "utterance": "ไปที่Telegramหน่อย น้า",
+    "expect": {
+      "tool": "act",
+      "action": "focus"
+    }
+  },
+  {
+    "ok": false,
+    "tool_ok": false,
+    "got_tool": null,
+    "got_action": null,
+    "kind": "call",
+    "error": null,
+    "id": "g0418",
+    "split": "dev",
+    "cat": "files",
+    "flavor": "roundabout",
+    "utterance": "คือแบบ สร้างโฟลเดอร์assets ช่วยหน่อย",
+    "expect": {
+      "tool": "files",
+      "action": "mkdir"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "recall_memory",
+    "got_action": null,
+    "kind": "call",
+    "error": null,
+    "id": "g0287",
+    "split": "dev",
+    "cat": "recall_memory",
+    "flavor": "long",
+    "utterance": "จำได้ไหมว่าการประชุม ขอบใจล่วงหน้า",
+    "expect": {
+      "tool": "recall_memory"
+    }
+  },
+  {
+    "ok": false,
+    "tool_ok": false,
+    "got_tool": null,
+    "got_action": null,
+    "kind": "call",
+    "error": null,
+    "id": "g0187",
+    "split": "dev",
+    "cat": "files",
+    "flavor": "plain",
+    "utterance": "เขียนไฟล์README.mdว่าขอบคุณครับ",
+    "expect": {
+      "tool": "files",
+      "action": "write"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "read_aloud",
+    "got_action": "next",
+    "kind": "call",
+    "error": null,
+    "id": "g0939",
+    "split": "dev",
+    "cat": "read_aloud",
+    "flavor": "weird",
+    "utterance": "ไปบทต่อไป วะ",
+    "expect": {
+      "tool": "read_aloud",
+      "action": "next"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "browser",
+    "got_action": "new_tab",
+    "kind": "call",
+    "error": null,
+    "id": "g0889",
+    "split": "dev",
+    "cat": "browser",
+    "flavor": "short",
+    "utterance": "เปิด github.com ในแท็บใหม่",
+    "expect": {
+      "tool": "browser",
+      "action": "new_tab"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "screen",
+    "got_action": "time",
+    "kind": "call",
+    "error": null,
+    "id": "g0785",
+    "split": "dev",
+    "cat": "screen",
+    "flavor": "weird",
+    "utterance": "กี่โมงแล้ว ที",
+    "expect": {
+      "tool": "screen",
+      "action": "time"
+    }
+  },
+  {
+    "ok": false,
+    "tool_ok": false,
+    "got_tool": null,
+    "got_action": null,
+    "kind": "call",
+    "error": null,
+    "id": "g0399",
+    "split": "dev",
+    "cat": "read_aloud",
+    "flavor": "roundabout",
+    "utterance": "แบบว่า ย้อนกลับไปตอนก่อนหน้า ทีสิ",
+    "expect": {
+      "tool": "read_aloud",
+      "action": "previous"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "dictate",
+    "got_action": "dictionary_list",
+    "kind": "call",
+    "error": null,
+    "id": "g0164",
+    "split": "dev",
+    "cat": "dictate",
+    "flavor": "roundabout",
+    "utterance": "เอ่อ ดูพจนานุกรมของฉัน ทีสิ",
+    "expect": {
+      "tool": "dictate",
+      "action": "dictionary_list"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "act",
+    "got_action": "window",
+    "kind": "call",
+    "error": null,
+    "id": "g0781",
+    "split": "dev",
+    "cat": "act",
+    "flavor": "short",
+    "utterance": "ขยายหน้าต่าง",
+    "expect": {
+      "tool": "act",
+      "action": "window"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "browser",
+    "got_action": "snapshot",
+    "kind": "call",
+    "error": null,
+    "id": "g0817",
+    "split": "dev",
+    "cat": "browser",
+    "flavor": "long",
+    "utterance": "ดูองค์ประกอบในหน้าเว็บ ถ้าไม่ได้ก็บอกนะ",
+    "expect": {
+      "tool": "browser",
+      "action": "snapshot"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "set_timer",
+    "got_action": "list",
+    "kind": "call",
+    "error": null,
+    "id": "g0074",
+    "split": "dev",
+    "cat": "set_timer",
+    "flavor": "weird",
+    "utterance": "มีตัวจับเวลาอะไรตั้งไว้บ้าง check",
+    "expect": {
+      "tool": "set_timer",
+      "action": "list"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "screen",
+    "got_action": "time",
+    "kind": "call",
+    "error": null,
+    "id": "g0143",
+    "split": "dev",
+    "cat": "screen",
+    "flavor": "weird",
+    "utterance": "ตอนนี้เวลาเท่าไหร่ check",
+    "expect": {
+      "tool": "screen",
+      "action": "time"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "files",
+    "got_action": "grep",
+    "kind": "call",
+    "error": null,
+    "id": "g0633",
+    "split": "dev",
+    "cat": "files",
+    "flavor": "short",
+    "utterance": "ค้นว่าคำsessionอยู่ในไฟล์ไหน",
+    "expect": {
+      "tool": "files",
+      "action": "grep"
+    }
+  },
+  {
+    "ok": false,
+    "tool_ok": false,
+    "got_tool": "files",
+    "got_action": "find",
+    "kind": "call",
+    "error": null,
+    "id": "g0953",
+    "split": "dev",
+    "cat": "read_aloud",
+    "flavor": "weird",
+    "utterance": "อ่านREADME.mdให้ฟังหน่อย อ่ะ",
+    "expect": {
+      "tool": "read_aloud",
+      "action": "start"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "screen",
+    "got_action": "clip_history",
+    "kind": "call",
+    "error": null,
+    "id": "g0456",
+    "split": "dev",
+    "cat": "screen",
+    "flavor": "roundabout",
+    "utterance": "เมื่อกี้นะ คลิปบอร์ดก่อนหน้านี้มีอะไร หน่อยได้มั้ย",
+    "expect": {
+      "tool": "screen",
+      "action": "clip_history"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "browser",
+    "got_action": "close_tab",
+    "kind": "call",
+    "error": null,
+    "id": "g0130",
+    "split": "dev",
+    "cat": "browser",
+    "flavor": "short",
+    "utterance": "ปิดแท็บนี้",
+    "expect": {
+      "tool": "browser",
+      "action": "close_tab"
+    }
+  },
+  {
+    "ok": false,
+    "tool_ok": false,
+    "got_tool": null,
+    "got_action": null,
+    "kind": "call",
+    "error": null,
+    "id": "g0136",
+    "split": "dev",
+    "cat": "screen",
+    "flavor": "plain",
+    "utterance": "ตอนนี้เวลาเท่าไหร่",
+    "expect": {
+      "tool": "screen",
+      "action": "time"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "act",
+    "got_action": "click",
+    "kind": "call",
+    "error": null,
+    "id": "g0002",
+    "split": "dev",
+    "cat": "act",
+    "flavor": "plain",
+    "utterance": "คลิกตรงปุ่มตกลง",
+    "expect": {
+      "tool": "act",
+      "action": "click"
+    }
+  },
+  {
+    "ok": false,
+    "tool_ok": false,
+    "got_tool": "act",
+    "got_action": "click",
+    "kind": "call",
+    "error": null,
+    "id": "g0893",
+    "split": "dev",
+    "cat": "browser",
+    "flavor": "plain",
+    "utterance": "พิมพ์ meeting at 3pm ลงช่อง ref 1",
+    "expect": {
+      "tool": "browser",
+      "action": "fill"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "browser",
+    "got_action": "back",
+    "kind": "call",
+    "error": null,
+    "id": "g0006",
+    "split": "dev",
+    "cat": "browser",
+    "flavor": "roundabout",
+    "utterance": "พอดีว่า ย้อนกลับไปหน้าก่อนหน้า ได้ไหม",
+    "expect": {
+      "tool": "browser",
+      "action": "back"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "set_timer",
+    "got_action": "cancel",
+    "kind": "call",
+    "error": null,
+    "id": "g0215",
+    "split": "dev",
+    "cat": "set_timer",
+    "flavor": "plain",
+    "utterance": "ไม่ต้องเตือนแล้ว ยกเลิก",
+    "expect": {
+      "tool": "set_timer",
+      "action": "cancel"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "read_aloud",
+    "got_action": "stop",
+    "kind": "call",
+    "error": null,
+    "id": "g0793",
+    "split": "dev",
+    "cat": "read_aloud",
+    "flavor": "weird",
+    "utterance": "หยุดอ่านก่อน check",
+    "expect": {
+      "tool": "read_aloud",
+      "action": "stop"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "screen",
+    "got_action": "clip_history",
+    "kind": "call",
+    "error": null,
+    "id": "g0221",
+    "split": "dev",
+    "cat": "screen",
+    "flavor": "long",
+    "utterance": "ดูประวัติคลิปบอร์ด ฉันทำงานมาทั้งวันแล้ว",
+    "expect": {
+      "tool": "screen",
+      "action": "clip_history"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "screen",
+    "got_action": "downloads",
+    "kind": "call",
+    "error": null,
+    "id": "g0170",
+    "split": "dev",
+    "cat": "screen",
+    "flavor": "weird",
+    "utterance": "มีอะไรดาวน์โหลดเสร็จแล้ว ดิ",
+    "expect": {
+      "tool": "screen",
+      "action": "downloads"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "screen",
+    "got_action": "list_windows",
+    "kind": "call",
+    "error": null,
+    "id": "g0894",
+    "split": "dev",
+    "cat": "screen",
+    "flavor": "roundabout",
+    "utterance": "แบบว่า ดูรายการหน้าต่างทั้งหมด ช่วยหน่อย",
+    "expect": {
+      "tool": "screen",
+      "action": "list_windows"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "act",
+    "got_action": "click",
+    "kind": "call",
+    "error": null,
+    "id": "g0171",
+    "split": "dev",
+    "cat": "act",
+    "flavor": "plain",
+    "utterance": "กดที่ปุ่มยกเลิก",
+    "expect": {
+      "tool": "act",
+      "action": "click"
+    }
+  },
+  {
+    "ok": false,
+    "tool_ok": true,
+    "got_tool": "browser",
+    "got_action": "tabs",
+    "kind": "call",
+    "error": null,
+    "id": "g0297",
+    "split": "dev",
+    "cat": "browser",
+    "flavor": "short",
+    "utterance": "ไปที่แท็บBrave",
+    "expect": {
+      "tool": "browser",
+      "action": "switch_tab"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "screen",
+    "got_action": "system",
+    "kind": "call",
+    "error": null,
+    "id": "g0322",
+    "split": "dev",
+    "cat": "screen",
+    "flavor": "roundabout",
+    "utterance": "เมื่อกี้นะ ดูสถานะระบบให้หน่อย ได้ไหม",
+    "expect": {
+      "tool": "screen",
+      "action": "system"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "browser",
+    "got_action": "tabs",
+    "kind": "call",
+    "error": null,
+    "id": "g0204",
+    "split": "dev",
+    "cat": "browser",
+    "flavor": "weird",
+    "utterance": "มีแท็บอะไรเปิดอยู่ น้า",
+    "expect": {
+      "tool": "browser",
+      "action": "tabs"
+    }
+  },
+  {
+    "ok": false,
+    "tool_ok": false,
+    "got_tool": "screen",
+    "got_action": "ui",
+    "kind": "call",
+    "error": null,
+    "id": "g0553",
+    "split": "dev",
+    "cat": "act",
+    "flavor": "weird",
+    "utterance": "ชี้จุดปุ่มบันทึก ดิ",
+    "expect": {
+      "tool": "act",
+      "action": "visual_point"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "screen",
+    "got_action": "downloads",
+    "kind": "call",
+    "error": null,
+    "id": "g0898",
+    "split": "dev",
+    "cat": "screen",
+    "flavor": "roundabout",
+    "utterance": "คือแบบ ดูไฟล์ดาวน์โหลดล่าสุด ให้หน่อยนะ",
+    "expect": {
+      "tool": "screen",
+      "action": "downloads"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "screen",
+    "got_action": "list_windows",
+    "kind": "call",
+    "error": null,
+    "id": "g0695",
+    "split": "dev",
+    "cat": "screen",
+    "flavor": "roundabout",
+    "utterance": "แบบว่า มีหน้าต่างอะไรเปิดอยู่บ้าง หน่อยได้มั้ย",
+    "expect": {
+      "tool": "screen",
+      "action": "list_windows"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "browser",
+    "got_action": "reload",
+    "kind": "call",
+    "error": null,
+    "id": "g0641",
+    "split": "dev",
+    "cat": "browser",
+    "flavor": "weird",
+    "utterance": "โหลดหน้าใหม่ วะ",
+    "expect": {
+      "tool": "browser",
+      "action": "reload"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "browser",
+    "got_action": "read",
+    "kind": "call",
+    "error": null,
+    "id": "g0210",
+    "split": "dev",
+    "cat": "browser",
+    "flavor": "plain",
+    "utterance": "อ่านเนื้อหาในหน้าเว็บนี้",
+    "expect": {
+      "tool": "browser",
+      "action": "read"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "screen",
+    "got_action": "clip_history",
+    "kind": "call",
+    "error": null,
+    "id": "g0963",
+    "split": "dev",
+    "cat": "screen",
+    "flavor": "roundabout",
+    "utterance": "คือว่า ดูประวัติคลิปบอร์ด ช่วยหน่อย",
+    "expect": {
+      "tool": "screen",
+      "action": "clip_history"
+    }
+  },
+  {
+    "ok": false,
+    "tool_ok": false,
+    "got_tool": "act",
+    "got_action": "type",
+    "kind": "call",
+    "error": null,
+    "id": "g0995",
+    "split": "dev",
+    "cat": "browser",
+    "flavor": "weird",
+    "utterance": "กรอกช่อง ref 12 ว่า ขอบคุณครับ close",
+    "expect": {
+      "tool": "browser",
+      "action": "fill"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "shell",
+    "got_action": null,
+    "kind": "call",
+    "error": null,
+    "id": "g0202",
+    "split": "dev",
+    "cat": "shell",
+    "flavor": "plain",
+    "utterance": "รันdocker ps",
+    "expect": {
+      "tool": "shell"
+    }
+  },
+  {
+    "ok": false,
+    "tool_ok": false,
+    "got_tool": "act",
+    "got_action": "click",
+    "kind": "call",
+    "error": null,
+    "id": "g0916",
+    "split": "dev",
+    "cat": "browser",
+    "flavor": "short",
+    "utterance": "กดปุ่ม ref 4",
+    "expect": {
+      "tool": "browser",
+      "action": "click"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "remember",
+    "got_action": null,
+    "kind": "call",
+    "error": null,
+    "id": "g0393",
+    "split": "dev",
+    "cat": "remember",
+    "flavor": "roundabout",
+    "utterance": "คือว่า บันทึกไว้ในความจำว่าฉันดื่มกาแฟทุกเช้า ทีสิ",
+    "expect": {
+      "tool": "remember"
+    }
+  },
+  {
+    "ok": false,
+    "tool_ok": false,
+    "got_tool": "screen",
+    "got_action": "ui",
+    "kind": "call",
+    "error": null,
+    "id": "g0306",
+    "split": "dev",
+    "cat": "act",
+    "flavor": "long",
+    "utterance": "ชี้จุดปุ่มบันทึก แล้วบอกผลให้ฟังด้วย",
+    "expect": {
+      "tool": "act",
+      "action": "visual_point"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "dictate",
+    "got_action": "dictionary_add",
+    "kind": "call",
+    "error": null,
+    "id": "g0023",
+    "split": "dev",
+    "cat": "dictate",
+    "flavor": "weird",
+    "utterance": "สอนคำว่า ทรูมูฟ เป็น Kathii show",
+    "expect": {
+      "tool": "dictate",
+      "action": "dictionary_add"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "screen",
+    "got_action": "time",
+    "kind": "call",
+    "error": null,
+    "id": "g0370",
+    "split": "dev",
+    "cat": "screen",
+    "flavor": "roundabout",
+    "utterance": "แบบว่า ตอนนี้เวลาเท่าไหร่ หน่อยได้มั้ย",
+    "expect": {
+      "tool": "screen",
+      "action": "time"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "files",
+    "got_action": "write",
+    "kind": "call",
+    "error": null,
+    "id": "g0425",
+    "split": "dev",
+    "cat": "files",
+    "flavor": "plain",
+    "utterance": "สร้าง todo.md ใส่ข้อความ ขอบคุณครับ",
+    "expect": {
+      "tool": "files",
+      "action": "write"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "set_timer",
+    "got_action": "set",
+    "kind": "call",
+    "error": null,
+    "id": "g0942",
+    "split": "dev",
+    "cat": "set_timer",
+    "flavor": "short",
+    "utterance": "ตั้งเวลา 5 นาที",
+    "expect": {
+      "tool": "set_timer",
+      "action": "set"
+    }
+  },
+  {
+    "ok": false,
+    "tool_ok": false,
+    "got_tool": "look",
+    "got_action": null,
+    "kind": "call",
+    "error": null,
+    "id": "g0150",
+    "split": "dev",
+    "cat": "act",
+    "flavor": "weird",
+    "utterance": "หาปุ่มส่งแล้วคลิกให้ check",
+    "expect": {
+      "tool": "act",
+      "action": "visual_click"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "dictate",
+    "got_action": "dictionary_remove",
+    "kind": "call",
+    "error": null,
+    "id": "g0271",
+    "split": "dev",
+    "cat": "dictate",
+    "flavor": "weird",
+    "utterance": "เอาคำ วันนา ออก อ่ะ",
+    "expect": {
+      "tool": "dictate",
+      "action": "dictionary_remove"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "ask_web",
+    "got_action": null,
+    "kind": "call",
+    "error": null,
+    "id": "g0067",
+    "split": "dev",
+    "cat": "ask_web",
+    "flavor": "weird",
+    "utterance": "ข่าวอากาศกรุงเทพวันนี้มีอะไรบ้าง อ่ะ",
+    "expect": {
+      "tool": "ask_web"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "dictate",
+    "got_action": "dictionary_list",
+    "kind": "call",
+    "error": null,
+    "id": "g0340",
+    "split": "dev",
+    "cat": "dictate",
+    "flavor": "weird",
+    "utterance": "คำที่สอนไว้ในดิกมีอะไรบ้าง ที",
+    "expect": {
+      "tool": "dictate",
+      "action": "dictionary_list"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "files",
+    "got_action": "write",
+    "kind": "call",
+    "error": null,
+    "id": "g0309",
+    "split": "dev",
+    "cat": "files",
+    "flavor": "plain",
+    "utterance": "สร้าง settings.yaml ใส่ข้อความ meeting at 3pm",
+    "expect": {
+      "tool": "files",
+      "action": "write"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "self_inspect",
+    "got_action": "status",
+    "kind": "call",
+    "error": null,
+    "id": "g0838",
+    "split": "dev",
+    "cat": "self_inspect",
+    "flavor": "roundabout",
+    "utterance": "เมื่อกี้นะ เช็คโควต้า API ให้ที หน่อยได้มั้ย",
+    "expect": {
+      "tool": "self_inspect",
+      "action": "status"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "read_aloud",
+    "got_action": "next",
+    "kind": "call",
+    "error": null,
+    "id": "g0618",
+    "split": "dev",
+    "cat": "read_aloud",
+    "flavor": "long",
+    "utterance": "ไปบทต่อไป แล้วบอกผลให้ฟังด้วย",
+    "expect": {
+      "tool": "read_aloud",
+      "action": "next"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "files",
+    "got_action": "read",
+    "kind": "call",
+    "error": null,
+    "id": "g0601",
+    "split": "dev",
+    "cat": "files",
+    "flavor": "plain",
+    "utterance": "อ่านไฟล์settings.yaml",
+    "expect": {
+      "tool": "files",
+      "action": "read"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "dictate",
+    "got_action": "dictionary_list",
+    "kind": "call",
+    "error": null,
+    "id": "g0004",
+    "split": "dev",
+    "cat": "dictate",
+    "flavor": "short",
+    "utterance": "ดูพจนานุกรมของฉัน",
+    "expect": {
+      "tool": "dictate",
+      "action": "dictionary_list"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "act",
+    "got_action": "click",
+    "kind": "call",
+    "error": null,
+    "id": "g0611",
+    "split": "dev",
+    "cat": "act",
+    "flavor": "plain",
+    "utterance": "คลิกตรงปุ่มยกเลิก",
+    "expect": {
+      "tool": "act",
+      "action": "click"
+    }
+  },
+  {
+    "ok": false,
+    "tool_ok": true,
+    "got_tool": "files",
+    "got_action": "find",
+    "kind": "call",
+    "error": null,
+    "id": "g0934",
+    "split": "dev",
+    "cat": "files",
+    "flavor": "short",
+    "utterance": "อ่านไฟล์invoice_2026.pdf",
+    "expect": {
+      "tool": "files",
+      "action": "read"
+    }
+  },
+  {
+    "ok": false,
+    "tool_ok": true,
+    "got_tool": "browser",
+    "got_action": "next",
+    "kind": "call",
+    "error": null,
+    "id": "g0725",
+    "split": "dev",
+    "cat": "browser",
+    "flavor": "long",
+    "utterance": "เพลงในแท็บต่อไป ขอบใจล่วงหน้า",
+    "expect": {
+      "tool": "browser",
+      "action": "media_tab"
+    }
+  },
+  {
+    "ok": false,
+    "tool_ok": false,
+    "got_tool": "screen",
+    "got_action": "ui",
+    "kind": "call",
+    "error": null,
+    "id": "g0347",
+    "split": "dev",
+    "cat": "act",
+    "flavor": "long",
+    "utterance": "กดตกลงแล้วปิดหน้าต่าง แล้วค่อยบอกว่าทำอะไรไปบ้าง",
+    "expect": {
+      "tool": "act",
+      "action": "chain"
+    }
+  },
+  {
+    "ok": false,
+    "tool_ok": false,
+    "got_tool": "shell",
+    "got_action": null,
+    "kind": "call",
+    "error": null,
+    "id": "g0068",
+    "split": "dev",
+    "cat": "files",
+    "flavor": "short",
+    "utterance": "เขียนไฟล์report.pdfว่าhello world",
+    "expect": {
+      "tool": "files",
+      "action": "write"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "remember",
+    "got_action": null,
+    "kind": "call",
+    "error": null,
+    "id": "g0318",
+    "split": "dev",
+    "cat": "remember",
+    "flavor": "short",
+    "utterance": "จำไว้ว่าฉันชอบตอบสั้นๆ",
+    "expect": {
+      "tool": "remember"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "set_timer",
+    "got_action": "cancel",
+    "kind": "call",
+    "error": null,
+    "id": "g0364",
+    "split": "dev",
+    "cat": "set_timer",
+    "flavor": "weird",
+    "utterance": "ยกเลิกการเตือน check",
+    "expect": {
+      "tool": "set_timer",
+      "action": "cancel"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "files",
+    "got_action": "list",
+    "kind": "call",
+    "error": null,
+    "id": "g0839",
+    "split": "dev",
+    "cat": "files",
+    "flavor": "weird",
+    "utterance": "มีไฟล์อะไรในlogs วะ",
+    "expect": {
+      "tool": "files",
+      "action": "list"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "browser",
+    "got_action": "reload",
+    "kind": "call",
+    "error": null,
+    "id": "g0314",
+    "split": "dev",
+    "cat": "browser",
+    "flavor": "roundabout",
+    "utterance": "เมื่อกี้นะ refresh หน้านี้ ได้ไหม",
+    "expect": {
+      "tool": "browser",
+      "action": "reload"
+    }
+  },
+  {
+    "ok": false,
+    "tool_ok": false,
+    "got_tool": null,
+    "got_action": null,
+    "kind": "call",
+    "error": null,
+    "id": "g0493",
+    "split": "dev",
+    "cat": "dictate",
+    "flavor": "plain",
+    "utterance": "สอนคำว่า กะทิ เป็น Wanna",
+    "expect": {
+      "tool": "dictate",
+      "action": "dictionary_add"
+    }
+  },
+  {
+    "ok": false,
+    "tool_ok": true,
+    "got_tool": "browser",
+    "got_action": "tabs",
+    "kind": "call",
+    "error": null,
+    "id": "g0714",
+    "split": "dev",
+    "cat": "browser",
+    "flavor": "roundabout",
+    "utterance": "คือว่า ไปที่แท็บChrome ทีสิ",
+    "expect": {
+      "tool": "browser",
+      "action": "switch_tab"
+    }
+  },
+  {
+    "ok": false,
+    "tool_ok": false,
+    "got_tool": "look",
+    "got_action": null,
+    "kind": "call",
+    "error": null,
+    "id": "g0324",
+    "split": "dev",
+    "cat": "act",
+    "flavor": "roundabout",
+    "utterance": "คือแบบ ชี้ตำแหน่งที่ปุ่มยืนยัน ได้ไหม",
+    "expect": {
+      "tool": "act",
+      "action": "visual_point"
+    }
+  },
+  {
+    "ok": false,
+    "tool_ok": false,
+    "got_tool": "act",
+    "got_action": "hotkey",
+    "kind": "call",
+    "error": null,
+    "id": "g0190",
+    "split": "dev",
+    "cat": "files",
+    "flavor": "roundabout",
+    "utterance": "คือแบบ undo การเขียนเมื่อกี้ ทีสิ",
+    "expect": {
+      "tool": "files",
+      "action": "undo"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "act",
+    "got_action": "click",
+    "kind": "call",
+    "error": null,
+    "id": "g0903",
+    "split": "dev",
+    "cat": "act",
+    "flavor": "weird",
+    "utterance": "คลิกที่ปุ่มยกเลิก อ่ะ",
+    "expect": {
+      "tool": "act",
+      "action": "click"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "browser",
+    "got_action": "close_tab",
+    "kind": "call",
+    "error": null,
+    "id": "g0484",
+    "split": "dev",
+    "cat": "browser",
+    "flavor": "long",
+    "utterance": "ปิดแท็บนี้ ขอบใจล่วงหน้า",
+    "expect": {
+      "tool": "browser",
+      "action": "close_tab"
+    }
+  },
+  {
+    "ok": false,
+    "tool_ok": false,
+    "got_tool": "act",
+    "got_action": "type",
+    "kind": "call",
+    "error": null,
+    "id": "g0722",
+    "split": "dev",
+    "cat": "browser",
+    "flavor": "roundabout",
+    "utterance": "พอดีว่า พิมพ์ hello world ลงช่อง ref 3 ได้ไหม",
+    "expect": {
+      "tool": "browser",
+      "action": "fill"
+    }
+  },
+  {
+    "ok": false,
+    "tool_ok": false,
+    "got_tool": "look",
+    "got_action": null,
+    "kind": "call",
+    "error": null,
+    "id": "g0181",
+    "split": "dev",
+    "cat": "act",
+    "flavor": "long",
+    "utterance": "คลิกปุ่มตกลงแล้วพิมพ์ชื่อ ขอบใจล่วงหน้า",
+    "expect": {
+      "tool": "act",
+      "action": "chain"
+    }
+  },
+  {
+    "ok": false,
+    "tool_ok": false,
+    "got_tool": "act",
+    "got_action": "click",
+    "kind": "call",
+    "error": null,
+    "id": "g0059",
+    "split": "dev",
+    "cat": "browser",
+    "flavor": "plain",
+    "utterance": "กรอกช่อง ref 7 ว่า meeting at 3pm",
+    "expect": {
+      "tool": "browser",
+      "action": "fill"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "act",
+    "got_action": "window",
+    "kind": "call",
+    "error": null,
+    "id": "g0263",
+    "split": "dev",
+    "cat": "act",
+    "flavor": "weird",
+    "utterance": "ขยายหน้าต่าง close",
+    "expect": {
+      "tool": "act",
+      "action": "window"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "files",
+    "got_action": "find",
+    "kind": "call",
+    "error": null,
+    "id": "g0024",
+    "split": "dev",
+    "cat": "files",
+    "flavor": "short",
+    "utterance": "มีไฟล์reportอยู่ที่ไหน",
+    "expect": {
+      "tool": "files",
+      "action": "find"
+    }
+  },
+  {
+    "ok": false,
+    "tool_ok": true,
+    "got_tool": "act",
+    "got_action": "click",
+    "kind": "call",
+    "error": null,
+    "id": "g0768",
+    "split": "dev",
+    "cat": "act",
+    "flavor": "weird",
+    "utterance": "กดตกลงแล้วปิดหน้าต่าง อ่ะ",
+    "expect": {
+      "tool": "act",
+      "action": "chain"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "ask_web",
+    "got_action": null,
+    "kind": "call",
+    "error": null,
+    "id": "g0367",
+    "split": "dev",
+    "cat": "ask_web",
+    "flavor": "long",
+    "utterance": "หาราคา RTX 5090ล่าสุดหน่อย ฉันทำงานมาทั้งวันแล้ว",
+    "expect": {
+      "tool": "ask_web"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "set_timer",
+    "got_action": "list",
+    "kind": "call",
+    "error": null,
+    "id": "g0866",
+    "split": "dev",
+    "cat": "set_timer",
+    "flavor": "weird",
+    "utterance": "มีตัวจับเวลาอะไรตั้งไว้บ้าง open",
+    "expect": {
+      "tool": "set_timer",
+      "action": "list"
+    }
+  },
+  {
+    "ok": false,
+    "tool_ok": false,
+    "got_tool": "act",
+    "got_action": "hotkey",
+    "kind": "call",
+    "error": null,
+    "id": "g0414",
+    "split": "dev",
+    "cat": "browser",
+    "flavor": "roundabout",
+    "utterance": "เมื่อกี้นะ press Ctrl+Shift+T ในหน้าเว็บ ให้หน่อยนะ",
+    "expect": {
+      "tool": "browser",
+      "action": "press"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "screen",
+    "got_action": "time",
+    "kind": "call",
+    "error": null,
+    "id": "g0019",
+    "split": "dev",
+    "cat": "screen",
+    "flavor": "plain",
+    "utterance": "กี่โมงแล้ว",
+    "expect": {
+      "tool": "screen",
+      "action": "time"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "self_inspect",
+    "got_action": "status",
+    "kind": "call",
+    "error": null,
+    "id": "g0563",
+    "split": "dev",
+    "cat": "self_inspect",
+    "flavor": "roundabout",
+    "utterance": "คือแบบ ดูสถานะ hark หน่อย ได้ไหม",
+    "expect": {
+      "tool": "self_inspect",
+      "action": "status"
+    }
+  },
+  {
+    "ok": false,
+    "tool_ok": true,
+    "got_tool": "files",
+    "got_action": "find",
+    "kind": "call",
+    "error": null,
+    "id": "g0807",
+    "split": "dev",
+    "cat": "files",
+    "flavor": "roundabout",
+    "utterance": "คือแบบ ย้าย invoice_2026.pdf ไป data ได้ไหม",
+    "expect": {
+      "tool": "files",
+      "action": "move"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "set_timer",
+    "got_action": "set",
+    "kind": "call",
+    "error": null,
+    "id": "g0429",
+    "split": "dev",
+    "cat": "set_timer",
+    "flavor": "plain",
+    "utterance": "เตือนอีก30นาที",
+    "expect": {
+      "tool": "set_timer",
+      "action": "set"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "screen",
+    "got_action": "list_windows",
+    "kind": "call",
+    "error": null,
+    "id": "g0375",
+    "split": "dev",
+    "cat": "screen",
+    "flavor": "plain",
+    "utterance": "มีหน้าต่างอะไรเปิดอยู่บ้าง",
+    "expect": {
+      "tool": "screen",
+      "action": "list_windows"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "files",
+    "got_action": "list",
+    "kind": "call",
+    "error": null,
+    "id": "g0386",
+    "split": "dev",
+    "cat": "files",
+    "flavor": "long",
+    "utterance": "list ไฟล์ในtests ถ้าไม่ได้ก็บอกนะ",
+    "expect": {
+      "tool": "files",
+      "action": "list"
+    }
+  },
+  {
+    "ok": false,
+    "tool_ok": false,
+    "got_tool": "act",
+    "got_action": "click",
+    "kind": "call",
+    "error": null,
+    "id": "g0593",
+    "split": "dev",
+    "cat": "browser",
+    "flavor": "roundabout",
+    "utterance": "คือว่า กดปุ่ม ref 1 หน่อยได้มั้ย",
+    "expect": {
+      "tool": "browser",
+      "action": "click"
+    }
+  },
+  {
+    "ok": false,
+    "tool_ok": false,
+    "got_tool": "screen",
+    "got_action": "window",
+    "kind": "call",
+    "error": null,
+    "id": "g0993",
+    "split": "dev",
+    "cat": "read_aloud",
+    "flavor": "long",
+    "utterance": "ตอนนี้กำลังอ่านอะไรอยู่ ฉันทำงานมาทั้งวันแล้ว",
+    "expect": {
+      "tool": "read_aloud",
+      "action": "status"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "look",
+    "got_action": null,
+    "kind": "call",
+    "error": null,
+    "id": "g0010",
+    "split": "dev",
+    "cat": "look",
+    "flavor": "long",
+    "utterance": "ดูหน้าจอหน่อย ฉันทำงานมาทั้งวันแล้ว",
+    "expect": {
+      "tool": "look"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "act",
+    "got_action": "right_click",
+    "kind": "call",
+    "error": null,
+    "id": "g0464",
+    "split": "dev",
+    "cat": "act",
+    "flavor": "long",
+    "utterance": "คลิกขวาที่ปุ่มส่ง ฉันทำงานมาทั้งวันแล้ว",
+    "expect": {
+      "tool": "act",
+      "action": "right_click"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "screen",
+    "got_action": "window",
+    "kind": "call",
+    "error": null,
+    "id": "g0048",
+    "split": "dev",
+    "cat": "screen",
+    "flavor": "long",
+    "utterance": "ตอนนี้หน้าต่างที่ใช้อยู่ชื่ออะไร ฉันทำงานมาทั้งวันแล้ว",
+    "expect": {
+      "tool": "screen",
+      "action": "window"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "files",
+    "got_action": "write",
+    "kind": "call",
+    "error": null,
+    "id": "g0910",
+    "split": "dev",
+    "cat": "files",
+    "flavor": "plain",
+    "utterance": "สร้าง index.html ใส่ข้อความ ขอบคุณครับ",
+    "expect": {
+      "tool": "files",
+      "action": "write"
+    }
+  },
+  {
+    "ok": false,
+    "tool_ok": false,
+    "got_tool": null,
+    "got_action": null,
+    "kind": "call",
+    "error": null,
+    "id": "g0186",
+    "split": "dev",
+    "cat": "read_aloud",
+    "flavor": "long",
+    "utterance": "ไม่ต้องอ่านต่อ ถ้าไม่ได้ก็บอกนะ",
+    "expect": {
+      "tool": "read_aloud",
+      "action": "stop"
+    }
+  },
+  {
+    "ok": false,
+    "tool_ok": false,
+    "got_tool": "ask_web",
+    "got_action": null,
+    "kind": "call",
+    "error": null,
+    "id": "g0639",
+    "split": "dev",
+    "cat": "read_aloud",
+    "flavor": "long",
+    "utterance": "มีรายการอะไรให้อ่านบ้าง ฉันทำงานมาทั้งวันแล้ว",
+    "expect": {
+      "tool": "read_aloud",
+      "action": "list"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "act",
+    "got_action": "system",
+    "kind": "call",
+    "error": null,
+    "id": "g0929",
+    "split": "dev",
+    "cat": "act",
+    "flavor": "roundabout",
+    "utterance": "คือว่า ล็อกหน้าจอ ทีสิ",
+    "expect": {
+      "tool": "act",
+      "action": "system"
+    }
+  },
+  {
+    "ok": false,
+    "tool_ok": false,
+    "got_tool": "screen",
+    "got_action": "list_windows",
+    "kind": "call",
+    "error": null,
+    "id": "g0122",
+    "split": "dev",
+    "cat": "self_inspect",
+    "flavor": "roundabout",
+    "utterance": "คือแบบ เปลี่ยน theme เป็น snappy ช่วยหน่อย",
+    "expect": {
+      "tool": "self_inspect",
+      "action": "configure"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "act",
+    "got_action": "window",
+    "kind": "call",
+    "error": null,
+    "id": "g0774",
+    "split": "dev",
+    "cat": "act",
+    "flavor": "long",
+    "utterance": "ปิดหน้าต่างนี้ แล้วค่อยบอกว่าทำอะไรไปบ้าง",
+    "expect": {
+      "tool": "act",
+      "action": "window"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "browser",
+    "got_action": "media_tab",
+    "kind": "call",
+    "error": null,
+    "id": "g0252",
+    "split": "dev",
+    "cat": "browser",
+    "flavor": "weird",
+    "utterance": "เล่นวิดีโอต่อในแท็บ วะ",
+    "expect": {
+      "tool": "browser",
+      "action": "media_tab"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "files",
+    "got_action": "write",
+    "kind": "call",
+    "error": null,
+    "id": "g0840",
+    "split": "dev",
+    "cat": "files",
+    "flavor": "plain",
+    "utterance": "สร้าง README.md ใส่ข้อความ meeting at 3pm",
+    "expect": {
+      "tool": "files",
+      "action": "write"
+    }
+  },
+  {
+    "ok": false,
+    "tool_ok": false,
+    "got_tool": "act",
+    "got_action": "click",
+    "kind": "call",
+    "error": null,
+    "id": "g0474",
+    "split": "dev",
+    "cat": "browser",
+    "flavor": "long",
+    "utterance": "กดปุ่ม ref 7 ขอบใจล่วงหน้า",
+    "expect": {
+      "tool": "browser",
+      "action": "click"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "act",
+    "got_action": "right_click",
+    "kind": "call",
+    "error": null,
+    "id": "g0353",
+    "split": "dev",
+    "cat": "act",
+    "flavor": "short",
+    "utterance": "กดคลิกขวาตรงช่องค้นหา",
+    "expect": {
+      "tool": "act",
+      "action": "right_click"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "self_inspect",
+    "got_action": "status",
+    "kind": "call",
+    "error": null,
+    "id": "g0525",
+    "split": "dev",
+    "cat": "self_inspect",
+    "flavor": "roundabout",
+    "utterance": "เอ่อ ดูสถานะ hark หน่อย ทีสิ",
+    "expect": {
+      "tool": "self_inspect",
+      "action": "status"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "act",
+    "got_action": "window",
+    "kind": "call",
+    "error": null,
+    "id": "g0906",
+    "split": "dev",
+    "cat": "act",
+    "flavor": "long",
+    "utterance": "ขยายหน้าต่าง เมื่อกี้เพิ่งเปิดเครื่องมา",
+    "expect": {
+      "tool": "act",
+      "action": "window"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "act",
+    "got_action": "drag",
+    "kind": "call",
+    "error": null,
+    "id": "g0538",
+    "split": "dev",
+    "cat": "act",
+    "flavor": "plain",
+    "utterance": "ลากปุ่มส่งไปทางขวา",
+    "expect": {
+      "tool": "act",
+      "action": "drag"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "read_aloud",
+    "got_action": "start",
+    "kind": "call",
+    "error": null,
+    "id": "g0257",
+    "split": "dev",
+    "cat": "read_aloud",
+    "flavor": "short",
+    "utterance": "อ่านinvoice_2026.pdfให้ฟังหน่อย",
+    "expect": {
+      "tool": "read_aloud",
+      "action": "start"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "recall_memory",
+    "got_action": null,
+    "kind": "call",
+    "error": null,
+    "id": "g0985",
+    "split": "dev",
+    "cat": "recall_memory",
+    "flavor": "plain",
+    "utterance": "จำได้ไหมว่าการย้ายไป Rust",
+    "expect": {
+      "tool": "recall_memory"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "browser",
+    "got_action": "tabs",
+    "kind": "call",
+    "error": null,
+    "id": "g0869",
+    "split": "dev",
+    "cat": "browser",
+    "flavor": "long",
+    "utterance": "ดูแท็บที่เปิดทั้งหมด แล้วบอกผลให้ฟังด้วย",
+    "expect": {
+      "tool": "browser",
+      "action": "tabs"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "files",
+    "got_action": "move",
+    "kind": "call",
+    "error": null,
+    "id": "g0111",
+    "split": "dev",
+    "cat": "files",
+    "flavor": "roundabout",
+    "utterance": "เอ่อ ย้าย main.py ไป assets ช่วยหน่อย",
+    "expect": {
+      "tool": "files",
+      "action": "move"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "shell",
+    "got_action": null,
+    "kind": "call",
+    "error": null,
+    "id": "g0604",
+    "split": "dev",
+    "cat": "shell",
+    "flavor": "long",
+    "utterance": "รัน npm run build ในโปรเจกต์นี้ ขอบใจล่วงหน้า",
+    "expect": {
+      "tool": "shell"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "remember",
+    "got_action": null,
+    "kind": "call",
+    "error": null,
+    "id": "g0767",
+    "split": "dev",
+    "cat": "remember",
+    "flavor": "plain",
+    "utterance": "บันทึกไว้ในความจำว่าฉันทำงานจากบ้านทุกวันศุกร์",
+    "expect": {
+      "tool": "remember"
+    }
+  },
+  {
+    "ok": false,
+    "tool_ok": false,
+    "got_tool": "files",
+    "got_action": "find",
+    "kind": "call",
+    "error": null,
+    "id": "g0800",
+    "split": "dev",
+    "cat": "read_aloud",
+    "flavor": "plain",
+    "utterance": "ช่วยอ่านออกเสียงpackage.json",
+    "expect": {
+      "tool": "read_aloud",
+      "action": "start"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "set_timer",
+    "got_action": "cancel",
+    "kind": "call",
+    "error": null,
+    "id": "g0956",
+    "split": "dev",
+    "cat": "set_timer",
+    "flavor": "plain",
+    "utterance": "ยกเลิกตัวจับเวลา",
+    "expect": {
+      "tool": "set_timer",
+      "action": "cancel"
+    }
+  },
+  {
+    "ok": false,
+    "tool_ok": false,
+    "got_tool": "look",
+    "got_action": null,
+    "kind": "call",
+    "error": null,
+    "id": "g0377",
+    "split": "dev",
+    "cat": "browser",
+    "flavor": "plain",
+    "utterance": "กดปุ่ม ref 2",
+    "expect": {
+      "tool": "browser",
+      "action": "click"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "dictate",
+    "got_action": "dictionary_remove",
+    "kind": "call",
+    "error": null,
+    "id": "g0303",
+    "split": "dev",
+    "cat": "dictate",
+    "flavor": "weird",
+    "utterance": "เอาคำ ทรูมูฟ ออก อ่ะ",
+    "expect": {
+      "tool": "dictate",
+      "action": "dictionary_remove"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "read_aloud",
+    "got_action": "next",
+    "kind": "call",
+    "error": null,
+    "id": "g0038",
+    "split": "dev",
+    "cat": "read_aloud",
+    "flavor": "roundabout",
+    "utterance": "พอดีว่า ข้ามไปตอนหน้า ให้หน่อยนะ",
+    "expect": {
+      "tool": "read_aloud",
+      "action": "next"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "act",
+    "got_action": "media",
+    "kind": "call",
+    "error": null,
+    "id": "g0444",
+    "split": "dev",
+    "cat": "act",
+    "flavor": "long",
+    "utterance": "เล่นเพลงต่อ ขอบใจล่วงหน้า",
+    "expect": {
+      "tool": "act",
+      "action": "media"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "shell",
+    "got_action": null,
+    "kind": "call",
+    "error": null,
+    "id": "g0094",
+    "split": "dev",
+    "cat": "shell",
+    "flavor": "long",
+    "utterance": "รันคำสั่ง git status ให้หน่อย แล้วบอกผลให้ฟังด้วย",
+    "expect": {
+      "tool": "shell"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "browser",
+    "got_action": "close_tab",
+    "kind": "call",
+    "error": null,
+    "id": "g0214",
+    "split": "dev",
+    "cat": "browser",
+    "flavor": "roundabout",
+    "utterance": "แบบว่า ปิดแท็บนี้ ได้ไหม",
+    "expect": {
+      "tool": "browser",
+      "action": "close_tab"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "act",
+    "got_action": "media",
+    "kind": "call",
+    "error": null,
+    "id": "g0349",
+    "split": "dev",
+    "cat": "act",
+    "flavor": "long",
+    "utterance": "หยุดเพลงชั่วคราว แล้วค่อยบอกว่าทำอะไรไปบ้าง",
+    "expect": {
+      "tool": "act",
+      "action": "media"
+    }
+  },
+  {
+    "ok": false,
+    "tool_ok": true,
+    "got_tool": "files",
+    "got_action": "find",
+    "kind": "call",
+    "error": null,
+    "id": "g0526",
+    "split": "dev",
+    "cat": "files",
+    "flavor": "plain",
+    "utterance": "ย้าย index.html ไป src",
+    "expect": {
+      "tool": "files",
+      "action": "move"
+    }
+  },
+  {
+    "ok": false,
+    "tool_ok": true,
+    "got_tool": "browser",
+    "got_action": "open",
+    "kind": "call",
+    "error": null,
+    "id": "g0626",
+    "split": "dev",
+    "cat": "browser",
+    "flavor": "long",
+    "utterance": "เปิด github.com ในแท็บใหม่ แล้วค่อยบอกว่าทำอะไรไปบ้าง",
+    "expect": {
+      "tool": "browser",
+      "action": "new_tab"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "act",
+    "got_action": "right_click",
+    "kind": "call",
+    "error": null,
+    "id": "g0372",
+    "split": "dev",
+    "cat": "act",
+    "flavor": "plain",
+    "utterance": "คลิกขวาที่ช่องค้นหา",
+    "expect": {
+      "tool": "act",
+      "action": "right_click"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "recall_memory",
+    "got_action": null,
+    "kind": "call",
+    "error": null,
+    "id": "g0152",
+    "split": "dev",
+    "cat": "recall_memory",
+    "flavor": "plain",
+    "utterance": "ฉันเคยบอกอะไรเกี่ยวกับการย้ายไป Rust",
+    "expect": {
+      "tool": "recall_memory"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "remember",
+    "got_action": null,
+    "kind": "call",
+    "error": null,
+    "id": "g0850",
+    "split": "dev",
+    "cat": "remember",
+    "flavor": "weird",
+    "utterance": "บันทึกไว้ในความจำว่าฉันดื่มกาแฟทุกเช้า close",
+    "expect": {
+      "tool": "remember"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "browser",
+    "got_action": "tabs",
+    "kind": "call",
+    "error": null,
+    "id": "g0283",
+    "split": "dev",
+    "cat": "browser",
+    "flavor": "roundabout",
+    "utterance": "คือแบบ มีแท็บอะไรเปิดอยู่ ให้หน่อยนะ",
+    "expect": {
+      "tool": "browser",
+      "action": "tabs"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "screen",
+    "got_action": "time",
+    "kind": "call",
+    "error": null,
+    "id": "g0720",
+    "split": "dev",
+    "cat": "screen",
+    "flavor": "long",
+    "utterance": "ตอนนี้เวลาเท่าไหร่ แล้วค่อยบอกว่าทำอะไรไปบ้าง",
+    "expect": {
+      "tool": "screen",
+      "action": "time"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "files",
+    "got_action": "find",
+    "kind": "call",
+    "error": null,
+    "id": "g0559",
+    "split": "dev",
+    "cat": "files",
+    "flavor": "plain",
+    "utterance": "ค้นหาไฟล์*.mdในโปรเจกต์",
+    "expect": {
+      "tool": "files",
+      "action": "find"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "files",
+    "got_action": "grep",
+    "kind": "call",
+    "error": null,
+    "id": "g0095",
+    "split": "dev",
+    "cat": "files",
+    "flavor": "roundabout",
+    "utterance": "เมื่อกี้นะ หาในโค้ดว่ามีคำว่าmissionตรงไหน ช่วยหน่อย",
+    "expect": {
+      "tool": "files",
+      "action": "grep"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "set_timer",
+    "got_action": "set",
+    "kind": "call",
+    "error": null,
+    "id": "g0320",
+    "split": "dev",
+    "cat": "set_timer",
+    "flavor": "roundabout",
+    "utterance": "แบบว่า ช่วยจับเวลา 3 นาที หน่อยได้มั้ย",
+    "expect": {
+      "tool": "set_timer",
+      "action": "set"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "remember",
+    "got_action": null,
+    "kind": "call",
+    "error": null,
+    "id": "g0703",
+    "split": "dev",
+    "cat": "remember",
+    "flavor": "roundabout",
+    "utterance": "คือว่า บันทึกไว้ในความจำว่าฉันทำงานจากบ้านทุกวันศุกร์ หน่อยได้มั้ย",
+    "expect": {
+      "tool": "remember"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "screen",
+    "got_action": "downloads",
+    "kind": "call",
+    "error": null,
+    "id": "g0325",
+    "split": "dev",
+    "cat": "screen",
+    "flavor": "long",
+    "utterance": "ดูไฟล์ดาวน์โหลดล่าสุด แล้วค่อยบอกว่าทำอะไรไปบ้าง",
+    "expect": {
+      "tool": "screen",
+      "action": "downloads"
+    }
+  },
+  {
+    "ok": false,
+    "tool_ok": false,
+    "got_tool": "screen",
+    "got_action": "window",
+    "kind": "call",
+    "error": null,
+    "id": "g0904",
+    "split": "dev",
+    "cat": "shell",
+    "flavor": "roundabout",
+    "utterance": "คือว่า รัน git status ในโปรเจกต์นี้ ได้ไหม",
+    "expect": {
+      "tool": "shell"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "files",
+    "got_action": "write",
+    "kind": "call",
+    "error": null,
+    "id": "g0182",
+    "split": "dev",
+    "cat": "files",
+    "flavor": "long",
+    "utterance": "สร้าง package.json ใส่ข้อความ hello world แล้วบอกผลให้ฟังด้วย",
+    "expect": {
+      "tool": "files",
+      "action": "write"
+    }
+  },
+  {
+    "ok": false,
+    "tool_ok": false,
+    "got_tool": "screen",
+    "got_action": "window",
+    "kind": "call",
+    "error": null,
+    "id": "g0818",
+    "split": "dev",
+    "cat": "read_aloud",
+    "flavor": "roundabout",
+    "utterance": "แบบว่า ตอนนี้กำลังอ่านอะไรอยู่ ให้หน่อยนะ",
+    "expect": {
+      "tool": "read_aloud",
+      "action": "status"
+    }
+  },
+  {
+    "ok": false,
+    "tool_ok": false,
+    "got_tool": null,
+    "got_action": null,
+    "kind": "call",
+    "error": null,
+    "id": "g0081",
+    "split": "dev",
+    "cat": "files",
+    "flavor": "roundabout",
+    "utterance": "คือแบบ move package.json เข้าtests ได้ไหม",
+    "expect": {
+      "tool": "files",
+      "action": "move"
+    }
+  },
+  {
+    "ok": false,
+    "tool_ok": false,
+    "got_tool": "act",
+    "got_action": "hotkey",
+    "kind": "call",
+    "error": null,
+    "id": "g0642",
+    "split": "dev",
+    "cat": "files",
+    "flavor": "weird",
+    "utterance": "undo การเขียนเมื่อกี้ open",
+    "expect": {
+      "tool": "files",
+      "action": "undo"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "browser",
+    "got_action": "open",
+    "kind": "call",
+    "error": null,
+    "id": "g0153",
+    "split": "dev",
+    "cat": "browser",
+    "flavor": "short",
+    "utterance": "เปิดหน้า example.com ในเบราว์เซอร์",
+    "expect": {
+      "tool": "browser",
+      "action": "open"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "act",
+    "got_action": "right_click",
+    "kind": "call",
+    "error": null,
+    "id": "g0739",
+    "split": "dev",
+    "cat": "act",
+    "flavor": "weird",
+    "utterance": "คลิกขวาที่ช่องค้นหา วะ",
+    "expect": {
+      "tool": "act",
+      "action": "right_click"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "shell",
+    "got_action": null,
+    "kind": "call",
+    "error": null,
+    "id": "g0706",
+    "split": "dev",
+    "cat": "shell",
+    "flavor": "plain",
+    "utterance": "รันnpm test",
+    "expect": {
+      "tool": "shell"
+    }
+  },
+  {
+    "ok": false,
+    "tool_ok": false,
+    "got_tool": "act",
+    "got_action": "hotkey",
+    "kind": "call",
+    "error": null,
+    "id": "g0317",
+    "split": "dev",
+    "cat": "browser",
+    "flavor": "plain",
+    "utterance": "press Win+D ในหน้าเว็บ",
+    "expect": {
+      "tool": "browser",
+      "action": "press"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "act",
+    "got_action": "right_click",
+    "kind": "call",
+    "error": null,
+    "id": "g0496",
+    "split": "dev",
+    "cat": "act",
+    "flavor": "weird",
+    "utterance": "กดคลิกขวาตรงปุ่มตกลง check",
+    "expect": {
+      "tool": "act",
+      "action": "right_click"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "set_timer",
+    "got_action": "set",
+    "kind": "call",
+    "error": null,
+    "id": "g0166",
+    "split": "dev",
+    "cat": "set_timer",
+    "flavor": "roundabout",
+    "utterance": "คือว่า ช่วยจับเวลา 15 นาที หน่อยได้มั้ย",
+    "expect": {
+      "tool": "set_timer",
+      "action": "set"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "self_inspect",
+    "got_action": "status",
+    "kind": "call",
+    "error": null,
+    "id": "g0738",
+    "split": "dev",
+    "cat": "self_inspect",
+    "flavor": "weird",
+    "utterance": "ตอนนี้ระบบตั้งค่าอะไรไว้บ้าง open",
+    "expect": {
+      "tool": "self_inspect",
+      "action": "status"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "self_inspect",
+    "got_action": "status",
+    "kind": "call",
+    "error": null,
+    "id": "g0050",
+    "split": "dev",
+    "cat": "self_inspect",
+    "flavor": "weird",
+    "utterance": "ดูสถานะ hark หน่อย น้า",
+    "expect": {
+      "tool": "self_inspect",
+      "action": "status"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "files",
+    "got_action": "find",
+    "kind": "call",
+    "error": null,
+    "id": "g0083",
+    "split": "dev",
+    "cat": "files",
+    "flavor": "weird",
+    "utterance": "มีไฟล์test_อยู่ที่ไหน show",
+    "expect": {
+      "tool": "files",
+      "action": "find"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "browser",
+    "got_action": "read",
+    "kind": "call",
+    "error": null,
+    "id": "g0616",
+    "split": "dev",
+    "cat": "browser",
+    "flavor": "roundabout",
+    "utterance": "แบบว่า อ่านเนื้อหาในหน้าเว็บนี้ ทีสิ",
+    "expect": {
+      "tool": "browser",
+      "action": "read"
+    }
+  },
+  {
+    "ok": false,
+    "tool_ok": false,
+    "got_tool": "files",
+    "got_action": "list",
+    "kind": "call",
+    "error": null,
+    "id": "g0547",
+    "split": "dev",
+    "cat": "read_aloud",
+    "flavor": "weird",
+    "utterance": "มีรายการอะไรให้อ่านบ้าง ที",
+    "expect": {
+      "tool": "read_aloud",
+      "action": "list"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "act",
+    "got_action": "scroll",
+    "kind": "call",
+    "error": null,
+    "id": "g0416",
+    "split": "dev",
+    "cat": "act",
+    "flavor": "long",
+    "utterance": "เลื่อนหน้าลง แล้วค่อยบอกว่าทำอะไรไปบ้าง",
+    "expect": {
+      "tool": "act",
+      "action": "scroll"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "act",
+    "got_action": "double_click",
+    "kind": "call",
+    "error": null,
+    "id": "g0033",
+    "split": "dev",
+    "cat": "act",
+    "flavor": "plain",
+    "utterance": "คลิกสองครั้งที่ปุ่มส่ง",
+    "expect": {
+      "tool": "act",
+      "action": "double_click"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "dictate",
+    "got_action": "dictionary_add",
+    "kind": "call",
+    "error": null,
+    "id": "g0244",
+    "split": "dev",
+    "cat": "dictate",
+    "flavor": "plain",
+    "utterance": "จดคำว่า วันนา ให้เป็น CP All",
+    "expect": {
+      "tool": "dictate",
+      "action": "dictionary_add"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "files",
+    "got_action": "list",
+    "kind": "call",
+    "error": null,
+    "id": "g0759",
+    "split": "dev",
+    "cat": "files",
+    "flavor": "short",
+    "utterance": "ดูว่าโฟลเดอร์assetsมีอะไรบ้าง",
+    "expect": {
+      "tool": "files",
+      "action": "list"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "files",
+    "got_action": "grep",
+    "kind": "call",
+    "error": null,
+    "id": "g0609",
+    "split": "dev",
+    "cat": "files",
+    "flavor": "short",
+    "utterance": "ค้นว่าคำcallbackอยู่ในไฟล์ไหน",
+    "expect": {
+      "tool": "files",
+      "action": "grep"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "files",
+    "got_action": "mkdir",
+    "kind": "call",
+    "error": null,
+    "id": "g0868",
+    "split": "dev",
+    "cat": "files",
+    "flavor": "short",
+    "utterance": "สร้างโฟลเดอร์assets",
+    "expect": {
+      "tool": "files",
+      "action": "mkdir"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "browser",
+    "got_action": "tabs",
+    "kind": "call",
+    "error": null,
+    "id": "g0864",
+    "split": "dev",
+    "cat": "browser",
+    "flavor": "long",
+    "utterance": "ดูแท็บที่เปิดทั้งหมด แล้วค่อยบอกว่าทำอะไรไปบ้าง",
+    "expect": {
+      "tool": "browser",
+      "action": "tabs"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "self_inspect",
+    "got_action": "configure",
+    "kind": "call",
+    "error": null,
+    "id": "g0467",
+    "split": "dev",
+    "cat": "self_inspect",
+    "flavor": "long",
+    "utterance": "เปลี่ยน turn_detection เป็น en เมื่อกี้เพิ่งเปิดเครื่องมา",
+    "expect": {
+      "tool": "self_inspect",
+      "action": "configure"
+    }
+  },
+  {
+    "ok": false,
+    "tool_ok": false,
+    "got_tool": "look",
+    "got_action": null,
+    "kind": "call",
+    "error": null,
+    "id": "g0667",
+    "split": "dev",
+    "cat": "act",
+    "flavor": "roundabout",
+    "utterance": "เมื่อกี้นะ คลิกที่ไอคอนส่งในหน้าจอ ให้หน่อยนะ",
+    "expect": {
+      "tool": "act",
+      "action": "visual_click"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "ask_web",
+    "got_action": null,
+    "kind": "call",
+    "error": null,
+    "id": "g0432",
+    "split": "dev",
+    "cat": "ask_web",
+    "flavor": "roundabout",
+    "utterance": "เอ่อ ค้นเว็บเรื่องราคา RTX 5090ให้ที ได้ไหม",
+    "expect": {
+      "tool": "ask_web"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "screen",
+    "got_action": "system",
+    "kind": "call",
+    "error": null,
+    "id": "g0921",
+    "split": "dev",
+    "cat": "screen",
+    "flavor": "weird",
+    "utterance": "ดูสถานะระบบให้หน่อย อ่ะ",
+    "expect": {
+      "tool": "screen",
+      "action": "system"
+    }
+  },
+  {
+    "ok": false,
+    "tool_ok": true,
+    "got_tool": "set_timer",
+    "got_action": "list",
+    "kind": "call",
+    "error": null,
+    "id": "g0058",
+    "split": "dev",
+    "cat": "set_timer",
+    "flavor": "long",
+    "utterance": "ไม่ต้องเตือนแล้ว ยกเลิก แล้วค่อยบอกว่าทำอะไรไปบ้าง",
+    "expect": {
+      "tool": "set_timer",
+      "action": "cancel"
+    }
+  },
+  {
+    "ok": false,
+    "tool_ok": false,
+    "got_tool": "act",
+    "got_action": "click",
+    "kind": "call",
+    "error": null,
+    "id": "g0654",
+    "split": "dev",
+    "cat": "browser",
+    "flavor": "short",
+    "utterance": "กดปุ่ม ref 7",
+    "expect": {
+      "tool": "browser",
+      "action": "click"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "browser",
+    "got_action": "close_tab",
+    "kind": "call",
+    "error": null,
+    "id": "g0034",
+    "split": "dev",
+    "cat": "browser",
+    "flavor": "long",
+    "utterance": "ปิดแท็บปัจจุบัน เมื่อกี้เพิ่งเปิดเครื่องมา",
+    "expect": {
+      "tool": "browser",
+      "action": "close_tab"
+    }
+  },
+  {
+    "ok": false,
+    "tool_ok": true,
+    "got_tool": "files",
+    "got_action": "find",
+    "kind": "call",
+    "error": null,
+    "id": "g0506",
+    "split": "dev",
+    "cat": "files",
+    "flavor": "short",
+    "utterance": "ใน invoice_2026.pdf เขียนอะไรไว้",
+    "expect": {
+      "tool": "files",
+      "action": "read"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "browser",
+    "got_action": "snapshot",
+    "kind": "call",
+    "error": null,
+    "id": "g0343",
+    "split": "dev",
+    "cat": "browser",
+    "flavor": "long",
+    "utterance": "ดูองค์ประกอบในหน้าเว็บ แล้วบอกผลให้ฟังด้วย",
+    "expect": {
+      "tool": "browser",
+      "action": "snapshot"
+    }
+  },
+  {
+    "ok": false,
+    "tool_ok": false,
+    "got_tool": "dictate",
+    "got_action": "history",
+    "kind": "call",
+    "error": null,
+    "id": "g0213",
+    "split": "dev",
+    "cat": "read_aloud",
+    "flavor": "long",
+    "utterance": "ดูรายการที่อ่านไว้ แล้วค่อยบอกว่าทำอะไรไปบ้าง",
+    "expect": {
+      "tool": "read_aloud",
+      "action": "list"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "act",
+    "got_action": "media",
+    "kind": "call",
+    "error": null,
+    "id": "g0134",
+    "split": "dev",
+    "cat": "act",
+    "flavor": "weird",
+    "utterance": "เพลงต่อไป ดิ",
+    "expect": {
+      "tool": "act",
+      "action": "media"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "screen",
+    "got_action": "clip_history",
+    "kind": "call",
+    "error": null,
+    "id": "g0750",
+    "split": "dev",
+    "cat": "screen",
+    "flavor": "weird",
+    "utterance": "คลิปบอร์ดก่อนหน้านี้มีอะไร อ่ะ",
+    "expect": {
+      "tool": "screen",
+      "action": "clip_history"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "act",
+    "got_action": "media",
+    "kind": "call",
+    "error": null,
+    "id": "g0578",
+    "split": "dev",
+    "cat": "act",
+    "flavor": "plain",
+    "utterance": "ปิดเสียงเพลง",
+    "expect": {
+      "tool": "act",
+      "action": "media"
+    }
+  },
+  {
+    "ok": true,
+    "tool_ok": true,
+    "got_tool": "files",
+    "got_action": "write",
+    "kind": "call",
+    "error": null,
+    "id": "g0949",
+    "split": "dev",
+    "cat": "files",
+    "flavor": "plain",
+    "utterance": "สร้าง budget.xlsx ใส่ข้อความ hello world",
+    "expect": {
+      "tool": "files",
+      "action": "write"
+    }
+  }
+]
