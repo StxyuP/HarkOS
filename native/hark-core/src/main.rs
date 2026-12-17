@@ -3,6 +3,12 @@
 //! Checks: `load_routes`, `load_settings`, `load_catalog` against the fixtures.
 
 fn main() {
+    if std::env::args().any(|a| a == "--emit-catalog") {
+        let cat = hark_core::tools::catalog();
+        println!("{}", serde_json::to_string_pretty(&cat).expect("catalog json"));
+        return;
+    }
+
     #[cfg(all(windows, feature = "pipe"))]
     if std::env::args().any(|a| a == "--serve") {
         let rt = tokio::runtime::Builder::new_multi_thread()
