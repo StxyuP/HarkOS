@@ -161,3 +161,28 @@ The shell decision is final: one language for shell and core, linked in-process;
 the pipe stays as a test seam only. The Phase 0-2 C# work is kept in git history.
 Contracts under `native/contracts/` stay as migration fixtures until the web
 routes are formally retired; the route inventory is now a delete-list, not a target.
+
+## Tool handler port — status (2026-12-17, commit 1735c06)
+
+`Tool::call(args)` in hark-core is the seam. `tools::dispatch(name, args)` runs it;
+a tool whose handler is not ported returns `Err("<tool> <action>: handler not ported yet")`
+instead of a silent default.
+
+Ported (Rust handler + unit tests, declaration/hint untouched → parity 13/13):
+
+| tool | ported actions | unported |
+|---|---|---|
+| self_inspect | status, configure | — |
+| files | read, list, find, grep | write, undo, mkdir, move |
+| set_timer | set, list, cancel | watch |
+| shell | run (argv/timeout/cap/classify/secret guard) | — |
+| dictate | dictionary_add/list/remove, history | — |
+
+In flight (delegation deleg_1430af52): remember, recall_memory, clarify,
+read_aloud, screen (time/window/list_windows/ui/clipboard).
+Not started: act, look, browser, ask_web.
+
+Host pitfall: `std::env::temp_dir()` is not writable from the cargo test binary on
+this machine (Access denied) → test scratch dirs live under
+`native/hark-core/target/tmp/<unique>`; production fallback paths that use
+`temp_dir()` only work when `HARK_HOME` is set.
