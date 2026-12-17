@@ -191,8 +191,8 @@ tool call"), there is no clarify ToolSpec in hark_tools.py — dropped from the 
 |---|---|---|
 | act | 20 actions: open, apps, focus, click/double_click/right_click, drag, scroll, type, hotkey, media, windows, window ops (snap/center/max/min/pin/close/opacity/move_monitor/tile_pair/desktops/list), system ops (volume/brightness/dark_mode/dnd/lock/sleep/kill/copy/paste/notify/reveal/battery), chain | visual_click, visual_point; window save/load/list_workspace; system clip_history/listen_audio/network/screenshot_save/empty_trash/transform_selection/capture/brief/region_ocr |
 | look | window, cursor, desktop, clipboard (PowerShell + System.Drawing, PNG + base64, crop rect parity) | — |
-| ask_web | url fetch + HTML→text extract (SSRF guard, 1.5MB cap, via PowerShell) | search (needs Gemini grounding) |
-| browser | CDP driver: tabs, switch_tab, close_tab, new_tab, open, read, snapshot, scroll, back/forward, reload, media_tab (std TcpStream RFC6455 websocket client) | click, fill, type, press, select, check, hover, drag, upload, close |
+| ask_web | url fetch + HTML→text extract (SSRF guard, 1.5MB cap, via PowerShell), query search via DuckDuckGo lite snippets | — |
+| browser | CDP driver: tabs, switch_tab, close_tab, new_tab, open, read, snapshot, scroll, back/forward, reload, media_tab (std TcpStream RFC6455 websocket client), ref-based click/fill/type/press/select/check/hover/drag/upload, detach-only close | — |
 
 Live-desktop / live-network tests are `#[ignore]`d: `cargo test --lib <tool> -- --ignored`.
 
@@ -200,3 +200,18 @@ Host pitfall: `std::env::temp_dir()` is not writable from the cargo test binary 
 this machine (Access denied) → test scratch dirs live under
 `native/hark-core/target/tmp/<unique>`; production fallback paths that use
 `temp_dir()` only work when `HARK_HOME` is set.
+
+## Quality gate — differential handler parity (2026-12-18)
+
+`hark-core --call <tool> '<json>'` invokes one Rust handler and prints its JSON
+result. `scripts/handler_parity.py` feeds the same inputs to the Python registry
+(`hark_tools.register_core_tools(hark_core)` first) and to that seam, then compares
+semantics: exact validation errors and pure-read contents, shape/semantics for
+volatile fields (clock, ids, absolute paths). It found four real drifts that unit
+tests had missed (screen invalid-action enum order, shell empty-command payload,
+dictate invalid-action payload, browser missing-ref payload) — all fixed.
+The harness is a gate, not a report: any new mismatch is fixed in Rust, never by
+relaxing the comparison.
+
+The unused wasm surface (`src/wasm.rs`, `wasm-bindgen`, `cdylib`) was removed:
+the target is a local native app, and no build script referenced it.
