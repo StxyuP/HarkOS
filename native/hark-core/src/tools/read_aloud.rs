@@ -1,4 +1,4 @@
-//! `read_aloud` — Speak a file/URL/clipboard text aloud (start/stop/next/previous)
+//! `read_aloud` — Read aloud: start (file/URL/clipboard), stop, next, previous, status, list
 //!
 //! Declaration generated from the Python catalog by scripts/gen_rust_tool_modules.py;
 //! keep the two byte-equal (scripts/rust_catalog_parity.py is the gate).
@@ -14,6 +14,6 @@ impl Tool for ReadAloud {
     }
 
     fn declaration(&self) -> Value {
-        serde_json::from_str(r#"{"name": "read_aloud", "description": "Speak a file/URL/clipboard text aloud (start/stop/next/previous). Use when the user asks to be read to; not for showing file text (files read).", "parameters": {"type": "OBJECT", "properties": {"source": {"type": "STRING", "description": "File path, URL, or 'clipboard'."}, "action": {"type": "STRING", "enum": ["start", "resume", "next", "previous", "status", "list", "stop"]}, "mode": {"type": "STRING", "enum": ["verbatim", "summary"]}, "speak": {"type": "STRING", "enum": ["voice", "local"]}, "chars": {"type": "INTEGER"}}}}"#).expect("static declaration")
+        serde_json::from_str(r#"{"name": "read_aloud", "description": "Read aloud: start (file/URL/clipboard), stop, next, previous, status, list. Use when the user asks to be read to (อ่านให้ฟัง); files(read) only shows text.", "parameters": {"type": "OBJECT", "properties": {"source": {"type": "STRING", "description": "File path, URL, or 'clipboard'."}, "action": {"type": "STRING", "enum": ["start", "resume", "next", "previous", "status", "list", "stop"]}, "mode": {"type": "STRING", "enum": ["verbatim", "summary"]}, "speak": {"type": "STRING", "enum": ["voice", "local"]}, "chars": {"type": "INTEGER"}}}}"#).expect("static declaration")
     }
 }

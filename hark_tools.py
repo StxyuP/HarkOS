@@ -1167,8 +1167,8 @@ def _register_builtin_desktop_tools() -> None:
         default_enabled=True,
         async_reply=True,
         group="reader",
-        routing_hint="Speak a file, URL or clipboard text ALOUD — for 'อ่านให้ฟัง', 'read it to me'. files(read) only shows text; this speaks it.",
-        description="Speak a file/URL/clipboard text aloud (start/stop/next/previous). Use when the user asks to be read to; not for showing file text (files read).",
+        routing_hint="Speak text ALOUD — อ่านให้ฟัง, อ่านออกเสียง, read it to me, next/stop/previous chapter. Never files: files only shows text, this speaks it.",
+        description="Read aloud: start (file/URL/clipboard), stop, next, previous, status, list. Use when the user asks to be read to (อ่านให้ฟัง); files(read) only shows text.",
         properties={
             "source": {**_S, "description": "File path, URL, or 'clipboard'."},
             "action": {**_S, "enum": ["start", "resume", "next", "previous", "status", "list", "stop"]},
@@ -1266,8 +1266,8 @@ def _register_builtin_desktop_tools() -> None:
         default_enabled=True,
         async_reply=True,
         group="desktop",
-        routing_hint="Apps, window snap/pin/monitor, OS (volume/brightness/dark_mode/dnd/lock/sleep/kill/copy), UI click/type/hotkey. Browser tabs are browser(action=tab_*), not act.",
-        description="Desktop input and apps: open/apps/focus/click/drag/scroll/type/hotkey/media/window/system.",
+        routing_hint="Apps, window snap/pin/monitor, OS (volume/brightness/dark_mode/dnd/lock/sleep/kill/copy), UI click/double_click/right_click/drag/scroll/type/hotkey by named control. Browser tabs are browser(action=tab_*), not act.",
+        description="Desktop input: open/apps/focus/click/double_click/right_click/drag/scroll/type/hotkey/media/window/system. click/double_click/right_click/drag take the named control directly — do NOT call look first.",
         properties={
             "action": {**_S, "enum": ["open", "apps", "focus", "click", "double_click", "right_click",
                                       "drag", "scroll", "type", "hotkey", "media", "window", "system", "visual_click", "visual_point", "chain"]},
