@@ -18,6 +18,6 @@ impl Tool for Screen {
     }
 
     fn routing_hint(&self) -> &'static str {
-        "Check active window, window list, UI tree, clipboard/history, downloads, system doctor, or capture."
+        "Screen and OS facts: window (active), list_windows, ui (element tree), clipboard, clip_history, downloads, system doctor, time (current clock/date — always call it, you have no clock). Screenshots are look."
     }
 }

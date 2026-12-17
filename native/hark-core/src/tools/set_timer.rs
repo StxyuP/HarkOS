@@ -18,6 +18,6 @@ impl Tool for SetTimer {
     }
 
     fn routing_hint(&self) -> &'static str {
-        "Set/list/cancel timers or watch a process/download."
+        "Timers: set (minutes/seconds), list, cancel (ยกเลิก/ยกเลิกการเตือน removes a timer — not list), watch a process or download."
     }
 }

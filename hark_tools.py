@@ -1167,8 +1167,8 @@ def _register_builtin_desktop_tools() -> None:
         default_enabled=True,
         async_reply=True,
         group="reader",
-        routing_hint="Speak text ALOUD — อ่านให้ฟัง, อ่านออกเสียง, read it to me, next/stop/previous. Any object (file name, URL, clipboard) spoken aloud is read_aloud start, not files.",
-        description="Read aloud: start (file/URL/clipboard), stop, next, previous, status, list. Use when the user asks to be read to (อ่านให้ฟัง); files(read) only shows text.",
+        routing_hint="Speak text ALOUD — อ่านไฟล์ … ให้ฟัง, อ่านให้ฟัง, อ่านออกเสียง, read it to me, next/stop/previous. Any object (file name, URL, clipboard) spoken aloud is read_aloud start, never files.",
+        description="Read aloud: start (file/URL/clipboard), stop, next, previous, status, list. อ่านไฟล์ … ให้ฟัง = read_aloud start, not files(read) which only shows text.",
         properties={
             "source": {**_S, "description": "File path, URL, or 'clipboard'."},
             "action": {**_S, "enum": ["start", "resume", "next", "previous", "status", "list", "stop"]},
@@ -1197,7 +1197,7 @@ def _register_builtin_desktop_tools() -> None:
         setting="desktop_tools",
         default_enabled=True,
         group="desktop",
-        routing_hint="Set/list/cancel timers or watch a process/download.",
+        routing_hint="Timers: set (minutes/seconds), list, cancel (ยกเลิก/ยกเลิกการเตือน removes a timer — not list), watch a process or download.",
         description="Timer or watch(process/download).",
         properties={
             "action": {**_S, "enum": ["set", "list", "cancel", "watch"]},
@@ -1334,7 +1334,7 @@ def _register_builtin_desktop_tools() -> None:
         setting="desktop_tools",
         default_enabled=True,
         group="desktop",
-        routing_hint="Check active window, window list, UI tree, clipboard/history, downloads, system doctor, or capture.",
+        routing_hint="Screen and OS facts: window (active), list_windows, ui (element tree), clipboard, clip_history, downloads, system doctor, time (current clock/date — always call it, you have no clock). Screenshots are look.",
         description="Screen/OS facts: window (active), list_windows, ui (elements), clipboard, clip_history, downloads, system, time. Screenshots are look.",
         properties={
             "action": {**_S, "enum": ["window", "list_windows", "ui", "clipboard", "clip_history", "downloads", "system", "time"]},
