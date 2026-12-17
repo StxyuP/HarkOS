@@ -54,11 +54,63 @@ def load_cases(split: str, path_arg: str = "") -> list[dict]:
 
 
 def api_key() -> str:
-    for name in ("GEMINI_LIVE_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY"):
-        val = os.environ.get(name, "").strip()
-        if val:
-            return val
-    raise SystemExit("no Gemini API key in the environment")
+    keys = load_keys()
+    if not keys:
+        raise SystemExit("no Gemini API key: set GEMINI_LIVE_API_KEY or fill the hark key pool")
+    return keys[0]
+
+
+def load_keys() -> list[str]:
+    """All usable keys: the hark key pool (keys.json) plus env fallbacks (comma lists allowed)."""
+    found: list[str] = []
+    seen: set[str] = set()
+
+    def add(val: str) -> None:
+        v = str(val or "").strip()
+        if v and v not in seen:
+            seen.add(v)
+            found.append(v)
+
+    try:
+        from hark.llm.pool import load_pool_keys
+        for k in load_pool_keys():
+            add(k)
+    except Exception:
+        pass
+    for name in ("GEMINI_LIVE_API_KEYS", "GEMINI_API_KEYS", "GEMINI_LIVE_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY"):
+        raw = os.environ.get(name, "")
+        for part in raw.split(","):
+            add(part)
+    return found
+
+
+class KeyRing:
+    """Round-robin over keys; a key that reports quota is parked for a cooldown."""
+
+    def __init__(self, keys: list[str], cooldown: float = 90.0) -> None:
+        self.keys = list(keys)
+        self.i = 0
+        self.cooldown = cooldown
+        self.parked: dict[str, float] = {}
+
+    def next(self) -> str:
+        now = time.time()
+        for _ in range(len(self.keys)):
+            k = self.keys[self.i % len(self.keys)]
+            self.i += 1
+            if self.parked.get(k, 0.0) <= now:
+                return k
+        k = min(self.keys, key=lambda x: self.parked.get(x, 0.0))
+        self.i += 1
+        return k
+
+    def park(self, key: str) -> None:
+        self.parked[key] = time.time() + self.cooldown
+
+    def kill(self, key: str) -> None:
+        """A dead key (deleted service account, invalid key) never comes back."""
+        if key in self.keys and len(self.keys) > 1:
+            self.keys.remove(key)
 
 
 async def ask_live(url: str, model: str, decls: list, policy: str, utterance: str) -> list[dict]:
@@ -145,7 +197,11 @@ async def main_async(args) -> int:
         cases = rng.sample(cases, min(args.sample, len(cases)))
     if args.limit:
         cases = cases[: args.limit]
-    key = api_key()
+    keys = load_keys()
+    if not keys:
+        raise SystemExit("no Gemini API key: set GEMINI_LIVE_API_KEY or fill the hark key pool")
+    ring = KeyRing(keys)
+    print(f"keys: {len(keys)} · workers={args.workers}", flush=True)
     t0 = time.time()
     sem = asyncio.Semaphore(max(1, args.workers))
     done = 0
@@ -156,6 +212,7 @@ async def main_async(args) -> int:
         async with sem:
             res = None
             for attempt in range(args.retries + 1):
+                key = ring.next()
                 try:
                     if args.mode == "live":
                         calls = await ask_live(f"{LIVE_URL}?key={key}", args.model, decls, policy, case["utterance"])
@@ -166,8 +223,16 @@ async def main_async(args) -> int:
                     break
                 except Exception as exc:  # noqa: BLE001 - a failed call is a data point, not a crash
                     msg = f"{type(exc).__name__}: {exc}"
-                    if attempt < args.retries and ("quota" in msg or "1011" in msg or "429" in msg):
-                        await asyncio.sleep(2.5 * (attempt + 1))
+                    quota = ("quota" in msg or "1011" in msg or "429" in msg)
+                    dead = ("deleted or disabled" in msg or "API key not valid" in msg
+                            or "1008" in msg or "PERMISSION_DENIED" in msg)
+                    if dead:
+                        ring.kill(key)
+                    elif quota:
+                        ring.park(key)
+                    if attempt < args.retries and (quota or dead):
+                        if not dead:
+                            await asyncio.sleep(1.5 * (attempt + 1))
                         continue
                     res = {"ok": False, "got_tool": None, "got_action": None, "error": msg}
                     break
