@@ -274,6 +274,22 @@ async def main_async(args) -> int:
         for k in sorted(bucket, key=lambda k: bucket[k][1] / bucket[k][0]):
             tot, good = bucket[k]
             print(f"  {k:14s} {good}/{tot} ({100*good/tot:.1f}%)")
+    # confusion: for each expected tool, who steals the misses
+    thief: dict[str, dict[str, int]] = {}
+    for r in out:
+        if r["ok"] or r.get("error") or "tool" not in r["expect"]:
+            continue
+        exp = r["expect"]["tool"]
+        got = r.get("got_tool") or "no_call"
+        if got == exp:
+            continue
+        thief.setdefault(exp, {}).setdefault(got, 0)
+        thief[exp][got] += 1
+    if thief:
+        print("top thief per tool (misses):")
+        for tool in sorted(thief, key=lambda k: -sum(thief[k].values())):
+            top = sorted(thief[tool].items(), key=lambda kv: -kv[1])[:3]
+            print(f"  {tool:14s} " + ", ".join(f"{g} x{n}" for g, n in top))
     if args.out:
         Path(args.out).write_text(json.dumps(out, ensure_ascii=False, indent=2), encoding="utf-8")
         print("wrote", args.out)

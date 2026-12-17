@@ -3,6 +3,7 @@
 //! A tool owns its declaration (name, description, parameter schema) and, once its
 //! native slice lands, its handler. Nothing else in the core names a tool.
 
+pub mod act;
 pub mod look;
 
 use serde_json::{json, Value};
@@ -16,7 +17,7 @@ pub trait Tool: Send + Sync {
 
 /// Every registered tool, in catalog order (perceive → act → system → web → memory).
 pub fn all() -> Vec<Box<dyn Tool>> {
-    vec![Box::new(look::Look)]
+    vec![Box::new(look::Look), Box::new(act::Act)]
 }
 
 /// The declarations the model sees, in catalog order.
