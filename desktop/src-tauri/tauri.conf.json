@@ -96,7 +96,6 @@
   "bundle": {
     "active": true,
     "targets": ["nsis"],
-    "resources": ["resources/*"],
     "windows": {
       "nsis": {
         "installerHooks": "./nsis/hooks.nsh"

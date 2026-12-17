@@ -17,3 +17,6 @@ tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-global-shortcut = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+
+# The core is linked in-process: the shell has no socket, no child process.
+hark-core = { path = "../../native/hark-core" }

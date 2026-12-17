@@ -1,103 +1,15 @@
-use std::collections::hash_map::DefaultHasher;
-use std::hash::{Hash, Hasher};
-use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream};
 use std::path::PathBuf;
-use std::process::{Child, Command};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, OnceLock};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-static SHUTTING_DOWN: AtomicBool = AtomicBool::new(false);
 static STEALTH_MODE: AtomicBool = AtomicBool::new(false);
-static NATIVE_TOKEN: OnceLock<String> = OnceLock::new();
-
-fn native_token() -> &'static str {
-    NATIVE_TOKEN.get_or_init(|| {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or(0);
-        let pid = std::process::id();
-        let addr = (&nanos as *const u128) as usize;
-        let mut h1 = DefaultHasher::new();
-        nanos.hash(&mut h1);
-        pid.hash(&mut h1);
-        let mut h2 = DefaultHasher::new();
-        addr.hash(&mut h2);
-        (nanos ^ 0x9E37_79B9_7F4A_7C15).hash(&mut h2);
-        format!("{:016x}{:016x}", h1.finish(), h2.finish())
-    })
-}
+static CORE_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    DragDropEvent, Manager, RunEvent, WindowEvent,
+    DragDropEvent, Manager, WindowEvent,
 };
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
-
-const HARK_PORT: u16 = 7865;
-
-struct BackendChild(Mutex<Option<Child>>);
-
-fn is_backend_listening() -> bool {
-    let addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), HARK_PORT);
-    TcpStream::connect_timeout(&addr, Duration::from_millis(120)).is_ok()
-}
-
-fn find_hark_serve() -> Option<PathBuf> {
-    if let Ok(root) = std::env::var("HARK_ROOT") {
-        let p = PathBuf::from(root).join("hark_serve.py");
-        if p.is_file() {
-            return Some(p);
-        }
-    }
-    if let Ok(exe) = std::env::current_exe() {
-        for ancestor in exe.ancestors().take(6) {
-            let candidate = ancestor.join("hark_serve.py");
-            if candidate.is_file() {
-                return Some(candidate);
-            }
-        }
-    }
-    if let Ok(cwd) = std::env::current_dir() {
-        for ancestor in cwd.ancestors().take(4) {
-            let candidate = ancestor.join("hark_serve.py");
-            if candidate.is_file() {
-                return Some(candidate);
-            }
-        }
-    }
-    if let Ok(profile) = std::env::var("USERPROFILE") {
-        let ws = PathBuf::from(&profile).join("Workspace").join("hark").join("hark_serve.py");
-        if ws.is_file() {
-            return Some(ws);
-        }
-    }
-    if let Ok(local_app) = std::env::var("LOCALAPPDATA") {
-        let bundled = PathBuf::from(&local_app).join("HarkOS").join("backend").join("hark_serve.py");
-        if bundled.is_file() {
-            return Some(bundled);
-        }
-    }
-    None
-}
-
-fn find_bundled_engine() -> Option<PathBuf> {
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            for candidate in [
-                dir.join("hark-engine.exe"),
-                dir.join("resources").join("hark-engine.exe"),
-            ] {
-                if candidate.is_file() {
-                    return Some(candidate);
-                }
-            }
-        }
-    }
-    None
-}
 
 fn ensure_writable_data_dir() -> Option<PathBuf> {
     let mut candidates: Vec<PathBuf> = Vec::new();
@@ -124,78 +36,6 @@ fn ensure_writable_data_dir() -> Option<PathBuf> {
         }
     }
     None
-}
-
-fn spawn_backend() -> Option<Child> {
-    if is_backend_listening() {
-        return None;
-    }
-    if let Some(engine_exe) = find_bundled_engine() {
-        let workdir = engine_exe.parent()?.to_path_buf();
-        let mut cmd = Command::new(&engine_exe);
-        cmd.arg("--port")
-            .arg(HARK_PORT.to_string())
-            .arg("--native-app")
-            .env("HARK_NATIVE_TOKEN", native_token())
-            .current_dir(&workdir);
-        if let Some(data_dir) = ensure_writable_data_dir() {
-            let tmp_dir = data_dir.join("tmp");
-            let env_tmp = if std::fs::create_dir_all(&tmp_dir).is_ok() {
-                tmp_dir
-            } else {
-                data_dir
-            };
-            cmd.env("TEMP", &env_tmp).env("TMP", &env_tmp);
-        }
-        #[cfg(target_os = "windows")]
-        {
-            use std::os::windows::process::CommandExt;
-            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-            cmd.creation_flags(CREATE_NO_WINDOW);
-        }
-        if let Ok(child) = cmd.spawn() {
-            return Some(child);
-        }
-    }
-    let script = find_hark_serve()?;
-    let workdir = script.parent()?.to_path_buf();
-    let mut cmd = Command::new("python");
-    cmd.arg(&script)
-        .arg("--port")
-        .arg(HARK_PORT.to_string())
-        .arg("--native-app")
-        .env("HARK_NATIVE_TOKEN", native_token())
-        .current_dir(&workdir);
-
-    #[cfg(target_os = "windows")]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
-
-    cmd.spawn().ok()
-}
-
-fn stop_backend(state: &BackendChild) {
-    let mut guard = match state.0.lock() {
-        Ok(g) => g,
-        Err(poisoned) => poisoned.into_inner(),
-    };
-    if let Some(mut child) = guard.take() {
-        #[cfg(target_os = "windows")]
-        {
-            use std::os::windows::process::CommandExt;
-            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-            let pid = child.id().to_string();
-            let _ = Command::new("taskkill")
-                .args(["/PID", &pid, "/T", "/F"])
-                .creation_flags(CREATE_NO_WINDOW)
-                .status();
-        }
-        let _ = child.kill();
-        let _ = child.wait();
-    }
 }
 
 fn show_main(app: &tauri::AppHandle) {
@@ -367,18 +207,39 @@ fn get_stealth_mode() -> bool {
 }
 
 #[tauri::command]
-fn get_native_token() -> String {
-    native_token().to_string()
-}
-
-#[tauri::command]
 fn get_desktop_runtime() -> serde_json::Value {
     serde_json::json!({
         "native": true,
         "version": env!("CARGO_PKG_VERSION"),
-        "port": HARK_PORT,
-        "bundled_engine": find_bundled_engine().is_some()
+        "transport": "in-process",
+        "core": hark_core::pipe::PROTOCOL_VERSION,
     })
+}
+
+#[tauri::command]
+fn core_status() -> serde_json::Value {
+    serde_json::json!({
+        "core": "hark-core",
+        "protocol": hark_core::pipe::PROTOCOL_VERSION,
+        "version": env!("CARGO_PKG_VERSION"),
+    })
+}
+
+/// Every UI call goes straight into the core; there is no socket and no child process.
+#[tauri::command]
+fn core_call(method: String, params: Option<serde_json::Value>) -> Result<serde_json::Value, String> {
+    let req = hark_core::pipe::Request {
+        v: hark_core::pipe::PROTOCOL_VERSION,
+        id: CORE_SEQ.fetch_add(1, Ordering::SeqCst),
+        method,
+        params: params.unwrap_or(serde_json::Value::Null),
+    };
+    let res = hark_core::pipe::dispatch(&req);
+    if res.ok {
+        Ok(res.result.unwrap_or(serde_json::Value::Null))
+    } else {
+        Err(res.error.unwrap_or_else(|| "core call failed".to_string()))
+    }
 }
 
 #[tauri::command]
@@ -398,7 +259,6 @@ pub fn run() {
         }
     }
     let app = tauri::Builder::default()
-        .manage(BackendChild(Mutex::new(None)))
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
             show_main_window,
@@ -415,44 +275,12 @@ pub fn run() {
             set_always_on_top,
             set_stealth_mode,
             get_stealth_mode,
-            get_native_token,
+            core_status,
+            core_call,
             get_desktop_runtime,
             get_system_audio_info
         ])
         .setup(|app| {
-            let child = spawn_backend();
-            if let Ok(mut guard) = app.state::<BackendChild>().0.lock() {
-                *guard = child;
-            }
-
-            if let Some(lasso) = app.get_webview_window("lasso") {
-                let _ = lasso.set_ignore_cursor_events(true);
-            }
-
-            // Silent backend watchdog: revive local engine if it exits unexpectedly
-            let app_handle_wd = app.handle().clone();
-            std::thread::spawn(move || loop {
-                std::thread::sleep(Duration::from_secs(5));
-                if SHUTTING_DOWN.load(Ordering::SeqCst) {
-                    break;
-                }
-                if is_backend_listening() {
-                    continue;
-                }
-                let backend_state = app_handle_wd.state::<BackendChild>();
-                let mut guard = match backend_state.0.lock() {
-                    Ok(g) => g,
-                    Err(poisoned) => poisoned.into_inner(),
-                };
-                let needs_restart = match guard.as_mut() {
-                    Some(c) => matches!(c.try_wait(), Ok(Some(_))),
-                    None => true,
-                };
-                if needs_restart && !SHUTTING_DOWN.load(Ordering::SeqCst) {
-                    *guard = spawn_backend();
-                }
-            });
-
             // Native global hotkeys (best-effort; never crash if another app owns a combo)
             let _ = app.global_shortcut().on_shortcut("Ctrl+Shift+H", |app, _shortcut, event| {
                 if event.state() == ShortcutState::Pressed {
@@ -511,8 +339,6 @@ pub fn run() {
                                 apply_stealth(app, next);
                             }
                             "quit" => {
-                                SHUTTING_DOWN.store(true, Ordering::SeqCst);
-                                stop_backend(&app.state::<BackendChild>());
                                 app.exit(0);
                             }
                             _ => {}
@@ -567,10 +393,23 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building HarkOS desktop app");
 
-    app.run(|app_handle, event| {
-        if let RunEvent::Exit = event {
-            SHUTTING_DOWN.store(true, Ordering::SeqCst);
-            stop_backend(&app_handle.state::<BackendChild>());
-        }
-    });
+    app.run(|_app_handle, _event| {});
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn core_ping_round_trips_in_process() {
+        let out = core_call("core.ping".to_string(), None).expect("ping");
+        assert_eq!(out["pong"], true);
+        assert_eq!(out["protocol"], hark_core::pipe::PROTOCOL_VERSION);
+    }
+
+    #[test]
+    fn unknown_core_method_is_an_error_not_a_default() {
+        let err = core_call("tool.call".to_string(), Some(serde_json::json!({}))).unwrap_err();
+        assert!(err.contains("unknown method"), "unexpected error: {err}");
+    }
 }

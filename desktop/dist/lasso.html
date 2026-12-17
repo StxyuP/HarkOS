@@ -179,7 +179,7 @@
     }
 
     try {
-      const es = new EventSource('http://127.0.0.1:7865/api/plugins/hark/stream');
+      const es = window.harkStream();
       es.onmessage = ev => {
         try {
           const d = JSON.parse(ev.data || '{}');
@@ -202,7 +202,7 @@
       const val = `${Math.round(Math.min(box.x1, box.x2))},${Math.round(Math.min(box.y1, box.y2))},${Math.round(Math.max(box.x1, box.x2))},${Math.round(Math.max(box.y1, box.y2))}`;
       setTimeout(async () => {
         try {
-          const res = await window.harkNativePost('http://127.0.0.1:7865/api/plugins/hark/tool', {
+          const res = await window.harkCore('tool.call', {
             name: 'act',
             args: { action: 'system', op: 'region_ocr', value: val }
           });

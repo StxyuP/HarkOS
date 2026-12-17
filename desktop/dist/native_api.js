@@ -1,41 +1,37 @@
-/* Shared native Tauri webview POST helper (injects per-launch X-Hark-Native-Token). */
+/* Shared bridge from the Tauri webviews to the in-process Rust core.
+   There is no socket, no port and no token: every call is an invoke into hark-core. */
 (() => {
-  let cachedToken = '';
-  let inflightToken = null;
+  const bridge = (window.__TAURI__ && window.__TAURI__.core && window.__TAURI__.core.invoke)
+    || (window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke)
+    || null;
 
-  async function getToken() {
-    if (cachedToken) return cachedToken;
-    const inv = window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke;
-    if (!inv) return '';
-    if (!inflightToken) {
-      inflightToken = Promise.resolve(inv('get_native_token'))
-        .then(tok => {
-          const val = typeof tok === 'string' ? tok.trim() : '';
-          if (val) cachedToken = val;
-          return val;
-        })
-        .catch(() => '')
-        .finally(() => { inflightToken = null; });
-    }
-    return inflightToken;
+  function asResponse(ok, payload) {
+    return { ok, status: ok ? 200 : 500, body: payload, json: async () => payload };
   }
 
-  window.harkNativePost = async function harkNativePost(url, payload, opts) {
-    const tok = await getToken();
-    const headers = { 'Content-Type': 'application/json' };
-    if (tok) headers['X-Hark-Native-Token'] = tok;
-    const timeoutMs = (opts && Number(opts.timeoutMs)) || 45000;
-    const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-    const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
+  // window.harkCore('core.ping', {}) -> Response-like { ok, status, json() }
+  window.harkCore = async function harkCore(method, params) {
+    if (!bridge) return asResponse(false, { ok: false, error: 'native shell unavailable' });
     try {
-      return await fetch(url, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify(payload === undefined ? {} : payload),
-        signal: ctrl ? ctrl.signal : undefined,
-      });
-    } finally {
-      if (timer) clearTimeout(timer);
+      const result = await bridge('core_call', { method, params: params === undefined ? {} : params });
+      return asResponse(true, result);
+    } catch (err) {
+      const text = String((err && err.message) || err || 'core call failed');
+      return asResponse(false, { ok: false, error: text });
     }
+  };
+
+  // window.harkStream() replaces EventSource: the shell dispatches 'hark:core-event'.
+  window.harkStream = function harkStream() {
+    let onmessage = null;
+    const handler = ev => {
+      if (onmessage) onmessage({ data: JSON.stringify((ev && ev.detail) || {}) });
+    };
+    window.addEventListener('hark:core-event', handler);
+    return {
+      set onmessage(fn) { onmessage = fn; },
+      get onmessage() { return onmessage; },
+      close() { window.removeEventListener('hark:core-event', handler); },
+    };
   };
 })();

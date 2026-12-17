@@ -89,7 +89,7 @@
         hidePill();
         setTimeout(async () => {
           try {
-            const res = await window.harkNativePost('http://127.0.0.1:7865/api/plugins/hark/tool', {
+            const res = await window.harkCore('tool.call', {
               name: 'act',
               args: { action: 'system', op: 'transform_selection', value: preset }
             });

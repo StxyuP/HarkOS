@@ -110,7 +110,6 @@
 
   <script src="native_api.js"></script>
   <script>
-    const API = 'http://127.0.0.1:7865/api/plugins/hark';
     const stage = document.getElementById('stage');
     const shell = document.getElementById('orbShell');
     const canvas = document.getElementById('orbCanvas');
@@ -389,7 +388,7 @@
       approvalBar.classList.remove('visible');
       if (!id) return setOrbState('idle', 0, '');
       try {
-        const r = await window.harkNativePost(`${API}/approvals/answer`, { approval_id: id, approve });
+        const r = await window.harkCore('approval.answer', { approval_id: id, approve });
         if (!r.ok) {
           setOrbState('error', 100, await readErr(r, 'Approval failed'));
           return;
@@ -422,7 +421,7 @@
       stage.classList.remove('radial-open');
       setOrbState('working', 45, 'Point & Ask…');
       try {
-        const r = await window.harkNativePost(`${API}/orb/point_ask`, {});
+        const r = await window.harkCore('orb.point_ask', {});
         if (r.ok) setOrbState('done', 100, 'จับพิกัดแล้ว · Captured');
         else setOrbState('error', 100, await readErr(r, 'Point & Ask error'));
       } catch (_) { setOrbState('error', 100, 'เชื่อมต่อไม่สำเร็จ · Offline'); }
@@ -431,7 +430,7 @@
       stage.classList.remove('radial-open');
       setOrbState('listening', 50, 'กำลังฟังเสียง PC…');
       try {
-        const r = await window.harkNativePost(`${API}/tool`, { name: 'act', args: { action: 'system', op: 'listen_audio', value: 10 } });
+        const r = await window.harkCore('tool.call', { name: 'act', args: { action: 'system', op: 'listen_audio', value: 10 } });
         if (r.ok) setOrbState('done', 100, 'สรุปเสียง PC แล้ว');
         else setOrbState('error', 100, await readErr(r, 'Audio unavailable'));
       } catch (_) { setOrbState('error', 100, 'เชื่อมต่อไม่สำเร็จ · Offline'); }
@@ -442,14 +441,14 @@
       if (!paths.length) return;
       setOrbState('working', 40, `กำลังอ่าน ${paths.length} ไฟล์…`);
       try {
-        const r = await window.harkNativePost(`${API}/orb/drop`, { paths });
+        const r = await window.harkCore('orb.drop', { paths });
         if (r.ok) setOrbState('done', 100, `รับไฟล์แล้ว (${paths.length})`);
         else setOrbState('error', 100, await readErr(r, 'Drop failed'));
       } catch (_) { setOrbState('error', 100, 'Drop error · Offline'); }
     });
 
     try {
-      const es = new EventSource(`${API}/stream`);
+      const es = window.harkStream();
       es.onmessage = ev => {
         try {
           const d = JSON.parse(ev.data || '{}');

@@ -138,7 +138,7 @@
     }
 
     try {
-      const es = new EventSource('http://127.0.0.1:7865/api/plugins/hark/stream');
+      const es = window.harkStream();
       es.onmessage = ev => {
         try {
           const data = JSON.parse(ev.data || '{}');
@@ -163,7 +163,7 @@
       setPhase('working', 'Running command…', q);
       sendBtn.disabled = true;
       try {
-        const res = await window.harkNativePost('http://127.0.0.1:7865/api/plugins/hark/quick', { text: q, fallback_open: true });
+        const res = await window.harkCore('quick.run', { text: q, fallback_open: true });
         const body = await res.json().catch(() => ({}));
         const label = body.parsed ? `${body.parsed.action}${body.parsed.op ? '.' + body.parsed.op : ''}` : 'Completed';
         if (res.ok && body.ok && !(body.result && body.result.error)) {
