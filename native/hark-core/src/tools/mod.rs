@@ -4,7 +4,18 @@
 //! native slice lands, its handler. Nothing else in the core names a tool.
 
 pub mod act;
+pub mod ask_web;
+pub mod browser;
+pub mod dictate;
+pub mod files;
 pub mod look;
+pub mod read_aloud;
+pub mod recall_memory;
+pub mod remember;
+pub mod screen;
+pub mod self_inspect;
+pub mod set_timer;
+pub mod shell;
 
 use serde_json::{json, Value};
 
@@ -15,9 +26,23 @@ pub trait Tool: Send + Sync {
     fn declaration(&self) -> Value;
 }
 
-/// Every registered tool, in catalog order (perceive → act → system → web → memory).
+/// Every registered tool, in catalog order (same order the Python catalog emits).
 pub fn all() -> Vec<Box<dyn Tool>> {
-    vec![Box::new(look::Look), Box::new(act::Act)]
+    vec![
+        Box::new(ask_web::AskWeb),
+        Box::new(read_aloud::ReadAloud),
+        Box::new(set_timer::SetTimer),
+        Box::new(files::Files),
+        Box::new(shell::Shell),
+        Box::new(act::Act),
+        Box::new(browser::Browser),
+        Box::new(screen::Screen),
+        Box::new(self_inspect::SelfInspect),
+        Box::new(recall_memory::RecallMemory),
+        Box::new(remember::Remember),
+        Box::new(dictate::Dictate),
+        Box::new(look::Look),
+    ]
 }
 
 /// The declarations the model sees, in catalog order.
@@ -34,6 +59,7 @@ pub fn catalog_chars() -> usize {
 }
 
 /// Helper for the `parameters` object every declaration carries.
+#[allow(dead_code)]
 pub fn parameters(properties: Value, required: &[&str]) -> Value {
     json!({
         "type": "OBJECT",

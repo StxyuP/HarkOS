@@ -1,11 +1,10 @@
-//! `look` — the perception funnel: see the screen or the clipboard image.
+//! `look` — See screen or clipboard image (mode=window|cursor|desktop|clipboard)
 //!
-//! Slice 1 of the Rust tool port: the declaration only (parity with the Python
-//! catalog). The native handler (UIA tree + region capture + observation id) lands
-//! behind the same `Tool` impl.
+//! Declaration generated from the Python catalog by scripts/gen_rust_tool_modules.py;
+//! keep the two byte-equal (scripts/rust_catalog_parity.py is the gate).
 
-use super::{parameters, Tool};
-use serde_json::{json, Value};
+use super::Tool;
+use serde_json::Value;
 
 pub struct Look;
 
@@ -15,18 +14,6 @@ impl Tool for Look {
     }
 
     fn declaration(&self) -> Value {
-        json!({
-            "name": "look",
-            "description": "See screen or clipboard image (mode=window|cursor|desktop|clipboard). Check screen(action='window') first if vision isn't needed.",
-            "parameters": parameters(
-                json!({
-                    "mode": {
-                        "type": "STRING",
-                        "enum": ["window", "cursor", "desktop", "clipboard"],
-                    }
-                }),
-                &[],
-            ),
-        })
+        serde_json::from_str(r#"{"name": "look", "description": "See screen or clipboard image (mode=window|cursor|desktop|clipboard). Check screen(action='window') first if vision isn't needed.", "parameters": {"type": "OBJECT", "properties": {"mode": {"type": "STRING", "enum": ["window", "cursor", "desktop", "clipboard"]}}, "required": []}}"#).expect("static declaration")
     }
 }

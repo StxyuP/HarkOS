@@ -29,14 +29,26 @@ LIVE_URL = (
 )
 
 
-def build_context():
+def rust_catalog() -> list[dict]:
+    """The declarations the Rust core ships (cargo run -- --emit-catalog)."""
+    import subprocess
+    out = subprocess.run(
+        ["cargo", "run", "--quiet", "--bin", "hark-core", "--", "--emit-catalog"],
+        cwd=str(ROOT / "native" / "hark-core"), capture_output=True, text=True, timeout=600,
+    )
+    if out.returncode != 0:
+        raise SystemExit("cargo --emit-catalog failed: " + out.stderr[-400:])
+    return json.loads(out.stdout[out.stdout.index("["):])
+
+
+def build_context(use_rust: bool = False):
     import hark_core
     import hark_tools
     from hark.core import prompts
 
     settings = {**hark_core.load_settings(), "browser_tools": True, "screen_look": True}
     catalog = hark_core.tool_catalog(settings)
-    decls = [item["declaration"] for item in catalog]
+    decls = rust_catalog() if use_rust else [item["declaration"] for item in catalog]
     policy = prompts.build_policy_text(
         settings, tool_catalog_fn=hark_core.tool_catalog, registry=hark_tools.REGISTRY
     )
@@ -189,7 +201,7 @@ def grade(case: dict, calls: list[dict]) -> dict:
 
 
 async def main_async(args) -> int:
-    decls, policy = build_context()
+    decls, policy = build_context(args.catalog == "rust")
     cases = load_cases(args.split, args.cases)
     if args.sample:
         import random as _r
@@ -310,6 +322,7 @@ def main() -> int:
     ap.add_argument("--seed", type=int, default=7)
     ap.add_argument("--verbose", action="store_true")
     ap.add_argument("--retries", type=int, default=2)
+    ap.add_argument("--catalog", choices=["python", "rust"], default="python")
     args = ap.parse_args()
     if not args.model:
         args.model = "gemini-4-live" if args.mode == "live" else "gemini-3.5-flash-lite"

@@ -5,10 +5,15 @@ use hark_core::tools;
 use serde_json::json;
 
 #[test]
-fn catalog_lists_look_first() {
-    let cat = tools::catalog();
-    assert!(!cat.is_empty());
-    assert_eq!(cat[0]["name"], "look");
+fn catalog_has_the_13_tools_in_catalog_order() {
+    let names: Vec<String> = tools::catalog().iter().map(|d| d["name"].as_str().unwrap().to_string()).collect();
+    assert_eq!(
+        names,
+        vec![
+            "ask_web", "read_aloud", "set_timer", "files", "shell", "act", "browser", "screen",
+            "self_inspect", "recall_memory", "remember", "dictate", "look"
+        ]
+    );
 }
 
 #[test]
@@ -31,5 +36,5 @@ fn look_declaration_matches_the_python_catalog() {
 #[test]
 fn catalog_chars_is_reported_and_small() {
     let chars = tools::catalog_chars();
-    assert!(chars > 100 && chars < 9_000, "catalog chars {chars}");
+    assert!(chars > 5_000 && chars < 9_000, "catalog chars {chars}");
 }
