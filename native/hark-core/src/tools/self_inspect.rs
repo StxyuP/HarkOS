@@ -5,8 +5,59 @@
 
 use super::Tool;
 use serde_json::Value;
+use std::path::PathBuf;
+
+pub const ALLOWED_CONFIGURE_KEYS: [&str; 11] = [
+    "primary_language",
+    "turn_detection",
+    "model",
+    "voice",
+    "persona",
+    "screen_look",
+    "deep_think_voice",
+    "visual_widgets_mode",
+    "project_root",
+    "voice_approval",
+    "browser_tools",
+];
 
 pub struct SelfInspect;
+
+/// `config.json` next to the rest of hark's state: $HARK_HOME, else the temp dir.
+fn settings_path() -> PathBuf {
+    let home = std::env::var("HARK_HOME")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| std::env::temp_dir().join("hark"));
+    home.join("config.json")
+}
+
+/// Apply one allowlisted setting to the JSON settings file, keeping every other key.
+fn configure_at(path: &std::path::Path, key: &str, value: &Value) -> Result<Value, String> {
+    if !ALLOWED_CONFIGURE_KEYS.contains(&key) {
+        return Ok(serde_json::json!({
+            "error": format!("Setting '{key}' cannot be changed via self_inspect (secrets and fs_access_mode are forbidden)."),
+            "allowed_keys": ALLOWED_CONFIGURE_KEYS,
+        }));
+    }
+    if value.is_null() {
+        return Err("value is required for self_inspect configure.".to_string());
+    }
+    let mut doc: Value = std::fs::read_to_string(path)
+        .ok()
+        .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+        .filter(|v: &Value| v.is_object())
+        .unwrap_or_else(|| serde_json::json!({}));
+    let obj = doc.as_object_mut().expect("object");
+    obj.insert(key.to_string(), value.clone());
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let body = serde_json::to_string_pretty(&doc).map_err(|e| e.to_string())?;
+    std::fs::write(path, body).map_err(|e| e.to_string())?;
+    Ok(serde_json::json!({ "status": "updated", "key": key, "value": value }))
+}
 
 impl Tool for SelfInspect {
     fn name(&self) -> &'static str {
@@ -23,15 +74,84 @@ impl Tool for SelfInspect {
 
     fn call(&self, args: &Value) -> Result<Value, String> {
         let action = args.get("action").and_then(|v| v.as_str()).unwrap_or("status");
-        if action != "status" {
-            return Err(format!("self_inspect {action}: handler not ported yet"));
+        match action {
+            "status" => Ok(serde_json::json!({
+                "status": "ok",
+                "core": "hark-core",
+                "protocol": 1,
+                "tools": super::all().len(),
+                "catalog_chars": super::catalog_chars(),
+            })),
+            "configure" => {
+                let key = args.get("key").and_then(|v| v.as_str()).unwrap_or("").trim();
+                if key.is_empty() {
+                    return Err("key is required for self_inspect configure.".to_string());
+                }
+                let value = args.get("value").cloned().unwrap_or(Value::Null);
+                configure_at(&settings_path(), key, &value)
+            }
+            other => Err(format!("self_inspect action must be 'status' or 'configure', got '{other}'")),
         }
-        Ok(serde_json::json!({
-            "status": "ok",
-            "core": "hark-core",
-            "protocol": 1,
-            "tools": super::all().len(),
-            "catalog_chars": super::catalog_chars(),
-        }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    // NOTE: std::env::temp_dir() is not writable for the test binary on this host
+    // (Access is denied), so scratch dirs live under the crate's target/.
+    fn tmp_dir(tag: &str) -> std::path::PathBuf {
+        let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("target")
+            .join("tmp")
+            .join(format!("hark-self-inspect-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("tmp dir");
+        dir
+    }
+
+    #[test]
+    fn configure_writes_only_the_allowlisted_key_and_keeps_the_rest() {
+        let dir = tmp_dir("ok");
+        let path = dir.join("config.json");
+        std::fs::write(&path, r#"{"primary_language":"th","voice":"mika"}"#).unwrap();
+
+        let out = configure_at(&path, "screen_look", &json!(true)).unwrap();
+        assert_eq!(out["status"], "updated");
+        assert_eq!(out["key"], "screen_look");
+
+        let saved: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(saved["screen_look"], json!(true));
+        assert_eq!(saved["primary_language"], json!("th"), "other keys survive");
+        assert_eq!(saved["voice"], json!("mika"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn configure_refuses_keys_outside_the_allowlist() {
+        let dir = tmp_dir("deny");
+        let path = dir.join("config.json");
+        let out = configure_at(&path, "fs_access_mode", &json!("full")).unwrap();
+        assert!(out["error"].as_str().unwrap().contains("cannot be changed"));
+        assert!(!path.exists(), "nothing written for a forbidden key");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn configure_requires_a_value() {
+        let dir = tmp_dir("novalue");
+        let path = dir.join("config.json");
+        assert!(configure_at(&path, "voice", &Value::Null).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn dispatch_routes_configure_through_call() {
+        let out = super::super::dispatch("self_inspect", &json!({"action": "configure"})).unwrap_err();
+        assert!(out.contains("key is required"), "{out}");
+        let bad = super::super::dispatch("self_inspect", &json!({"action": "bogus"})).unwrap_err();
+        assert!(bad.contains("status") && bad.contains("configure"), "{bad}");
     }
 }
