@@ -41,10 +41,40 @@ pub fn set_window_visible(
     Ok(next)
 }
 
+#[cfg(windows)]
+fn clear_dwm_border(win: &tauri::WebviewWindow) {
+    #[link(name = "dwmapi")]
+    extern "system" {
+        fn DwmSetWindowAttribute(
+            hwnd: isize,
+            dw_attribute: u32,
+            pv_attribute: *const std::ffi::c_void,
+            cb_attribute: u32,
+        ) -> i32;
+    }
+    const DWMWA_BORDER_COLOR: u32 = 34;
+    const DWMWA_COLOR_NONE: u32 = 0xFFFFFFFE;
+    if let Ok(hwnd) = win.hwnd() {
+        let color = DWMWA_COLOR_NONE;
+        unsafe {
+            let _ = DwmSetWindowAttribute(
+                hwnd.0 as isize,
+                DWMWA_BORDER_COLOR,
+                (&color as *const u32).cast(),
+                std::mem::size_of::<u32>() as u32,
+            );
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn clear_dwm_border(_win: &tauri::WebviewWindow) {}
+
 pub fn show_orb_bottom_right(app: &tauri::AppHandle) {
     if let Some(win) = app.get_webview_window("orb") {
         ORB_EXPANDED.store(false, Ordering::SeqCst);
         let _ = win.set_shadow(false);
+        clear_dwm_border(&win);
         let _ = win.set_size(LogicalSize::new(ORB_COMPACT_W, ORB_COMPACT_H));
         if let Ok(Some(mon)) = win.primary_monitor() {
             let pos = mon.position();

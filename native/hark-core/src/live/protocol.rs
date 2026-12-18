@@ -115,6 +115,15 @@ pub enum ServerEvent {
     GoAway { time_left: Option<String> },
 }
 
+/// Gemini 3+ / 4 / Live-1 models have 0/0 free-tier Search Grounding quota on BidiGenerateContent;
+/// sending `{"googleSearch": {}}` causes WebSocket close 1011 ("You exceeded your current quota").
+/// Matches Python `hark/core/prompts.py::_live_supports_search`.
+pub fn live_supports_search(model: &str) -> bool {
+    let m = model.trim().to_ascii_lowercase();
+    let m = m.strip_prefix("models/").unwrap_or(&m);
+    !(m.starts_with("gemini-3") || m.starts_with("gemini-4") || m.starts_with("gemini-live"))
+}
+
 /// Builds the `setup` JSON frame from `hark-core`'s live tool catalog and routing hints.
 pub fn build_setup_message(cfg: &LiveConfig) -> Value {
     let mut declarations = tools::catalog();
@@ -130,7 +139,7 @@ pub fn build_setup_message(cfg: &LiveConfig) -> Value {
     }
 
     let mut tool_list = vec![json!({"functionDeclarations": declarations})];
-    if cfg.google_search {
+    if cfg.google_search && live_supports_search(&cfg.model) {
         tool_list.push(json!({"googleSearch": {}}));
     }
 
@@ -178,7 +187,13 @@ pub fn build_setup_message(cfg: &LiveConfig) -> Value {
             "inputAudioTranscription": {},
             "outputAudioTranscription": {},
             "contextWindowCompression": {"slidingWindow": {}},
-            "sessionResumption": resumption
+            "sessionResumption": resumption,
+            "realtimeInputConfig": {
+                "automaticActivityDetection": {
+                    "endOfSpeechSensitivity": "END_SENSITIVITY_LOW",
+                    "silenceDurationMs": 900
+                }
+            }
         }
     })
 }
@@ -423,8 +438,12 @@ mod tests {
         let setup = &msg["setup"];
         assert!(setup["model"].as_str().unwrap().starts_with("models/"));
         assert_eq!(setup["sessionResumption"]["handle"], "handle-abc");
+        assert_eq!(setup["tools"].as_array().unwrap().len(), 1, "gemini-4-live must omit googleSearch on free tier");
         let decls = setup["tools"][0]["functionDeclarations"].as_array().unwrap();
         assert_eq!(decls.len(), 13);
+        assert!(live_supports_search("gemini-2.5-flash-native-audio-latest"));
+        assert!(!live_supports_search("gemini-4-live"));
+        assert!(!live_supports_search("gemini-live-1"));
 
         // Slow tools carry NON_BLOCKING; fast local tools stay blocking.
         let ask_web = decls.iter().find(|d| d["name"] == "ask_web").unwrap();

@@ -308,7 +308,10 @@ fn redact(text: &str) -> String {
 }
 
 fn post_gemini(url: &str, key: &str, payload: &Value, timeout_s: u64) -> Result<Value, (u16, String)> {
+    let tls = native_tls::TlsConnector::new()
+        .map_err(|e| (0, format!("TLS init error: {e}")))?;
     let agent = ureq::AgentBuilder::new()
+        .tls_connector(std::sync::Arc::new(tls))
         .timeout(Duration::from_secs(timeout_s.max(1)))
         .build();
     match agent
