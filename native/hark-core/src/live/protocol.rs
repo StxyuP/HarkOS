@@ -1,0 +1,523 @@
+//! Gemini Live (`BidiGenerateContent`) protocol framing, smart tool routing, and voice output shaping.
+
+use crate::audio::{base64_from_bytes, bytes_from_base64};
+use crate::policy::redact_secrets;
+use crate::tools;
+use serde_json::{json, Map, Value};
+
+/// Default Gemini Live WebSocket host and v1beta BidiGenerateContent path.
+pub const GEMINI_LIVE_HOST: &str = "generativelanguage.googleapis.com";
+pub const GEMINI_LIVE_PORT: u16 = 443;
+pub const GEMINI_LIVE_PATH: &str =
+    "/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent";
+
+/// Default character budget per long text field returned to the voice model.
+pub const DEFAULT_VOICE_FIELD_CAP: usize = 1200;
+
+/// Builds the WebSocket request path with the API key query parameter.
+pub fn live_ws_path(api_key: &str) -> String {
+    format!("{GEMINI_LIVE_PATH}?key={}", api_key.trim())
+}
+
+/// Session configuration for building the initial Gemini Live `setup` frame.
+#[derive(Debug, Clone)]
+pub struct LiveConfig {
+    pub model: String,
+    pub voice: String,
+    pub system_instruction: String,
+    pub resume_handle: Option<String>,
+    pub google_search: bool,
+    pub enable_non_blocking: bool,
+    pub active_window: Option<String>,
+}
+
+impl Default for LiveConfig {
+    fn default() -> Self {
+        Self {
+            model: "gemini-2.5-flash-native-audio-preview-12-2025".to_string(),
+            voice: "Aoede".to_string(),
+            system_instruction: String::new(),
+            resume_handle: None,
+            google_search: true,
+            enable_non_blocking: true,
+            active_window: None,
+        }
+    }
+}
+
+/// How Gemini Live should schedule speaking after a non-blocking tool finishes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResponseScheduling {
+    Interrupt,
+    WhenIdle,
+    Silent,
+}
+
+impl ResponseScheduling {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Interrupt => "INTERRUPT",
+            Self::WhenIdle => "WHEN_IDLE",
+            Self::Silent => "SILENT",
+        }
+    }
+}
+
+/// Returns true for tools that may take >50ms and should run NON_BLOCKING so voice never stalls.
+pub fn is_non_blocking_tool(name: &str) -> bool {
+    matches!(
+        name,
+        "ask_web" | "browser" | "shell" | "look" | "read_aloud" | "set_timer" | "act"
+    )
+}
+
+/// Picks the voice-friendly scheduling policy for a completed non-blocking tool call.
+pub fn default_scheduling(name: &str, is_error: bool) -> ResponseScheduling {
+    if is_error {
+        return ResponseScheduling::Interrupt;
+    }
+    match name {
+        "remember" | "dictate" => ResponseScheduling::Silent,
+        _ => ResponseScheduling::WhenIdle,
+    }
+}
+
+/// One tool execution result ready to be sent back in a `toolResponse` frame.
+#[derive(Debug, Clone)]
+pub struct ToolCallResult {
+    pub id: String,
+    pub name: String,
+    pub output: Value,
+    pub scheduling: Option<ResponseScheduling>,
+}
+
+/// One incoming tool call requested by Gemini Live.
+#[derive(Debug, Clone, PartialEq)]
+pub struct IncomingToolCall {
+    pub id: String,
+    pub name: String,
+    pub args: Value,
+}
+
+/// Typed events parsed from one Gemini Live server JSON message.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ServerEvent {
+    SetupComplete,
+    AudioChunk { pcm16_le: Vec<u8>, mime_type: String },
+    ModelText(String),
+    InputTranscript(String),
+    OutputTranscript(String),
+    Interrupted,
+    TurnComplete,
+    ToolCall(Vec<IncomingToolCall>),
+    ToolCallCancellation(Vec<String>),
+    SessionResumptionUpdate { handle: String, resumable: bool },
+    GoAway { time_left: Option<String> },
+}
+
+/// Builds the `setup` JSON frame from `hark-core`'s live tool catalog and routing hints.
+pub fn build_setup_message(cfg: &LiveConfig) -> Value {
+    let mut declarations = tools::catalog();
+    if cfg.enable_non_blocking {
+        for decl in &mut declarations {
+            let name = decl.get("name").and_then(|v| v.as_str()).unwrap_or("");
+            if is_non_blocking_tool(name) {
+                if let Some(obj) = decl.as_object_mut() {
+                    obj.insert("behavior".to_string(), json!("NON_BLOCKING"));
+                }
+            }
+        }
+    }
+
+    let mut tool_list = vec![json!({"functionDeclarations": declarations})];
+    if cfg.google_search {
+        tool_list.push(json!({"googleSearch": {}}));
+    }
+
+    let mut instruction_parts = Vec::new();
+    if !cfg.system_instruction.trim().is_empty() {
+        instruction_parts.push(cfg.system_instruction.trim().to_string());
+    }
+    instruction_parts.push(tools::policy_text());
+    instruction_parts.push(
+        "Voice rules: keep spoken replies concise and natural; do not read raw JSON, paths, or hashes aloud."
+            .to_string(),
+    );
+    if let Some(win) = cfg.active_window.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        instruction_parts.push(format!("[Active window: {win}]"));
+    }
+
+    let model_name = if cfg.model.starts_with("models/") {
+        cfg.model.clone()
+    } else {
+        format!("models/{}", cfg.model)
+    };
+
+    let resumption = match cfg.resume_handle.as_deref().filter(|s| !s.trim().is_empty()) {
+        Some(h) => json!({"handle": h}),
+        None => json!({}),
+    };
+
+    json!({
+        "setup": {
+            "model": model_name,
+            "generationConfig": {
+                "responseModalities": ["AUDIO"],
+                "speechConfig": {
+                    "voiceConfig": {
+                        "prebuiltVoiceConfig": {
+                            "voiceName": cfg.voice
+                        }
+                    }
+                }
+            },
+            "systemInstruction": {
+                "parts": [{"text": instruction_parts.join("\n\n")}]
+            },
+            "tools": tool_list,
+            "inputAudioTranscription": {},
+            "outputAudioTranscription": {},
+            "contextWindowCompression": {"slidingWindow": {}},
+            "sessionResumption": resumption
+        }
+    })
+}
+
+/// Builds a `realtimeInput` frame carrying raw PCM16 little-endian microphone bytes.
+pub fn build_audio_chunk_message(pcm16_le: &[u8], sample_rate: u32) -> Value {
+    json!({
+        "realtimeInput": {
+            "mediaChunks": [{
+                "mimeType": format!("audio/pcm;rate={sample_rate}"),
+                "data": base64_from_bytes(pcm16_le)
+            }]
+        }
+    })
+}
+
+/// Builds a `realtimeInput` frame carrying a JPEG screen/camera frame for native multimodal vision.
+pub fn build_image_frame_message(jpeg_bytes: &[u8]) -> Value {
+    json!({
+        "realtimeInput": {
+            "mediaChunks": [{
+                "mimeType": "image/jpeg",
+                "data": base64_from_bytes(jpeg_bytes)
+            }]
+        }
+    })
+}
+
+/// Builds a silent `clientContent` context update (`turnComplete: false`) for active-window tracking.
+pub fn build_ambient_context_message(window_title: &str) -> Value {
+    json!({
+        "clientContent": {
+            "turns": [{
+                "role": "user",
+                "parts": [{"text": format!("[Active window changed: {}]", window_title.trim())}]
+            }],
+            "turnComplete": false
+        }
+    })
+}
+
+/// Shapes a tool result for voice delivery: strips binary blobs, redacts secrets, caps long text.
+pub fn shape_tool_output_for_voice(val: &Value, max_chars: usize) -> Value {
+    const BINARY_KEYS: &[&str] = &[
+        "image_base64",
+        "png_base64",
+        "jpeg_base64",
+        "audio_base64",
+        "raw_html",
+    ];
+    match val {
+        Value::String(s) => {
+            let clean = redact_secrets(s);
+            let char_count = clean.chars().count();
+            if char_count > max_chars {
+                let head: String = clean.chars().take(max_chars).collect();
+                Value::String(format!("{head}... (truncated for voice; {char_count} chars)"))
+            } else {
+                Value::String(clean)
+            }
+        }
+        Value::Array(items) => Value::Array(
+            items
+                .iter()
+                .take(40)
+                .map(|v| shape_tool_output_for_voice(v, max_chars))
+                .collect(),
+        ),
+        Value::Object(map) => {
+            let mut out = Map::with_capacity(map.len());
+            for (k, v) in map {
+                if BINARY_KEYS.contains(&k.as_str()) {
+                    out.insert(k.clone(), json!("[omitted binary payload]"));
+                    continue;
+                }
+                out.insert(k.clone(), shape_tool_output_for_voice(v, max_chars));
+            }
+            Value::Object(out)
+        }
+        other => other.clone(),
+    }
+}
+
+/// Builds a `toolResponse` frame with voice-shaped outputs and optional non-blocking scheduling.
+pub fn build_tool_response_message(results: &[ToolCallResult]) -> Value {
+    let responses: Vec<Value> = results
+        .iter()
+        .map(|r| {
+            let shaped = shape_tool_output_for_voice(&r.output, DEFAULT_VOICE_FIELD_CAP);
+            let mut entry = json!({
+                "id": r.id,
+                "name": r.name,
+                "response": shaped,
+            });
+            if let Some(sched) = r.scheduling {
+                if let Some(obj) = entry.as_object_mut() {
+                    obj.insert("scheduling".to_string(), json!(sched.as_str()));
+                }
+            }
+            entry
+        })
+        .collect();
+    json!({
+        "toolResponse": {
+            "functionResponses": responses
+        }
+    })
+}
+
+/// Parses one JSON message from Gemini Live into zero or more typed `ServerEvent`s.
+pub fn parse_server_message(raw: &str) -> Result<Vec<ServerEvent>, String> {
+    let root: Value = serde_json::from_str(raw).map_err(|e| format!("invalid live JSON: {e}"))?;
+    let mut events = Vec::new();
+
+    if root.get("setupComplete").is_some() {
+        events.push(ServerEvent::SetupComplete);
+    }
+
+    if let Some(sc) = root.get("serverContent") {
+        if sc.get("interrupted").and_then(|v| v.as_bool()).unwrap_or(false) {
+            events.push(ServerEvent::Interrupted);
+        }
+        if let Some(parts) = sc
+            .get("modelTurn")
+            .and_then(|mt| mt.get("parts"))
+            .and_then(|p| p.as_array())
+        {
+            for part in parts {
+                if let Some(text) = part.get("text").and_then(|v| v.as_str()) {
+                    if !text.is_empty() {
+                        events.push(ServerEvent::ModelText(text.to_string()));
+                    }
+                }
+                if let Some(inline) = part.get("inlineData") {
+                    let mime = inline
+                        .get("mimeType")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    if let Some(b64) = inline.get("data").and_then(|v| v.as_str()) {
+                        if mime.starts_with("audio/") && !b64.is_empty() {
+                            if let Ok(bytes) = bytes_from_base64(b64) {
+                                events.push(ServerEvent::AudioChunk {
+                                    pcm16_le: bytes,
+                                    mime_type: mime,
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(txt) = sc
+            .get("inputTranscription")
+            .and_then(|t| t.get("text"))
+            .and_then(|v| v.as_str())
+        {
+            if !txt.is_empty() {
+                events.push(ServerEvent::InputTranscript(txt.to_string()));
+            }
+        }
+        if let Some(txt) = sc
+            .get("outputTranscription")
+            .and_then(|t| t.get("text"))
+            .and_then(|v| v.as_str())
+        {
+            if !txt.is_empty() {
+                events.push(ServerEvent::OutputTranscript(txt.to_string()));
+            }
+        }
+        if sc.get("turnComplete").and_then(|v| v.as_bool()).unwrap_or(false) {
+            events.push(ServerEvent::TurnComplete);
+        }
+    }
+
+    if let Some(calls) = root
+        .get("toolCall")
+        .and_then(|tc| tc.get("functionCalls"))
+        .and_then(|fc| fc.as_array())
+    {
+        let mut parsed = Vec::with_capacity(calls.len());
+        for c in calls {
+            let id = c.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let name = c.get("name").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let args = c.get("args").cloned().unwrap_or_else(|| json!({}));
+            if !name.is_empty() {
+                parsed.push(IncomingToolCall { id, name, args });
+            }
+        }
+        if !parsed.is_empty() {
+            events.push(ServerEvent::ToolCall(parsed));
+        }
+    }
+
+    if let Some(ids) = root
+        .get("toolCallCancellation")
+        .and_then(|tc| tc.get("ids"))
+        .and_then(|arr| arr.as_array())
+    {
+        let cancelled: Vec<String> = ids
+            .iter()
+            .filter_map(|v| v.as_str().map(str::to_string))
+            .collect();
+        if !cancelled.is_empty() {
+            events.push(ServerEvent::ToolCallCancellation(cancelled));
+        }
+    }
+
+    if let Some(res) = root.get("sessionResumptionUpdate") {
+        let handle = res
+            .get("newHandle")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        let resumable = res.get("resumable").and_then(|v| v.as_bool()).unwrap_or(false);
+        if !handle.is_empty() {
+            events.push(ServerEvent::SessionResumptionUpdate { handle, resumable });
+        }
+    }
+
+    if let Some(ga) = root.get("goAway") {
+        let time_left = ga.get("timeLeft").and_then(|v| v.as_str()).map(str::to_string);
+        events.push(ServerEvent::GoAway { time_left });
+    }
+
+    Ok(events)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn setup_message_includes_all_13_tools_non_blocking_tags_and_policy_hints() {
+        let cfg = LiveConfig {
+            system_instruction: "You are Hark.".to_string(),
+            resume_handle: Some("handle-abc".to_string()),
+            active_window: Some("VS Code - hark".to_string()),
+            ..LiveConfig::default()
+        };
+        let msg = build_setup_message(&cfg);
+        let setup = &msg["setup"];
+        assert!(setup["model"].as_str().unwrap().starts_with("models/"));
+        assert_eq!(setup["sessionResumption"]["handle"], "handle-abc");
+        let decls = setup["tools"][0]["functionDeclarations"].as_array().unwrap();
+        assert_eq!(decls.len(), 13);
+
+        // Slow tools carry NON_BLOCKING; fast local tools stay blocking.
+        let ask_web = decls.iter().find(|d| d["name"] == "ask_web").unwrap();
+        assert_eq!(ask_web["behavior"], "NON_BLOCKING");
+        let screen = decls.iter().find(|d| d["name"] == "screen").unwrap();
+        assert!(screen.get("behavior").is_none());
+
+        let sys_text = setup["systemInstruction"]["parts"][0]["text"].as_str().unwrap();
+        assert!(sys_text.contains("Active tools"));
+        assert!(sys_text.contains("[Active window: VS Code - hark]"));
+    }
+
+    #[test]
+    fn shape_tool_output_strips_binary_redacts_secrets_and_caps_long_strings() {
+        let raw = json!({
+            "status": "ok",
+            "image_base64": "AAAA",
+            "stdout": format!("token=AIzaSyAbcdefghijklmno12345 {}", "x".repeat(200)),
+        });
+        let shaped = shape_tool_output_for_voice(&raw, 60);
+        assert_eq!(shaped["image_base64"], "[omitted binary payload]");
+        let out = shaped["stdout"].as_str().unwrap();
+        assert!(!out.contains("AIzaSyAbcdefghijklmno12345"), "secret leaked: {out}");
+        assert!(out.contains("truncated for voice"), "{out}");
+    }
+
+    #[test]
+    fn parse_server_message_handles_audio_barge_in_tools_cancellation_and_resumption() {
+        let audio_b64 = base64_from_bytes(&[1, 2, 3, 4]);
+        let raw = json!({
+            "setupComplete": {},
+            "serverContent": {
+                "interrupted": true,
+                "turnComplete": true,
+                "inputTranscription": {"text": "สวัสดี"},
+                "outputTranscription": {"text": "ครับพี่โชค"},
+                "modelTurn": {
+                    "parts": [
+                        {"inlineData": {"mimeType": "audio/pcm;rate=24000", "data": audio_b64}}
+                    ]
+                }
+            },
+            "toolCall": {
+                "functionCalls": [{"id": "c1", "name": "screen", "args": {"action": "window"}}]
+            },
+            "toolCallCancellation": {"ids": ["c0"]},
+            "sessionResumptionUpdate": {"newHandle": "h-next", "resumable": true},
+            "goAway": {"timeLeft": "30s"}
+        })
+        .to_string();
+
+        let events = parse_server_message(&raw).expect("parse");
+        assert!(events.contains(&ServerEvent::SetupComplete));
+        assert!(events.contains(&ServerEvent::Interrupted));
+        assert!(events.contains(&ServerEvent::TurnComplete));
+        assert!(events.contains(&ServerEvent::InputTranscript("สวัสดี".to_string())));
+        assert!(events.contains(&ServerEvent::OutputTranscript("ครับพี่โชค".to_string())));
+        assert!(events.contains(&ServerEvent::AudioChunk {
+            pcm16_le: vec![1, 2, 3, 4],
+            mime_type: "audio/pcm;rate=24000".to_string(),
+        }));
+        assert!(events.contains(&ServerEvent::ToolCall(vec![IncomingToolCall {
+            id: "c1".to_string(),
+            name: "screen".to_string(),
+            args: json!({"action": "window"}),
+        }])));
+        assert!(events.contains(&ServerEvent::ToolCallCancellation(vec!["c0".to_string()])));
+        assert!(events.contains(&ServerEvent::SessionResumptionUpdate {
+            handle: "h-next".to_string(),
+            resumable: true,
+        }));
+        assert!(events.contains(&ServerEvent::GoAway {
+            time_left: Some("30s".to_string()),
+        }));
+    }
+
+    #[test]
+    fn tool_response_and_ambient_context_match_live_schema() {
+        let resp = build_tool_response_message(&[ToolCallResult {
+            id: "c1".to_string(),
+            name: "ask_web".to_string(),
+            output: json!({"answer": "ok"}),
+            scheduling: Some(default_scheduling("ask_web", false)),
+        }]);
+        assert_eq!(resp["toolResponse"]["functionResponses"][0]["scheduling"], "WHEN_IDLE");
+        assert_eq!(default_scheduling("ask_web", true), ResponseScheduling::Interrupt);
+        assert_eq!(default_scheduling("remember", false), ResponseScheduling::Silent);
+
+        let ctx = build_ambient_context_message("Chrome - GitHub");
+        assert_eq!(ctx["clientContent"]["turnComplete"], false);
+        assert!(ctx["clientContent"]["turns"][0]["parts"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("Chrome - GitHub"));
+    }
+}

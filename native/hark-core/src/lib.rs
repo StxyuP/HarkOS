@@ -7,6 +7,8 @@ pub mod callstate;
 #[cfg(feature = "json-support")]
 pub mod contracts;
 #[cfg(feature = "json-support")]
+pub mod live;
+#[cfg(feature = "json-support")]
 pub mod tools;
 pub mod registry;
 pub mod orb;
