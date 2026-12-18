@@ -9,6 +9,8 @@ pub mod contracts;
 pub mod tools;
 pub mod registry;
 pub mod orb;
+#[cfg(feature = "json-support")]
+pub mod receipt;
 #[cfg(all(windows, feature = "pipe"))]
 pub mod pipe;
 pub mod secrets;

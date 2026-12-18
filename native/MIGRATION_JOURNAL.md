@@ -254,3 +254,43 @@ Gates: `cargo test` → 328 passed, 18 ignored, 0 failed; `cargo test --lib` in
 `desktop/src-tauri` → 3/3; `python scripts/handler_parity.py` → 29/29;
 `python scripts/rust_catalog_parity.py` → 13/13; `python -m pytest tests/ -q` →
 510 passed, 110 skipped.
+
+## Phase 5 — approval retired, receipts + undo instead (2026-12-18)
+
+Approval was dead on the native path (`approval.answer` never existed in
+`pipe.rs`, no approval event ever reached `orb.html`), so it was retired rather
+than repaired: the orb's approval bar, `showApproval`/`answerApproval` and the
+`approval` palette entry were removed from `desktop/dist/orb.html`. The Python
+`hark/core/approvals.py` and `native/hark-core/src/registry.rs` stay untouched as
+legacy until the Python backend retires.
+
+Replacement — **hard-wall + receipt + undo**:
+
+- `native/hark-core/src/receipt.rs` (new): append-only `actions.jsonl` journal
+  (`%LOCALAPPDATA%/HarkOS/actions.jsonl`, overridable via `HARK_RECEIPT_JOURNAL`
+  or per-thread `receipt::with_journal`). Builds one entry per successful
+  mutating call (files write/undo/mkdir/move, shell mutating+ok, act notable
+  actions, browser fill/click/type/press/select/check/upload/drag/close_tab,
+  self_inspect configure, remember). Never stores typed text, field values, or
+  file bodies — only paths, sizes, digests, backups and a redacted shell command
+  (`AIza…`, `sk-…`, `ghp_…`, `Bearer …`, `token=…` masked).
+- `pipe.rs`: `tool.call` attaches `_receipt` to the result when a receipt was
+  written; new `receipt.recent {limit?}` method returns the journal path and the
+  newest entries (oldest-first).
+- `desktop/src-tauri/src/lib.rs`: `core_call` (now a thin wrapper over
+  `core_call_inner`) evals a `hark:core-event` with the receipt line into the
+  `orb` window, which already renders it in the pill.
+- `tools/files.rs`: `fs_undo` falls back to the journal when no `.bak-*` exists —
+  a recorded `move` moves the file back (refusing if the source path is occupied),
+  a recorded `mkdir` removes the directory only when still empty
+  (`code: not_empty` otherwise). Existing write/edit backup undo is unchanged.
+
+Gates: `cargo test` (native/hark-core) → 408 passed, 18 ignored, 0 failed
+(202 lib + 7 pipe + rest); `cargo test` in `desktop/src-tauri` → 3/3;
+`python scripts/handler_parity.py` → 29/29; `python scripts/rust_catalog_parity.py`
+→ 13/13; `python -m pytest tests/ -q` → 510 passed, 110 skipped;
+`rg "approval\.answer|approvalBar|apApprove|pendingApprovalId" desktop/dist`
+→ no hits.
+
+Not done yet (waiting on พี่โชค): Phase 4 hard-wall consolidation (single
+`policy.rs` secret/deny source, catastrophic shell deny list).

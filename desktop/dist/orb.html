@@ -68,20 +68,6 @@
       opacity: 0; pointer-events: none; transition: opacity 0.2s ease; z-index: 6;
     }
     .pill-bar.visible { opacity: 1; }
-
-    .approval-bar {
-      position: absolute; bottom: 6px; left: 50%; transform: translateX(-50%);
-      background: var(--glass); backdrop-filter: blur(18px);
-      border: 1px solid rgba(242, 159, 61, 0.48); border-radius: 12px;
-      padding: 7px 10px; display: none; flex-direction: column; align-items: center; gap: 6px;
-      box-shadow: 0 14px 32px rgba(0, 0, 0, 0.65); z-index: 7; min-width: 204px;
-    }
-    .approval-bar.visible { display: flex; }
-    .approval-title { font-size: 11px; color: var(--amber); font-weight: 600; max-width: 210px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .approval-btns { display: flex; gap: 6px; }
-    .ap-btn { border: none; border-radius: 7px; padding: 4px 12px; font-size: 11px; font-weight: 600; cursor: pointer; }
-    .ap-ok { background: var(--emerald); color: #091B12; }
-    .ap-no { background: rgba(241, 106, 106, 0.2); color: var(--rose); border: 1px solid rgba(241, 106, 106, 0.35); }
   </style>
 </head>
 <body>
@@ -98,14 +84,6 @@
     </div>
 
     <div class="pill-bar" id="pillBar">Ready</div>
-
-    <div class="approval-bar" id="approvalBar">
-      <div class="approval-title" id="approvalTitle">Confirm action?</div>
-      <div class="approval-btns">
-        <button type="button" class="ap-btn ap-ok" id="apApprove">✓ อนุมัติ</button>
-        <button type="button" class="ap-btn ap-no" id="apReject">× ยกเลิก</button>
-      </div>
-    </div>
   </div>
 
   <script src="native_api.js"></script>
@@ -115,8 +93,6 @@
     const canvas = document.getElementById('orbCanvas');
     const ctx = canvas.getContext('2d', { alpha: true });
     const pillBar = document.getElementById('pillBar');
-    const approvalBar = document.getElementById('approvalBar');
-    const approvalTitle = document.getElementById('approvalTitle');
     const invoke = (cmd, args = {}) => window.__TAURI_INTERNALS__?.invoke(cmd, args).catch(() => {});
 
     // ── Zero-GC 3D Fibonacci Particle Solar Eclipse Engine ──────────────────
@@ -143,7 +119,6 @@
       idle:      { main: [242, 159, 61],  hi: [255, 218, 150], rim: [255, 118, 52]  },
       listening: { main: [255, 184, 77],  hi: [255, 236, 185], rim: [242, 130, 50]  },
       working:   { main: [77, 166, 255],  hi: [255, 214, 140], rim: [58, 130, 246]  },
-      approval:  { main: [242, 159, 61],  hi: [255, 226, 148], rim: [255, 107, 53]  },
       done:      { main: [61, 214, 140],  hi: [185, 255, 220], rim: [32, 185, 115]  },
       error:     { main: [241, 106, 106], hi: [255, 190, 190], rim: [215, 65, 65]   },
     };
@@ -341,7 +316,7 @@
     stage.addEventListener('mouseleave', () => { hovered = false; ptrX = 0; ptrY = 0; });
 
     // ── Interactive Companion Controls ───────────────────────────────────────
-    let idleTimer = null, pendingApprovalId = null;
+    let idleTimer = null;
     function wake() {
       stage.classList.remove('is-dim');
       clearTimeout(idleTimer);
@@ -365,14 +340,6 @@
       }
     }
 
-    function showApproval(id, label) {
-      pendingApprovalId = id;
-      approvalTitle.textContent = label || 'Confirm action?';
-      approvalBar.classList.add('visible');
-      pillBar.classList.remove('visible');
-      setOrbState('approval', 100, '');
-    }
-
     async function readErr(res, fallback) {
       try {
         const body = await res.json();
@@ -382,25 +349,6 @@
       }
     }
 
-    async function answerApproval(approve) {
-      const id = pendingApprovalId;
-      pendingApprovalId = null;
-      approvalBar.classList.remove('visible');
-      if (!id) return setOrbState('idle', 0, '');
-      try {
-        const r = await window.harkCore('approval.answer', { approval_id: id, approve });
-        if (!r.ok) {
-          setOrbState('error', 100, await readErr(r, 'Approval failed'));
-          return;
-        }
-        setOrbState(approve ? 'done' : 'idle', approve ? 100 : 0, approve ? 'อนุมัติแล้ว · Approved' : 'ยกเลิกแล้ว');
-      } catch (_) {
-        setOrbState('error', 100, 'เชื่อมต่อไม่สำเร็จ · Offline');
-      }
-    }
-
-    document.getElementById('apApprove').addEventListener('click', () => answerApproval(true));
-    document.getElementById('apReject').addEventListener('click', () => answerApproval(false));
     shell.addEventListener('click', () => { triggerShock(); wake(); ensureLoop(); });
     shell.addEventListener('contextmenu', e => { e.preventDefault(); wake(); stage.classList.toggle('radial-open'); });
     shell.addEventListener('dblclick', () => stage.classList.toggle('radial-open'));
@@ -408,8 +356,6 @@
       if (e.key !== 'Escape') return;
       if (stage.classList.contains('radial-open')) {
         stage.classList.remove('radial-open');
-      } else if (approvalBar.classList.contains('visible')) {
-        answerApproval(false);
       } else {
         invoke('toggle_native_orb', { enabled: false });
       }
@@ -452,7 +398,6 @@
       es.onmessage = ev => {
         try {
           const d = JSON.parse(ev.data || '{}');
-          if (d.approval_id) { showApproval(d.approval_id, d.detail || d.step || 'Confirm action'); return; }
           if (d.step || d.detail) {
             const st = String(d.status || 'working').toLowerCase();
             setOrbState(st, d.pct ?? (st === 'done' ? 100 : 55), d.detail || d.step);
@@ -461,7 +406,7 @@
       };
     } catch (_) {}
 
-    window.__orbDemo = { setOrbState, showApproval, triggerShock, openRadial: () => stage.classList.add('radial-open') };
+    window.__orbDemo = { setOrbState, triggerShock, openRadial: () => stage.classList.add('radial-open') };
     wake();
     ensureLoop();
   </script>

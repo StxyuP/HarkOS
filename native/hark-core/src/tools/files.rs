@@ -1757,7 +1757,7 @@ fn fs_undo(path: &str) -> Value {
     backups.sort_by_key(sort_key);
     let newest = match backups.pop() {
         Some(b) => b,
-        None => return json!({"error": format!("No backup found for {path}.")}),
+        None => return fs_undo_from_journal(path, &target),
     };
     let newest_name = file_name_of(&newest);
     let restored: Result<(), String> = (|| {
@@ -1786,6 +1786,70 @@ fn fs_undo(path: &str) -> Value {
         "path": target.to_string_lossy(),
         "from": newest_name,
     })
+}
+
+/// Undo for actions that leave no `.bak-*` file: a recorded `move` is moved
+/// back, a recorded `mkdir` is removed only when still empty.
+fn fs_undo_from_journal(raw_path: &str, target: &Path) -> Value {
+    let journal = crate::receipt::journal_path();
+    let target_str = target.to_string_lossy().to_string();
+
+    if let Some(entry) = crate::receipt::last_matching(&journal, "files", "move", &target_str) {
+        let Some(from) = entry.get("from").and_then(|v| v.as_str()) else {
+            return json!({"error": format!("Undo record for {raw_path} has no source path.")});
+        };
+        let src = PathBuf::from(from);
+        if !target.exists() {
+            return json!({"error": format!("Nothing to undo: {raw_path} no longer exists at the recorded destination.")});
+        }
+        if src.exists() {
+            return json!({"error": format!("Cannot move back: source path already exists: {from}")});
+        }
+        if let Some(parent) = src.parent() {
+            if !parent.as_os_str().is_empty() {
+                if let Err(e) = fs::create_dir_all(parent) {
+                    return json!({"error": format!("Could not move back: {e}")});
+                }
+            }
+        }
+        if let Err(e) = fs::rename(target, &src) {
+            return json!({"error": format!("Could not move back: {e}")});
+        }
+        return json!({
+            "status": "restored",
+            "kind": "move",
+            "path": src.to_string_lossy(),
+            "from": target_str,
+        });
+    }
+
+    if let Some(_entry) = crate::receipt::last_matching(&journal, "files", "mkdir", &target_str) {
+        if !target.exists() {
+            return json!({"error": format!("Nothing to undo: directory is already gone: {raw_path}")});
+        }
+        if !target.is_dir() {
+            return json!({"error": format!("Cannot undo mkdir: not a directory: {raw_path}")});
+        }
+        let empty = fs::read_dir(target)
+            .map(|mut rd| rd.next().is_none())
+            .unwrap_or(false);
+        if !empty {
+            return json!({
+                "error": format!("Directory is not empty — not removed: {raw_path}"),
+                "code": "not_empty",
+            });
+        }
+        if let Err(e) = fs::remove_dir(target) {
+            return json!({"error": format!("Could not remove directory: {e}")});
+        }
+        return json!({
+            "status": "removed",
+            "kind": "mkdir",
+            "path": target_str,
+        });
+    }
+
+    json!({"error": format!("No backup found for {raw_path}.")})
 }
 
 // ---------------------------------------------------------------------------
@@ -2239,6 +2303,60 @@ mod tests {
             "{over_file}"
         );
 
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn undo_uses_receipt_journal_for_move_and_mkdir() {
+        let root = make_temp("undo_journal");
+        let journal = make_temp("journal").join("actions.jsonl");
+        crate::receipt::with_journal(journal, || {
+            // move -> undo moves the file back where it came from
+            write(&root, "a.txt", "payload\n");
+            let src = root.join("a.txt").to_string_lossy().to_string();
+            let dst = root.join("moved").join("b.txt").to_string_lossy().to_string();
+            let moved = super::super::dispatch("files", &json!({"action":"move","path":src,"dst":dst})).unwrap();
+            assert_eq!(moved["status"], "moved", "{moved}");
+            let entry = crate::receipt::record(
+                "files",
+                &json!({"action":"move","path":src,"dst":dst}),
+                &moved,
+            )
+            .expect("move receipt");
+            assert_eq!(entry["undo"], format!("files undo path={dst}"));
+
+            let undone = super::super::dispatch("files", &json!({"action":"undo","path":dst})).unwrap();
+            assert_eq!(undone["status"], "restored", "{undone}");
+            assert_eq!(undone["kind"], "move");
+            assert!(root.join("a.txt").is_file());
+            assert!(!root.join("moved").join("b.txt").exists());
+
+            // undo twice -> nothing left to undo
+            let again = super::super::dispatch("files", &json!({"action":"undo","path":dst})).unwrap();
+            assert!(again["error"].as_str().unwrap().contains("Nothing to undo"), "{again}");
+
+            // mkdir -> undo removes an empty directory
+            let dir = root.join("newdir");
+            let dir_s = dir.to_string_lossy().to_string();
+            let made = super::super::dispatch("files", &json!({"action":"mkdir","path":dir_s})).unwrap();
+            assert_eq!(made["status"], "created", "{made}");
+            crate::receipt::record("files", &json!({"action":"mkdir","path":dir_s}), &made)
+                .expect("mkdir receipt");
+            let removed = super::super::dispatch("files", &json!({"action":"undo","path":dir_s})).unwrap();
+            assert_eq!(removed["status"], "removed", "{removed}");
+            assert!(!dir.exists());
+
+            // non-empty mkdir is refused, and the folder stays put
+            let full = root.join("full");
+            let full_s = full.to_string_lossy().to_string();
+            let made_full = super::super::dispatch("files", &json!({"action":"mkdir","path":full_s})).unwrap();
+            write(&full, "keep.txt", "x\n");
+            crate::receipt::record("files", &json!({"action":"mkdir","path":full_s}), &made_full)
+                .expect("mkdir receipt");
+            let refused = super::super::dispatch("files", &json!({"action":"undo","path":full_s})).unwrap();
+            assert_eq!(refused["code"], "not_empty", "{refused}");
+            assert!(full.join("keep.txt").is_file());
+        });
         let _ = fs::remove_dir_all(&root);
     }
 

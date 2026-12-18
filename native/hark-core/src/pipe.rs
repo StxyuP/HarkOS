@@ -119,9 +119,30 @@ pub fn dispatch(req: &Request) -> Response {
             }
             let args = req.params.get("args").cloned().unwrap_or_else(|| serde_json::json!({}));
             match crate::tools::dispatch(name.trim(), &args) {
-                Ok(result) => Response::ok(req.id, result),
+                Ok(mut result) => {
+                    if let Some(entry) = crate::receipt::record(name.trim(), &args, &result) {
+                        if let Some(obj) = result.as_object_mut() {
+                            obj.insert("_receipt".to_string(), entry);
+                        }
+                    }
+                    Response::ok(req.id, result)
+                }
                 Err(e) => Response::err(req.id, e),
             }
+        }
+        "receipt.recent" => {
+            let limit = req
+                .params
+                .get("limit")
+                .and_then(|v| v.as_u64())
+                .map(|n| n as usize);
+            Response::ok(
+                req.id,
+                serde_json::json!({
+                    "journal": crate::receipt::journal_path().display().to_string(),
+                    "receipts": crate::receipt::recent(limit),
+                }),
+            )
         }
         other => Response::err(req.id, format!("unknown method: {other}")),
     }

@@ -226,8 +226,7 @@ fn core_status() -> serde_json::Value {
 }
 
 /// Every UI call goes straight into the core; there is no socket and no child process.
-#[tauri::command]
-fn core_call(method: String, params: Option<serde_json::Value>) -> Result<serde_json::Value, String> {
+fn core_call_inner(method: String, params: Option<serde_json::Value>) -> Result<serde_json::Value, String> {
     let req = hark_core::pipe::Request {
         v: hark_core::pipe::PROTOCOL_VERSION,
         id: CORE_SEQ.fetch_add(1, Ordering::SeqCst),
@@ -240,6 +239,44 @@ fn core_call(method: String, params: Option<serde_json::Value>) -> Result<serde_
     } else {
         Err(res.error.unwrap_or_else(|| "core call failed".to_string()))
     }
+}
+
+/// One-line receipt summary for the orb pill.
+fn receipt_line(receipt: &serde_json::Value) -> String {
+    let tool = receipt.get("tool").and_then(|v| v.as_str()).unwrap_or("");
+    let action = receipt.get("action").and_then(|v| v.as_str()).unwrap_or("");
+    let target = receipt.get("target").and_then(|v| v.as_str()).unwrap_or("");
+    let clipped: String = target.chars().take(64).collect();
+    format!("{tool} {action} · {clipped}").trim().to_string()
+}
+
+#[tauri::command]
+fn core_call(
+    app: tauri::AppHandle,
+    method: String,
+    params: Option<serde_json::Value>,
+) -> Result<serde_json::Value, String> {
+    let out = core_call_inner(method, params)?;
+    if let Some(receipt) = out.get("_receipt") {
+        let line = receipt_line(receipt);
+        let detail = serde_json::json!({
+            "kind": "receipt",
+            "step": line,
+            "detail": line,
+            "status": "done",
+            "receipt": receipt,
+        });
+        if let Ok(js_detail) = serde_json::to_string(&detail) {
+            if let Some(orb) = app.get_webview_window("orb") {
+                let js = format!(
+                    "window.dispatchEvent(new CustomEvent('hark:core-event', {{ detail: {} }}))",
+                    js_detail
+                );
+                let _ = orb.eval(&js);
+            }
+        }
+    }
+    Ok(out)
 }
 
 #[tauri::command]
@@ -402,20 +439,20 @@ mod tests {
 
     #[test]
     fn core_ping_round_trips_in_process() {
-        let out = core_call("core.ping".to_string(), None).expect("ping");
+        let out = core_call_inner("core.ping".to_string(), None).expect("ping");
         assert_eq!(out["pong"], true);
         assert_eq!(out["protocol"], hark_core::pipe::PROTOCOL_VERSION);
     }
 
     #[test]
     fn unknown_core_method_is_an_error_not_a_default() {
-        let err = core_call("does.not.exist".to_string(), Some(serde_json::json!({}))).unwrap_err();
+        let err = core_call_inner("does.not.exist".to_string(), Some(serde_json::json!({}))).unwrap_err();
         assert!(err.contains("unknown method"), "unexpected error: {err}");
     }
 
     #[test]
     fn tool_call_reaches_rust_tools_in_process() {
-        let out = core_call(
+        let out = core_call_inner(
             "tool.call".to_string(),
             Some(serde_json::json!({
                 "name": "self_inspect",

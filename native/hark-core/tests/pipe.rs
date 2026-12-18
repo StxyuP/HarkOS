@@ -127,3 +127,158 @@ fn tool_call_invokes_the_rust_dispatch_seam() {
     assert!(!resp.ok);
     assert!(resp.error.unwrap().contains("unknown tool: no_such_tool"));
 }
+
+#[test]
+fn tool_call_writes_a_receipt_and_receipt_recent_reads_it() {
+    let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("target")
+        .join("tmp")
+        .join(format!("pipe_receipt_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("tmp dir");
+    let journal = dir.join("actions.jsonl");
+
+    hark_core::receipt::with_journal(journal, || {
+        let target = dir.join("madedir");
+        let target_s = target.to_string_lossy().to_string();
+        let call = dispatch(&Request {
+            v: PROTOCOL_VERSION,
+            id: 20,
+            method: "tool.call".to_string(),
+            params: serde_json::json!({
+                "name": "files",
+                "args": { "action": "mkdir", "path": target_s }
+            }),
+        });
+        assert!(call.ok, "tool.call mkdir failed: {call:?}");
+        let result = call.result.expect("result");
+        assert_eq!(result["status"], serde_json::json!("created"), "{result}");
+        let receipt = result.get("_receipt").expect("mutating call must carry _receipt");
+        assert_eq!(receipt["action"], serde_json::json!("mkdir"));
+        assert_eq!(
+            receipt["undo"],
+            serde_json::json!(format!("files undo path={target_s}"))
+        );
+
+        let recent = dispatch(&Request {
+            v: PROTOCOL_VERSION,
+            id: 21,
+            method: "receipt.recent".to_string(),
+            params: serde_json::json!({ "limit": 5 }),
+        });
+        let listed = recent.result.expect("receipt.recent result");
+        let rows = listed["receipts"].as_array().expect("receipts array");
+        assert_eq!(rows.len(), 1, "{listed}");
+        assert_eq!(rows[0]["target"], serde_json::json!(target_s));
+
+        // A read-only call must not append anything.
+        let ro = dispatch(&Request {
+            v: PROTOCOL_VERSION,
+            id: 22,
+            method: "tool.call".to_string(),
+            params: serde_json::json!({
+                "name": "files",
+                "args": { "action": "list", "path": target_s }
+            }),
+        });
+        let ro_result = ro.result.expect("list result");
+        assert!(ro_result.get("_receipt").is_none(), "{ro_result}");
+        let after = dispatch(&Request {
+            v: PROTOCOL_VERSION,
+            id: 23,
+            method: "receipt.recent".to_string(),
+            params: serde_json::json!({ "limit": 5 }),
+        });
+        assert_eq!(
+            after.result.expect("after")["receipts"].as_array().unwrap().len(),
+            1,
+            "read-only call must not write a receipt"
+        );
+
+        // Undo through the same journal removes the directory it recorded.
+        let undo = dispatch(&Request {
+            v: PROTOCOL_VERSION,
+            id: 24,
+            method: "tool.call".to_string(),
+            params: serde_json::json!({
+                "name": "files",
+                "args": { "action": "undo", "path": target_s }
+            }),
+        });
+        let undone = undo.result.expect("undo result");
+        assert_eq!(undone["status"], serde_json::json!("removed"), "{undone}");
+        assert!(!target.exists());
+
+        // write -> edit -> undo restores the earlier text and leaves a backup.
+        let note = dir.join("note.txt");
+        let note_s = note.to_string_lossy().to_string();
+        let created = dispatch(&Request {
+            v: PROTOCOL_VERSION,
+            id: 25,
+            method: "tool.call".to_string(),
+            params: serde_json::json!({
+                "name": "files",
+                "args": { "action": "write", "path": note_s, "mode": "create", "new": "one\nline\n" }
+            }),
+        });
+        let created_result = created.result.expect("create result");
+        assert_eq!(created_result["status"], serde_json::json!("applied"), "{created_result}");
+        assert_eq!(created_result["_receipt"]["action"], serde_json::json!("write"));
+        assert_eq!(
+            created_result["_receipt"]["undo"],
+            serde_json::json!(format!("files undo path={note_s}"))
+        );
+
+        let edited = dispatch(&Request {
+            v: PROTOCOL_VERSION,
+            id: 26,
+            method: "tool.call".to_string(),
+            params: serde_json::json!({
+                "name": "files",
+                "args": { "action": "write", "path": note_s, "mode": "edit", "old": "one", "new": "two" }
+            }),
+        });
+        let edited_result = edited.result.expect("edit result");
+        assert_eq!(edited_result["status"], serde_json::json!("applied"), "{edited_result}");
+        let backup = edited_result["_receipt"]["backup"].as_str().expect("backup name").to_string();
+        assert_eq!(std::fs::read_to_string(&note).unwrap(), "two\nline\n");
+
+        let restored = dispatch(&Request {
+            v: PROTOCOL_VERSION,
+            id: 27,
+            method: "tool.call".to_string(),
+            params: serde_json::json!({
+                "name": "files",
+                "args": { "action": "undo", "path": note_s }
+            }),
+        });
+        let restored_result = restored.result.expect("restore result");
+        assert_eq!(restored_result["status"], serde_json::json!("restored"), "{restored_result}");
+        assert_eq!(std::fs::read_to_string(&note).unwrap(), "one\nline\n", "undo must restore the earlier text");
+        assert!(dirname_has_used_backup(&dir, &backup), "backup must be marked used");
+
+        let final_recent = dispatch(&Request {
+            v: PROTOCOL_VERSION,
+            id: 28,
+            method: "receipt.recent".to_string(),
+            params: serde_json::json!({ "limit": 50 }),
+        });
+        let final_rows = final_recent.result.expect("final recent")["receipts"].as_array().unwrap().clone();
+        let actions: Vec<&str> = final_rows.iter().filter_map(|r| r["action"].as_str()).collect();
+        assert_eq!(
+            actions,
+            vec!["mkdir", "undo", "write", "write", "undo"],
+            "journal must record each mutating step in order: {final_rows:?}"
+        );
+    });
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn dirname_has_used_backup(dir: &std::path::Path, backup_name: &str) -> bool {
+    std::fs::read_dir(dir)
+        .map(|rd| {
+            rd.filter_map(|e| e.ok())
+                .any(|e| e.file_name().to_string_lossy() == format!("{backup_name}.used"))
+        })
+        .unwrap_or(false)
+}
