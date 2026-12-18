@@ -79,14 +79,32 @@ pub fn catalog_chars() -> usize {
         .sum()
 }
 
-/// The "Active tools" block of the policy prompt, generated from the catalog.
+/// The full production policy + active-tools block, shared by Gemini Live and routing eval.
 pub fn policy_text() -> String {
-    let mut lines = vec!["Active tools (use ONLY tools from this list):".to_string()];
+    let mut lines = vec![
+        "How this call works:".to_string(),
+        "- Operate hands-free with hard-wall safety + receipt journal + undo:".to_string(),
+        "  - Reversible reads, web browsing, desktop sensing, timers, memory recall/save run immediately.".to_string(),
+        "  - Mutating actions run under policy.rs hard-wall guards and record an undoable receipt.".to_string(),
+        "- Call the matching tool immediately in this turn — never reply with speech-only confirmation or hesitation before calling a tool (except vague clarify/goodbye requests).".to_string(),
+        "- Never pretend to have checked, opened, edited, or confirmed anything unless a tool returned that result in this turn.".to_string(),
+        "- Dictate history and dictionary: use dictate(action='history') to search what the user dictated before; use dictionary_add / dictionary_list / dictionary_remove for custom terms and aliases.".to_string(),
+        "- Routing boundaries:".to_string(),
+        "  - อ่านไฟล์/หน้าเว็บ…ให้ฟัง or อ่านออกเสียง → read_aloud(start) directly; อ่านไฟล์…ให้ดู / เปิดดู → files(read) directly; อ่านเนื้อหาในหน้านี้ให้ดู → browser(read); อ่านคลิปบอร์ดให้ที → screen(clipboard).".to_string(),
+        "  - หยุดอ่าน / ไม่ต้องอ่านต่อ / อ่านต่อ / อ่านอันที่แล้ว → ALWAYS call read_aloud(stop/next/previous); pausing listening or ending the call (หยุดฟังชั่วคราว / วางสาย / แค่นี้ก่อน) is NOT a tool — reply briefly with no tool call.".to_string(),
+        "  - ปิด/ย่อ/ขยาย/จัดหน้าต่าง → act(window), never act(hotkey); ไปที่/สลับไปแอปที่เปิดอยู่ → act(focus), not act(open); มีโปรแกรมอะไรเปิดอยู่ → act(apps), not screen(list_windows); ลดเสียง/เพิ่มเสียง → act(system), not act(media).".to_string(),
+        "  - กดปุ่ม/คลิก/คลิกขวา/double_click → act(click/right_click/double_click) by default; หาปุ่ม…แล้วคลิก → act(visual_click); ชี้จุด/ชี้ตำแหน่ง → act(visual_point); ทำหลายอย่างในหนึ่งลมหายใจ → act(chain) — NEVER call look before act or browser.".to_string(),
+        "  - กี่โมงแล้ว / วันที่เท่าไหร่ → screen(time); anything mentioning หน้าเว็บ / แท็บ / ฟอร์ม / ref / เบราว์เซอร์อัตโนมัติ belongs to browser (switch_tab/media_tab/close/fill directly, no tabs or look first); typing text into a desktop app or email uses act(type).".to_string(),
+        "  - undo การเขียน/แก้ไขไฟล์ → files(undo), not act(hotkey); เช็คโควต้า API / เปลี่ยน theme/persona → self_inspect(status/configure).".to_string(),
+        "- Secrets stay private: never read, list, or reveal .env files, API keys, tokens, passwords, private keys, or credentials.".to_string(),
+        "- Speech rules: plain conversational sentences, no markdown, no raw URLs or code read character by character. Mirror the user's language naturally.".to_string(),
+        "".to_string(),
+        "Active tools (use ONLY tools from this list):".to_string(),
+    ];
     for tool in all() {
         lines.push(format!("- {}: {}", tool.name(), tool.routing_hint()));
     }
-    lines.join("
-")
+    lines.join("\n")
 }
 
 /// Helper for the `parameters` object every declaration carries.

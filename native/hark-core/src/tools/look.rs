@@ -34,7 +34,7 @@ impl Tool for Look {
     }
 
     fn routing_hint(&self) -> &'static str {
-        ""
+        "Capture screen or clipboard pixels (mode=window|cursor|desktop|clipboard) when the user asks what is visibly on screen. Pixels only — never call look before clicking, typing, or filling a web form (use act or browser directly)."
     }
 
     fn call(&self, args: &Value) -> Result<Value, String> {

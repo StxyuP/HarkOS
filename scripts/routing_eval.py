@@ -53,27 +53,8 @@ def rust_policy() -> str:
     return out.stdout.strip()
 
 
-_POLICY_BASE = (
-    "How this call works:\n"
-    "- Operate hands-free with hard-wall safety + receipt journal + undo:\n"
-    "  - Reversible reads, web browsing, desktop sensing, timers, memory recall/save run immediately.\n"
-    "  - Mutating actions run under policy.rs hard-wall guards and record an undoable receipt.\n"
-    "- Never pretend to have checked, opened, edited, or confirmed anything unless a tool returned that result in this turn.\n"
-    "- Dictate history and dictionary: use dictate(action='history') to search what the user dictated before; "
-    "use dictionary_add / dictionary_list / dictionary_remove for custom terms and aliases.\n"
-    "- Routing rules: อ่านไฟล์/หน้าเว็บ … ให้ฟัง or อ่านออกเสียง → read_aloud(start), never files(read); "
-    "หยุดอ่าน / อ่านต่อ / อ่านอันที่แล้ว → read_aloud(stop/next/previous) · "
-    "มีโปรแกรมอะไรเปิดอยู่ / แอปที่รัน → act(apps); ชี้จุด → act(visual_point); ทำหลายอย่างในหนึ่งลมหายใจ → act(chain) · "
-    "กี่โมงแล้ว / วันที่เท่าไหร่ → screen(time) · anything mentioning หน้าเว็บ / แท็บ / ref belongs to browser, never act · "
-    "click/double_click/right_click/drag on a named control → act (no look or screen first).\n"
-    "- Secrets stay private: never read, list, or reveal .env files, API keys, tokens, passwords, private keys, or credentials.\n"
-    "- Ending the call is not a tool: when the user says goodbye or asks to stop, say one short goodbye and stop speaking.\n"
-    "- Speech rules: plain conversational sentences, no markdown, no raw URLs or code read character by character. Mirror the user's language naturally."
-)
-
-
 def build_context(_use_rust: bool = True, _use_rust_policy: bool = True):
-    return rust_catalog(), _POLICY_BASE + "\n\n" + rust_policy()
+    return rust_catalog(), rust_policy()
 
 
 def load_cases(split: str, path_arg: str = "") -> list[dict]:

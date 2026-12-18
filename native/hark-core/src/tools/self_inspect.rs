@@ -65,11 +65,11 @@ impl Tool for SelfInspect {
     }
 
     fn declaration(&self) -> Value {
-        serde_json::from_str(r#"{"name": "self_inspect", "description": "Check status or safe setting.", "parameters": {"type": "OBJECT", "properties": {"action": {"type": "STRING", "enum": ["status", "configure"]}, "key": {"type": "STRING"}, "value": {"type": "STRING"}}, "required": ["action"]}}"#).expect("static declaration")
+        serde_json::from_str(r#"{"name": "self_inspect", "description": "Check Hark's own runtime status (tools, API quota, latency) or configure an allowlisted Hark setting (voice, persona/theme, language, turn_detection). Never use to search code or files in a project.", "parameters": {"type": "OBJECT", "properties": {"action": {"type": "STRING", "enum": ["status", "configure"]}, "key": {"type": "STRING"}, "value": {"type": "STRING"}}, "required": ["action"]}}"#).expect("static declaration")
     }
 
     fn routing_hint(&self) -> &'static str {
-        "Inspect hark's live tools, workspace projects, quota, Brain, latency, or update allowlisted settings (turn_detection, primary_language, screen_look, voice, deep_think_voice, visual_widgets_mode)."
+        "Hark's own status & settings: status (active tools, API quota เช็คโควต้า API, latency) or configure (change Hark persona/theme เปลี่ยน theme/persona, voice, primary_language, turn_detection, screen_look). Never use for searching code/files in a project (use files)."
     }
 
     fn call(&self, args: &Value) -> Result<Value, String> {
