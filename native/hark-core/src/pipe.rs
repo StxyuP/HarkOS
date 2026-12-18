@@ -171,6 +171,7 @@ pub fn dispatch(req: &Request) -> Response {
                 .and_then(|v| v.as_str())
                 .map(str::to_string)
                 .or_else(|| std::env::var("GEMINI_API_KEY").ok())
+                .or_else(|| crate::tools::vision_grounding::load_api_keys().into_iter().next())
                 .unwrap_or_default();
             let mut cfg = crate::live::protocol::LiveConfig::default();
             if let Some(m) = req

@@ -104,9 +104,20 @@ def load_keys() -> list[str]:
             seen.add(v)
             found.append(v)
 
+    candidate_paths: list[Path] = []
+    if os.environ.get("HARK_KEYS_PATH"):
+        candidate_paths.append(Path(os.environ["HARK_KEYS_PATH"]))
+    if os.environ.get("HARK_HOME"):
+        candidate_paths.append(Path(os.environ["HARK_HOME"]) / "keys.json")
+    home = Path.home()
+    candidate_paths.append(home / ".hark" / "keys.json")
     local_app = os.environ.get("LOCALAPPDATA", "")
     if local_app:
-        keys_path = Path(local_app) / "HarkOS" / "keys.json"
+        candidate_paths.append(Path(local_app) / "Hark" / "keys.json")
+        candidate_paths.append(Path(local_app) / "HarkOS" / "keys.json")
+    candidate_paths.append(home / ".config" / "gemini-api" / "keys.json")
+
+    for keys_path in candidate_paths:
         if keys_path.is_file():
             try:
                 data = json.loads(keys_path.read_text(encoding="utf-8"))

@@ -273,6 +273,7 @@ fn start_native_live_with_ui(
         .and_then(|v| v.as_str())
         .map(str::to_string)
         .or_else(|| std::env::var("GEMINI_API_KEY").ok())
+        .or_else(|| hark_core::tools::vision_grounding::load_api_keys().into_iter().next())
         .unwrap_or_default();
     let mut cfg = hark_core::live::protocol::LiveConfig::default();
     if let Some(p) = params {
