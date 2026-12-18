@@ -19,9 +19,19 @@ fn ensure_writable_data_dir() -> Option<PathBuf> {
         }
     }
     candidates.push(std::env::temp_dir().join("HarkOS"));
+    if let Ok(profile) = std::env::var("USERPROFILE") {
+        if !profile.trim().is_empty() {
+            candidates.push(PathBuf::from(profile).join("AppData").join("LocalLow").join("HarkOS"));
+        }
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            candidates.push(dir.join(".harkos-data"));
+        }
+    }
     let probe_name = format!(".write_probe_{}", std::process::id());
     for dir in candidates {
-        let wv2 = dir.join("wv2");
+        let wv2 = dir.join("wv2_v2");
         if std::fs::create_dir_all(&wv2).is_ok() {
             let probe = wv2.join(&probe_name);
             if std::fs::write(&probe, b"ok").is_ok() {

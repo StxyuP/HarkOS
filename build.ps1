@@ -33,8 +33,11 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 Write-Host "[3/3] Deploying HarkOS.exe to repository root..." -ForegroundColor Cyan
 Copy-Item -Force "desktop\src-tauri\target\release\harkos-desktop.exe" "$root\HarkOS.exe"
+# Ensure Medium integrity so Windows launches HarkOS with full user WebView2 & UIA access
+icacls "$root\HarkOS.exe" /setintegritylevel M | Out-Null
 if (Test-Path "desktop\src-tauri\target\debug") {
   Copy-Item -Force "desktop\src-tauri\target\release\harkos-desktop.exe" "desktop\src-tauri\target\debug\harkos-desktop.exe"
+  icacls "desktop\src-tauri\target\debug\harkos-desktop.exe" /setintegritylevel M | Out-Null
 }
 $info = Get-Item "$root\HarkOS.exe"
 Write-Host ("Done! Ready to launch: {0} ({1:N1} MB)" -f $info.FullName, ($info.Length / 1MB)) -ForegroundColor Green

@@ -19,6 +19,7 @@ docs/*
 
 # Local workspace clutter & root launcher binary
 HarkOS.exe
+.harkos-data/
 Microsoft/
 tests/routing/results-*.json
 dashboard/
