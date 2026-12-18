@@ -104,39 +104,58 @@ fn toggle_quick_pill(app: tauri::AppHandle, enabled: Option<bool>) -> Result<boo
 }
 
 #[tauri::command]
-fn set_lasso_visible(app: tauri::AppHandle, visible: bool) -> Result<bool, String> {
+fn ghost_cursor_move(
+    app: tauri::AppHandle,
+    x: i32,
+    y: i32,
+    label: Option<String>,
+    mood: Option<String>,
+    click: Option<bool>,
+) -> Result<bool, String> {
     let win = app
-        .get_webview_window("lasso")
-        .ok_or_else(|| "lasso window not available".to_string())?;
+        .get_webview_window("ghost_cursor")
+        .ok_or_else(|| "ghost_cursor window not available".to_string())?;
     let _ = win.set_ignore_cursor_events(true);
-    if visible {
-        let _ = win.show();
-    } else {
+    let _ = win.set_content_protected(STEALTH_MODE.load(Ordering::SeqCst));
+    let _ = win.show();
+    let payload = serde_json::json!({
+        "x": x,
+        "y": y,
+        "label": label.unwrap_or_default(),
+        "mood": mood.unwrap_or_else(|| "amber".to_string()),
+        "click": click.unwrap_or(false),
+    });
+    if let Ok(json_str) = serde_json::to_string(&payload) {
+        let js = format!("window.dispatchEvent(new CustomEvent('hark:ghost-cursor', {{ detail: {json_str} }}))");
+        let _ = win.eval(&js);
+    }
+    Ok(true)
+}
+
+#[tauri::command]
+fn ghost_cursor_hide(app: tauri::AppHandle) -> Result<bool, String> {
+    if let Some(win) = app.get_webview_window("ghost_cursor") {
+        let _ = win.set_ignore_cursor_events(true);
+        let _ = win.eval("window.dispatchEvent(new CustomEvent('hark:ghost-hide'))");
         let _ = win.hide();
     }
-    Ok(visible)
-}
-
-#[tauri::command]
-fn start_region_snip(app: tauri::AppHandle) -> Result<bool, String> {
-    let win = app
-        .get_webview_window("lasso")
-        .ok_or_else(|| "lasso window not available".to_string())?;
-    let _ = win.set_ignore_cursor_events(false);
-    let _ = win.show();
-    let _ = win.set_focus();
-    let _ = win.eval("window.dispatchEvent(new CustomEvent('hark:start-snip'))");
     Ok(true)
 }
 
-#[tauri::command]
-fn end_region_snip(app: tauri::AppHandle) -> Result<bool, String> {
-    let win = app
-        .get_webview_window("lasso")
-        .ok_or_else(|| "lasso window not available".to_string())?;
-    let _ = win.set_ignore_cursor_events(true);
-    let _ = win.hide();
-    Ok(true)
+fn show_orb_bottom_right(app: &tauri::AppHandle) {
+    if let Some(win) = app.get_webview_window("orb") {
+        if let Ok(Some(mon)) = win.primary_monitor() {
+            let size = mon.size();
+            let scale = mon.scale_factor();
+            let logical_w = size.width as f64 / scale;
+            let logical_h = size.height as f64 / scale;
+            let target_x = (logical_w - 468.0).max(0.0);
+            let target_y = (logical_h - 428.0).max(0.0);
+            let _ = win.set_position(tauri::LogicalPosition::new(target_x, target_y));
+        }
+        let _ = win.set_content_protected(STEALTH_MODE.load(Ordering::SeqCst));
+        let _ = win.show();
+    }
 }
 
 #[tauri::command]
@@ -180,7 +199,7 @@ fn set_always_on_top(app: tauri::AppHandle, enabled: bool) -> Result<bool, Strin
 
 fn apply_stealth(app: &tauri::AppHandle, enabled: bool) -> bool {
     STEALTH_MODE.store(enabled, Ordering::SeqCst);
-    for label in ["main", "orb", "hud", "dictate", "lasso", "quickpill"] {
+    for label in ["main", "orb", "hud", "dictate", "ghost_cursor", "quickpill"] {
         if let Some(win) = app.get_webview_window(label) {
             let _ = win.set_content_protected(enabled);
         }
@@ -380,9 +399,8 @@ pub fn run() {
             toggle_native_hud,
             toggle_native_dictate,
             toggle_quick_pill,
-            set_lasso_visible,
-            start_region_snip,
-            end_region_snip,
+            ghost_cursor_move,
+            ghost_cursor_hide,
             window_minimize,
             window_toggle_maximize,
             window_hide,
@@ -398,15 +416,15 @@ pub fn run() {
             get_system_audio_info
         ])
         .setup(|app| {
-            // Native global hotkeys (best-effort; never crash if another app owns a combo)
+            // Native 2-key primary shortcut: Alt+` toggles the Orb Commander
+            let _ = app.global_shortcut().on_shortcut("Alt+Backquote", |app, _shortcut, event| {
+                if event.state() == ShortcutState::Pressed {
+                    let _ = set_window_visible(app, "orb", None, true);
+                }
+            });
             let _ = app.global_shortcut().on_shortcut("Ctrl+Shift+H", |app, _shortcut, event| {
                 if event.state() == ShortcutState::Pressed {
                     toggle_main_window(app);
-                }
-            });
-            let _ = app.global_shortcut().on_shortcut("Alt+Shift+O", |app, _shortcut, event| {
-                if event.state() == ShortcutState::Pressed {
-                    let _ = set_window_visible(app, "orb", None, false);
                 }
             });
             let _ = app.global_shortcut().on_shortcut("Alt+Space", |app, _shortcut, event| {
@@ -419,38 +437,35 @@ pub fn run() {
                     let _ = set_window_visible(app, "dictate", None, false);
                 }
             });
-            let _ = app.global_shortcut().on_shortcut("Alt+Shift+S", |app, _shortcut, event| {
-                if event.state() == ShortcutState::Pressed {
-                    let _ = start_region_snip(app.clone());
-                }
-            });
             let _ = app.global_shortcut().on_shortcut("Alt+Q", |app, _shortcut, event| {
                 if event.state() == ShortcutState::Pressed {
                     let _ = set_window_visible(app, "quickpill", None, true);
                 }
             });
 
-            if let (Ok(open_item), Ok(hud_item), Ok(orb_item), Ok(dictate_item), Ok(quickpill_item), Ok(snip_item), Ok(stealth_item), Ok(quit_item)) = (
-                MenuItem::with_id(app, "open", "Open HarkOS", true, None::<&str>),
+            if let Some(ghost) = app.get_webview_window("ghost_cursor") {
+                let _ = ghost.set_ignore_cursor_events(true);
+            }
+
+            if let (Ok(orb_item), Ok(open_item), Ok(hud_item), Ok(dictate_item), Ok(quickpill_item), Ok(stealth_item), Ok(quit_item)) = (
+                MenuItem::with_id(app, "orb", "Toggle Orb Commander (Alt+`)", true, None::<&str>),
+                MenuItem::with_id(app, "open", "Open Full Window", true, None::<&str>),
                 MenuItem::with_id(app, "hud", "Toggle Mini HUD", true, None::<&str>),
-                MenuItem::with_id(app, "orb", "Toggle Floating Orb", true, None::<&str>),
                 MenuItem::with_id(app, "dictate", "Toggle Dictate Pill", true, None::<&str>),
                 MenuItem::with_id(app, "quickpill", "Quick Actions (Alt+Q)", true, None::<&str>),
-                MenuItem::with_id(app, "snip", "Region Snip & OCR (Alt+Shift+S)", true, None::<&str>),
                 MenuItem::with_id(app, "stealth", "Toggle Stealth (Hide from Screen Share)", true, None::<&str>),
                 MenuItem::with_id(app, "quit", "Quit HarkOS", true, None::<&str>),
             ) {
-                if let Ok(menu) = Menu::with_items(app, &[&open_item, &hud_item, &orb_item, &dictate_item, &quickpill_item, &snip_item, &stealth_item, &quit_item]) {
+                if let Ok(menu) = Menu::with_items(app, &[&orb_item, &open_item, &hud_item, &dictate_item, &quickpill_item, &stealth_item, &quit_item]) {
                     let mut tray_builder = TrayIconBuilder::new()
-                        .tooltip("HarkOS")
+                        .tooltip("HarkOS Orb (Alt+`)")
                         .menu(&menu)
                         .on_menu_event(|app, event| match event.id.as_ref() {
+                            "orb" => { let _ = set_window_visible(app, "orb", None, true); }
                             "open" => show_main(app),
                             "hud" => { let _ = set_window_visible(app, "hud", None, true); }
-                            "orb" => { let _ = set_window_visible(app, "orb", None, false); }
                             "dictate" => { let _ = set_window_visible(app, "dictate", None, false); }
                             "quickpill" => { let _ = set_window_visible(app, "quickpill", None, true); }
-                            "snip" => { let _ = start_region_snip(app.clone()); }
                             "stealth" => {
                                 let next = !STEALTH_MODE.load(Ordering::SeqCst);
                                 apply_stealth(app, next);
@@ -467,7 +482,7 @@ pub fn run() {
                                 ..
                             } = event
                             {
-                                show_main(tray.app_handle());
+                                let _ = set_window_visible(tray.app_handle(), "orb", None, true);
                             }
                         });
 
@@ -477,13 +492,14 @@ pub fn run() {
                     let _ = tray_builder.build(app);
                 }
             }
-            show_main(app.handle());
+            // Orb-as-Commander startup: show only the floating Orb at bottom-right
+            show_orb_bottom_right(app.handle());
             Ok(())
         })
         .on_window_event(|window, event| match event {
             WindowEvent::CloseRequested { api, .. } => {
                 api.prevent_close();
-                if window.label() == "lasso" {
+                if window.label() == "ghost_cursor" {
                     let _ = window.set_ignore_cursor_events(true);
                 }
                 let _ = window.hide();

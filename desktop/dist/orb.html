@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>HarkOS Companion Orb</title>
+  <title>HarkOS Orb Commander</title>
   <style>
     :root {
       color-scheme: dark;
@@ -13,96 +13,220 @@
       --sky: #4DA6FF;
       --emerald: #3DD68C;
       --rose: #F16A6A;
-      --glass: rgba(6, 8, 16, 0.9);
+      --glass: rgba(6, 8, 16, 0.92);
       --border: rgba(241, 236, 223, 0.16);
+      --border-amber: rgba(242, 159, 61, 0.52);
     }
     * { box-sizing: border-box; margin: 0; padding: 0; }
     html, body {
-      width: 100%; height: 100%; overflow: hidden; background: transparent;
+      width: 100%; height: 100%; overflow: hidden;
+      background: transparent;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "IBM Plex Sans Thai", sans-serif;
-      color: var(--ink); user-select: none; -webkit-user-select: none;
+      color: var(--ink);
+      user-select: none; -webkit-user-select: none;
     }
+
     .stage {
       width: 100%; height: 100%; position: relative;
-      display: grid; place-items: center;
-      transition: opacity 0.35s ease;
-    }
-    .stage.is-dim { opacity: 0.5; }
-    .stage:hover { opacity: 1 !important; }
-
-    .orb-shell {
-      position: relative; width: 144px; height: 144px;
-      display: grid; place-items: center; cursor: grab;
-    }
-    .orb-shell:active { cursor: grabbing; }
-    #orbCanvas { width: 144px; height: 144px; display: block; pointer-events: none; }
-
-    /* Radial Quick-Action Ring (4 Orbital Buttons) */
-    .radial { position: absolute; inset: 0; pointer-events: none; z-index: 4; }
-    .rad-btn {
-      position: absolute; left: 50%; top: 50%;
-      width: 60px; height: 28px; margin-left: -30px; margin-top: -14px;
-      border-radius: 999px; border: 1px solid var(--border);
-      background: var(--glass); backdrop-filter: blur(14px);
-      color: var(--ink); font-size: 11px; font-weight: 500;
-      display: flex; align-items: center; justify-content: center; gap: 4px;
-      box-shadow: 0 8px 20px rgba(0, 0, 0, 0.5);
-      cursor: pointer; opacity: 0; transform: translate(0, 0) scale(0.6);
-      transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.16s ease, border-color 0.12s ease;
       pointer-events: none;
     }
-    .rad-btn:hover { border-color: var(--amber); color: var(--amber); }
-    .stage.radial-open .rad-btn { opacity: 1; pointer-events: auto; }
-    .stage.radial-open .rad-top { transform: translate(0, -84px) scale(1); }
-    .stage.radial-open .rad-right { transform: translate(88px, 0) scale(1); }
-    .stage.radial-open .rad-bottom { transform: translate(0, 84px) scale(1); }
-    .stage.radial-open .rad-left { transform: translate(-88px, 0) scale(1); }
 
+    /* ── Signature Solar Eclipse 3D Particle Orb (bottom-right anchor) ── */
+    .orb-shell {
+      position: absolute; right: 16px; bottom: 16px;
+      width: 132px; height: 132px;
+      display: grid; place-items: center;
+      cursor: grab; pointer-events: auto;
+    }
+    .orb-shell:active { cursor: grabbing; }
+    #orbCanvas { width: 132px; height: 132px; display: block; pointer-events: none; }
+
+    /* Tiny menu dot toggle beside the orb */
+    .arc-toggle {
+      position: absolute; right: 20px; bottom: 142px;
+      width: 24px; height: 24px; border-radius: 999px;
+      border: 1px solid var(--border); background: var(--glass);
+      color: var(--muted); font-size: 13px; line-height: 1;
+      display: grid; place-items: center;
+      cursor: pointer; pointer-events: auto;
+      opacity: 0.72;
+      transition: opacity 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+    }
+    .arc-toggle:hover, .stage.arc-open .arc-toggle {
+      opacity: 1; border-color: var(--amber); color: var(--amber);
+    }
+
+    /* ── Caption / Transcript Pill ── */
     .pill-bar {
-      position: absolute; bottom: 8px; left: 50%; transform: translateX(-50%);
-      max-width: 244px; background: var(--glass); backdrop-filter: blur(16px);
-      border: 1px solid var(--border); border-radius: 999px;
-      padding: 4px 12px; font-size: 11px; color: var(--ink);
+      position: absolute; right: 148px; bottom: 266px;
+      max-width: 280px;
+      background: var(--glass);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 6px 13px;
+      font-size: 11.5px; color: var(--ink);
       white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
       box-shadow: 0 10px 24px rgba(0, 0, 0, 0.55);
-      opacity: 0; pointer-events: none; transition: opacity 0.2s ease; z-index: 6;
+      opacity: 0; transform: translateY(6px);
+      pointer-events: none;
+      transition: opacity 0.18s ease, transform 0.18s ease;
     }
-    .pill-bar.visible { opacity: 1; }
+    .pill-bar.visible { opacity: 1; transform: translateY(0); }
+    .pill-bar.amber { border-color: var(--border-amber); }
+
+    /* ── 5-Mode Radial Arc Pills (curving upper-left of the Orb) ── */
+    .arc-menu { position: absolute; inset: 0; pointer-events: none; }
+    .arc-btn {
+      position: absolute; right: 82px; bottom: 82px;
+      height: 30px; padding: 0 12px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--glass);
+      color: var(--ink);
+      font-size: 11.5px; font-weight: 500;
+      display: inline-flex; align-items: center; gap: 6px;
+      white-space: nowrap;
+      box-shadow: 0 8px 20px rgba(0, 0, 0, 0.55);
+      cursor: pointer; pointer-events: none;
+      opacity: 0;
+      transform: translate(0, 0) scale(0.7);
+      transition:
+        transform 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+        opacity 0.16s ease,
+        border-color 0.14s ease,
+        color 0.14s ease;
+    }
+    .arc-btn .dot {
+      width: 6px; height: 6px; border-radius: 999px;
+      background: var(--muted); opacity: 0.7;
+    }
+    .arc-btn:hover { border-color: var(--amber); color: var(--amber); }
+    .arc-btn.active { border-color: var(--amber); color: var(--ink); }
+    .arc-btn.active .dot { background: var(--amber); opacity: 1; box-shadow: 0 0 8px var(--amber); }
+
+    .stage.arc-open .arc-btn { opacity: 1; pointer-events: auto; }
+    /* Graceful radial arc positions relative to Orb center (right:82, bottom:82) */
+    .stage.arc-open .pos-1 { transform: translate(-18px, -118px) scale(1); }   /* Live */
+    .stage.arc-open .pos-2 { transform: translate(-74px, -78px) scale(1); }    /* Dictate */
+    .stage.arc-open .pos-3 { transform: translate(-106px, -26px) scale(1); }   /* Read Aloud */
+    .stage.arc-open .pos-4 { transform: translate(-102px, 28px) scale(1); }    /* Feed */
+    .stage.arc-open .pos-5 { transform: translate(-66px, 68px) scale(1); }     /* Settings */
+
+    /* ── Single Compact Mode Card (replaces bloated studio tabs) ── */
+    .mode-card {
+      position: absolute; right: 156px; bottom: 26px;
+      width: 286px; max-height: 296px;
+      background: var(--glass);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      box-shadow: 0 18px 44px rgba(0, 0, 0, 0.65);
+      display: flex; flex-direction: column;
+      overflow: hidden;
+      opacity: 0; transform: translateY(8px) scale(0.96);
+      pointer-events: none;
+      transition: opacity 0.18s ease, transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .stage.card-open .mode-card {
+      opacity: 1; transform: translateY(0) scale(1);
+      pointer-events: auto;
+    }
+    .card-head {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 10px 12px 8px;
+      border-bottom: 1px solid rgba(241, 236, 223, 0.08);
+    }
+    .card-title { font-size: 12px; font-weight: 600; display: flex; align-items: center; gap: 6px; }
+    .card-title .pip { width: 6px; height: 6px; border-radius: 99px; background: var(--amber); }
+    .card-close {
+      background: transparent; border: 0; color: var(--muted);
+      font-size: 14px; cursor: pointer; padding: 2px 5px; border-radius: 6px;
+    }
+    .card-close:hover { color: var(--ink); background: rgba(241, 236, 223, 0.08); }
+    .card-body {
+      padding: 10px 12px 12px;
+      overflow-y: auto;
+      display: flex; flex-direction: column; gap: 8px;
+      font-size: 11.5px;
+    }
+    .row {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 7px 9px; border-radius: 9px;
+      background: rgba(241, 236, 223, 0.035);
+      border: 1px solid rgba(241, 236, 223, 0.08);
+    }
+    .row-main { min-width: 0; flex: 1; }
+    .row-title { color: var(--ink); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .row-sub { color: var(--muted); font-size: 10px; margin-top: 2px; }
+    .dot-ok { width: 6px; height: 6px; border-radius: 99px; background: var(--emerald); flex-shrink: 0; }
+    .btn-mini {
+      background: transparent; color: var(--ink);
+      border: 1px solid var(--border); border-radius: 999px;
+      padding: 3px 9px; font-size: 10.5px; cursor: pointer; flex-shrink: 0;
+    }
+    .btn-mini:hover { border-color: var(--amber); color: var(--amber); }
+    .btn-primary {
+      width: 100%; padding: 7px 10px; border-radius: 9px;
+      border: 1px solid var(--border-amber);
+      background: rgba(242, 159, 61, 0.14);
+      color: var(--amber); font-size: 11.5px; font-weight: 600; cursor: pointer;
+    }
+    .btn-primary:hover { background: rgba(242, 159, 61, 0.24); }
+    .btn-row { display: flex; gap: 6px; }
+    .btn-row .btn-mini { flex: 1; text-align: center; padding: 6px 0; }
+    .muted-note { color: var(--muted); font-size: 10.5px; line-height: 1.45; }
+    .kv { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); }
+    .kv strong { color: var(--ink); font-weight: 500; }
   </style>
 </head>
 <body>
   <div class="stage" id="stage" data-mood="idle">
-    <div class="orb-shell" id="orbShell" data-tauri-drag-region title="คลิก: Pulse · คลิกขวา: เมนูลัด · ลาก: ย้าย · Esc: ซ่อน">
+    <div class="pill-bar" id="pillBar">Ready</div>
+
+    <div class="mode-card" id="modeCard">
+      <div class="card-head">
+        <div class="card-title"><span class="pip" id="cardPip"></span><span id="cardTitle">Feed</span></div>
+        <button type="button" class="card-close" id="cardClose" title="ปิด (Esc)">×</button>
+      </div>
+      <div class="card-body" id="cardBody"></div>
+    </div>
+
+    <div class="arc-menu" id="arcMenu">
+      <button type="button" class="arc-btn pos-1" data-mode="live"><span class="dot"></span>Live</button>
+      <button type="button" class="arc-btn pos-2" data-mode="dictate"><span class="dot"></span>Dictate</button>
+      <button type="button" class="arc-btn pos-3" data-mode="read"><span class="dot"></span>Read Aloud</button>
+      <button type="button" class="arc-btn pos-4" data-mode="feed"><span class="dot"></span>Feed</button>
+      <button type="button" class="arc-btn pos-5" data-mode="settings"><span class="dot"></span>Settings</button>
+    </div>
+
+    <button type="button" class="arc-toggle" id="arcToggle" title="เมนูโหมด (คลิกขวา)">⋯</button>
+
+    <div class="orb-shell" id="orbShell" data-tauri-drag-region title="คลิกซ้าย: Live · คลิกขวา: เมนูโหมด · ลาก: ย้าย · Alt+`">
       <canvas id="orbCanvas"></canvas>
     </div>
-
-    <div class="radial">
-      <button type="button" class="rad-btn rad-top" id="radTalk" title="เปิดหน้าหลัก HarkOS">🎙 Talk</button>
-      <button type="button" class="rad-btn rad-right" id="radAsk" title="ชี้แล้วถาม (Point & Ask)">👁 Ask</button>
-      <button type="button" class="rad-btn rad-bottom" id="radHud" title="เปิด/ปิด Mini HUD (Alt+Space)">⌨ HUD</button>
-      <button type="button" class="rad-btn rad-left" id="radListen" title="ฟังเสียงคอมพิวเตอร์ 10 วินาที">🎧 PC</button>
-    </div>
-
-    <div class="pill-bar" id="pillBar">Ready</div>
   </div>
 
-  <script src="native_api.js"></script>
   <script>
     const stage = document.getElementById('stage');
     const shell = document.getElementById('orbShell');
     const canvas = document.getElementById('orbCanvas');
     const ctx = canvas.getContext('2d', { alpha: true });
     const pillBar = document.getElementById('pillBar');
-    const invoke = (cmd, args = {}) => window.__TAURI_INTERNALS__?.invoke(cmd, args).catch(() => {});
+    const arcToggle = document.getElementById('arcToggle');
+    const cardTitle = document.getElementById('cardTitle');
+    const cardBody = document.getElementById('cardBody');
+    const cardClose = document.getElementById('cardClose');
 
-    // ── Zero-GC 3D Fibonacci Particle Solar Eclipse Engine ──────────────────
-    const SIZE = 144;
+    const invoke = (cmd, args = {}) => window.__TAURI_INTERNALS__?.invoke(cmd, args).catch(() => null);
+    const core = (method, params = {}) => invoke('core_call', { method, params });
+
+    // ── Zero-GC 3D Fibonacci Particle Solar Eclipse Orb ─────────────────────
+    const SIZE = 132;
     const DPR = Math.min(window.devicePixelRatio || 1, 2);
     canvas.width = SIZE * DPR;
     canvas.height = SIZE * DPR;
     ctx.scale(DPR, DPR);
     const CX = SIZE / 2, CY = SIZE / 2;
-    const N = 160;
+    const N = 156;
     const px = new Float32Array(N), py = new Float32Array(N), pz = new Float32Array(N), pph = new Float32Array(N);
     const GOLDEN = Math.PI * (3 - Math.sqrt(5));
     for (let i = 0; i < N; i++) {
@@ -123,9 +247,26 @@
       error:     { main: [241, 106, 106], hi: [255, 190, 190], rim: [215, 65, 65]   },
     };
 
-    let mood = 'idle', pct = 0, hovered = false;
+    let mood = 'idle', liveActive = false, hovered = false;
     let ptrX = 0, ptrY = 0, curX = 0, curY = 0;
-    let shock = 0, lastFrame = 0, t = 0, rafId = 0, idleFrameTimer = 0;
+    let shock = 0, lastFrame = 0, t = 0, rafId = 0, idleTimer = 0, pillTimer = 0;
+
+    function showPill(text, isAmber = false, duration = 3600) {
+      if (!text) return;
+      pillBar.textContent = text;
+      pillBar.classList.toggle('amber', isAmber);
+      pillBar.classList.add('visible');
+      clearTimeout(pillTimer);
+      if (duration > 0) {
+        pillTimer = setTimeout(() => pillBar.classList.remove('visible'), duration);
+      }
+    }
+
+    function setMood(next) {
+      mood = PALETTES[next] ? next : 'idle';
+      stage.dataset.mood = mood;
+      ensureLoop();
+    }
 
     function triggerShock() { shock = 1.0; ensureLoop(); }
 
@@ -139,12 +280,10 @@
       if (isActiveAnim()) {
         rafId = requestAnimationFrame(drawFrame);
       } else {
-        // Ultra-low CPU idle governor: ~15 FPS awake idle, ~8 FPS when dimmed
-        const delay = stage.classList.contains('is-dim') ? 125 : 66;
-        idleFrameTimer = setTimeout(() => {
-          idleFrameTimer = 0;
+        idleTimer = setTimeout(() => {
+          idleTimer = 0;
           if (!document.hidden) rafId = requestAnimationFrame(drawFrame);
-        }, delay);
+        }, 72);
       }
     }
 
@@ -153,278 +292,274 @@
       if (document.hidden) return;
       const dt = lastFrame ? Math.min(0.15, (now - lastFrame) / 1000) : 0.016;
       lastFrame = now;
-      const speed = mood === 'working' ? 2.1 : (mood === 'listening' ? 1.5 : 0.55);
+      const speed = mood === 'working' ? 2.1 : (mood === 'listening' ? 1.55 : 0.55);
       t += dt * speed;
-      curX += (ptrX - curX) * 0.12;
-      curY += (ptrY - curY) * 0.12;
-      if (shock > 0) shock = Math.max(0, shock - dt * 1.9);
+      curX += (ptrX - curX) * 0.14;
+      curY += (ptrY - curY) * 0.14;
+      if (shock > 0) shock = Math.max(0, shock - dt * 2.0);
 
-      const pal = PALETTES[mood] || PALETTES.idle;
-      const [mr, mg, mb] = pal.main;
-      const [hr, hg, hb] = pal.hi;
-      const [rr, rg, rb] = pal.rim;
-      const breath = 1 + Math.sin(t * 1.4) * 0.025;
-      const coreR = 37 * breath;
-
+      const pal = PALETTES[mood];
       ctx.clearRect(0, 0, SIZE, SIZE);
 
-      // 1. Soft Outer Solar Corona Glow (no CSS blur cost)
-      const glow = ctx.createRadialGradient(CX, CY, coreR * 0.85, CX, CY, coreR * 1.72);
-      glow.addColorStop(0, `rgba(${hr},${hg},${hb},0.55)`);
-      glow.addColorStop(0.32, `rgba(${mr},${mg},${mb},0.34)`);
-      glow.addColorStop(0.68, `rgba(${rr},${rg},${rb},0.10)`);
-      glow.addColorStop(1, 'rgba(0,0,0,0)');
-      ctx.fillStyle = glow;
-      ctx.beginPath();
-      ctx.arc(CX, CY, coreR * 1.72, 0, Math.PI * 2);
-      ctx.fill();
+      const breathe = 1 + Math.sin(t * 1.9) * (mood === 'listening' ? 0.055 : 0.025);
+      const R = 36 * breathe;
+      const ox = CX + curX * 4, oy = CY + curY * 4;
 
-      // 2. Additive Counter-Rotating Solar Filament Rings
-      ctx.save();
-      ctx.globalCompositeOperation = 'lighter';
-      for (let k = 0; k < 3; k++) {
-        const ang = t * (k === 1 ? -0.9 : 0.65 + k * 0.25) + k * 2.1;
-        ctx.save();
-        ctx.translate(CX, CY);
-        ctx.rotate(ang);
-        ctx.scale(1, 0.86 + k * 0.06);
-        ctx.strokeStyle = k === 0
-          ? `rgba(${hr},${hg},${hb},0.52)`
-          : `rgba(${mr},${mg},${mb},0.34)`;
-        ctx.lineWidth = k === 0 ? 1.7 : 1.1;
-        ctx.beginPath();
-        ctx.arc(0, 0, coreR + 3 + k * 2.2, 0.2, Math.PI * 1.55);
-        ctx.stroke();
-        ctx.restore();
-      }
-      ctx.restore();
+      // Ambient solar corona
+      const aura = ctx.createRadialGradient(ox, oy, R * 0.65, ox, oy, R * 1.72);
+      aura.addColorStop(0, `rgba(${pal.main[0]}, ${pal.main[1]}, ${pal.main[2]}, ${mood === 'listening' ? 0.34 : 0.22})`);
+      aura.addColorStop(0.55, `rgba(${pal.rim[0]}, ${pal.rim[1]}, ${pal.rim[2]}, 0.09)`);
+      aura.addColorStop(1, 'rgba(6, 8, 16, 0)');
+      ctx.fillStyle = aura;
+      ctx.beginPath(); ctx.arc(ox, oy, R * 1.72, 0, 6.283); ctx.fill();
 
-      // 3. Matte Obsidian Eclipse Core
-      const coreGrad = ctx.createRadialGradient(
-        CX - 10 + curX * 8, CY - 10 + curY * 8, 4,
-        CX, CY, coreR
-      );
-      coreGrad.addColorStop(0, '#1D2232');
-      coreGrad.addColorStop(0.62, '#07090F');
-      coreGrad.addColorStop(1, '#020306');
+      // Core obsidian eclipse sphere
+      const coreGrad = ctx.createRadialGradient(ox - 8, oy - 10, 4, ox, oy, R);
+      coreGrad.addColorStop(0, '#121728');
+      coreGrad.addColorStop(0.84, '#060810');
+      coreGrad.addColorStop(1, `rgba(${pal.main[0]}, ${pal.main[1]}, ${pal.main[2]}, 0.62)`);
       ctx.fillStyle = coreGrad;
-      ctx.beginPath();
-      ctx.arc(CX, CY, coreR, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.beginPath(); ctx.arc(ox, oy, R, 0, 6.283); ctx.fill();
 
-      // 4. 3D Fibonacci Particle Sphere inside Core (Cursor-Gravity Tilted)
-      const rotY = t * 0.75 + curX * 0.75;
-      const rotX = 0.28 + curY * 0.65;
-      const cy_ = Math.cos(rotY), sy_ = Math.sin(rotY);
-      const cx_ = Math.cos(rotX), sx_ = Math.sin(rotX);
-      const sphereR = coreR * 0.78;
-      ctx.save();
-      ctx.globalCompositeOperation = 'lighter';
+      // 3D Fibonacci dot swarm
+      const ry = t * 0.55, rx = Math.sin(t * 0.32) * 0.35;
+      const cry = Math.cos(ry), sry = Math.sin(ry);
+      const crx = Math.cos(rx), srx = Math.sin(rx);
       for (let i = 0; i < N; i++) {
         const x0 = px[i], y0 = py[i], z0 = pz[i];
-        const x1 = x0 * cy_ + z0 * sy_;
-        const z1 = -x0 * sy_ + z0 * cy_;
-        const y2 = y0 * cx_ - z1 * sx_;
-        const z2 = y0 * sx_ + z1 * cx_;
-        if (z2 < -0.35) continue;
+        const x1 = x0 * cry + z0 * sry;
+        const z1 = -x0 * sry + z0 * cry;
+        const y2 = y0 * crx - z1 * srx;
+        const z2 = y0 * srx + z1 * crx;
+        const pulse = 1 + Math.sin(t * 2.4 + pph[i]) * (mood === 'working' ? 0.14 : 0.07);
+        const rad = R * 1.18 * pulse;
         const depth = (z2 + 1) * 0.5;
-        const sx = CX + x1 * sphereR;
-        const sy = CY + y2 * sphereR;
-        const dotR = 0.65 + depth * 1.45;
-        const twinkle = 0.72 + 0.28 * Math.sin(t * 2.6 + pph[i]);
-        const alpha = (0.14 + depth * 0.68) * twinkle;
-        ctx.fillStyle = (i % 5 === 0)
-          ? `rgba(${hr},${hg},${hb},${alpha.toFixed(2)})`
-          : `rgba(${mr},${mg},${mb},${(alpha * 0.85).toFixed(2)})`;
+        const sz = 0.75 + depth * 1.35;
+        const alpha = 0.16 + depth * 0.72;
+        const c = depth > 0.7 ? pal.hi : pal.main;
+        ctx.fillStyle = `rgba(${c[0]}, ${c[1]}, ${c[2]}, ${alpha.toFixed(2)})`;
         ctx.beginPath();
-        ctx.arc(sx, sy, dotR, 0, Math.PI * 2);
-        ctx.fill();
-      }
-      ctx.restore();
-
-      // 5. Organic 36-Point Waveform Eclipse Rim
-      const waveAmp = mood === 'listening' ? 3.2 : (mood === 'working' ? 1.8 : 0.7);
-      ctx.save();
-      ctx.globalCompositeOperation = 'lighter';
-      ctx.strokeStyle = `rgba(${hr},${hg},${hb},0.85)`;
-      ctx.lineWidth = 1.6;
-      ctx.beginPath();
-      const STEPS = 36;
-      for (let i = 0; i <= STEPS; i++) {
-        const a = (i / STEPS) * Math.PI * 2;
-        const w = Math.sin(a * 5 + t * 3.8) * waveAmp + Math.cos(a * 3 - t * 2.4) * (waveAmp * 0.5);
-        const rad = coreR + 0.8 + w;
-        const vx = CX + Math.cos(a) * rad;
-        const vy = CY + Math.sin(a) * rad;
-        if (i === 0) ctx.moveTo(vx, vy); else ctx.lineTo(vx, vy);
-      }
-      ctx.closePath();
-      ctx.stroke();
-
-      // 6. Progress Arc + Glowing Comet when Working
-      if (pct > 0) {
-        const startA = -Math.PI / 2;
-        const endA = startA + (Math.PI * 2 * Math.min(100, pct)) / 100;
-        const arcR = coreR + 9;
-        ctx.strokeStyle = `rgba(${mr},${mg},${mb},0.92)`;
-        ctx.lineWidth = 2.8;
-        ctx.lineCap = 'round';
-        ctx.beginPath();
-        ctx.arc(CX, CY, arcR, startA, endA);
-        ctx.stroke();
-        // Leading comet spark
-        ctx.fillStyle = `rgba(${hr},${hg},${hb},1)`;
-        ctx.beginPath();
-        ctx.arc(CX + Math.cos(endA) * arcR, CY + Math.sin(endA) * arcR, 3.2, 0, Math.PI * 2);
+        ctx.arc(ox + x1 * rad, oy + y2 * rad, sz, 0, 6.283);
         ctx.fill();
       }
 
-      // 7. Shockwave Ripple
       if (shock > 0.01) {
-        const sr = coreR + (1 - shock) * 32;
-        ctx.strokeStyle = `rgba(${hr},${hg},${hb},${(shock * 0.75).toFixed(2)})`;
-        ctx.lineWidth = 2 * shock;
-        ctx.beginPath();
-        ctx.arc(CX, CY, sr, 0, Math.PI * 2);
-        ctx.stroke();
+        const sr = R + (1 - shock) * 28;
+        ctx.strokeStyle = `rgba(${pal.hi[0]}, ${pal.hi[1]}, ${pal.hi[2]}, ${(shock * 0.65).toFixed(2)})`;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath(); ctx.arc(ox, oy, sr, 0, 6.283); ctx.stroke();
       }
-      ctx.restore();
-
       scheduleNextFrame();
     }
 
     function ensureLoop() {
-      if (document.hidden) return;
-      if (idleFrameTimer) { clearTimeout(idleFrameTimer); idleFrameTimer = 0; }
-      if (!rafId) rafId = requestAnimationFrame(drawFrame);
+      if (idleTimer) { clearTimeout(idleTimer); idleTimer = 0; }
+      if (!rafId && !document.hidden) rafId = requestAnimationFrame(drawFrame);
     }
+
     document.addEventListener('visibilitychange', () => {
-      if (document.hidden) {
-        if (idleFrameTimer) { clearTimeout(idleFrameTimer); idleFrameTimer = 0; }
-        if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
-      } else {
-        lastFrame = 0;
-        ensureLoop();
-      }
+      if (!document.hidden) ensureLoop();
     });
-    window.addEventListener('mousemove', e => {
+
+    shell.addEventListener('pointerenter', () => { hovered = true; ensureLoop(); });
+    shell.addEventListener('pointerleave', () => { hovered = false; ptrX = 0; ptrY = 0; });
+    shell.addEventListener('pointermove', (e) => {
       const rect = shell.getBoundingClientRect();
-      ptrX = Math.max(-1, Math.min(1, (e.clientX - (rect.left + rect.width / 2)) / 90));
-      ptrY = Math.max(-1, Math.min(1, (e.clientY - (rect.top + rect.height / 2)) / 90));
-    });
-    stage.addEventListener('mouseenter', () => { hovered = true; wake(); ensureLoop(); });
-    stage.addEventListener('mouseleave', () => { hovered = false; ptrX = 0; ptrY = 0; });
-
-    // ── Interactive Companion Controls ───────────────────────────────────────
-    let idleTimer = null;
-    function wake() {
-      stage.classList.remove('is-dim');
-      clearTimeout(idleTimer);
-      idleTimer = setTimeout(() => {
-        if (mood === 'idle' && !stage.classList.contains('radial-open')) stage.classList.add('is-dim');
-      }, 10000);
-    }
-
-    function setOrbState(nextMood, nextPct = 0, text = '') {
-      wake();
-      if (nextMood === 'done' && mood !== 'done') triggerShock();
-      mood = nextMood || 'idle';
-      pct = Math.max(0, Math.min(100, Number(nextPct) || 0));
-      stage.dataset.mood = mood;
-      if (text) { pillBar.textContent = text; pillBar.classList.add('visible'); }
-      else { pillBar.classList.remove('visible'); }
-      ensureLoop();
-      if (mood === 'done' || mood === 'error') {
-        const snap = mood;
-        setTimeout(() => { if (mood === snap) setOrbState('idle', 0, ''); }, 2800);
-      }
-    }
-
-    async function readErr(res, fallback) {
-      try {
-        const body = await res.json();
-        return (body && body.result && body.result.error) || (body && body.error) || `${fallback} (${res.status})`;
-      } catch (_) {
-        return `${fallback} (${res.status})`;
-      }
-    }
-
-    shell.addEventListener('click', () => { triggerShock(); wake(); ensureLoop(); });
-    shell.addEventListener('contextmenu', e => { e.preventDefault(); wake(); stage.classList.toggle('radial-open'); });
-    shell.addEventListener('dblclick', () => stage.classList.toggle('radial-open'));
-    window.addEventListener('keydown', e => {
-      if (e.key !== 'Escape') return;
-      if (stage.classList.contains('radial-open')) {
-        stage.classList.remove('radial-open');
-      } else {
-        invoke('toggle_native_orb', { enabled: false });
-      }
+      ptrX = ((e.clientX - rect.left) / rect.width - 0.5) * 2;
+      ptrY = ((e.clientY - rect.top) / rect.height - 0.5) * 2;
     });
 
-    document.getElementById('radTalk').addEventListener('click', async () => {
-      stage.classList.remove('radial-open');
-      try {
-        const st = await window.harkCore('live.status', {});
-        const active = st && st.ok && st.result && st.result.active;
-        if (active) {
-          await window.harkCore('live.stop', {});
-          setOrbState('idle', 0, 'วางสายแล้ว');
+    // ── Mode Switcher (Orb-as-Commander) ────────────────────────────────────
+    let currentCard = null;
+
+    function closeCard() {
+      currentCard = null;
+      stage.classList.remove('card-open');
+    }
+
+    function toggleArc(force) {
+      const next = typeof force === 'boolean' ? force : !stage.classList.contains('arc-open');
+      stage.classList.toggle('arc-open', next);
+      if (!next) closeCard();
+    }
+
+    async function toggleLive() {
+      triggerShock();
+      if (!liveActive) {
+        setMood('listening');
+        showPill('กำลังเชื่อมต่อ Gemini Live...', true, 0);
+        const res = await invoke('live_start', { params: {} });
+        if (res) {
+          liveActive = true;
+          updateActiveBtn('live');
+          showPill('Listening... พูดสั่งงานได้เลย', true, 0);
         } else {
-          setOrbState('working', 35, 'กำลังต่อสายเสียง…');
-          const r = await window.harkCore('live.start', {});
-          if (r && r.ok) setOrbState('listening', 100, 'เชื่อมต่อเสียงแล้ว · พร้อมฟัง');
-          else setOrbState('error', 100, await readErr(r, 'Live start error'));
+          setMood('error');
+          showPill('เริ่ม Live ไม่สำเร็จ — เช็ค keys.json', false, 3500);
+          setTimeout(() => setMood('idle'), 2400);
         }
-      } catch (_) {
-        invoke('show_main_window');
+      } else {
+        await invoke('live_stop');
+        liveActive = false;
+        updateActiveBtn(null);
+        setMood('idle');
+        showPill('วางสายแล้ว', false, 2000);
+      }
+    }
+
+    function updateActiveBtn(mode) {
+      document.querySelectorAll('.arc-btn').forEach((btn) => {
+        btn.classList.toggle('active', btn.dataset.mode === mode || (mode === 'live' && liveActive && btn.dataset.mode === 'live'));
+      });
+    }
+
+    async function openMode(mode) {
+      if (mode === 'live') {
+        toggleArc(false);
+        return toggleLive();
+      }
+      currentCard = mode;
+      stage.classList.add('card-open');
+      stage.classList.remove('arc-open');
+      updateActiveBtn(mode);
+
+      if (mode === 'feed') {
+        cardTitle.textContent = 'Feed · Receipts';
+        cardBody.innerHTML = '<div class="muted-note">กำลังโหลดประวัติคำสั่ง...</div>';
+        const data = await core('receipt.recent', { limit: 6 });
+        const rows = data?.receipts || data || [];
+        if (!rows.length) {
+          cardBody.innerHTML = '<div class="muted-note">ยังไม่มีคำสั่งที่รันในเซสชันนี้</div>';
+          return;
+        }
+        cardBody.innerHTML = rows.map((r) => {
+          const title = `${r.tool || ''}.${r.action || ''}`.replace(/^\.|\.$/g, '') || 'action';
+          const sub = (r.target || r.summary || r.ts || '').toString().slice(0, 48);
+          const id = r.id || '';
+          return `<div class="row">
+            <span class="dot-ok"></span>
+            <div class="row-main">
+              <div class="row-title">${title}</div>
+              <div class="row-sub">${sub || 'completed'}</div>
+            </div>
+            ${id ? `<button type="button" class="btn-mini" data-undo="${id}">Undo</button>` : ''}
+          </div>`;
+        }).join('');
+        cardBody.querySelectorAll('[data-undo]').forEach((btn) => {
+          btn.addEventListener('click', async () => {
+            await core('receipt.undo', { id: btn.dataset.undo });
+            showPill('ย้อนกลับคำสั่งแล้ว', false, 2400);
+            openMode('feed');
+          });
+        });
+      } else if (mode === 'dictate') {
+        cardTitle.textContent = 'Dictate · STT';
+        cardBody.innerHTML = `
+          <div class="muted-note">โหมดพิมพ์ตามด้วยเสียง (Alt+\` เพื่อเริ่มคุย หรือเปิดแถบพิมพ์ตาม)</div>
+          <button type="button" class="btn-primary" id="btnToggleDictate">เปิด/ปิดแถบ Dictate</button>
+          <div class="muted-note" id="dictateHistoryBox">กำลังโหลดประวัติ...</div>`;
+        document.getElementById('btnToggleDictate').onclick = () => invoke('toggle_native_dictate');
+        const hist = await core('tool.call', { name: 'dictate', args: { action: 'history' } });
+        const box = document.getElementById('dictateHistoryBox');
+        if (box) {
+          const items = hist?.items || hist?.history || [];
+          box.textContent = items.length ? `ล่าสุด: ${String(items[0].text || items[0]).slice(0, 90)}` : 'ยังไม่มีประวัติ dictation';
+        }
+      } else if (mode === 'read') {
+        cardTitle.textContent = 'Read Aloud · TTS';
+        cardBody.innerHTML = `
+          <div class="muted-note">อ่านข้อความในคลิปบอร์ดหรือเนื้อหาล่าสุดออกเสียง</div>
+          <div class="btn-row">
+            <button type="button" class="btn-mini" id="btnReadClip">▶ คลิปบอร์ด</button>
+            <button type="button" class="btn-mini" id="btnReadStop">■ หยุด</button>
+          </div>
+          <div class="btn-row">
+            <button type="button" class="btn-mini" id="btnReadPrev">← ก่อนหน้า</button>
+            <button type="button" class="btn-mini" id="btnReadNext">ถัดไป →</button>
+          </div>`;
+        document.getElementById('btnReadClip').onclick = () => core('tool.call', { name: 'read_aloud', args: { action: 'start', source: 'clipboard' } });
+        document.getElementById('btnReadStop').onclick = () => core('tool.call', { name: 'read_aloud', args: { action: 'stop' } });
+        document.getElementById('btnReadPrev').onclick = () => core('tool.call', { name: 'read_aloud', args: { action: 'previous' } });
+        document.getElementById('btnReadNext').onclick = () => core('tool.call', { name: 'read_aloud', args: { action: 'next' } });
+      } else if (mode === 'settings') {
+        cardTitle.textContent = 'Settings';
+        cardBody.innerHTML = '<div class="muted-note">กำลังอ่านสถานะระบบ...</div>';
+        const [st, aud] = await Promise.all([
+          core('tool.call', { name: 'self_inspect', args: { action: 'status' } }),
+          core('audio.devices'),
+        ]);
+        const mic = aud?.inputs?.[0]?.name || 'Default Mic';
+        const spk = aud?.outputs?.[0]?.name || 'Default Speaker';
+        cardBody.innerHTML = `
+          <div class="kv"><span>Core</span><strong>${st?.core || 'hark-core'} · ${st?.tools || 13} tools</strong></div>
+          <div class="kv"><span>Shortcut</span><strong>Alt + \`</strong></div>
+          <div class="kv"><span>Mic</span><strong>${mic.slice(0, 26)}</strong></div>
+          <div class="kv"><span>Speaker</span><strong>${spk.slice(0, 26)}</strong></div>
+          <button type="button" class="btn-mini" id="btnTestGhost">ทดสอบ Ghost Cursor</button>`;
+        document.getElementById('btnTestGhost').onclick = () => {
+          invoke('ghost_cursor_move', {
+            x: Math.round(window.screen.width * 0.45),
+            y: Math.round(window.screen.height * 0.45),
+            label: 'Test',
+            mood: liveActive ? 'sky' : 'amber',
+            click: true,
+          });
+        };
+      }
+    }
+
+    // Left-click orb toggles Live; Right-click or ⋯ toggles 5-Mode Arc
+    let downX = 0, downY = 0;
+    shell.addEventListener('pointerdown', (e) => {
+      downX = e.clientX; downY = e.clientY;
+    });
+    shell.addEventListener('pointerup', (e) => {
+      if (e.button === 2) return;
+      if (Math.hypot(e.clientX - downX, e.clientY - downY) > 6) return;
+      if (currentCard) {
+        closeCard();
+        return;
+      }
+      toggleLive();
+    });
+    shell.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      toggleArc();
+    });
+    arcToggle.addEventListener('click', (e) => {
+      e.stopPropagation();
+      toggleArc();
+    });
+    cardClose.addEventListener('click', closeCard);
+
+    document.querySelectorAll('.arc-btn').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        openMode(btn.dataset.mode);
+      });
+    });
+
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        closeCard();
+        toggleArc(false);
       }
     });
-    document.getElementById('radHud').addEventListener('click', () => { stage.classList.remove('radial-open'); invoke('toggle_native_hud', { enabled: null }); });
-    document.getElementById('radAsk').addEventListener('click', async () => {
-      stage.classList.remove('radial-open');
-      setOrbState('working', 45, 'Point & Ask…');
-      try {
-        const r = await window.harkCore('orb.point_ask', {});
-        if (r.ok) setOrbState('done', 100, 'จับพิกัดแล้ว · Captured');
-        else setOrbState('error', 100, await readErr(r, 'Point & Ask error'));
-      } catch (_) { setOrbState('error', 100, 'เชื่อมต่อไม่สำเร็จ · Offline'); }
-    });
-    document.getElementById('radListen').addEventListener('click', async () => {
-      stage.classList.remove('radial-open');
-      setOrbState('listening', 50, 'กำลังฟังเสียง PC…');
-      try {
-        const r = await window.harkCore('tool.call', { name: 'act', args: { action: 'system', op: 'listen_audio', value: 10 } });
-        if (r.ok) setOrbState('done', 100, 'สรุปเสียง PC แล้ว');
-        else setOrbState('error', 100, await readErr(r, 'Audio unavailable'));
-      } catch (_) { setOrbState('error', 100, 'เชื่อมต่อไม่สำเร็จ · Offline'); }
+
+    // Live events from Rust hark-core
+    window.addEventListener('hark:core-event', (e) => {
+      const d = e.detail || {};
+      if (d.status) setMood(d.status);
+      if (d.kind === 'live_stopped') {
+        liveActive = false;
+        updateActiveBtn(null);
+      }
+      const line = d.detail || d.step || '';
+      if (line) showPill(line, d.status === 'listening', d.status === 'idle' ? 2400 : 4200);
+      if (currentCard === 'feed' && d.kind === 'receipt') openMode('feed');
     });
 
-    window.addEventListener('hark:native-drop', async ev => {
-      const paths = Array.isArray(ev.detail) ? ev.detail.filter(Boolean) : [];
-      if (!paths.length) return;
-      setOrbState('working', 40, `กำลังอ่าน ${paths.length} ไฟล์…`);
-      try {
-        const r = await window.harkCore('orb.drop', { paths });
-        if (r.ok) setOrbState('done', 100, `รับไฟล์แล้ว (${paths.length})`);
-        else setOrbState('error', 100, await readErr(r, 'Drop failed'));
-      } catch (_) { setOrbState('error', 100, 'Drop error · Offline'); }
-    });
-
-    function applyCoreEvent(d) {
-      if (!d || (!d.step && !d.detail)) return;
-      const st = String(d.status || 'working').toLowerCase();
-      setOrbState(st, d.pct ?? (st === 'done' ? 100 : 55), d.detail || d.step);
-    }
-    window.addEventListener('hark:core-event', ev => applyCoreEvent(ev.detail));
-    try {
-      const es = window.harkStream();
-      es.onmessage = ev => {
-        try { applyCoreEvent(JSON.parse(ev.data || '{}')); } catch (_) {}
-      };
-    } catch (_) {}
-
-    window.__orbDemo = { setOrbState, triggerShock, openRadial: () => stage.classList.add('radial-open') };
-    wake();
+    // Position orb neatly at bottom-right corner on load
     ensureLoop();
   </script>
 </body>

@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="th">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>HarkOS Ghost Cursor</title>
+  <style>
+    :root {
+      --amber: #F29F3D;
+      --sky: #4DA6FF;
+      --emerald: #3DD68C;
+      --ink: #F1ECDF;
+      --obsidian: rgba(6, 8, 16, 0.92);
+      --border: rgba(241, 236, 223, 0.16);
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%; height: 100%; overflow: hidden;
+      background: transparent; pointer-events: none;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "IBM Plex Sans Thai", sans-serif;
+    }
+    #trailCanvas {
+      position: fixed; inset: 0; width: 100%; height: 100%;
+      pointer-events: none;
+    }
+    .ghost-ring {
+      position: fixed; width: 42px; height: 42px;
+      margin-left: -21px; margin-top: -21px;
+      border-radius: 999px;
+      border: 1.5px solid var(--amber);
+      box-shadow: 0 0 18px rgba(242, 159, 61, 0.45);
+      opacity: 0; transform: scale(0.5);
+      transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.25s ease, border-color 0.2s ease;
+      pointer-events: none;
+    }
+    .ghost-ring.active { opacity: 1; transform: scale(1); }
+    .ghost-ring.pulse { opacity: 0; transform: scale(1.65); }
+    .ghost-ring.sky { border-color: var(--sky); box-shadow: 0 0 18px rgba(77, 166, 255, 0.45); }
+
+    .ghost-pointer {
+      position: fixed; left: 0; top: 0;
+      display: flex; align-items: flex-start; gap: 6px;
+      opacity: 0; transform: translate(-100px, -100px);
+      transition: opacity 0.22s ease;
+      pointer-events: none;
+      will-change: transform, opacity;
+    }
+    .ghost-pointer.visible { opacity: 1; }
+    .ghost-pointer svg {
+      width: 24px; height: 24px;
+      filter: drop-shadow(0 4px 12px rgba(0, 0, 0, 0.65));
+    }
+    .ghost-badge {
+      margin-top: 12px;
+      padding: 3px 9px;
+      border-radius: 999px;
+      background: var(--obsidian);
+      border: 1px solid rgba(242, 159, 61, 0.45);
+      color: var(--ink);
+      font-size: 11px;
+      font-weight: 500;
+      letter-spacing: 0.01em;
+      white-space: nowrap;
+      box-shadow: 0 8px 20px rgba(0, 0, 0, 0.55);
+    }
+    .ghost-badge.sky { border-color: rgba(77, 166, 255, 0.45); }
+  </style>
+</head>
+<body>
+  <canvas id="trailCanvas"></canvas>
+  <div class="ghost-ring" id="ghostRing"></div>
+  <div class="ghost-pointer" id="ghostPointer">
+    <svg viewBox="0 0 24 24" fill="none">
+      <path id="pointerShape" d="M4 3L19.5 11.2L12.1 13.1L9.6 20.5L4 3Z"
+        fill="#060810" stroke="#F29F3D" stroke-width="1.8" stroke-linejoin="round" />
+    </svg>
+    <div class="ghost-badge" id="ghostBadge">Hark</div>
+  </div>
+
+  <script>
+    const canvas = document.getElementById('trailCanvas');
+    const ctx = canvas.getContext('2d');
+    const pointer = document.getElementById('ghostPointer');
+    const shape = document.getElementById('pointerShape');
+    const badge = document.getElementById('ghostBadge');
+    const ring = document.getElementById('ghostRing');
+
+    let dpr = Math.min(window.devicePixelRatio || 1, 2);
+    function resize() {
+      dpr = Math.min(window.devicePixelRatio || 1, 2);
+      canvas.width = window.innerWidth * dpr;
+      canvas.height = window.innerHeight * dpr;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+    resize();
+    window.addEventListener('resize', resize);
+
+    let curX = window.innerWidth - 110;
+    let curY = window.innerHeight - 110;
+    let rafId = 0;
+    let fadeTimer = 0;
+    let trail = [];
+
+    function easeOutCubic(t) { return 1 - Math.pow(1 - t, 3); }
+
+    function bezier(p0, p1, p2, t) {
+      const u = 1 - t;
+      return u * u * p0 + 2 * u * t * p1 + t * t * p2;
+    }
+
+    function drawTrail(colorRgb) {
+      ctx.clearRect(0, 0, window.innerWidth, window.innerHeight);
+      if (trail.length < 2) return;
+      for (let i = 1; i < trail.length; i++) {
+        const a = trail[i - 1], b = trail[i];
+        const ratio = i / trail.length;
+        ctx.beginPath();
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(b.x, b.y);
+        ctx.strokeStyle = `rgba(${colorRgb}, ${(ratio * 0.55).toFixed(3)})`;
+        ctx.lineWidth = Math.max(0.8, ratio * 2.2);
+        ctx.lineCap = 'round';
+        ctx.stroke();
+      }
+    }
+
+    function showGhost({ x, y, label = 'Hark', mood = 'amber', click = false, fromX, fromY }) {
+      clearTimeout(fadeTimer);
+      cancelAnimationFrame(rafId);
+
+      const isSky = mood === 'sky' || mood === 'working';
+      const stroke = isSky ? '#4DA6FF' : '#F29F3D';
+      const rgb = isSky ? '77, 166, 255' : '242, 159, 61';
+
+      shape.setAttribute('stroke', stroke);
+      badge.textContent = label ? `Hark · ${label}` : 'Hark';
+      badge.classList.toggle('sky', isSky);
+      ring.classList.toggle('sky', isSky);
+      ring.classList.remove('active', 'pulse');
+
+      const sx = typeof fromX === 'number' ? fromX : curX;
+      const sy = typeof fromY === 'number' ? fromY : curY;
+      const tx = Number(x) || window.innerWidth / 2;
+      const ty = Number(y) || window.innerHeight / 2;
+      // Gentle curved control point for natural motion
+      const cx = (sx + tx) / 2 + (ty - sy) * 0.14;
+      const cy = (sy + ty) / 2 - Math.abs(tx - sx) * 0.16;
+
+      trail = [{ x: sx, y: sy }];
+      pointer.classList.add('visible');
+      const start = performance.now();
+      const duration = 280;
+
+      function step(now) {
+        const raw = Math.min(1, (now - start) / duration);
+        const t = easeOutCubic(raw);
+        curX = bezier(sx, cx, tx, t);
+        curY = bezier(sy, cy, ty, t);
+        pointer.style.transform = `translate(${curX.toFixed(1)}px, ${curY.toFixed(1)}px)`;
+        trail.push({ x: curX, y: curY });
+        if (trail.length > 26) trail.shift();
+        drawTrail(rgb);
+
+        if (raw < 1) {
+          rafId = requestAnimationFrame(step);
+        } else {
+          ring.style.left = `${tx}px`;
+          ring.style.top = `${ty}px`;
+          ring.classList.add('active');
+          if (click) {
+            setTimeout(() => ring.classList.add('pulse'), 90);
+          }
+          fadeTimer = setTimeout(() => {
+            pointer.classList.remove('visible');
+            ring.classList.remove('active', 'pulse');
+            ctx.clearRect(0, 0, window.innerWidth, window.innerHeight);
+          }, click ? 1100 : 1800);
+        }
+      }
+      rafId = requestAnimationFrame(step);
+    }
+
+    window.addEventListener('hark:ghost-cursor', (e) => {
+      if (e.detail) showGhost(e.detail);
+    });
+    window.addEventListener('hark:ghost-hide', () => {
+      clearTimeout(fadeTimer);
+      cancelAnimationFrame(rafId);
+      pointer.classList.remove('visible');
+      ring.classList.remove('active', 'pulse');
+      ctx.clearRect(0, 0, window.innerWidth, window.innerHeight);
+    });
+  </script>
+</body>
+</html>
