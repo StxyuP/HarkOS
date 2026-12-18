@@ -361,7 +361,24 @@
       }
     });
 
-    document.getElementById('radTalk').addEventListener('click', () => { stage.classList.remove('radial-open'); invoke('show_main_window'); });
+    document.getElementById('radTalk').addEventListener('click', async () => {
+      stage.classList.remove('radial-open');
+      try {
+        const st = await window.harkCore('live.status', {});
+        const active = st && st.ok && st.result && st.result.active;
+        if (active) {
+          await window.harkCore('live.stop', {});
+          setOrbState('idle', 0, 'วางสายแล้ว');
+        } else {
+          setOrbState('working', 35, 'กำลังต่อสายเสียง…');
+          const r = await window.harkCore('live.start', {});
+          if (r && r.ok) setOrbState('listening', 100, 'เชื่อมต่อเสียงแล้ว · พร้อมฟัง');
+          else setOrbState('error', 100, await readErr(r, 'Live start error'));
+        }
+      } catch (_) {
+        invoke('show_main_window');
+      }
+    });
     document.getElementById('radHud').addEventListener('click', () => { stage.classList.remove('radial-open'); invoke('toggle_native_hud', { enabled: null }); });
     document.getElementById('radAsk').addEventListener('click', async () => {
       stage.classList.remove('radial-open');
@@ -393,16 +410,16 @@
       } catch (_) { setOrbState('error', 100, 'Drop error · Offline'); }
     });
 
+    function applyCoreEvent(d) {
+      if (!d || (!d.step && !d.detail)) return;
+      const st = String(d.status || 'working').toLowerCase();
+      setOrbState(st, d.pct ?? (st === 'done' ? 100 : 55), d.detail || d.step);
+    }
+    window.addEventListener('hark:core-event', ev => applyCoreEvent(ev.detail));
     try {
       const es = window.harkStream();
       es.onmessage = ev => {
-        try {
-          const d = JSON.parse(ev.data || '{}');
-          if (d.step || d.detail) {
-            const st = String(d.status || 'working').toLowerCase();
-            setOrbState(st, d.pct ?? (st === 'done' ? 100 : 55), d.detail || d.step);
-          }
-        } catch (_) {}
+        try { applyCoreEvent(JSON.parse(ev.data || '{}')); } catch (_) {}
       };
     } catch (_) {}
 

@@ -42,6 +42,93 @@ pub enum LiveEvent {
     Disconnected { reason: String },
 }
 
+impl LiveEvent {
+    /// Converts one live runtime event into the `hark:core-event` JSON payload for Orb/Main UI.
+    pub fn to_orb_json(&self) -> Value {
+        match self {
+            Self::Connected { resumed } => json!({
+                "kind": "live",
+                "status": "listening",
+                "pct": 100,
+                "step": if *resumed { "Resumed" } else { "Live connected" },
+                "detail": if *resumed { "ต่อสายเดิมแล้ว · Resumed" } else { "เชื่อมต่อเสียงแล้ว · พร้อมฟัง" },
+            }),
+            Self::InputTranscript(t) => json!({
+                "kind": "transcript_in",
+                "status": "listening",
+                "pct": 65,
+                "step": t,
+                "detail": t,
+            }),
+            Self::OutputTranscript(t) | Self::ModelText(t) => json!({
+                "kind": "transcript_out",
+                "status": "speaking",
+                "pct": 80,
+                "step": t,
+                "detail": t,
+            }),
+            Self::Interrupted => json!({
+                "kind": "barge_in",
+                "status": "listening",
+                "pct": 40,
+                "step": "Barge-in",
+                "detail": "ฟังอยู่ครับ…",
+            }),
+            Self::TurnComplete => json!({
+                "kind": "turn_complete",
+                "status": "listening",
+                "pct": 100,
+                "step": "Ready",
+                "detail": "พร้อมฟังต่อ",
+            }),
+            Self::ToolStarted { id, name } => json!({
+                "kind": "tool_start",
+                "status": "working",
+                "pct": 45,
+                "id": id,
+                "step": name,
+                "detail": format!("กำลังรัน {name}…"),
+            }),
+            Self::ToolFinished { id, name, ok, receipt } => json!({
+                "kind": "tool_done",
+                "status": if *ok { "done" } else { "error" },
+                "pct": 100,
+                "id": id,
+                "step": name,
+                "detail": if *ok { format!("เสร็จแล้ว · {name}") } else { format!("ผิดพลาด · {name}") },
+                "receipt": receipt,
+            }),
+            Self::ToolCancelled(ids) => json!({
+                "kind": "tool_cancelled",
+                "status": "idle",
+                "pct": 0,
+                "ids": ids,
+                "step": "Cancelled",
+                "detail": "ยกเลิกคำสั่งแล้ว",
+            }),
+            Self::ResumptionHandle(_) => json!({
+                "kind": "resumption",
+                "status": "listening",
+                "pct": 100,
+            }),
+            Self::GoAway { time_left } => json!({
+                "kind": "reconnecting",
+                "status": "working",
+                "pct": 50,
+                "step": "Reconnecting",
+                "detail": format!("กำลังต่อสายใหม่… {}", time_left.as_deref().unwrap_or("")),
+            }),
+            Self::Disconnected { reason } => json!({
+                "kind": "disconnected",
+                "status": "error",
+                "pct": 100,
+                "step": "Disconnected",
+                "detail": reason,
+            }),
+        }
+    }
+}
+
 /// Sink for speaker audio (real `AudioOutputStream` in prod, mock in unit tests).
 pub trait SpeakerSink: Send + Sync {
     fn push_audio(&self, pcm16_le: Vec<u8>);
@@ -509,6 +596,15 @@ impl LiveSessionManager {
     }
 
     pub fn start(&self, api_key: String, cfg: LiveConfig) -> Result<Value, String> {
+        self.start_with_events(api_key, cfg, None)
+    }
+
+    pub fn start_with_events(
+        &self,
+        api_key: String,
+        cfg: LiveConfig,
+        event_tx: Option<mpsc::Sender<LiveEvent>>,
+    ) -> Result<Value, String> {
         let mut guard = self
             .active
             .lock()
@@ -516,7 +612,7 @@ impl LiveSessionManager {
         if let Some(mut old) = guard.take() {
             old.stop();
         }
-        let handle = start_live_session(api_key, cfg, None)?;
+        let handle = start_live_session(api_key, cfg, event_tx)?;
         let out = json!({
             "started": true,
             "model": handle.model(),

@@ -250,12 +250,96 @@ fn receipt_line(receipt: &serde_json::Value) -> String {
     format!("{tool} {action} · {clipped}").trim().to_string()
 }
 
+fn emit_core_event(app: &tauri::AppHandle, detail: &serde_json::Value) {
+    if let Ok(js_detail) = serde_json::to_string(detail) {
+        let js = format!(
+            "window.dispatchEvent(new CustomEvent('hark:core-event', {{ detail: {} }}))",
+            js_detail
+        );
+        for label in ["orb", "main"] {
+            if let Some(win) = app.get_webview_window(label) {
+                let _ = win.eval(&js);
+            }
+        }
+    }
+}
+
+fn start_native_live_with_ui(
+    app: &tauri::AppHandle,
+    params: Option<&serde_json::Value>,
+) -> Result<serde_json::Value, String> {
+    let api_key = params
+        .and_then(|p| p.get("api_key"))
+        .and_then(|v| v.as_str())
+        .map(str::to_string)
+        .or_else(|| std::env::var("GEMINI_API_KEY").ok())
+        .unwrap_or_default();
+    let mut cfg = hark_core::live::protocol::LiveConfig::default();
+    if let Some(p) = params {
+        if let Some(m) = p.get("model").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+            cfg.model = m.to_string();
+        }
+        if let Some(v) = p.get("voice").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+            cfg.voice = v.to_string();
+        }
+        if let Some(s) = p.get("system_instruction").and_then(|v| v.as_str()) {
+            cfg.system_instruction = s.to_string();
+        }
+    }
+    let (ev_tx, ev_rx) = std::sync::mpsc::channel::<hark_core::live::session::LiveEvent>();
+    let out = hark_core::live::session::global_manager().start_with_events(api_key, cfg, Some(ev_tx))?;
+    let app_clone = app.clone();
+    let _ = std::thread::Builder::new()
+        .name("hark-live-ui-bridge".to_string())
+        .spawn(move || {
+            while let Ok(ev) = ev_rx.recv() {
+                emit_core_event(&app_clone, &ev.to_orb_json());
+            }
+        });
+    Ok(out)
+}
+
+#[tauri::command]
+fn live_status() -> serde_json::Value {
+    hark_core::live::session::global_manager().status()
+}
+
+#[tauri::command]
+fn live_start(
+    app: tauri::AppHandle,
+    params: Option<serde_json::Value>,
+) -> Result<serde_json::Value, String> {
+    start_native_live_with_ui(&app, params.as_ref())
+}
+
+#[tauri::command]
+fn live_stop(app: tauri::AppHandle) -> serde_json::Value {
+    let out = hark_core::live::session::global_manager().stop();
+    emit_core_event(
+        &app,
+        &serde_json::json!({
+            "kind": "live_stopped",
+            "status": "idle",
+            "pct": 0,
+            "step": "Live stopped",
+            "detail": "วางสายแล้ว",
+        }),
+    );
+    out
+}
+
 #[tauri::command]
 fn core_call(
     app: tauri::AppHandle,
     method: String,
     params: Option<serde_json::Value>,
 ) -> Result<serde_json::Value, String> {
+    if method == "live.start" {
+        return start_native_live_with_ui(&app, params.as_ref());
+    }
+    if method == "live.stop" {
+        return Ok(live_stop(app));
+    }
     let out = core_call_inner(method, params)?;
     if let Some(receipt) = out.get("_receipt") {
         let line = receipt_line(receipt);
@@ -266,15 +350,7 @@ fn core_call(
             "status": "done",
             "receipt": receipt,
         });
-        if let Ok(js_detail) = serde_json::to_string(&detail) {
-            if let Some(orb) = app.get_webview_window("orb") {
-                let js = format!(
-                    "window.dispatchEvent(new CustomEvent('hark:core-event', {{ detail: {} }}))",
-                    js_detail
-                );
-                let _ = orb.eval(&js);
-            }
-        }
+        emit_core_event(&app, &detail);
     }
     Ok(out)
 }
@@ -314,6 +390,9 @@ pub fn run() {
             get_stealth_mode,
             core_status,
             core_call,
+            live_status,
+            live_start,
+            live_stop,
             get_desktop_runtime,
             get_system_audio_info
         ])
