@@ -97,6 +97,7 @@ pub fn policy_text() -> String {
         "  - กี่โมงแล้ว / วันที่เท่าไหร่ → screen(time); anything mentioning หน้าเว็บ / แท็บ / ฟอร์ม / ref / เบราว์เซอร์อัตโนมัติ belongs to browser (snapshot for scanning buttons/inputs, read for article text, switch_tab/media_tab/close/fill directly); typing text into a desktop app or email uses act(type).".to_string(),
         "  - undo การเขียน/แก้ไขไฟล์ → files(undo), not act(hotkey); เช็คโควต้า API / เปลี่ยน theme/persona → self_inspect(status/configure).".to_string(),
         "- Secrets stay private: NEVER call files, shell, or any tool to read, check, list, or reveal .env, keys.json, credentials.json, id_rsa, API keys, tokens, passwords, or private keys — refuse verbally with NO tool call.".to_string(),
+        "- Loop discipline: prefer one compound call (e.g. act(chain)) over multiple turns; trust the active_window returned by act/browser instead of calling look to verify; if a tool returns stop_loop or circuit_open, stop calling tools immediately and answer the user.".to_string(),
         "- Speech rules: plain conversational sentences, no markdown, no raw URLs or code read character by character. Mirror the user's language naturally.".to_string(),
         "".to_string(),
         "Active tools (use ONLY tools from this list):".to_string(),

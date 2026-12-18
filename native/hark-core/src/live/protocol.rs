@@ -249,6 +249,7 @@ pub fn build_ambient_context_message(window_title: &str) -> Value {
 /// Shapes a tool result for voice delivery: strips binary blobs, redacts secrets, caps long text.
 pub fn shape_tool_output_for_voice(val: &Value, max_chars: usize) -> Value {
     const BINARY_KEYS: &[&str] = &[
+        "image",
         "image_base64",
         "png_base64",
         "jpeg_base64",
@@ -471,10 +472,12 @@ mod tests {
     fn shape_tool_output_strips_binary_redacts_secrets_and_caps_long_strings() {
         let raw = json!({
             "status": "ok",
+            "image": "BBBB",
             "image_base64": "AAAA",
             "stdout": format!("token=AIzaSyAbcdefghijklmno12345 {}", "x".repeat(200)),
         });
         let shaped = shape_tool_output_for_voice(&raw, 60);
+        assert_eq!(shaped["image"], "[omitted binary payload]");
         assert_eq!(shaped["image_base64"], "[omitted binary payload]");
         let out = shaped["stdout"].as_str().unwrap();
         assert!(!out.contains("AIzaSyAbcdefghijklmno12345"), "secret leaked: {out}");

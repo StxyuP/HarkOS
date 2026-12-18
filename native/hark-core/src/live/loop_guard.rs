@@ -1,0 +1,432 @@
+//! Tool-loop governor for Gemini Live: dedup, circuit breaker, turn budget, and recovery hints.
+
+use crate::win32_native;
+use serde_json::{json, Map, Value};
+use std::collections::HashMap;
+use std::sync::Mutex;
+
+/// Default maximum tool calls allowed in a single user turn.
+pub const DEFAULT_MAX_CALLS_PER_TURN: usize = 5;
+/// Default consecutive tool failures before opening the circuit breaker for the turn.
+pub const DEFAULT_MAX_CONSECUTIVE_ERRORS: usize = 2;
+/// Default maximum `look` captures allowed per user turn.
+pub const DEFAULT_MAX_LOOK_PER_TURN: usize = 1;
+
+/// Decision returned by [`LoopGuard::check_before_call`].
+#[derive(Debug, Clone, PartialEq)]
+pub enum GuardDecision {
+    /// Proceed with executing the tool call.
+    Allow { remaining_budget: usize },
+    /// Short-circuit without executing the tool; send `output` back to Gemini Live immediately.
+    ShortCircuit { output: Value, reason: String },
+}
+
+#[derive(Debug, Default)]
+struct TurnState {
+    turn_calls: usize,
+    consecutive_errors: usize,
+    look_calls: usize,
+    seen_calls: HashMap<String, Value>,
+}
+
+/// Per-session tool-loop governor that keeps Gemini Live fast, bounded, and self-correcting.
+pub struct LoopGuard {
+    max_calls_per_turn: usize,
+    max_consecutive_errors: usize,
+    max_look_per_turn: usize,
+    state: Mutex<TurnState>,
+}
+
+impl Default for LoopGuard {
+    fn default() -> Self {
+        Self::new(
+            DEFAULT_MAX_CALLS_PER_TURN,
+            DEFAULT_MAX_CONSECUTIVE_ERRORS,
+            DEFAULT_MAX_LOOK_PER_TURN,
+        )
+    }
+}
+
+impl LoopGuard {
+    pub fn new(
+        max_calls_per_turn: usize,
+        max_consecutive_errors: usize,
+        max_look_per_turn: usize,
+    ) -> Self {
+        Self {
+            max_calls_per_turn: max_calls_per_turn.max(1),
+            max_consecutive_errors: max_consecutive_errors.max(1),
+            max_look_per_turn: max_look_per_turn.max(1),
+            state: Mutex::new(TurnState::default()),
+        }
+    }
+
+    /// Resets per-turn counters and dedup cache (call on `TurnComplete` / `Interrupted`).
+    pub fn reset_turn(&self) {
+        if let Ok(mut st) = self.state.lock() {
+            *st = TurnState::default();
+        }
+    }
+
+    /// Resets per-turn state only if tools already ran in the previous turn (new user speech).
+    pub fn reset_if_active(&self) {
+        if let Ok(mut st) = self.state.lock() {
+            if st.turn_calls > 0 {
+                *st = TurnState::default();
+            }
+        }
+    }
+
+    /// Evaluates whether a tool call should run or be short-circuited to prevent wasted loops.
+    pub fn check_before_call(&self, name: &str, args: &Value) -> GuardDecision {
+        let sig = canonical_call_signature(name, args);
+        let Ok(mut st) = self.state.lock() else {
+            return GuardDecision::Allow {
+                remaining_budget: self.max_calls_per_turn,
+            };
+        };
+
+        if st.consecutive_errors >= self.max_consecutive_errors {
+            return GuardDecision::ShortCircuit {
+                reason: "circuit_open".to_string(),
+                output: json!({
+                    "error": "Tool loop paused after repeated failures in this turn.",
+                    "circuit_open": true,
+                    "stop_loop": true,
+                    "recovery_hint": "Do not call more tools for this attempt. Tell the user concisely what failed and suggest one concrete next step."
+                }),
+            };
+        }
+
+        if st.turn_calls >= self.max_calls_per_turn {
+            return GuardDecision::ShortCircuit {
+                reason: "budget_exceeded".to_string(),
+                output: json!({
+                    "error": format!("Reached max {} tool calls for this turn.", self.max_calls_per_turn),
+                    "budget_exceeded": true,
+                    "stop_loop": true,
+                    "recovery_hint": "Stop calling tools and report what succeeded or what blocked completion."
+                }),
+            };
+        }
+
+        if let Some(prev) = st.seen_calls.get(&sig) {
+            return GuardDecision::ShortCircuit {
+                reason: "duplicate_call".to_string(),
+                output: json!({
+                    "duplicate_call": true,
+                    "stop_loop": true,
+                    "previous_result": prev.clone(),
+                    "recovery_hint": "This exact tool call already ran in this turn. Use previous_result or switch to a different action instead of repeating it."
+                }),
+            };
+        }
+
+        if name == "look" && st.look_calls >= self.max_look_per_turn {
+            return GuardDecision::ShortCircuit {
+                reason: "duplicate_look".to_string(),
+                output: json!({
+                    "error": "Screen was already captured in this turn.",
+                    "stop_loop": true,
+                    "recovery_hint": "Use the screen image already captured or trust active_window from act/browser instead of calling look again."
+                }),
+            };
+        }
+
+        st.turn_calls += 1;
+        if name == "look" {
+            st.look_calls += 1;
+        }
+        let remaining_budget = self.max_calls_per_turn.saturating_sub(st.turn_calls);
+        GuardDecision::Allow { remaining_budget }
+    }
+
+    /// Records the outcome of an executed tool call and enriches `output` with
+    /// live `active_window` state, budget nudges, and deterministic recovery hints.
+    pub fn record_outcome(
+        &self,
+        name: &str,
+        args: &Value,
+        output: &mut Value,
+        ok: bool,
+        remaining_budget: usize,
+    ) {
+        let sig = canonical_call_signature(name, args);
+
+        if let Some(obj) = output.as_object_mut() {
+            // Attach current foreground window on desktop/browser calls so the model
+            // knows focus state immediately without issuing an extra `screen`/`look` turn.
+            if matches!(name, "act" | "browser") && !obj.contains_key("active_window") {
+                if let Some(title) = current_non_hark_window_title() {
+                    obj.insert("active_window".to_string(), json!(title));
+                }
+            }
+
+            if !ok && !obj.contains_key("recovery_hint") {
+                let hint = build_recovery_hint(name, args, &Value::Object(obj.clone()));
+                obj.insert("recovery_hint".to_string(), json!(hint));
+            }
+
+            if remaining_budget == 0 {
+                obj.insert(
+                    "loop_hint".to_string(),
+                    json!("Final tool call of this turn completed; answer the user now."),
+                );
+            } else if remaining_budget == 1 {
+                obj.insert(
+                    "loop_hint".to_string(),
+                    json!("Only 1 tool call remaining in this turn; finish cleanly or answer the user."),
+                );
+            }
+        }
+
+        let compact = compact_for_cache(output);
+        if let Ok(mut st) = self.state.lock() {
+            if ok {
+                st.consecutive_errors = 0;
+            } else {
+                st.consecutive_errors += 1;
+            }
+            st.seen_calls.insert(sig, compact);
+        }
+    }
+}
+
+/// Returns true if a tool mutates or depends on sequential OS/browser state.
+pub fn is_stateful_tool(name: &str) -> bool {
+    matches!(name, "act" | "browser" | "files" | "shell" | "look")
+}
+
+/// Produces a deterministic canonical signature `name::{sorted_json}` for exact dedup.
+pub fn canonical_call_signature(name: &str, args: &Value) -> String {
+    let norm = canonicalize_value(args);
+    let encoded = serde_json::to_string(&norm).unwrap_or_else(|_| "{}".to_string());
+    format!("{}::{}", name.trim().to_ascii_lowercase(), encoded)
+}
+
+fn canonicalize_value(v: &Value) -> Value {
+    match v {
+        Value::Object(map) => {
+            let mut keys: Vec<&String> = map.keys().collect();
+            keys.sort();
+            let mut out = Map::with_capacity(map.len());
+            for k in keys {
+                out.insert(k.clone(), canonicalize_value(&map[k]));
+            }
+            Value::Object(out)
+        }
+        Value::Array(items) => Value::Array(items.iter().map(canonicalize_value).collect()),
+        Value::String(s) => Value::String(s.trim().to_string()),
+        other => other.clone(),
+    }
+}
+
+fn compact_for_cache(val: &Value) -> Value {
+    const SKIP_KEYS: &[&str] = &[
+        "image",
+        "image_base64",
+        "png_base64",
+        "jpeg_base64",
+        "audio_base64",
+        "raw_html",
+        "_receipt",
+    ];
+    match val {
+        Value::Object(map) => {
+            let mut out = Map::new();
+            for (k, v) in map {
+                if SKIP_KEYS.contains(&k.as_str()) {
+                    continue;
+                }
+                out.insert(k.clone(), compact_for_cache(v));
+            }
+            Value::Object(out)
+        }
+        Value::String(s) => {
+            if s.chars().count() > 240 {
+                let head: String = s.chars().take(240).collect();
+                Value::String(format!("{head}..."))
+            } else {
+                Value::String(s.clone())
+            }
+        }
+        Value::Array(items) => Value::Array(items.iter().take(10).map(compact_for_cache).collect()),
+        other => other.clone(),
+    }
+}
+
+fn current_non_hark_window_title() -> Option<String> {
+    let win = win32_native::active_window().ok()?;
+    let title = win.title.trim();
+    if title.is_empty() || title.to_ascii_lowercase().contains("harkos") {
+        None
+    } else {
+        Some(title.to_string())
+    }
+}
+
+/// Builds a concise, deterministic recovery hint from a failed tool result.
+pub fn build_recovery_hint(name: &str, args: &Value, output: &Value) -> &'static str {
+    let err = output
+        .get("error")
+        .or_else(|| output.get("message"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let code = output
+        .get("code")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+
+    if code == "invalid_arg" {
+        return "Fix the invalid or missing parameter shown in error before retrying once.";
+    }
+
+    match name {
+        "act" => {
+            let action = args
+                .get("action")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            if err.contains("not found") || err.contains("no matching") || err.contains("vision") {
+                return "Target not found on the active window. Verify active_window, focus the right app first with act(focus), or try a keyboard shortcut instead of repeating click.";
+            }
+            if action == "focus" || action == "window" {
+                return "Window not matched. Use act(open) to launch it or screen(list_windows) once to verify the exact title.";
+            }
+            "Do not repeat the same act call. Switch to a shortcut, focus the target window first, or inform the user."
+        }
+        "browser" => {
+            if err.contains("cdp")
+                || err.contains("connect")
+                || err.contains("refused")
+                || err.contains("port")
+                || err.contains("unavailable")
+            {
+                return "Browser CDP automation is not connected. Use act(open/click/type/hotkey) on the desktop browser instead of retrying browser.";
+            }
+            "Browser step failed. Do not repeat the same call; try act() or explain the blocker to the user."
+        }
+        "files" => {
+            if err.contains("not found") || err.contains("no such file") || err.contains("cannot find") {
+                return "File or folder does not exist. List the parent directory once or ask the user for the exact path.";
+            }
+            "File operation failed. Do not repeat the exact call; check path or inform the user."
+        }
+        "shell" => {
+            if err.contains("blocked") || err.contains("policy") || err.contains("refused") || err.contains("denied") {
+                return "Blocked by safety policy. Do not retry; tell the user clearly why it was blocked.";
+            }
+            "Shell command failed. Inspect stderr once before retrying with a corrected command, or inform the user."
+        }
+        _ => "Do not repeat the exact same tool call. Try one alternative strategy or report the issue to the user.",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dedups_exact_call_with_different_key_order() {
+        let guard = LoopGuard::default();
+        let a1 = json!({"action": "click", "target": "Save"});
+        let a2 = json!({"target": "Save ", "action": "click"});
+
+        assert_eq!(
+            guard.check_before_call("act", &a1),
+            GuardDecision::Allow { remaining_budget: 4 }
+        );
+        let mut out = json!({"ok": true});
+        guard.record_outcome("act", &a1, &mut out, true, 4);
+
+        match guard.check_before_call("act", &a2) {
+            GuardDecision::ShortCircuit { reason, output } => {
+                assert_eq!(reason, "duplicate_call");
+                assert_eq!(output["stop_loop"], true);
+                assert_eq!(output["previous_result"]["ok"], true);
+            }
+            other => panic!("expected duplicate short-circuit, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn circuit_breaker_opens_after_two_consecutive_failures_and_resets_on_turn() {
+        let guard = LoopGuard::new(5, 2, 1);
+
+        let a1 = json!({"action": "click", "target": "Btn1"});
+        assert!(matches!(
+            guard.check_before_call("act", &a1),
+            GuardDecision::Allow { .. }
+        ));
+        let mut o1 = json!({"error": "Element not found"});
+        guard.record_outcome("act", &a1, &mut o1, false, 4);
+        assert!(o1.get("recovery_hint").is_some());
+
+        let a2 = json!({"action": "click", "target": "Btn2"});
+        assert!(matches!(
+            guard.check_before_call("act", &a2),
+            GuardDecision::Allow { .. }
+        ));
+        let mut o2 = json!({"error": "Element not found"});
+        guard.record_outcome("act", &a2, &mut o2, false, 3);
+
+        let a3 = json!({"action": "click", "target": "Btn3"});
+        match guard.check_before_call("act", &a3) {
+            GuardDecision::ShortCircuit { reason, output } => {
+                assert_eq!(reason, "circuit_open");
+                assert_eq!(output["circuit_open"], true);
+                assert_eq!(output["stop_loop"], true);
+            }
+            other => panic!("expected circuit_open, got {other:?}"),
+        }
+
+        guard.reset_turn();
+        assert!(matches!(
+            guard.check_before_call("act", &a3),
+            GuardDecision::Allow { remaining_budget: 4 }
+        ));
+    }
+
+    #[test]
+    fn enforces_turn_budget_and_look_limit() {
+        let guard = LoopGuard::new(3, 2, 1);
+
+        assert!(matches!(
+            guard.check_before_call("look", &json!({"mode": "window"})),
+            GuardDecision::Allow { remaining_budget: 2 }
+        ));
+        match guard.check_before_call("look", &json!({"mode": "desktop"})) {
+            GuardDecision::ShortCircuit { reason, .. } => assert_eq!(reason, "duplicate_look"),
+            other => panic!("expected duplicate_look, got {other:?}"),
+        }
+
+        assert!(matches!(
+            guard.check_before_call("screen", &json!({"action": "time"})),
+            GuardDecision::Allow { remaining_budget: 1 }
+        ));
+        assert!(matches!(
+            guard.check_before_call("screen", &json!({"action": "clipboard"})),
+            GuardDecision::Allow { remaining_budget: 0 }
+        ));
+        match guard.check_before_call("screen", &json!({"action": "window"})) {
+            GuardDecision::ShortCircuit { reason, output } => {
+                assert_eq!(reason, "budget_exceeded");
+                assert_eq!(output["budget_exceeded"], true);
+            }
+            other => panic!("expected budget_exceeded, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn recovery_hint_routes_browser_cdp_errors_to_act() {
+        let hint = build_recovery_hint(
+            "browser",
+            &json!({"action": "snapshot"}),
+            &json!({"error": "CDP connection refused on port 9222"}),
+        );
+        assert!(hint.contains("act("), "got: {hint}");
+    }
+}

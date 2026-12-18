@@ -263,6 +263,7 @@ pub struct LiveEventProcessor<S: SpeakerSink + 'static> {
     cancelled: Arc<Mutex<HashSet<String>>>,
     resume_handle: Arc<Mutex<Option<String>>>,
     collector: Arc<super::continuity::CallTranscriptCollector>,
+    loop_guard: Arc<super::loop_guard::LoopGuard>,
     non_blocking_enabled: bool,
 }
 
@@ -280,6 +281,7 @@ impl<S: SpeakerSink + 'static> LiveEventProcessor<S> {
             cancelled: Arc::new(Mutex::new(HashSet::new())),
             resume_handle: Arc::new(Mutex::new(None)),
             collector: Arc::new(super::continuity::CallTranscriptCollector::new("native-live")),
+            loop_guard: Arc::new(super::loop_guard::LoopGuard::default()),
             non_blocking_enabled,
         }
     }
@@ -312,10 +314,12 @@ impl<S: SpeakerSink + 'static> LiveEventProcessor<S> {
             }
             ServerEvent::Interrupted => {
                 self.speaker.clear_barge_in();
+                self.loop_guard.reset_turn();
                 self.emit(LiveEvent::Interrupted);
                 false
             }
             ServerEvent::InputTranscript(t) => {
+                self.loop_guard.reset_if_active();
                 self.collector.push_user_text(&t);
                 self.emit(LiveEvent::InputTranscript(t));
                 false
@@ -332,6 +336,7 @@ impl<S: SpeakerSink + 'static> LiveEventProcessor<S> {
             }
             ServerEvent::TurnComplete => {
                 self.collector.complete_turn();
+                self.loop_guard.reset_turn();
                 self.emit(LiveEvent::TurnComplete);
                 false
             }
@@ -358,87 +363,142 @@ impl<S: SpeakerSink + 'static> LiveEventProcessor<S> {
                 true
             }
             ServerEvent::ToolCall(calls) => {
-                for call in calls {
-                    self.dispatch_tool_call(call);
-                }
+                self.dispatch_tool_batch(calls);
                 false
             }
         }
     }
 
-    fn dispatch_tool_call(&self, call: IncomingToolCall) {
-        self.collector.note_tool(&call.name, &call.args);
-        let use_async = self.non_blocking_enabled && is_non_blocking_tool(&call.name);
-        self.emit(LiveEvent::ToolStarted {
-            id: call.id.clone(),
-            name: call.name.clone(),
-        });
+    fn dispatch_tool_batch(&self, calls: Vec<IncomingToolCall>) {
+        if calls.is_empty() {
+            return;
+        }
+        for call in &calls {
+            self.collector.note_tool(&call.name, &call.args);
+            self.emit(LiveEvent::ToolStarted {
+                id: call.id.clone(),
+                name: call.name.clone(),
+            });
+        }
 
+        let use_async = self.non_blocking_enabled
+            && calls.iter().any(|c| is_non_blocking_tool(&c.name));
+        let non_blocking_enabled = self.non_blocking_enabled;
         let out_tx = self.out_tx.clone();
         let event_tx = self.event_tx.clone();
         let cancelled = Arc::clone(&self.cancelled);
+        let loop_guard = Arc::clone(&self.loop_guard);
 
-        let run_one = move || {
-            if cancelled
-                .lock()
-                .map(|s| s.contains(&call.id))
-                .unwrap_or(false)
-            {
-                return;
-            }
-            let (output, ok, rec) = execute_tool_with_receipt(&call.name, &call.args);
+        let run_batch = move || {
+            let mut batch_aborted_reason: Option<String> = None;
 
-            // Check cancellation again before sending toolResponse back over WebSocket.
-            if cancelled
-                .lock()
-                .map(|mut s| s.remove(&call.id))
-                .unwrap_or(false)
-            {
-                return;
-            }
+            for call in calls {
+                if cancelled
+                    .lock()
+                    .map(|s| s.contains(&call.id))
+                    .unwrap_or(false)
+                {
+                    continue;
+                }
 
-            // If `look` captured an image, also push it into `realtimeInput` so the model sees it natively.
-            if let Some((img_bytes, mime)) = extract_look_image(&call.name, &output) {
-                let img_msg = build_image_frame_message_with_mime(&img_bytes, &mime);
-                let _ = out_tx.send(img_msg.to_string());
-            }
+                let call_async = non_blocking_enabled && is_non_blocking_tool(&call.name);
+                let (mut output, ok, rec) = if let Some(ref reason) = batch_aborted_reason {
+                    (
+                        json!({
+                            "skipped": true,
+                            "stop_loop": true,
+                            "error": format!("Skipped because an earlier stateful step in this batch failed ({reason})."),
+                            "recovery_hint": "Address the failed earlier step before retrying remaining actions."
+                        }),
+                        false,
+                        None,
+                    )
+                } else {
+                    match loop_guard.check_before_call(&call.name, &call.args) {
+                        super::loop_guard::GuardDecision::ShortCircuit { output, .. } => {
+                            (output, false, None)
+                        }
+                        super::loop_guard::GuardDecision::Allow { remaining_budget } => {
+                            let (mut out, ok, rec) = execute_tool_with_receipt(&call.name, &call.args);
+                            loop_guard.record_outcome(
+                                &call.name,
+                                &call.args,
+                                &mut out,
+                                ok,
+                                remaining_budget,
+                            );
+                            if !ok && super::loop_guard::is_stateful_tool(&call.name) {
+                                let err_msg = out
+                                    .get("error")
+                                    .and_then(|v| v.as_str())
+                                    .unwrap_or("step failed")
+                                    .to_string();
+                                batch_aborted_reason = Some(err_msg);
+                            }
+                            (out, ok, rec)
+                        }
+                    }
+                };
 
-            let scheduling = if use_async {
-                Some(default_scheduling(&call.name, !ok))
-            } else {
-                None
-            };
+                // Check cancellation again before sending toolResponse back over WebSocket.
+                if cancelled
+                    .lock()
+                    .map(|mut s| s.remove(&call.id))
+                    .unwrap_or(false)
+                {
+                    continue;
+                }
 
-            let ghost_target = if ok {
-                extract_ghost_target(&call.name, &call.args, &output)
-            } else {
-                None
-            };
-            let resp_msg = build_tool_response_message(&[ToolCallResult {
-                id: call.id.clone(),
-                name: call.name.clone(),
-                output,
-                scheduling,
-            }]);
-            let _ = out_tx.send(resp_msg.to_string());
+                // If `look` captured an image, also push it into `realtimeInput` so the model sees it natively.
+                if let Some((img_bytes, mime)) = extract_look_image(&call.name, &output) {
+                    let img_msg = build_image_frame_message_with_mime(&img_bytes, &mime);
+                    let _ = out_tx.send(img_msg.to_string());
+                }
 
-            if let Some(tx) = event_tx {
-                let _ = tx.send(LiveEvent::ToolFinished {
-                    id: call.id,
-                    name: call.name,
-                    ok,
-                    receipt: rec,
-                    ghost_target,
-                });
+                // Remove raw base64 `image` after multimodal injection so it never bloats logs/state.
+                if let Some(obj) = output.as_object_mut() {
+                    if obj.contains_key("image") && call.name == "look" {
+                        obj.insert("image".to_string(), json!("[sent via realtimeInput]"));
+                    }
+                }
+
+                let scheduling = if call_async {
+                    Some(default_scheduling(&call.name, !ok))
+                } else {
+                    None
+                };
+
+                let ghost_target = if ok {
+                    extract_ghost_target(&call.name, &call.args, &output)
+                } else {
+                    None
+                };
+                let resp_msg = build_tool_response_message(&[ToolCallResult {
+                    id: call.id.clone(),
+                    name: call.name.clone(),
+                    output,
+                    scheduling,
+                }]);
+                let _ = out_tx.send(resp_msg.to_string());
+
+                if let Some(ref tx) = event_tx {
+                    let _ = tx.send(LiveEvent::ToolFinished {
+                        id: call.id,
+                        name: call.name,
+                        ok,
+                        receipt: rec,
+                        ghost_target,
+                    });
+                }
             }
         };
 
         if use_async {
             let _ = thread::Builder::new()
                 .name("hark-live-tool".to_string())
-                .spawn(run_one);
+                .spawn(run_batch);
         } else {
-            run_one();
+            run_batch();
         }
     }
 }
@@ -1019,5 +1079,57 @@ mod tests {
         let events: Vec<LiveEvent> = ev_rx.try_iter().collect();
         assert!(events.contains(&LiveEvent::Connected { resumed: false }));
         assert!(events.contains(&LiveEvent::OutputTranscript("สวัสดีครับ".to_string())));
+    }
+
+    #[test]
+    fn session_processor_dedups_repeated_call_and_aborts_dependent_batch_on_stateful_error() {
+        let speaker = Arc::new(MockSpeaker::new());
+        let (out_tx, out_rx) = mpsc::channel();
+        let proc = LiveEventProcessor::new(Arc::clone(&speaker), out_tx, None, false);
+
+        // 1. Exact duplicate call in the same turn is short-circuited by LoopGuard.
+        proc.handle_event(ServerEvent::ToolCall(vec![IncomingToolCall {
+            id: "dup-1".to_string(),
+            name: "screen".to_string(),
+            args: json!({"action": "time"}),
+        }]));
+        let first: Value = serde_json::from_str(&out_rx.try_recv().unwrap()).unwrap();
+        assert_eq!(first["toolResponse"]["functionResponses"][0]["response"]["status"], "ok");
+
+        proc.handle_event(ServerEvent::ToolCall(vec![IncomingToolCall {
+            id: "dup-2".to_string(),
+            name: "screen".to_string(),
+            args: json!({"action": "time"}),
+        }]));
+        let second: Value = serde_json::from_str(&out_rx.try_recv().unwrap()).unwrap();
+        assert_eq!(
+            second["toolResponse"]["functionResponses"][0]["response"]["duplicate_call"],
+            true
+        );
+        assert_eq!(
+            second["toolResponse"]["functionResponses"][0]["response"]["stop_loop"],
+            true
+        );
+
+        // 2. TurnComplete resets LoopGuard; a failing stateful batch aborts step 2 cleanly.
+        proc.handle_event(ServerEvent::TurnComplete);
+        proc.handle_event(ServerEvent::ToolCall(vec![
+            IncomingToolCall {
+                id: "batch-1".to_string(),
+                name: "act".to_string(),
+                args: json!({"action": "type"}), // invalid_arg: missing text
+            },
+            IncomingToolCall {
+                id: "batch-2".to_string(),
+                name: "act".to_string(),
+                args: json!({"action": "hotkey", "keys": "ctrl+s"}),
+            },
+        ]));
+        let r1: Value = serde_json::from_str(&out_rx.try_recv().unwrap()).unwrap();
+        let r2: Value = serde_json::from_str(&out_rx.try_recv().unwrap()).unwrap();
+        assert_eq!(r1["toolResponse"]["functionResponses"][0]["id"], "batch-1");
+        assert!(r1["toolResponse"]["functionResponses"][0]["response"]["recovery_hint"].is_string());
+        assert_eq!(r2["toolResponse"]["functionResponses"][0]["id"], "batch-2");
+        assert_eq!(r2["toolResponse"]["functionResponses"][0]["response"]["skipped"], true);
     }
 }

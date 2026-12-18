@@ -2,6 +2,7 @@
 
 pub mod continuity;
 pub mod dictate;
+pub mod loop_guard;
 pub mod protocol;
 pub mod session;
 pub mod ws;
