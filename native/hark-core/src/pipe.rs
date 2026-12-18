@@ -144,6 +144,25 @@ pub fn dispatch(req: &Request) -> Response {
                 }),
             )
         }
+        "audio.devices" => {
+            let inputs: Vec<serde_json::Value> = crate::audio_io::list_input_devices()
+                .into_iter()
+                .map(|d| serde_json::json!({"id": d.id, "name": d.name, "channels": d.channels}))
+                .collect();
+            let outputs: Vec<serde_json::Value> = crate::audio_io::list_output_devices()
+                .into_iter()
+                .map(|d| serde_json::json!({"id": d.id, "name": d.name, "channels": d.channels}))
+                .collect();
+            Response::ok(
+                req.id,
+                serde_json::json!({
+                    "inputs": inputs,
+                    "outputs": outputs,
+                    "input_rate": crate::audio_io::GEMINI_INPUT_RATE,
+                    "output_rate": crate::audio_io::GEMINI_OUTPUT_RATE,
+                }),
+            )
+        }
         other => Response::err(req.id, format!("unknown method: {other}")),
     }
 }

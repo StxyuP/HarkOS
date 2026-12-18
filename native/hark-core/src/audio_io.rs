@@ -1,0 +1,470 @@
+//! Native Windows audio I/O (PCM16 mic capture, speaker playback, device listing, WAV encoding)
+//! via zero-dependency `winmm.dll` FFI.
+
+/// Gemini Live microphone input sample rate (16 kHz mono PCM16).
+pub const GEMINI_INPUT_RATE: u32 = 16_000;
+
+/// Gemini Live speaker output sample rate (24 kHz mono PCM16).
+pub const GEMINI_OUTPUT_RATE: u32 = 24_000;
+
+/// One Windows audio capture or playback endpoint reported by `winmm`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AudioDevice {
+    pub id: u32,
+    pub name: String,
+    pub channels: u16,
+}
+
+/// Encodes interleaved PCM16 samples into a standard RIFF/WAVE byte buffer.
+pub fn encode_wav_pcm16(samples: &[i16], sample_rate: u32, channels: u16) -> Vec<u8> {
+    let ch = channels.max(1);
+    let sr = sample_rate.max(1);
+    let data_bytes = (samples.len() * 2) as u32;
+    let riff_size = 36u32.saturating_add(data_bytes);
+    let block_align = ch.saturating_mul(2);
+    let byte_rate = sr.saturating_mul(u32::from(block_align));
+
+    let mut out = Vec::with_capacity(44 + samples.len() * 2);
+    out.extend_from_slice(b"RIFF");
+    out.extend_from_slice(&riff_size.to_le_bytes());
+    out.extend_from_slice(b"WAVE");
+    out.extend_from_slice(b"fmt ");
+    out.extend_from_slice(&16u32.to_le_bytes()); // PCM fmt chunk size
+    out.extend_from_slice(&1u16.to_le_bytes()); // WAVE_FORMAT_PCM
+    out.extend_from_slice(&ch.to_le_bytes());
+    out.extend_from_slice(&sr.to_le_bytes());
+    out.extend_from_slice(&byte_rate.to_le_bytes());
+    out.extend_from_slice(&block_align.to_le_bytes());
+    out.extend_from_slice(&16u16.to_le_bytes()); // bits per sample
+    out.extend_from_slice(b"data");
+    out.extend_from_slice(&data_bytes.to_le_bytes());
+    for &s in samples {
+        out.extend_from_slice(&s.to_le_bytes());
+    }
+    out
+}
+
+#[cfg(windows)]
+mod imp {
+    use super::AudioDevice;
+    use crate::win32_native::decode_utf16_z;
+    use std::ffi::c_void;
+    use std::mem::size_of;
+    use std::ptr;
+    use std::thread;
+    use std::time::{Duration, Instant};
+
+    const WAVE_MAPPER: u32 = 0xFFFF_FFFF;
+    const WAVE_FORMAT_PCM: u16 = 1;
+    const CALLBACK_NULL: u32 = 0;
+    const MMSYSERR_NOERROR: u32 = 0;
+    const WHDR_DONE: u32 = 0x0000_0001;
+
+    #[repr(C, packed(1))]
+    #[derive(Clone, Copy, Default)]
+    struct WaveFormatEx {
+        w_format_tag: u16,
+        n_channels: u16,
+        n_samples_per_sec: u32,
+        n_avg_bytes_per_sec: u32,
+        n_block_align: u16,
+        w_bits_per_sample: u16,
+        cb_size: u16,
+    }
+
+    #[repr(C, packed(1))]
+    #[derive(Clone, Copy)]
+    struct WaveHdr {
+        lp_data: *mut u8,
+        dw_buffer_length: u32,
+        dw_bytes_recorded: u32,
+        dw_user: usize,
+        dw_flags: u32,
+        dw_loops: u32,
+        lp_next: *mut WaveHdr,
+        reserved: usize,
+    }
+
+    impl Default for WaveHdr {
+        fn default() -> Self {
+            Self {
+                lp_data: ptr::null_mut(),
+                dw_buffer_length: 0,
+                dw_bytes_recorded: 0,
+                dw_user: 0,
+                dw_flags: 0,
+                dw_loops: 0,
+                lp_next: ptr::null_mut(),
+                reserved: 0,
+            }
+        }
+    }
+
+    #[repr(C, packed(1))]
+    #[derive(Clone, Copy)]
+    struct WaveInCapsW {
+        w_mid: u16,
+        w_pid: u16,
+        v_driver_version: u32,
+        sz_pname: [u16; 32],
+        dw_formats: u32,
+        w_channels: u16,
+        w_reserved1: u16,
+    }
+
+    impl Default for WaveInCapsW {
+        fn default() -> Self {
+            // SAFETY: Plain old data struct; all-zero is a valid initial state.
+            unsafe { std::mem::zeroed() }
+        }
+    }
+
+    #[repr(C, packed(1))]
+    #[derive(Clone, Copy)]
+    struct WaveOutCapsW {
+        w_mid: u16,
+        w_pid: u16,
+        v_driver_version: u32,
+        sz_pname: [u16; 32],
+        dw_formats: u32,
+        w_channels: u16,
+        w_reserved1: u16,
+        dw_support: u32,
+    }
+
+    impl Default for WaveOutCapsW {
+        fn default() -> Self {
+            // SAFETY: Plain old data struct; all-zero is a valid initial state.
+            unsafe { std::mem::zeroed() }
+        }
+    }
+
+    #[link(name = "winmm")]
+    unsafe extern "system" {
+        fn waveInGetNumDevs() -> u32;
+        fn waveInGetDevCapsW(u_device_id: usize, pwic: *mut WaveInCapsW, cbwic: u32) -> u32;
+        fn waveInOpen(
+            phwi: *mut *mut c_void,
+            u_device_id: u32,
+            pwfx: *const WaveFormatEx,
+            dw_callback: usize,
+            dw_instance: usize,
+            fdw_open: u32,
+        ) -> u32;
+        fn waveInPrepareHeader(hwi: *mut c_void, pwh: *mut WaveHdr, cbwh: u32) -> u32;
+        fn waveInUnprepareHeader(hwi: *mut c_void, pwh: *mut WaveHdr, cbwh: u32) -> u32;
+        fn waveInAddBuffer(hwi: *mut c_void, pwh: *mut WaveHdr, cbwh: u32) -> u32;
+        fn waveInStart(hwi: *mut c_void) -> u32;
+        fn waveInStop(hwi: *mut c_void) -> u32;
+        fn waveInReset(hwi: *mut c_void) -> u32;
+        fn waveInClose(hwi: *mut c_void) -> u32;
+
+        fn waveOutGetNumDevs() -> u32;
+        fn waveOutGetDevCapsW(u_device_id: usize, pwoc: *mut WaveOutCapsW, cbwoc: u32) -> u32;
+        fn waveOutOpen(
+            phwo: *mut *mut c_void,
+            u_device_id: u32,
+            pwfx: *const WaveFormatEx,
+            dw_callback: usize,
+            dw_instance: usize,
+            fdw_open: u32,
+        ) -> u32;
+        fn waveOutPrepareHeader(hwo: *mut c_void, pwh: *mut WaveHdr, cbwh: u32) -> u32;
+        fn waveOutUnprepareHeader(hwo: *mut c_void, pwh: *mut WaveHdr, cbwh: u32) -> u32;
+        fn waveOutWrite(hwo: *mut c_void, pwh: *mut WaveHdr, cbwh: u32) -> u32;
+        fn waveOutReset(hwo: *mut c_void) -> u32;
+        fn waveOutClose(hwo: *mut c_void) -> u32;
+    }
+
+    fn mono_pcm16_format(sample_rate: u32) -> WaveFormatEx {
+        let block_align: u16 = 2;
+        WaveFormatEx {
+            w_format_tag: WAVE_FORMAT_PCM,
+            n_channels: 1,
+            n_samples_per_sec: sample_rate,
+            n_avg_bytes_per_sec: sample_rate.saturating_mul(u32::from(block_align)),
+            n_block_align: block_align,
+            w_bits_per_sample: 16,
+            cb_size: 0,
+        }
+    }
+
+    struct WaveInGuard(*mut c_void);
+    impl Drop for WaveInGuard {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                // SAFETY: Handle came from a successful waveInOpen.
+                unsafe {
+                    waveInStop(self.0);
+                    waveInReset(self.0);
+                    waveInClose(self.0);
+                }
+            }
+        }
+    }
+
+    struct WaveOutGuard(*mut c_void);
+    impl Drop for WaveOutGuard {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                // SAFETY: Handle came from a successful waveOutOpen.
+                unsafe {
+                    waveOutReset(self.0);
+                    waveOutClose(self.0);
+                }
+            }
+        }
+    }
+
+    pub fn list_input_devices() -> Vec<AudioDevice> {
+        let count = unsafe { waveInGetNumDevs() };
+        let mut out = Vec::with_capacity(count as usize);
+        for id in 0..count {
+            let mut caps = WaveInCapsW::default();
+            let rc = unsafe {
+                waveInGetDevCapsW(id as usize, &mut caps, size_of::<WaveInCapsW>() as u32)
+            };
+            if rc == MMSYSERR_NOERROR {
+                let pname = caps.sz_pname;
+                let channels = caps.w_channels;
+                out.push(AudioDevice {
+                    id,
+                    name: decode_utf16_z(&pname).trim().to_string(),
+                    channels,
+                });
+            }
+        }
+        out
+    }
+
+    pub fn list_output_devices() -> Vec<AudioDevice> {
+        let count = unsafe { waveOutGetNumDevs() };
+        let mut out = Vec::with_capacity(count as usize);
+        for id in 0..count {
+            let mut caps = WaveOutCapsW::default();
+            let rc = unsafe {
+                waveOutGetDevCapsW(id as usize, &mut caps, size_of::<WaveOutCapsW>() as u32)
+            };
+            if rc == MMSYSERR_NOERROR {
+                let pname = caps.sz_pname;
+                let channels = caps.w_channels;
+                out.push(AudioDevice {
+                    id,
+                    name: decode_utf16_z(&pname).trim().to_string(),
+                    channels,
+                });
+            }
+        }
+        out
+    }
+
+    pub fn record_pcm16(duration_ms: u32, sample_rate: u32) -> Result<Vec<i16>, String> {
+        let dur_ms = duration_ms.clamp(50, 60_000);
+        let sr = sample_rate.clamp(8_000, 48_000);
+        let sample_count = ((u64::from(sr) * u64::from(dur_ms)) / 1000) as usize;
+        let byte_len = sample_count * 2;
+        if byte_len == 0 {
+            return Ok(Vec::new());
+        }
+
+        let fmt = mono_pcm16_format(sr);
+        let mut hwi: *mut c_void = ptr::null_mut();
+        let rc = unsafe { waveInOpen(&mut hwi, WAVE_MAPPER, &fmt, 0, 0, CALLBACK_NULL) };
+        if rc != MMSYSERR_NOERROR || hwi.is_null() {
+            return Err(format!("waveInOpen failed (mmresult={rc})"));
+        }
+        let _guard = WaveInGuard(hwi);
+
+        let mut buf = vec![0u8; byte_len];
+        let mut hdr = WaveHdr {
+            lp_data: buf.as_mut_ptr(),
+            dw_buffer_length: byte_len as u32,
+            ..WaveHdr::default()
+        };
+        let hdr_size = size_of::<WaveHdr>() as u32;
+
+        let rc = unsafe { waveInPrepareHeader(hwi, &mut hdr, hdr_size) };
+        if rc != MMSYSERR_NOERROR {
+            return Err(format!("waveInPrepareHeader failed (mmresult={rc})"));
+        }
+        let rc = unsafe { waveInAddBuffer(hwi, &mut hdr, hdr_size) };
+        if rc != MMSYSERR_NOERROR {
+            unsafe {
+                waveInUnprepareHeader(hwi, &mut hdr, hdr_size);
+            }
+            return Err(format!("waveInAddBuffer failed (mmresult={rc})"));
+        }
+        let rc = unsafe { waveInStart(hwi) };
+        if rc != MMSYSERR_NOERROR {
+            unsafe {
+                waveInReset(hwi);
+                waveInUnprepareHeader(hwi, &mut hdr, hdr_size);
+            }
+            return Err(format!("waveInStart failed (mmresult={rc})"));
+        }
+
+        let deadline = Instant::now() + Duration::from_millis(u64::from(dur_ms) + 1500);
+        while Instant::now() < deadline {
+            let flags = unsafe { ptr::read_volatile(ptr::addr_of!(hdr.dw_flags)) };
+            if (flags & WHDR_DONE) != 0 {
+                break;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+
+        unsafe {
+            waveInStop(hwi);
+            waveInReset(hwi);
+            waveInUnprepareHeader(hwi, &mut hdr, hdr_size);
+        }
+
+        let recorded_bytes = (hdr.dw_bytes_recorded as usize).min(buf.len());
+        let recorded_samples = recorded_bytes / 2;
+        let mut out = Vec::with_capacity(recorded_samples);
+        for chunk in buf[..recorded_samples * 2].chunks_exact(2) {
+            out.push(i16::from_le_bytes([chunk[0], chunk[1]]));
+        }
+        Ok(out)
+    }
+
+    pub fn play_pcm16(samples: &[i16], sample_rate: u32) -> Result<(), String> {
+        if samples.is_empty() {
+            return Ok(());
+        }
+        let sr = sample_rate.clamp(8_000, 48_000);
+        let fmt = mono_pcm16_format(sr);
+        let mut hwo: *mut c_void = ptr::null_mut();
+        let rc = unsafe { waveOutOpen(&mut hwo, WAVE_MAPPER, &fmt, 0, 0, CALLBACK_NULL) };
+        if rc != MMSYSERR_NOERROR || hwo.is_null() {
+            return Err(format!("waveOutOpen failed (mmresult={rc})"));
+        }
+        let _guard = WaveOutGuard(hwo);
+
+        let mut buf = Vec::with_capacity(samples.len() * 2);
+        for &s in samples {
+            buf.extend_from_slice(&s.to_le_bytes());
+        }
+        let mut hdr = WaveHdr {
+            lp_data: buf.as_mut_ptr(),
+            dw_buffer_length: buf.len() as u32,
+            ..WaveHdr::default()
+        };
+        let hdr_size = size_of::<WaveHdr>() as u32;
+
+        let rc = unsafe { waveOutPrepareHeader(hwo, &mut hdr, hdr_size) };
+        if rc != MMSYSERR_NOERROR {
+            return Err(format!("waveOutPrepareHeader failed (mmresult={rc})"));
+        }
+        let rc = unsafe { waveOutWrite(hwo, &mut hdr, hdr_size) };
+        if rc != MMSYSERR_NOERROR {
+            unsafe {
+                waveOutUnprepareHeader(hwo, &mut hdr, hdr_size);
+            }
+            return Err(format!("waveOutWrite failed (mmresult={rc})"));
+        }
+
+        let expected_ms = ((samples.len() as u64) * 1000) / u64::from(sr);
+        let deadline = Instant::now() + Duration::from_millis(expected_ms + 2000);
+        while Instant::now() < deadline {
+            let flags = unsafe { ptr::read_volatile(ptr::addr_of!(hdr.dw_flags)) };
+            if (flags & WHDR_DONE) != 0 {
+                break;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+
+        unsafe {
+            waveOutReset(hwo);
+            waveOutUnprepareHeader(hwo, &mut hdr, hdr_size);
+        }
+        Ok(())
+    }
+}
+
+#[cfg(not(windows))]
+mod imp {
+    use super::AudioDevice;
+
+    pub fn list_input_devices() -> Vec<AudioDevice> {
+        Vec::new()
+    }
+
+    pub fn list_output_devices() -> Vec<AudioDevice> {
+        Vec::new()
+    }
+
+    pub fn record_pcm16(_duration_ms: u32, _sample_rate: u32) -> Result<Vec<i16>, String> {
+        Err("Windows audio I/O unavailable on this OS.".to_string())
+    }
+
+    pub fn play_pcm16(_samples: &[i16], _sample_rate: u32) -> Result<(), String> {
+        Err("Windows audio I/O unavailable on this OS.".to_string())
+    }
+}
+
+/// Lists available Windows audio input (microphone) devices.
+pub fn list_input_devices() -> Vec<AudioDevice> {
+    imp::list_input_devices()
+}
+
+/// Lists available Windows audio output (speaker) devices.
+pub fn list_output_devices() -> Vec<AudioDevice> {
+    imp::list_output_devices()
+}
+
+/// Records mono PCM16 audio from the default Windows microphone for `duration_ms`.
+pub fn record_pcm16(duration_ms: u32, sample_rate: u32) -> Result<Vec<i16>, String> {
+    imp::record_pcm16(duration_ms, sample_rate)
+}
+
+/// Plays mono PCM16 audio through the default Windows speaker synchronously.
+pub fn play_pcm16(samples: &[i16], sample_rate: u32) -> Result<(), String> {
+    imp::play_pcm16(samples, sample_rate)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn encode_wav_pcm16_produces_valid_riff_header_and_payload() {
+        let samples: [i16; 4] = [0, 16_384, -16_384, i16::MAX];
+        let wav = encode_wav_pcm16(&samples, GEMINI_INPUT_RATE, 1);
+        assert_eq!(wav.len(), 44 + 8);
+        assert_eq!(&wav[0..4], b"RIFF");
+        assert_eq!(u32::from_le_bytes(wav[4..8].try_into().unwrap()), 36 + 8);
+        assert_eq!(&wav[8..12], b"WAVE");
+        assert_eq!(&wav[12..16], b"fmt ");
+        assert_eq!(u16::from_le_bytes(wav[20..22].try_into().unwrap()), 1); // PCM
+        assert_eq!(u16::from_le_bytes(wav[22..24].try_into().unwrap()), 1); // mono
+        assert_eq!(
+            u32::from_le_bytes(wav[24..28].try_into().unwrap()),
+            GEMINI_INPUT_RATE
+        );
+        assert_eq!(u16::from_le_bytes(wav[34..36].try_into().unwrap()), 16); // 16-bit
+        assert_eq!(&wav[36..40], b"data");
+        assert_eq!(u32::from_le_bytes(wav[40..44].try_into().unwrap()), 8);
+        assert_eq!(i16::from_le_bytes(wav[44..46].try_into().unwrap()), 0);
+        assert_eq!(i16::from_le_bytes(wav[46..48].try_into().unwrap()), 16_384);
+        assert_eq!(i16::from_le_bytes(wav[48..50].try_into().unwrap()), -16_384);
+        assert_eq!(i16::from_le_bytes(wav[50..52].try_into().unwrap()), i16::MAX);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn list_audio_devices_enumerates_without_panic() {
+        let inputs = list_input_devices();
+        let outputs = list_output_devices();
+        println!("winmm inputs ({}): {:?}", inputs.len(), inputs);
+        println!("winmm outputs ({}): {:?}", outputs.len(), outputs);
+        for d in inputs.iter().chain(outputs.iter()) {
+            assert!(!d.name.is_empty(), "device had empty name: {d:?}");
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn play_empty_pcm16_is_noop() {
+        assert!(play_pcm16(&[], GEMINI_OUTPUT_RATE).is_ok());
+    }
+}

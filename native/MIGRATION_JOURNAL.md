@@ -326,3 +326,16 @@ Replaced three PowerShell `Add-Type` spawns in `tools/screen.rs` (`WINDOW_PS`, `
 - Consolidated `screen.rs` duplicate `SECRET_CLIP_PATTERN` into `crate::policy::contains_secret_value`.
 - Fixed real divisor bug in `screen.rs::memory_and_disk()` (`1024^4` TB → `1024^3` GB), restoring
   accurate `ram_total_gb` / `disk_total_gb` values.
+
+## Native Audio I/O foundation (`audio_io.rs`, 2026-12-18)
+
+Added zero-dependency Windows `winmm.dll` PCM16 audio I/O (`native/hark-core/src/audio_io.rs`)
+with `#[repr(C, packed(1))]` layouts verified against `windows-sys` (`WAVEFORMATEX`, `WAVEHDR`,
+`WAVEINCAPSW`, `WAVEOUTCAPSW`):
+
+- `audio_io::list_input_devices` / `list_output_devices` (enumerates real Windows mic/speaker
+  endpoints in-process), wired into `pipe.rs` as `audio.devices` (returns `inputs`, `outputs`,
+  `input_rate: 16000`, `output_rate: 24000`).
+- `audio_io::record_pcm16` (16 kHz mono PCM16 mic capture via `waveIn*` + RAII `WaveInGuard`)
+  and `audio_io::play_pcm16` (24 kHz mono PCM16 speaker playback via `waveOut*` + RAII
+  `WaveOutGuard`), plus pure-Rust `encode_wav_pcm16` RIFF/WAVE encoder.

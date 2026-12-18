@@ -2,6 +2,7 @@
 //! Live slices land one at a time behind this same boundary.
 
 pub mod audio;
+pub mod audio_io;
 pub mod callstate;
 #[cfg(feature = "json-support")]
 pub mod contracts;

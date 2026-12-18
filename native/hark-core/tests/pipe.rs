@@ -282,3 +282,19 @@ fn dirname_has_used_backup(dir: &std::path::Path, backup_name: &str) -> bool {
         })
         .unwrap_or(false)
 }
+
+#[test]
+fn audio_devices_reports_gemini_rates_and_lists() {
+    let resp = dispatch(&Request {
+        v: PROTOCOL_VERSION,
+        id: 29,
+        method: "audio.devices".to_string(),
+        params: serde_json::json!({}),
+    });
+    assert!(resp.ok, "audio.devices failed: {resp:?}");
+    let res = resp.result.expect("audio.devices result");
+    assert_eq!(res["input_rate"], serde_json::json!(16000));
+    assert_eq!(res["output_rate"], serde_json::json!(24000));
+    assert!(res["inputs"].is_array());
+    assert!(res["outputs"].is_array());
+}
