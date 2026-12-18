@@ -2,12 +2,18 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 static STEALTH_MODE: AtomicBool = AtomicBool::new(false);
+static ORB_EXPANDED: AtomicBool = AtomicBool::new(false);
 static CORE_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+const ORB_COMPACT_W: f64 = 176.0;
+const ORB_COMPACT_H: f64 = 176.0;
+const ORB_EXPANDED_W: f64 = 460.0;
+const ORB_EXPANDED_H: f64 = 388.0;
 
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    DragDropEvent, Manager, WindowEvent,
+    DragDropEvent, LogicalPosition, LogicalSize, Manager, WindowEvent,
 };
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
@@ -16,11 +22,6 @@ fn ensure_writable_data_dir() -> Option<PathBuf> {
     if let Ok(local) = std::env::var("LOCALAPPDATA") {
         if !local.trim().is_empty() {
             candidates.push(PathBuf::from(local).join("HarkOS"));
-        }
-    }
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            candidates.push(dir.join("data"));
         }
     }
     candidates.push(std::env::temp_dir().join("HarkOS"));
@@ -38,29 +39,15 @@ fn ensure_writable_data_dir() -> Option<PathBuf> {
     None
 }
 
-fn show_main(app: &tauri::AppHandle) {
-    if let Some(win) = app.get_webview_window("main") {
-        let _ = win.set_content_protected(STEALTH_MODE.load(Ordering::SeqCst));
-        let _ = win.unminimize();
-        let _ = win.show();
-        let _ = win.set_focus();
-    }
-}
-
-fn toggle_main_window(app: &tauri::AppHandle) {
-    if let Some(win) = app.get_webview_window("main") {
-        if win.is_visible().unwrap_or(false) {
-            let _ = win.hide();
-        } else {
-            show_main(app);
-        }
-    }
-}
-
-fn set_window_visible(app: &tauri::AppHandle, label: &str, enabled: Option<bool>, focus: bool) -> Result<bool, String> {
+fn set_window_visible(
+    app: &tauri::AppHandle,
+    label: &str,
+    enabled: Option<bool>,
+    focus: bool,
+) -> Result<bool, String> {
     let win = app
         .get_webview_window(label)
-        .ok_or_else(|| format!("{} window not available", label))?;
+        .ok_or_else(|| format!("{label} window not available"))?;
     let next = match enabled {
         Some(v) => v,
         None => !win.is_visible().unwrap_or(false),
@@ -78,9 +65,76 @@ fn set_window_visible(app: &tauri::AppHandle, label: &str, enabled: Option<bool>
     Ok(next)
 }
 
+fn show_orb_bottom_right(app: &tauri::AppHandle) {
+    if let Some(win) = app.get_webview_window("orb") {
+        ORB_EXPANDED.store(false, Ordering::SeqCst);
+        let _ = win.set_size(LogicalSize::new(ORB_COMPACT_W, ORB_COMPACT_H));
+        if let Ok(Some(mon)) = win.primary_monitor() {
+            let size = mon.size();
+            let scale = mon.scale_factor();
+            let logical_w = size.width as f64 / scale;
+            let logical_h = size.height as f64 / scale;
+            let target_x = (logical_w - ORB_COMPACT_W - 12.0).max(0.0);
+            let target_y = (logical_h - ORB_COMPACT_H - 54.0).max(0.0);
+            let _ = win.set_position(LogicalPosition::new(target_x, target_y));
+        }
+        let _ = win.set_content_protected(STEALTH_MODE.load(Ordering::SeqCst));
+        let _ = win.show();
+    }
+}
+
+/// Resizes the Orb window between compact (176x176) and expanded (460x388) while keeping its bottom-right corner pinned.
 #[tauri::command]
-fn show_main_window(app: tauri::AppHandle) {
-    show_main(&app);
+fn set_orb_bounds(app: tauri::AppHandle, expanded: bool) -> Result<bool, String> {
+    let prev = ORB_EXPANDED.swap(expanded, Ordering::SeqCst);
+    if prev == expanded {
+        return Ok(expanded);
+    }
+    let win = app
+        .get_webview_window("orb")
+        .ok_or_else(|| "orb window not available".to_string())?;
+    let scale = win.scale_factor().unwrap_or(1.0);
+    let old_pos = win
+        .outer_position()
+        .map(|p| (p.x as f64 / scale, p.y as f64 / scale))
+        .unwrap_or((0.0, 0.0));
+    let (old_w, old_h) = if prev {
+        (ORB_EXPANDED_W, ORB_EXPANDED_H)
+    } else {
+        (ORB_COMPACT_W, ORB_COMPACT_H)
+    };
+    let (new_w, new_h) = if expanded {
+        (ORB_EXPANDED_W, ORB_EXPANDED_H)
+    } else {
+        (ORB_COMPACT_W, ORB_COMPACT_H)
+    };
+    let anchor_right = old_pos.0 + old_w;
+    let anchor_bottom = old_pos.1 + old_h;
+    let mut new_x = (anchor_right - new_w).max(8.0);
+    let mut new_y = (anchor_bottom - new_h).max(8.0);
+
+    if let Ok(Some(mon)) = win.current_monitor().or_else(|_| win.primary_monitor()) {
+        let m_pos = mon.position();
+        let m_size = mon.size();
+        let min_x = m_pos.x as f64 / scale + 8.0;
+        let min_y = m_pos.y as f64 / scale + 8.0;
+        let max_x = (m_pos.x + m_size.width as i32) as f64 / scale - new_w - 8.0;
+        let max_y = (m_pos.y + m_size.height as i32) as f64 / scale - new_h - 8.0;
+        new_x = new_x.clamp(min_x, max_x.max(min_x));
+        new_y = new_y.clamp(min_y, max_y.max(min_y));
+    }
+
+    let _ = win.set_size(LogicalSize::new(new_w, new_h));
+    let _ = win.set_position(LogicalPosition::new(new_x, new_y));
+    Ok(expanded)
+}
+
+#[tauri::command]
+fn start_orb_drag(app: tauri::AppHandle) -> Result<(), String> {
+    if let Some(win) = app.get_webview_window("orb") {
+        win.start_dragging().map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -88,19 +142,45 @@ fn toggle_native_orb(app: tauri::AppHandle, enabled: Option<bool>) -> Result<boo
     set_window_visible(&app, "orb", enabled, false)
 }
 
-#[tauri::command]
-fn toggle_native_hud(app: tauri::AppHandle, enabled: Option<bool>) -> Result<bool, String> {
-    set_window_visible(&app, "hud", enabled, true)
+fn dispatch_ghost_cursor(
+    app: &tauri::AppHandle,
+    x: i32,
+    y: i32,
+    label: &str,
+    mood: &str,
+    click: bool,
+) -> Result<bool, String> {
+    let win = app
+        .get_webview_window("ghost_cursor")
+        .ok_or_else(|| "ghost_cursor window not available".to_string())?;
+    let _ = win.set_ignore_cursor_events(true);
+    let _ = win.set_content_protected(STEALTH_MODE.load(Ordering::SeqCst));
+    let _ = win.show();
+    let payload = serde_json::json!({
+        "x": x,
+        "y": y,
+        "label": label,
+        "mood": mood,
+        "click": click,
+    });
+    if let Ok(json_str) = serde_json::to_string(&payload) {
+        let js = format!(
+            "window.dispatchEvent(new CustomEvent('hark:ghost-cursor', {{ detail: {json_str} }}))"
+        );
+        let _ = win.eval(&js);
+    }
+    Ok(true)
 }
 
-#[tauri::command]
-fn toggle_native_dictate(app: tauri::AppHandle, enabled: Option<bool>) -> Result<bool, String> {
-    set_window_visible(&app, "dictate", enabled, false)
-}
-
-#[tauri::command]
-fn toggle_quick_pill(app: tauri::AppHandle, enabled: Option<bool>) -> Result<bool, String> {
-    set_window_visible(&app, "quickpill", enabled, true)
+fn maybe_trigger_ghost_from_value(app: &tauri::AppHandle, target: &serde_json::Value, mood: &str) {
+    if let (Some(x), Some(y)) = (
+        target.get("x").and_then(|v| v.as_i64()),
+        target.get("y").and_then(|v| v.as_i64()),
+    ) {
+        let label = target.get("label").and_then(|v| v.as_str()).unwrap_or("Hark");
+        let click = target.get("click").and_then(|v| v.as_bool()).unwrap_or(false);
+        let _ = dispatch_ghost_cursor(app, x as i32, y as i32, label, mood, click);
+    }
 }
 
 #[tauri::command]
@@ -112,24 +192,14 @@ fn ghost_cursor_move(
     mood: Option<String>,
     click: Option<bool>,
 ) -> Result<bool, String> {
-    let win = app
-        .get_webview_window("ghost_cursor")
-        .ok_or_else(|| "ghost_cursor window not available".to_string())?;
-    let _ = win.set_ignore_cursor_events(true);
-    let _ = win.set_content_protected(STEALTH_MODE.load(Ordering::SeqCst));
-    let _ = win.show();
-    let payload = serde_json::json!({
-        "x": x,
-        "y": y,
-        "label": label.unwrap_or_default(),
-        "mood": mood.unwrap_or_else(|| "amber".to_string()),
-        "click": click.unwrap_or(false),
-    });
-    if let Ok(json_str) = serde_json::to_string(&payload) {
-        let js = format!("window.dispatchEvent(new CustomEvent('hark:ghost-cursor', {{ detail: {json_str} }}))");
-        let _ = win.eval(&js);
-    }
-    Ok(true)
+    dispatch_ghost_cursor(
+        &app,
+        x,
+        y,
+        label.as_deref().unwrap_or(""),
+        mood.as_deref().unwrap_or("amber"),
+        click.unwrap_or(false),
+    )
 }
 
 #[tauri::command]
@@ -142,75 +212,21 @@ fn ghost_cursor_hide(app: tauri::AppHandle) -> Result<bool, String> {
     Ok(true)
 }
 
-fn show_orb_bottom_right(app: &tauri::AppHandle) {
-    if let Some(win) = app.get_webview_window("orb") {
-        if let Ok(Some(mon)) = win.primary_monitor() {
-            let size = mon.size();
-            let scale = mon.scale_factor();
-            let logical_w = size.width as f64 / scale;
-            let logical_h = size.height as f64 / scale;
-            let target_x = (logical_w - 468.0).max(0.0);
-            let target_y = (logical_h - 428.0).max(0.0);
-            let _ = win.set_position(tauri::LogicalPosition::new(target_x, target_y));
-        }
-        let _ = win.set_content_protected(STEALTH_MODE.load(Ordering::SeqCst));
-        let _ = win.show();
-    }
-}
-
-#[tauri::command]
-fn window_minimize(app: tauri::AppHandle) -> Result<(), String> {
-    if let Some(win) = app.get_webview_window("main") {
-        win.minimize().map_err(|e| e.to_string())?;
-    }
-    Ok(())
-}
-
-#[tauri::command]
-fn window_toggle_maximize(app: tauri::AppHandle) -> Result<bool, String> {
-    let win = app
-        .get_webview_window("main")
-        .ok_or_else(|| "main window not available".to_string())?;
-    let is_max = win.is_maximized().unwrap_or(false);
-    if is_max {
-        win.unmaximize().map_err(|e| e.to_string())?;
-    } else {
-        win.maximize().map_err(|e| e.to_string())?;
-    }
-    Ok(!is_max)
-}
-
-#[tauri::command]
-fn window_hide(app: tauri::AppHandle) -> Result<(), String> {
-    if let Some(win) = app.get_webview_window("main") {
-        win.hide().map_err(|e| e.to_string())?;
-    }
-    Ok(())
-}
-
-#[tauri::command]
-fn set_always_on_top(app: tauri::AppHandle, enabled: bool) -> Result<bool, String> {
-    let win = app
-        .get_webview_window("main")
-        .ok_or_else(|| "main window not available".to_string())?;
-    win.set_always_on_top(enabled).map_err(|e| e.to_string())?;
-    Ok(enabled)
-}
-
 fn apply_stealth(app: &tauri::AppHandle, enabled: bool) -> bool {
     STEALTH_MODE.store(enabled, Ordering::SeqCst);
-    for label in ["main", "orb", "hud", "dictate", "ghost_cursor", "quickpill"] {
+    for label in ["orb", "ghost_cursor"] {
         if let Some(win) = app.get_webview_window(label) {
             let _ = win.set_content_protected(enabled);
         }
     }
-    if let Some(hud) = app.get_webview_window("hud") {
-        let js = format!(
-            "window.dispatchEvent(new CustomEvent('hark:stealth-changed', {{ detail: {} }}))",
-            enabled
-        );
-        let _ = hud.eval(&js);
-    }
+    emit_core_event(
+        app,
+        &serde_json::json!({
+            "kind": "stealth_changed",
+            "stealth": enabled,
+            "detail": if enabled { "Stealth เปิดแล้ว (ซ่อนจากการแชร์จอ)" } else { "Stealth ปิดแล้ว" },
+        }),
+    );
     enabled
 }
 
@@ -223,6 +239,20 @@ fn set_stealth_mode(app: tauri::AppHandle, enabled: Option<bool>) -> bool {
 #[tauri::command]
 fn get_stealth_mode() -> bool {
     STEALTH_MODE.load(Ordering::SeqCst)
+}
+
+#[tauri::command]
+fn get_key_pool_status() -> serde_json::Value {
+    let env_key = std::env::var("GEMINI_API_KEY")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .is_some();
+    let pool_count = hark_core::tools::vision_grounding::load_api_keys().len();
+    serde_json::json!({
+        "ready": env_key || pool_count > 0,
+        "pool_count": pool_count,
+        "env_key": env_key,
+    })
 }
 
 #[tauri::command]
@@ -244,8 +274,11 @@ fn core_status() -> serde_json::Value {
     })
 }
 
-/// Every UI call goes straight into the core; there is no socket and no child process.
-fn core_call_inner(method: String, params: Option<serde_json::Value>) -> Result<serde_json::Value, String> {
+/// Every UI call goes straight into hark-core in-process (run on worker pool, never UI thread).
+fn core_call_inner(
+    method: String,
+    params: Option<serde_json::Value>,
+) -> Result<serde_json::Value, String> {
     let req = hark_core::pipe::Request {
         v: hark_core::pipe::PROTOCOL_VERSION,
         id: CORE_SEQ.fetch_add(1, Ordering::SeqCst),
@@ -260,7 +293,6 @@ fn core_call_inner(method: String, params: Option<serde_json::Value>) -> Result<
     }
 }
 
-/// One-line receipt summary for the orb pill.
 fn receipt_line(receipt: &serde_json::Value) -> String {
     let tool = receipt.get("tool").and_then(|v| v.as_str()).unwrap_or("");
     let action = receipt.get("action").and_then(|v| v.as_str()).unwrap_or("");
@@ -272,13 +304,10 @@ fn receipt_line(receipt: &serde_json::Value) -> String {
 fn emit_core_event(app: &tauri::AppHandle, detail: &serde_json::Value) {
     if let Ok(js_detail) = serde_json::to_string(detail) {
         let js = format!(
-            "window.dispatchEvent(new CustomEvent('hark:core-event', {{ detail: {} }}))",
-            js_detail
+            "window.dispatchEvent(new CustomEvent('hark:core-event', {{ detail: {js_detail} }}))"
         );
-        for label in ["orb", "main"] {
-            if let Some(win) = app.get_webview_window(label) {
-                let _ = win.eval(&js);
-            }
+        if let Some(win) = app.get_webview_window("orb") {
+            let _ = win.eval(&js);
         }
     }
 }
@@ -313,30 +342,22 @@ fn start_native_live_with_ui(
         .name("hark-live-ui-bridge".to_string())
         .spawn(move || {
             while let Ok(ev) = ev_rx.recv() {
-                emit_core_event(&app_clone, &ev.to_orb_json());
+                let payload = ev.to_orb_json();
+                if let Some(gt) = payload.get("ghost_target") {
+                    if gt.is_object() {
+                        maybe_trigger_ghost_from_value(&app_clone, gt, "sky");
+                    }
+                }
+                emit_core_event(&app_clone, &payload);
             }
         });
     Ok(out)
 }
 
-#[tauri::command]
-fn live_status() -> serde_json::Value {
-    hark_core::live::session::global_manager().status()
-}
-
-#[tauri::command]
-fn live_start(
-    app: tauri::AppHandle,
-    params: Option<serde_json::Value>,
-) -> Result<serde_json::Value, String> {
-    start_native_live_with_ui(&app, params.as_ref())
-}
-
-#[tauri::command]
-fn live_stop(app: tauri::AppHandle) -> serde_json::Value {
+fn stop_native_live_with_ui(app: &tauri::AppHandle) -> serde_json::Value {
     let out = hark_core::live::session::global_manager().stop();
     emit_core_event(
-        &app,
+        app,
         &serde_json::json!({
             "kind": "live_stopped",
             "status": "idle",
@@ -349,18 +370,58 @@ fn live_stop(app: tauri::AppHandle) -> serde_json::Value {
 }
 
 #[tauri::command]
-fn core_call(
+async fn live_status() -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(|| hark_core::live::session::global_manager().status())
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn live_start(
+    app: tauri::AppHandle,
+    params: Option<serde_json::Value>,
+) -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(move || start_native_live_with_ui(&app, params.as_ref()))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn live_stop(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(move || stop_native_live_with_ui(&app))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn core_call(
     app: tauri::AppHandle,
     method: String,
     params: Option<serde_json::Value>,
 ) -> Result<serde_json::Value, String> {
     if method == "live.start" {
-        return start_native_live_with_ui(&app, params.as_ref());
+        return live_start(app, params).await;
     }
     if method == "live.stop" {
-        return Ok(live_stop(app));
+        return live_stop(app).await;
     }
-    let out = core_call_inner(method, params)?;
+    let method_clone = method.clone();
+    let params_clone = params.clone();
+    let out = tauri::async_runtime::spawn_blocking(move || core_call_inner(method_clone, params_clone))
+        .await
+        .map_err(|e| e.to_string())??;
+
+    // Auto-trigger AI Ghost Cursor if an `act` call returned screen coordinates.
+    if method == "tool.call" {
+        if let Some(p) = params.as_ref() {
+            let name = p.get("name").and_then(|v| v.as_str()).unwrap_or("");
+            let args = p.get("args").cloned().unwrap_or(serde_json::Value::Null);
+            if let Some(gt) = hark_core::live::session::extract_ghost_target(name, &args, &out) {
+                maybe_trigger_ghost_from_value(&app, &gt, "amber");
+            }
+        }
+    }
+
     if let Some(receipt) = out.get("_receipt") {
         let line = receipt_line(receipt);
         let detail = serde_json::json!({
@@ -375,15 +436,6 @@ fn core_call(
     Ok(out)
 }
 
-#[tauri::command]
-fn get_system_audio_info() -> serde_json::Value {
-    serde_json::json!({
-        "supported": true,
-        "platform": "windows",
-        "loopback": "wasapi"
-    })
-}
-
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     if std::env::var_os("WEBVIEW2_USER_DATA_FOLDER").is_none() {
@@ -394,26 +446,20 @@ pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
-            show_main_window,
             toggle_native_orb,
-            toggle_native_hud,
-            toggle_native_dictate,
-            toggle_quick_pill,
+            set_orb_bounds,
+            start_orb_drag,
             ghost_cursor_move,
             ghost_cursor_hide,
-            window_minimize,
-            window_toggle_maximize,
-            window_hide,
-            set_always_on_top,
             set_stealth_mode,
             get_stealth_mode,
+            get_key_pool_status,
             core_status,
             core_call,
             live_status,
             live_start,
             live_stop,
-            get_desktop_runtime,
-            get_system_audio_info
+            get_desktop_runtime
         ])
         .setup(|app| {
             // Native 2-key primary shortcut: Alt+` toggles the Orb Commander
@@ -422,55 +468,37 @@ pub fn run() {
                     let _ = set_window_visible(app, "orb", None, true);
                 }
             });
-            let _ = app.global_shortcut().on_shortcut("Ctrl+Shift+H", |app, _shortcut, event| {
-                if event.state() == ShortcutState::Pressed {
-                    toggle_main_window(app);
-                }
-            });
-            let _ = app.global_shortcut().on_shortcut("Alt+Space", |app, _shortcut, event| {
-                if event.state() == ShortcutState::Pressed {
-                    let _ = set_window_visible(app, "hud", None, true);
-                }
-            });
-            let _ = app.global_shortcut().on_shortcut("Alt+Shift+D", |app, _shortcut, event| {
-                if event.state() == ShortcutState::Pressed {
-                    let _ = set_window_visible(app, "dictate", None, false);
-                }
-            });
-            let _ = app.global_shortcut().on_shortcut("Alt+Q", |app, _shortcut, event| {
-                if event.state() == ShortcutState::Pressed {
-                    let _ = set_window_visible(app, "quickpill", None, true);
-                }
-            });
 
             if let Some(ghost) = app.get_webview_window("ghost_cursor") {
                 let _ = ghost.set_ignore_cursor_events(true);
             }
 
-            if let (Ok(orb_item), Ok(open_item), Ok(hud_item), Ok(dictate_item), Ok(quickpill_item), Ok(stealth_item), Ok(quit_item)) = (
+            if let (Ok(orb_item), Ok(live_item), Ok(stealth_item), Ok(quit_item)) = (
                 MenuItem::with_id(app, "orb", "Toggle Orb Commander (Alt+`)", true, None::<&str>),
-                MenuItem::with_id(app, "open", "Open Full Window", true, None::<&str>),
-                MenuItem::with_id(app, "hud", "Toggle Mini HUD", true, None::<&str>),
-                MenuItem::with_id(app, "dictate", "Toggle Dictate Pill", true, None::<&str>),
-                MenuItem::with_id(app, "quickpill", "Quick Actions (Alt+Q)", true, None::<&str>),
+                MenuItem::with_id(app, "live", "Toggle Live Commander", true, None::<&str>),
                 MenuItem::with_id(app, "stealth", "Toggle Stealth (Hide from Screen Share)", true, None::<&str>),
                 MenuItem::with_id(app, "quit", "Quit HarkOS", true, None::<&str>),
             ) {
-                if let Ok(menu) = Menu::with_items(app, &[&orb_item, &open_item, &hud_item, &dictate_item, &quickpill_item, &stealth_item, &quit_item]) {
+                if let Ok(menu) = Menu::with_items(app, &[&orb_item, &live_item, &stealth_item, &quit_item]) {
                     let mut tray_builder = TrayIconBuilder::new()
                         .tooltip("HarkOS Orb (Alt+`)")
                         .menu(&menu)
                         .on_menu_event(|app, event| match event.id.as_ref() {
-                            "orb" => { let _ = set_window_visible(app, "orb", None, true); }
-                            "open" => show_main(app),
-                            "hud" => { let _ = set_window_visible(app, "hud", None, true); }
-                            "dictate" => { let _ = set_window_visible(app, "dictate", None, false); }
-                            "quickpill" => { let _ = set_window_visible(app, "quickpill", None, true); }
+                            "orb" => {
+                                let _ = set_window_visible(app, "orb", None, true);
+                            }
+                            "live" => {
+                                if let Some(win) = app.get_webview_window("orb") {
+                                    let _ = win.show();
+                                    let _ = win.eval("window.dispatchEvent(new CustomEvent('hark:toggle-live'))");
+                                }
+                            }
                             "stealth" => {
                                 let next = !STEALTH_MODE.load(Ordering::SeqCst);
                                 apply_stealth(app, next);
                             }
                             "quit" => {
+                                let _ = hark_core::live::session::global_manager().stop();
                                 app.exit(0);
                             }
                             _ => {}
@@ -492,7 +520,6 @@ pub fn run() {
                     let _ = tray_builder.build(app);
                 }
             }
-            // Orb-as-Commander startup: show only the floating Orb at bottom-right
             show_orb_bottom_right(app.handle());
             Ok(())
         })
@@ -504,18 +531,15 @@ pub fn run() {
                 }
                 let _ = window.hide();
             }
-            WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. })
-                if window.label() == "main" || window.label() == "orb" =>
-            {
+            WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) if window.label() == "orb" => {
                 let path_strs: Vec<String> = paths
                     .iter()
                     .map(|p| p.to_string_lossy().into_owned())
                     .collect();
                 if let Ok(json_paths) = serde_json::to_string(&path_strs) {
-                    if let Some(wv) = window.app_handle().get_webview_window(window.label()) {
+                    if let Some(wv) = window.app_handle().get_webview_window("orb") {
                         let js = format!(
-                            "window.dispatchEvent(new CustomEvent('hark:native-drop', {{ detail: {} }}))",
-                            json_paths
+                            "window.dispatchEvent(new CustomEvent('hark:native-drop', {{ detail: {json_paths} }}))"
                         );
                         let _ = wv.eval(&js);
                     }
@@ -557,5 +581,13 @@ mod tests {
         )
         .expect("tool.call");
         assert_eq!(out["status"], serde_json::json!("ok"));
+    }
+
+    #[test]
+    fn key_pool_status_does_not_leak_secrets() {
+        let st = get_key_pool_status();
+        let text = st.to_string();
+        assert!(!text.contains("AIza"), "key pool status must never leak API keys");
+        assert!(st.get("ready").and_then(|v| v.as_bool()).is_some());
     }
 }

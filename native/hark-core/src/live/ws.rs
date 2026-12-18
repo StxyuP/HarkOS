@@ -15,6 +15,8 @@ pub enum WsMessage {
     Text(String),
     Binary(Vec<u8>),
     Close,
+    /// Non-fatal read timeout while idle between frames; caller should flush outbound queue and retry.
+    WouldBlock,
 }
 
 /// Computes SHA-1 digest (20 bytes) per FIPS 180-4 for RFC6455 `Sec-WebSocket-Accept`.
@@ -173,6 +175,15 @@ impl<S: Read + Write> WsTransport<S> {
             match self.stream.read_exact(&mut hdr) {
                 Ok(()) => {}
                 Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => return Ok(None),
+                Err(e)
+                    if assembled.is_empty()
+                        && matches!(
+                            e.kind(),
+                            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                        ) =>
+                {
+                    return Ok(Some(WsMessage::WouldBlock));
+                }
                 Err(e) => return Err(format!("ws read header: {e}")),
             }
 
@@ -338,8 +349,8 @@ pub fn connect_tls(
         return Err("ws upgrade missing or mismatched Sec-WebSocket-Accept".to_string());
     }
 
-    // Clear blocking read timeout after handshake so streaming recv loops can block cleanly.
-    let _ = tls.get_ref().set_read_timeout(None);
+    // Use a short read timeout after handshake so the session loop flushes mic PCM and stop signals every ~40ms.
+    let _ = tls.get_ref().set_read_timeout(Some(Duration::from_millis(40)));
     Ok(WsTransport::new(tls))
 }
 
@@ -427,5 +438,27 @@ mod tests {
         assert_eq!(ws.stream.tx[0], 0x81);
         assert_eq!(ws.stream.tx[1], 0x80 | 126);
         assert_eq!(u16::from_be_bytes([ws.stream.tx[2], ws.stream.tx[3]]), 200);
+    }
+
+    struct TimeoutStream;
+    impl Read for TimeoutStream {
+        fn read(&mut self, _buf: &mut [u8]) -> std::io::Result<usize> {
+            Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "idle"))
+        }
+    }
+    impl Write for TimeoutStream {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn ws_transport_idle_timeout_returns_would_block() {
+        let mut ws = WsTransport::new(TimeoutStream);
+        let msg = ws.recv_message().expect("timeout should not error");
+        assert_eq!(msg, Some(WsMessage::WouldBlock));
     }
 }

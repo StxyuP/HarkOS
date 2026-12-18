@@ -35,6 +35,7 @@ pub enum LiveEvent {
         name: String,
         ok: bool,
         receipt: Option<Value>,
+        ghost_target: Option<Value>,
     },
     ToolCancelled(Vec<String>),
     ResumptionHandle(String),
@@ -89,7 +90,7 @@ impl LiveEvent {
                 "step": name,
                 "detail": format!("กำลังรัน {name}…"),
             }),
-            Self::ToolFinished { id, name, ok, receipt } => json!({
+            Self::ToolFinished { id, name, ok, receipt, ghost_target } => json!({
                 "kind": "tool_done",
                 "status": if *ok { "done" } else { "error" },
                 "pct": 100,
@@ -97,6 +98,7 @@ impl LiveEvent {
                 "step": name,
                 "detail": if *ok { format!("เสร็จแล้ว · {name}") } else { format!("ผิดพลาด · {name}") },
                 "receipt": receipt,
+                "ghost_target": ghost_target,
             }),
             Self::ToolCancelled(ids) => json!({
                 "kind": "tool_cancelled",
@@ -182,6 +184,47 @@ fn extract_look_jpeg(name: &str, output: &Value) -> Option<Vec<u8>> {
                 if !bytes.is_empty() {
                     return Some(bytes);
                 }
+            }
+        }
+    }
+    None
+}
+
+/// Extracts screen coordinates `(x, y, label, click)` from `act` outputs for the AI Ghost Cursor overlay.
+pub fn extract_ghost_target(name: &str, args: &Value, output: &Value) -> Option<Value> {
+    if name != "act" {
+        return None;
+    }
+    let action = args.get("action").and_then(|v| v.as_str()).unwrap_or("");
+    let is_click = matches!(action, "click" | "double_click" | "right_click" | "visual_click" | "drag");
+    let label = output
+        .get("label")
+        .or_else(|| output.get("target"))
+        .or_else(|| args.get("target"))
+        .or_else(|| args.get("name"))
+        .and_then(|v| v.as_str())
+        .unwrap_or(action);
+
+    if let (Some(x), Some(y)) = (
+        output.get("x").and_then(|v| v.as_i64()),
+        output.get("y").and_then(|v| v.as_i64()),
+    ) {
+        return Some(json!({ "x": x, "y": y, "label": label, "click": is_click }));
+    }
+    if let Some(arr) = output.get("rect").and_then(|v| v.as_array()) {
+        if arr.len() == 4 {
+            if let (Some(l), Some(t), Some(r), Some(b)) = (
+                arr[0].as_i64(),
+                arr[1].as_i64(),
+                arr[2].as_i64(),
+                arr[3].as_i64(),
+            ) {
+                return Some(json!({
+                    "x": (l + r) / 2,
+                    "y": (t + b) / 2,
+                    "label": label,
+                    "click": is_click,
+                }));
             }
         }
     }
@@ -331,6 +374,11 @@ impl<S: SpeakerSink + 'static> LiveEventProcessor<S> {
                 None
             };
 
+            let ghost_target = if ok {
+                extract_ghost_target(&call.name, &call.args, &output)
+            } else {
+                None
+            };
             let resp_msg = build_tool_response_message(&[ToolCallResult {
                 id: call.id.clone(),
                 name: call.name.clone(),
@@ -345,6 +393,7 @@ impl<S: SpeakerSink + 'static> LiveEventProcessor<S> {
                     name: call.name,
                     ok,
                     receipt: rec,
+                    ghost_target,
                 });
             }
         };
@@ -396,7 +445,7 @@ where
                     return Ok(true);
                 }
             }
-            Some(WsMessage::Binary(_)) => {}
+            Some(WsMessage::Binary(_)) | Some(WsMessage::WouldBlock) => {}
             Some(WsMessage::Close) | None => return Ok(false),
         }
     }

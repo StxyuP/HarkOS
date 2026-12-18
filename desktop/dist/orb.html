@@ -13,9 +13,9 @@
       --sky: #4DA6FF;
       --emerald: #3DD68C;
       --rose: #F16A6A;
-      --glass: rgba(6, 8, 16, 0.92);
+      --glass: rgba(6, 8, 16, 0.94);
       --border: rgba(241, 236, 223, 0.16);
-      --border-amber: rgba(242, 159, 61, 0.52);
+      --border-amber: rgba(242, 159, 61, 0.55);
     }
     * { box-sizing: border-box; margin: 0; padding: 0; }
     html, body {
@@ -49,7 +49,7 @@
       color: var(--muted); font-size: 13px; line-height: 1;
       display: grid; place-items: center;
       cursor: pointer; pointer-events: auto;
-      opacity: 0.72;
+      opacity: 0.78;
       transition: opacity 0.15s ease, border-color 0.15s ease, color 0.15s ease;
     }
     .arc-toggle:hover, .stage.arc-open .arc-toggle {
@@ -58,8 +58,8 @@
 
     /* ── Caption / Transcript Pill ── */
     .pill-bar {
-      position: absolute; right: 148px; bottom: 266px;
-      max-width: 280px;
+      position: absolute; right: 16px; bottom: 344px;
+      max-width: 428px;
       background: var(--glass);
       border: 1px solid var(--border);
       border-radius: 999px;
@@ -73,6 +73,7 @@
     }
     .pill-bar.visible { opacity: 1; transform: translateY(0); }
     .pill-bar.amber { border-color: var(--border-amber); }
+    .pill-bar.rose { border-color: rgba(241, 106, 106, 0.6); color: #FFD1D1; }
 
     /* ── 5-Mode Radial Arc Pills (curving upper-left of the Orb) ── */
     .arc-menu { position: absolute; inset: 0; pointer-events: none; }
@@ -105,21 +106,20 @@
     .arc-btn.active .dot { background: var(--amber); opacity: 1; box-shadow: 0 0 8px var(--amber); }
 
     .stage.arc-open .arc-btn { opacity: 1; pointer-events: auto; }
-    /* Graceful radial arc positions relative to Orb center (right:82, bottom:82) */
     .stage.arc-open .pos-1 { transform: translate(-18px, -118px) scale(1); }   /* Live */
     .stage.arc-open .pos-2 { transform: translate(-74px, -78px) scale(1); }    /* Dictate */
     .stage.arc-open .pos-3 { transform: translate(-106px, -26px) scale(1); }   /* Read Aloud */
     .stage.arc-open .pos-4 { transform: translate(-102px, 28px) scale(1); }    /* Feed */
     .stage.arc-open .pos-5 { transform: translate(-66px, 68px) scale(1); }     /* Settings */
 
-    /* ── Single Compact Mode Card (replaces bloated studio tabs) ── */
+    /* ── Single Compact Mode Card ── */
     .mode-card {
-      position: absolute; right: 156px; bottom: 26px;
-      width: 286px; max-height: 296px;
+      position: absolute; right: 156px; bottom: 20px;
+      width: 290px; max-height: 312px;
       background: var(--glass);
       border: 1px solid var(--border);
       border-radius: 14px;
-      box-shadow: 0 18px 44px rgba(0, 0, 0, 0.65);
+      box-shadow: 0 18px 44px rgba(0, 0, 0, 0.68);
       display: flex; flex-direction: column;
       overflow: hidden;
       opacity: 0; transform: translateY(8px) scale(0.96);
@@ -132,14 +132,14 @@
     }
     .card-head {
       display: flex; align-items: center; justify-content: space-between;
-      padding: 10px 12px 8px;
+      padding: 9px 12px 8px;
       border-bottom: 1px solid rgba(241, 236, 223, 0.08);
     }
     .card-title { font-size: 12px; font-weight: 600; display: flex; align-items: center; gap: 6px; }
     .card-title .pip { width: 6px; height: 6px; border-radius: 99px; background: var(--amber); }
     .card-close {
       background: transparent; border: 0; color: var(--muted);
-      font-size: 14px; cursor: pointer; padding: 2px 5px; border-radius: 6px;
+      font-size: 14px; cursor: pointer; padding: 2px 6px; border-radius: 6px;
     }
     .card-close:hover { color: var(--ink); background: rgba(241, 236, 223, 0.08); }
     .card-body {
@@ -150,20 +150,22 @@
     }
     .row {
       display: flex; align-items: center; justify-content: space-between; gap: 8px;
-      padding: 7px 9px; border-radius: 9px;
+      padding: 6px 9px; border-radius: 9px;
       background: rgba(241, 236, 223, 0.035);
       border: 1px solid rgba(241, 236, 223, 0.08);
     }
     .row-main { min-width: 0; flex: 1; }
     .row-title { color: var(--ink); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .row-sub { color: var(--muted); font-size: 10px; margin-top: 2px; }
+    .row-sub { color: var(--muted); font-size: 10px; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .dot-ok { width: 6px; height: 6px; border-radius: 99px; background: var(--emerald); flex-shrink: 0; }
+    .dot-err { width: 6px; height: 6px; border-radius: 99px; background: var(--rose); flex-shrink: 0; }
     .btn-mini {
       background: transparent; color: var(--ink);
       border: 1px solid var(--border); border-radius: 999px;
-      padding: 3px 9px; font-size: 10.5px; cursor: pointer; flex-shrink: 0;
+      padding: 4px 9px; font-size: 10.5px; cursor: pointer; flex-shrink: 0;
     }
     .btn-mini:hover { border-color: var(--amber); color: var(--amber); }
+    .btn-mini:disabled { opacity: 0.45; cursor: not-allowed; }
     .btn-primary {
       width: 100%; padding: 7px 10px; border-radius: 9px;
       border: 1px solid var(--border-amber);
@@ -173,9 +175,22 @@
     .btn-primary:hover { background: rgba(242, 159, 61, 0.24); }
     .btn-row { display: flex; gap: 6px; }
     .btn-row .btn-mini { flex: 1; text-align: center; padding: 6px 0; }
+    .input-row { display: flex; gap: 5px; }
+    .field {
+      flex: 1; min-width: 0;
+      background: rgba(241, 236, 223, 0.05);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 5px 8px;
+      color: var(--ink); font-size: 11px; outline: none;
+      user-select: text; -webkit-user-select: text;
+    }
+    .field:focus { border-color: var(--amber); }
     .muted-note { color: var(--muted); font-size: 10.5px; line-height: 1.45; }
-    .kv { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); }
-    .kv strong { color: var(--ink); font-weight: 500; }
+    .err-note { color: #FFB4B4; font-size: 10.5px; line-height: 1.4; }
+    .kv { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 11px; color: var(--muted); }
+    .kv strong { color: var(--ink); font-weight: 500; text-align: right; max-width: 175px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .sec-label { font-size: 10px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); margin-top: 2px; }
   </style>
 </head>
 <body>
@@ -185,7 +200,7 @@
     <div class="mode-card" id="modeCard">
       <div class="card-head">
         <div class="card-title"><span class="pip" id="cardPip"></span><span id="cardTitle">Feed</span></div>
-        <button type="button" class="card-close" id="cardClose" title="ปิด (Esc)">×</button>
+        <button type="button" class="card-close" id="cardClose">×</button>
       </div>
       <div class="card-body" id="cardBody"></div>
     </div>
@@ -198,9 +213,9 @@
       <button type="button" class="arc-btn pos-5" data-mode="settings"><span class="dot"></span>Settings</button>
     </div>
 
-    <button type="button" class="arc-toggle" id="arcToggle" title="เมนูโหมด (คลิกขวา)">⋯</button>
+    <button type="button" class="arc-toggle" id="arcToggle">⋯</button>
 
-    <div class="orb-shell" id="orbShell" data-tauri-drag-region title="คลิกซ้าย: Live · คลิกขวา: เมนูโหมด · ลาก: ย้าย · Alt+`">
+    <div class="orb-shell" id="orbShell">
       <canvas id="orbCanvas"></canvas>
     </div>
   </div>
@@ -216,8 +231,40 @@
     const cardBody = document.getElementById('cardBody');
     const cardClose = document.getElementById('cardClose');
 
-    const invoke = (cmd, args = {}) => window.__TAURI_INTERNALS__?.invoke(cmd, args).catch(() => null);
-    const core = (method, params = {}) => invoke('core_call', { method, params });
+    async function callInvoke(cmd, args = {}) {
+      if (!window.__TAURI_INTERNALS__?.invoke) {
+        return { ok: false, error: 'Tauri runtime not available' };
+      }
+      try {
+        const data = await window.__TAURI_INTERNALS__.invoke(cmd, args);
+        return { ok: true, data };
+      } catch (err) {
+        return { ok: false, error: typeof err === 'string' ? err : (err?.message || String(err)) };
+      }
+    }
+
+    const callCore = (method, params = {}) => callInvoke('core_call', { method, params });
+
+    function esc(str) {
+      return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    // ── Dynamic Window Bounds (compact 176x176 idle, 460x388 expanded) ──────
+    let lastExpanded = false;
+    function syncBounds() {
+      const expanded =
+        stage.classList.contains('arc-open') ||
+        stage.classList.contains('card-open') ||
+        pillBar.classList.contains('visible');
+      if (expanded !== lastExpanded) {
+        lastExpanded = expanded;
+        callInvoke('set_orb_bounds', { expanded });
+      }
+    }
 
     // ── Zero-GC 3D Fibonacci Particle Solar Eclipse Orb ─────────────────────
     const SIZE = 132;
@@ -242,23 +289,29 @@
     const PALETTES = {
       idle:      { main: [242, 159, 61],  hi: [255, 218, 150], rim: [255, 118, 52]  },
       listening: { main: [255, 184, 77],  hi: [255, 236, 185], rim: [242, 130, 50]  },
+      speaking:  { main: [242, 159, 61],  hi: [255, 240, 200], rim: [255, 145, 65]  },
       working:   { main: [77, 166, 255],  hi: [255, 214, 140], rim: [58, 130, 246]  },
       done:      { main: [61, 214, 140],  hi: [185, 255, 220], rim: [32, 185, 115]  },
       error:     { main: [241, 106, 106], hi: [255, 190, 190], rim: [215, 65, 65]   },
     };
 
-    let mood = 'idle', liveActive = false, hovered = false;
+    let mood = 'idle', liveActive = false, liveBusy = false, hovered = false;
     let ptrX = 0, ptrY = 0, curX = 0, curY = 0;
     let shock = 0, lastFrame = 0, t = 0, rafId = 0, idleTimer = 0, pillTimer = 0;
 
-    function showPill(text, isAmber = false, duration = 3600) {
+    function showPill(text, tone = 'default', duration = 3600) {
       if (!text) return;
       pillBar.textContent = text;
-      pillBar.classList.toggle('amber', isAmber);
+      pillBar.classList.toggle('amber', tone === 'amber');
+      pillBar.classList.toggle('rose', tone === 'error');
       pillBar.classList.add('visible');
+      syncBounds();
       clearTimeout(pillTimer);
       if (duration > 0) {
-        pillTimer = setTimeout(() => pillBar.classList.remove('visible'), duration);
+        pillTimer = setTimeout(() => {
+          pillBar.classList.remove('visible');
+          syncBounds();
+        }, duration);
       }
     }
 
@@ -292,7 +345,7 @@
       if (document.hidden) return;
       const dt = lastFrame ? Math.min(0.15, (now - lastFrame) / 1000) : 0.016;
       lastFrame = now;
-      const speed = mood === 'working' ? 2.1 : (mood === 'listening' ? 1.55 : 0.55);
+      const speed = mood === 'working' ? 2.1 : (mood === 'listening' || mood === 'speaking' ? 1.55 : 0.55);
       t += dt * speed;
       curX += (ptrX - curX) * 0.14;
       curY += (ptrY - curY) * 0.14;
@@ -301,11 +354,10 @@
       const pal = PALETTES[mood];
       ctx.clearRect(0, 0, SIZE, SIZE);
 
-      const breathe = 1 + Math.sin(t * 1.9) * (mood === 'listening' ? 0.055 : 0.025);
+      const breathe = 1 + Math.sin(t * 1.9) * (mood === 'listening' || mood === 'speaking' ? 0.055 : 0.025);
       const R = 36 * breathe;
       const ox = CX + curX * 4, oy = CY + curY * 4;
 
-      // Ambient solar corona
       const aura = ctx.createRadialGradient(ox, oy, R * 0.65, ox, oy, R * 1.72);
       aura.addColorStop(0, `rgba(${pal.main[0]}, ${pal.main[1]}, ${pal.main[2]}, ${mood === 'listening' ? 0.34 : 0.22})`);
       aura.addColorStop(0.55, `rgba(${pal.rim[0]}, ${pal.rim[1]}, ${pal.rim[2]}, 0.09)`);
@@ -313,7 +365,6 @@
       ctx.fillStyle = aura;
       ctx.beginPath(); ctx.arc(ox, oy, R * 1.72, 0, 6.283); ctx.fill();
 
-      // Core obsidian eclipse sphere
       const coreGrad = ctx.createRadialGradient(ox - 8, oy - 10, 4, ox, oy, R);
       coreGrad.addColorStop(0, '#121728');
       coreGrad.addColorStop(0.84, '#060810');
@@ -321,7 +372,6 @@
       ctx.fillStyle = coreGrad;
       ctx.beginPath(); ctx.arc(ox, oy, R, 0, 6.283); ctx.fill();
 
-      // 3D Fibonacci dot swarm
       const ry = t * 0.55, rx = Math.sin(t * 0.32) * 0.35;
       const cry = Math.cos(ry), sry = Math.sin(ry);
       const crx = Math.cos(rx), srx = Math.sin(rx);
@@ -375,42 +425,276 @@
     function closeCard() {
       currentCard = null;
       stage.classList.remove('card-open');
+      syncBounds();
     }
 
     function toggleArc(force) {
       const next = typeof force === 'boolean' ? force : !stage.classList.contains('arc-open');
       stage.classList.toggle('arc-open', next);
       if (!next) closeCard();
-    }
-
-    async function toggleLive() {
-      triggerShock();
-      if (!liveActive) {
-        setMood('listening');
-        showPill('กำลังเชื่อมต่อ Gemini Live...', true, 0);
-        const res = await invoke('live_start', { params: {} });
-        if (res) {
-          liveActive = true;
-          updateActiveBtn('live');
-          showPill('Listening... พูดสั่งงานได้เลย', true, 0);
-        } else {
-          setMood('error');
-          showPill('เริ่ม Live ไม่สำเร็จ — เช็ค keys.json', false, 3500);
-          setTimeout(() => setMood('idle'), 2400);
-        }
-      } else {
-        await invoke('live_stop');
-        liveActive = false;
-        updateActiveBtn(null);
-        setMood('idle');
-        showPill('วางสายแล้ว', false, 2000);
-      }
+      syncBounds();
     }
 
     function updateActiveBtn(mode) {
       document.querySelectorAll('.arc-btn').forEach((btn) => {
-        btn.classList.toggle('active', btn.dataset.mode === mode || (mode === 'live' && liveActive && btn.dataset.mode === 'live'));
+        const isLive = btn.dataset.mode === 'live' && liveActive;
+        btn.classList.toggle('active', btn.dataset.mode === mode || isLive);
       });
+    }
+
+    async function toggleLive() {
+      if (liveBusy) return;
+      liveBusy = true;
+      triggerShock();
+      try {
+        if (!liveActive) {
+          setMood('working');
+          showPill('กำลังเชื่อมต่อ Gemini Live...', 'amber', 0);
+          const res = await callInvoke('live_start', { params: {} });
+          if (res.ok) {
+            liveActive = true;
+            setMood('listening');
+            updateActiveBtn('live');
+            const model = res.data?.model || 'gemini-4-live';
+            showPill(`Listening (${model}) · พูดสั่งงานได้เลย`, 'amber', 4200);
+          } else {
+            setMood('error');
+            showPill(`เริ่ม Live ไม่สำเร็จ: ${res.error}`, 'error', 4800);
+            setTimeout(() => { if (!liveActive) setMood('idle'); }, 2600);
+          }
+        } else {
+          showPill('กำลังวางสาย...', 'default', 0);
+          const res = await callInvoke('live_stop');
+          liveActive = false;
+          updateActiveBtn(currentCard);
+          setMood('idle');
+          showPill(res.ok ? 'วางสายแล้ว' : `หยุด Live ผิดพลาด: ${res.error}`, res.ok ? 'default' : 'error', 2200);
+        }
+      } finally {
+        liveBusy = false;
+      }
+    }
+
+    async function renderFeed() {
+      cardTitle.textContent = 'Feed · Receipts';
+      cardBody.innerHTML = '<div class="muted-note">กำลังโหลดประวัติคำสั่ง...</div>';
+      const res = await callCore('receipt.recent', { limit: 8 });
+      if (!res.ok) {
+        cardBody.innerHTML = `<div class="err-note">โหลดไม่สำเร็จ: ${esc(res.error)}</div>`;
+        return;
+      }
+      const rows = res.data?.receipts || [];
+      if (!rows.length) {
+        cardBody.innerHTML = `
+          <div class="muted-note">ยังไม่มีคำสั่งที่แก้ไขไฟล์หรือระบบในเซสชันนี้</div>
+          <button type="button" class="btn-mini" id="btnRefreshFeed">รีเฟรช</button>`;
+        document.getElementById('btnRefreshFeed').onclick = renderFeed;
+        return;
+      }
+      cardBody.innerHTML = rows.map((r, idx) => {
+        const title = `${r.tool || ''}.${r.action || ''}`.replace(/^\.|\.$/g, '') || 'action';
+        const sub = (r.target || r.summary || r.ts || '').toString();
+        const canUndo = r.tool === 'files' && r.undo && r.target;
+        return `<div class="row">
+          <span class="dot-ok"></span>
+          <div class="row-main">
+            <div class="row-title">${esc(title)}</div>
+            <div class="row-sub">${esc(sub || 'completed')}</div>
+          </div>
+          ${canUndo ? `<button type="button" class="btn-mini" data-undo-idx="${idx}">Undo</button>` : ''}
+        </div>`;
+      }).join('') + `<button type="button" class="btn-mini" id="btnRefreshFeed">รีเฟรช</button>`;
+
+      document.getElementById('btnRefreshFeed').onclick = renderFeed;
+      cardBody.querySelectorAll('[data-undo-idx]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const item = rows[Number(btn.dataset.undoIdx)];
+          if (!item?.target) return;
+          btn.disabled = true;
+          const u = await callCore('tool.call', {
+            name: 'files',
+            args: { action: 'undo', path: item.target },
+          });
+          if (u.ok && !u.data?.error) {
+            showPill(`ย้อนกลับไฟล์แล้ว: ${item.target}`, 'amber', 2600);
+            renderFeed();
+          } else {
+            showPill(`Undo ไม่สำเร็จ: ${u.data?.error || u.error}`, 'error', 3600);
+            btn.disabled = false;
+          }
+        });
+      });
+    }
+
+    async function renderDictate() {
+      cardTitle.textContent = 'Dictate · Dictionary';
+      cardBody.innerHTML = '<div class="muted-note">กำลังโหลดข้อมูล Dictate...</div>';
+      const [histRes, dictRes] = await Promise.all([
+        callCore('tool.call', { name: 'dictate', args: { action: 'history', limit: 4 } }),
+        callCore('tool.call', { name: 'dictate', args: { action: 'dictionary_list' } }),
+      ]);
+      const items = histRes.ok ? (histRes.data?.items || []) : [];
+      const pmap = dictRes.ok ? (dictRes.data?.phonetic_map || {}) : {};
+      const entries = Object.entries(pmap);
+
+      const dictHtml = entries.length
+        ? entries.slice(0, 6).map(([spoken, canonical]) => `
+            <div class="row">
+              <div class="row-main">
+                <div class="row-title">${esc(spoken)} → ${esc(canonical)}</div>
+              </div>
+              <button type="button" class="btn-mini" data-del-term="${esc(spoken)}">ลบ</button>
+            </div>`).join('')
+        : '<div class="muted-note">ยังไม่มีคำศัพท์เฉพาะที่สอนไว้</div>';
+
+      const histHtml = items.length
+        ? items.slice(0, 3).map((it) => {
+            const txt = it.final_text || it.raw_text || String(it);
+            return `<div class="row"><div class="row-main"><div class="row-title">${esc(txt)}</div></div></div>`;
+          }).join('')
+        : '<div class="muted-note">ยังไม่มีประวัติการพิมพ์ด้วยเสียง</div>';
+
+      cardBody.innerHTML = `
+        <div class="sec-label">สอนคำศัพท์ใหม่ (Spoken → Canonical)</div>
+        <div class="input-row">
+          <input class="field" id="dictSpoken" placeholder="คำที่พูด เช่น ฮาร์ค" />
+          <input class="field" id="dictCanon" placeholder="คำที่ถูก เช่น HarkOS" />
+        </div>
+        <button type="button" class="btn-primary" id="btnAddTerm">เพิ่มคำศัพท์</button>
+        <div class="sec-label">คำศัพท์ที่สอนไว้ (${entries.length})</div>
+        ${dictHtml}
+        <div class="sec-label">ประวัติล่าสุด (${items.length})</div>
+        ${histHtml}`;
+
+      document.getElementById('btnAddTerm').onclick = async () => {
+        const spoken = document.getElementById('dictSpoken').value.trim();
+        const canonical = document.getElementById('dictCanon').value.trim();
+        if (!spoken || !canonical) {
+          showPill('กรอกทั้งคำที่พูดและคำที่ต้องการก่อนครับ', 'error', 2600);
+          return;
+        }
+        const add = await callCore('tool.call', {
+          name: 'dictate',
+          args: { action: 'dictionary_add', spoken, canonical, kind: 'term' },
+        });
+        if (add.ok && !add.data?.error) {
+          showPill(`บันทึกคำศัพท์: ${spoken} → ${canonical}`, 'amber', 2600);
+          renderDictate();
+        } else {
+          showPill(`เพิ่มไม่สำเร็จ: ${add.data?.error || add.error}`, 'error', 3400);
+        }
+      };
+
+      cardBody.querySelectorAll('[data-del-term]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const spoken = btn.dataset.delTerm;
+          const del = await callCore('tool.call', {
+            name: 'dictate',
+            args: { action: 'dictionary_remove', spoken },
+          });
+          if (del.ok && !del.data?.error) {
+            showPill(`ลบคำศัพท์: ${spoken}`, 'default', 2200);
+            renderDictate();
+          } else {
+            showPill(`ลบไม่สำเร็จ: ${del.data?.error || del.error}`, 'error', 3200);
+          }
+        });
+      });
+    }
+
+    async function renderReadAloud() {
+      cardTitle.textContent = 'Read Aloud · Local TTS';
+      const stRes = await callCore('tool.call', { name: 'read_aloud', args: { action: 'status' } });
+      const st = stRes.ok ? stRes.data : {};
+      const isReading = st?.status === 'reading' || st?.status === 'speaking_local' || Boolean(st?.speaking);
+      const statusLine = st?.title
+        ? `${isReading ? '🔊 กำลังอ่าน' : '⏸ พักอยู่'}: ${st.title} (${st.chunk || 1}/${st.total_chunks || 1})`
+        : 'พร้อมอ่านข้อความจากคลิปบอร์ด ไฟล์ หรือ URL ด้วยเสียงเครื่อง';
+
+      cardBody.innerHTML = `
+        <div class="muted-note" id="readStatusLine">${esc(statusLine)}</div>
+        <div class="input-row">
+          <input class="field" id="readSourceInput" placeholder="วาง URL หรือ path ไฟล์ (เว้นว่าง=คลิปบอร์ด)" />
+          <button type="button" class="btn-mini" id="btnReadGo">▶ อ่าน</button>
+        </div>
+        <div class="btn-row">
+          <button type="button" class="btn-mini" id="btnReadClip">▶ คลิปบอร์ด</button>
+          <button type="button" class="btn-mini" id="btnReadStop">■ หยุด</button>
+        </div>
+        <div class="btn-row">
+          <button type="button" class="btn-mini" id="btnReadPrev">← ก่อนหน้า</button>
+          <button type="button" class="btn-mini" id="btnReadNext">ถัดไป →</button>
+        </div>`;
+
+      async function runRead(args, okLabel) {
+        const r = await callCore('tool.call', { name: 'read_aloud', args });
+        if (r.ok && !r.data?.error) {
+          showPill(okLabel || r.data?.title || 'Read Aloud OK', 'amber', 2600);
+          renderReadAloud();
+        } else {
+          showPill(r.data?.error || r.error || 'อ่านไม่สำเร็จ', 'error', 3600);
+        }
+      }
+
+      document.getElementById('btnReadGo').onclick = () => {
+        const src = document.getElementById('readSourceInput').value.trim() || 'clipboard';
+        runRead({ action: 'start', source: src, speak: 'local' }, `กำลังอ่าน: ${src}`);
+      };
+      document.getElementById('btnReadClip').onclick = () =>
+        runRead({ action: 'start', source: 'clipboard', speak: 'local' }, 'กำลังอ่านจากคลิปบอร์ด...');
+      document.getElementById('btnReadStop').onclick = () =>
+        runRead({ action: 'stop' }, 'หยุดอ่านแล้ว');
+      document.getElementById('btnReadPrev').onclick = () =>
+        runRead({ action: 'previous', speak: 'local' }, 'ย้อนกลับย่อหน้าก่อนหน้า');
+      document.getElementById('btnReadNext').onclick = () =>
+        runRead({ action: 'next', speak: 'local' }, 'อ่านย่อหน้าถัดไป');
+    }
+
+    async function renderSettings() {
+      cardTitle.textContent = 'Settings · System';
+      cardBody.innerHTML = '<div class="muted-note">กำลังอ่านสถานะระบบจริง...</div>';
+      const [stRes, audRes, keyRes, stealthRes, liveRes] = await Promise.all([
+        callCore('tool.call', { name: 'self_inspect', args: { action: 'status' } }),
+        callCore('audio.devices'),
+        callInvoke('get_key_pool_status'),
+        callInvoke('get_stealth_mode'),
+        callInvoke('live_status'),
+      ]);
+      const st = stRes.ok ? stRes.data : {};
+      const aud = audRes.ok ? audRes.data : {};
+      const keys = keyRes.ok ? keyRes.data : {};
+      const stealth = stealthRes.ok ? Boolean(stealthRes.data) : false;
+      const live = liveRes.ok ? liveRes.data : {};
+      const mic = aud?.inputs?.[0]?.name || 'ไม่พบไมโครโฟน';
+      const spk = aud?.outputs?.[0]?.name || 'ไม่พบลำโพง';
+      const keyLabel = keys.ready ? `พร้อมใช้ (${keys.pool_count || 1} keys)` : 'ยังไม่พบ API Key';
+
+      cardBody.innerHTML = `
+        <div class="kv"><span>Core</span><strong>${esc(st?.core || 'hark-core')} · ${esc(st?.tools || 13)} tools</strong></div>
+        <div class="kv"><span>Gemini Keys</span><strong>${esc(keyLabel)}</strong></div>
+        <div class="kv"><span>Live Session</span><strong>${live?.active ? `Active (${esc(live.model || 'live')})` : 'Idle'}</strong></div>
+        <div class="kv"><span>Shortcut</span><strong>Alt + \`</strong></div>
+        <div class="kv"><span>Mic</span><strong>${esc(mic)}</strong></div>
+        <div class="kv"><span>Speaker</span><strong>${esc(spk)}</strong></div>
+        <div class="btn-row">
+          <button type="button" class="btn-mini" id="btnToggleStealth">Stealth: ${stealth ? 'ON' : 'OFF'}</button>
+          <button type="button" class="btn-mini" id="btnTestGhost">Ghost Cursor</button>
+        </div>`;
+
+      document.getElementById('btnToggleStealth').onclick = async () => {
+        const next = await callInvoke('set_stealth_mode', { enabled: !stealth });
+        if (next.ok) renderSettings();
+      };
+      document.getElementById('btnTestGhost').onclick = async () => {
+        const res = await callInvoke('ghost_cursor_move', {
+          x: Math.round(window.screen.width * 0.45),
+          y: Math.round(window.screen.height * 0.45),
+          label: 'Ready',
+          mood: liveActive ? 'sky' : 'amber',
+          click: true,
+        });
+        if (!res.ok) showPill(`Ghost Cursor ผิดพลาด: ${res.error}`, 'error', 3200);
+      };
     }
 
     async function openMode(mode) {
@@ -422,106 +706,46 @@
       stage.classList.add('card-open');
       stage.classList.remove('arc-open');
       updateActiveBtn(mode);
+      syncBounds();
 
-      if (mode === 'feed') {
-        cardTitle.textContent = 'Feed · Receipts';
-        cardBody.innerHTML = '<div class="muted-note">กำลังโหลดประวัติคำสั่ง...</div>';
-        const data = await core('receipt.recent', { limit: 6 });
-        const rows = data?.receipts || data || [];
-        if (!rows.length) {
-          cardBody.innerHTML = '<div class="muted-note">ยังไม่มีคำสั่งที่รันในเซสชันนี้</div>';
-          return;
-        }
-        cardBody.innerHTML = rows.map((r) => {
-          const title = `${r.tool || ''}.${r.action || ''}`.replace(/^\.|\.$/g, '') || 'action';
-          const sub = (r.target || r.summary || r.ts || '').toString().slice(0, 48);
-          const id = r.id || '';
-          return `<div class="row">
-            <span class="dot-ok"></span>
-            <div class="row-main">
-              <div class="row-title">${title}</div>
-              <div class="row-sub">${sub || 'completed'}</div>
-            </div>
-            ${id ? `<button type="button" class="btn-mini" data-undo="${id}">Undo</button>` : ''}
-          </div>`;
-        }).join('');
-        cardBody.querySelectorAll('[data-undo]').forEach((btn) => {
-          btn.addEventListener('click', async () => {
-            await core('receipt.undo', { id: btn.dataset.undo });
-            showPill('ย้อนกลับคำสั่งแล้ว', false, 2400);
-            openMode('feed');
-          });
-        });
-      } else if (mode === 'dictate') {
-        cardTitle.textContent = 'Dictate · STT';
-        cardBody.innerHTML = `
-          <div class="muted-note">โหมดพิมพ์ตามด้วยเสียง (Alt+\` เพื่อเริ่มคุย หรือเปิดแถบพิมพ์ตาม)</div>
-          <button type="button" class="btn-primary" id="btnToggleDictate">เปิด/ปิดแถบ Dictate</button>
-          <div class="muted-note" id="dictateHistoryBox">กำลังโหลดประวัติ...</div>`;
-        document.getElementById('btnToggleDictate').onclick = () => invoke('toggle_native_dictate');
-        const hist = await core('tool.call', { name: 'dictate', args: { action: 'history' } });
-        const box = document.getElementById('dictateHistoryBox');
-        if (box) {
-          const items = hist?.items || hist?.history || [];
-          box.textContent = items.length ? `ล่าสุด: ${String(items[0].text || items[0]).slice(0, 90)}` : 'ยังไม่มีประวัติ dictation';
-        }
-      } else if (mode === 'read') {
-        cardTitle.textContent = 'Read Aloud · TTS';
-        cardBody.innerHTML = `
-          <div class="muted-note">อ่านข้อความในคลิปบอร์ดหรือเนื้อหาล่าสุดออกเสียง</div>
-          <div class="btn-row">
-            <button type="button" class="btn-mini" id="btnReadClip">▶ คลิปบอร์ด</button>
-            <button type="button" class="btn-mini" id="btnReadStop">■ หยุด</button>
-          </div>
-          <div class="btn-row">
-            <button type="button" class="btn-mini" id="btnReadPrev">← ก่อนหน้า</button>
-            <button type="button" class="btn-mini" id="btnReadNext">ถัดไป →</button>
-          </div>`;
-        document.getElementById('btnReadClip').onclick = () => core('tool.call', { name: 'read_aloud', args: { action: 'start', source: 'clipboard' } });
-        document.getElementById('btnReadStop').onclick = () => core('tool.call', { name: 'read_aloud', args: { action: 'stop' } });
-        document.getElementById('btnReadPrev').onclick = () => core('tool.call', { name: 'read_aloud', args: { action: 'previous' } });
-        document.getElementById('btnReadNext').onclick = () => core('tool.call', { name: 'read_aloud', args: { action: 'next' } });
-      } else if (mode === 'settings') {
-        cardTitle.textContent = 'Settings';
-        cardBody.innerHTML = '<div class="muted-note">กำลังอ่านสถานะระบบ...</div>';
-        const [st, aud] = await Promise.all([
-          core('tool.call', { name: 'self_inspect', args: { action: 'status' } }),
-          core('audio.devices'),
-        ]);
-        const mic = aud?.inputs?.[0]?.name || 'Default Mic';
-        const spk = aud?.outputs?.[0]?.name || 'Default Speaker';
-        cardBody.innerHTML = `
-          <div class="kv"><span>Core</span><strong>${st?.core || 'hark-core'} · ${st?.tools || 13} tools</strong></div>
-          <div class="kv"><span>Shortcut</span><strong>Alt + \`</strong></div>
-          <div class="kv"><span>Mic</span><strong>${mic.slice(0, 26)}</strong></div>
-          <div class="kv"><span>Speaker</span><strong>${spk.slice(0, 26)}</strong></div>
-          <button type="button" class="btn-mini" id="btnTestGhost">ทดสอบ Ghost Cursor</button>`;
-        document.getElementById('btnTestGhost').onclick = () => {
-          invoke('ghost_cursor_move', {
-            x: Math.round(window.screen.width * 0.45),
-            y: Math.round(window.screen.height * 0.45),
-            label: 'Test',
-            mood: liveActive ? 'sky' : 'amber',
-            click: true,
-          });
-        };
-      }
+      if (mode === 'feed') return renderFeed();
+      if (mode === 'dictate') return renderDictate();
+      if (mode === 'read') return renderReadAloud();
+      if (mode === 'settings') return renderSettings();
     }
 
-    // Left-click orb toggles Live; Right-click or ⋯ toggles 5-Mode Arc
-    let downX = 0, downY = 0;
+    // Clean drag (>6px -> native start_orb_drag) vs click (<6px -> toggleLive)
+    let downX = 0, downY = 0, pointerDown = false, didDrag = false;
     shell.addEventListener('pointerdown', (e) => {
-      downX = e.clientX; downY = e.clientY;
+      if (e.button !== 0) return;
+      pointerDown = true;
+      didDrag = false;
+      downX = e.clientX;
+      downY = e.clientY;
     });
-    shell.addEventListener('pointerup', (e) => {
-      if (e.button === 2) return;
-      if (Math.hypot(e.clientX - downX, e.clientY - downY) > 6) return;
+    shell.addEventListener('pointermove', (e) => {
+      if (!pointerDown || didDrag) return;
+      if (Math.hypot(e.clientX - downX, e.clientY - downY) > 6) {
+        didDrag = true;
+        pointerDown = false;
+        callInvoke('start_orb_drag');
+      }
+    });
+    window.addEventListener('pointerup', (e) => {
+      if (!pointerDown) return;
+      pointerDown = false;
+      if (e.button !== 0 || didDrag) return;
       if (currentCard) {
         closeCard();
         return;
       }
+      if (stage.classList.contains('arc-open')) {
+        toggleArc(false);
+        return;
+      }
       toggleLive();
     });
+
     shell.addEventListener('contextmenu', (e) => {
       e.preventDefault();
       toggleArc();
@@ -546,21 +770,47 @@
       }
     });
 
-    // Live events from Rust hark-core
+    // Live events & tray toggles from Rust hark-core
+    window.addEventListener('hark:toggle-live', () => toggleLive());
+    window.addEventListener('hark:native-drop', async (e) => {
+      const files = e.detail || [];
+      if (files.length > 0) {
+        const res = await callCore('tool.call', {
+          name: 'read_aloud',
+          args: { action: 'start', source: files[0], speak: 'local' },
+        });
+        if (res.ok && !res.data?.error) {
+          showPill(`กำลังอ่านไฟล์: ${res.data?.title || files[0]}`, 'amber', 3200);
+        } else {
+          showPill(res.data?.error || res.error || 'อ่านไฟล์ไม่สำเร็จ', 'error', 3600);
+        }
+      }
+    });
     window.addEventListener('hark:core-event', (e) => {
       const d = e.detail || {};
       if (d.status) setMood(d.status);
-      if (d.kind === 'live_stopped') {
+      if (d.kind === 'live_stopped' || d.kind === 'disconnected') {
         liveActive = false;
-        updateActiveBtn(null);
+        updateActiveBtn(currentCard);
       }
       const line = d.detail || d.step || '';
-      if (line) showPill(line, d.status === 'listening', d.status === 'idle' ? 2400 : 4200);
-      if (currentCard === 'feed' && d.kind === 'receipt') openMode('feed');
+      if (line) {
+        const tone = d.status === 'error' ? 'error' : (d.status === 'listening' ? 'amber' : 'default');
+        showPill(line, tone, d.status === 'idle' ? 2200 : 4200);
+      }
+      if (currentCard === 'feed' && (d.kind === 'receipt' || d.kind === 'tool_done')) renderFeed();
     });
 
-    // Position orb neatly at bottom-right corner on load
-    ensureLoop();
+    // Sync initial Live state on boot
+    (async () => {
+      const st = await callInvoke('live_status');
+      if (st.ok && st.data?.active) {
+        liveActive = true;
+        setMood('listening');
+        updateActiveBtn('live');
+      }
+      ensureLoop();
+    })();
   </script>
 </body>
 </html>
