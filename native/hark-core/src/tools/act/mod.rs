@@ -27,7 +27,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 
-mod input;
+pub(crate) mod input;
 mod launcher;
 mod ps_scripts;
 mod system;

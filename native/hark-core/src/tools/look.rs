@@ -157,6 +157,7 @@ struct Geometry {
     screen: [i64; 4],
 }
 
+#[allow(dead_code)]
 fn json_i64(val: &Value, default: i64) -> i64 {
     match val {
         Value::Number(n) => n
@@ -168,6 +169,7 @@ fn json_i64(val: &Value, default: i64) -> i64 {
     }
 }
 
+#[allow(dead_code)]
 fn int_array4(val: Option<&Value>, default: [i64; 4]) -> [i64; 4] {
     let mut out = default;
     if let Some(Value::Array(items)) = val {
@@ -180,6 +182,7 @@ fn int_array4(val: Option<&Value>, default: [i64; 4]) -> [i64; 4] {
 
 /// Parse the geometry JSON printed by `GEOMETRY_PS` with Python-shaped fallbacks
 /// (no foreground window => title "", window rect = screen rect; no cursor => 0,0).
+#[allow(dead_code)]
 fn geometry_from_json(v: &Value) -> Geometry {
     let default_screen = [0, 0, 1920, 1080];
     let screen = int_array4(v.get("screen"), default_screen);
@@ -219,7 +222,48 @@ fn png_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
     }
 }
 
-/// Resolve capture dimensions from the script JSON, falling back to the PNG header.
+/// Read JPEG SOF0/SOF1/SOF2 width/height without any image crate.
+fn jpeg_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
+    if bytes.len() < 11 || bytes[0] != 0xFF || bytes[1] != 0xD8 {
+        return None;
+    }
+    let mut i = 2usize;
+    while i + 4 < bytes.len() {
+        if bytes[i] != 0xFF {
+            i += 1;
+            continue;
+        }
+        while i < bytes.len() && bytes[i] == 0xFF {
+            i += 1;
+        }
+        if i >= bytes.len() {
+            break;
+        }
+        let marker = bytes[i];
+        i += 1;
+        if marker == 0xD8 || marker == 0xD9 || marker == 0x01 || (0xD0..=0xD7).contains(&marker) {
+            continue;
+        }
+        if i + 2 > bytes.len() {
+            break;
+        }
+        let seg_len = u16::from_be_bytes([bytes[i], bytes[i + 1]]) as usize;
+        if seg_len < 2 || i + seg_len > bytes.len() {
+            break;
+        }
+        if matches!(marker, 0xC0 | 0xC1 | 0xC2 | 0xC3) && seg_len >= 7 {
+            let h = u16::from_be_bytes([bytes[i + 3], bytes[i + 4]]) as u32;
+            let w = u16::from_be_bytes([bytes[i + 5], bytes[i + 6]]) as u32;
+            if w > 0 && h > 0 {
+                return Some((w, h));
+            }
+        }
+        i += seg_len;
+    }
+    None
+}
+
+/// Resolve capture dimensions from the script JSON, falling back to PNG/JPEG headers.
 fn resolve_dimensions(raw: &Value, bytes: &[u8]) -> Result<(u32, u32), String> {
     if let Some(err) = raw.get("error") {
         let msg = err
@@ -233,7 +277,20 @@ fn resolve_dimensions(raw: &Value, bytes: &[u8]) -> Result<(u32, u32), String> {
     if w > 0 && h > 0 {
         return Ok((w as u32, h as u32));
     }
-    png_dimensions(bytes).ok_or_else(|| "capture returned no image size".to_string())
+    png_dimensions(bytes)
+        .or_else(|| jpeg_dimensions(bytes))
+        .ok_or_else(|| "capture returned no image size".to_string())
+}
+
+#[cfg(windows)]
+fn read_geometry_native() -> Geometry {
+    let (title, window_rect, cursor, screen) = crate::win32_native::screen_geometry();
+    Geometry {
+        title,
+        window_rect,
+        cursor,
+        screen,
+    }
 }
 
 fn make_scratch_dir() -> Result<PathBuf, String> {
@@ -253,7 +310,8 @@ fn ps_file_in(
 // PowerShell scripts (Add-Type System.Drawing / CopyFromScreen)
 // ---------------------------------------------------------------------------
 
-/// Active window rect/title, cursor position, and primary screen rect in one probe.
+/// Active window rect/title, cursor position, and primary screen rect in one probe (non-Windows fallback).
+#[allow(dead_code)]
 const GEOMETRY_PS: &str = r#"
 param([string]$ArgFile)
 Add-Type @"
@@ -353,8 +411,17 @@ try {
     $w = $newW
     $h = $newH
   }
-  $src.Save($out, [System.Drawing.Imaging.ImageFormat]::Png)
-  @{ ok = $true; width = $w; height = $h } | ConvertTo-Json -Compress
+  $jpegCodec = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq 'image/jpeg' } | Select-Object -First 1
+  if ($null -ne $jpegCodec) {
+    $ep = [System.Drawing.Imaging.EncoderParameters]::new(1)
+    $ep.Param[0] = [System.Drawing.Imaging.EncoderParameter]::new([System.Drawing.Imaging.Encoder]::Quality, [long]82)
+    $src.Save($out, $jpegCodec, $ep)
+    $ep.Dispose()
+    @{ ok = $true; width = $w; height = $h; mime = 'image/jpeg' } | ConvertTo-Json -Compress
+  } else {
+    $src.Save($out, [System.Drawing.Imaging.ImageFormat]::Png)
+    @{ ok = $true; width = $w; height = $h; mime = 'image/png' } | ConvertTo-Json -Compress
+  }
 } catch {
   @{ error = $_.Exception.Message } | ConvertTo-Json -Compress
 } finally {
@@ -429,18 +496,23 @@ pub(crate) fn screen_capture_result(mode: &str, max_width: i64) -> Value {
         Ok(d) => d,
         Err(e) => return json!({"error": format!("Could not capture the screen: {e}")}),
     };
-    let geom_raw = match ps_file_in(&dir, GEOMETRY_PS, &json!({}), 15.0) {
-        Ok(v) => v,
-        Err(e) => {
+    #[cfg(windows)]
+    let geom = read_geometry_native();
+    #[cfg(not(windows))]
+    let geom = {
+        let geom_raw = match ps_file_in(&dir, GEOMETRY_PS, &json!({}), 15.0) {
+            Ok(v) => v,
+            Err(e) => {
+                let _ = std::fs::remove_dir_all(&dir);
+                return json!({"error": format!("Could not capture the screen: {e}")});
+            }
+        };
+        if let Some(err) = geom_raw.get("error") {
             let _ = std::fs::remove_dir_all(&dir);
-            return json!({"error": format!("Could not capture the screen: {e}")});
+            return json!({"error": format!("Could not capture the screen: {err}")});
         }
+        geometry_from_json(&geom_raw)
     };
-    if let Some(err) = geom_raw.get("error") {
-        let _ = std::fs::remove_dir_all(&dir);
-        return json!({"error": format!("Could not capture the screen: {err}")});
-    }
-    let geom = geometry_from_json(&geom_raw);
     let rect = compute_crop_rect(
         mode,
         Some(geom.window_rect),
@@ -450,7 +522,7 @@ pub(crate) fn screen_capture_result(mode: &str, max_width: i64) -> Value {
     );
     let width = (rect[2] - rect[0]).max(1);
     let height = (rect[3] - rect[1]).max(1);
-    let out_path = dir.join("shot.png");
+    let out_path = dir.join("shot.jpg");
     let payload = json!({
         "out": out_path.to_string_lossy(),
         "left": rect[0],
@@ -489,6 +561,17 @@ pub(crate) fn screen_capture_result(mode: &str, max_width: i64) -> Value {
             return json!({"error": format!("Could not capture the screen: {e}")});
         }
     };
+    let mime = raw
+        .get("mime")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| {
+            if bytes.len() >= 2 && bytes[0] == 0xFF && bytes[1] == 0xD8 {
+                "image/jpeg"
+            } else {
+                "image/png"
+            }
+        });
     cleanup_scripts(&dir);
     let image = crate::audio::base64_from_bytes(&bytes);
     json!({
@@ -496,7 +579,7 @@ pub(crate) fn screen_capture_result(mode: &str, max_width: i64) -> Value {
         "mode": mode,
         "rect": rect.to_vec(),
         "window": geom.title,
-        "mime": "image/png",
+        "mime": mime,
         "bytes": bytes.len(),
         "width": w,
         "height": h,
@@ -720,6 +803,19 @@ mod tests {
     }
 
     #[test]
+    fn jpeg_dimensions_parses_sof0_header() {
+        // Minimal JPEG: SOI + APP0(4) + SOF0(11) with height=720, width=1280
+        let mut jpg = vec![0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x04, 0x00, 0x00];
+        jpg.extend_from_slice(&[0xFF, 0xC0, 0x00, 0x0B, 0x08]);
+        jpg.extend_from_slice(&720u16.to_be_bytes());
+        jpg.extend_from_slice(&1280u16.to_be_bytes());
+        jpg.extend_from_slice(&[0x03, 0x01, 0x11, 0x00]);
+        assert_eq!(jpeg_dimensions(&jpg), Some((1280, 720)));
+        assert_eq!(resolve_dimensions(&json!({"ok": true}), &jpg), Ok((1280, 720)));
+        assert_eq!(jpeg_dimensions(b"not a jpeg"), None);
+    }
+
+    #[test]
     fn scripts_keep_param_first_and_carry_expected_capture_calls() {
         for script in [GEOMETRY_PS, CAPTURE_PS, CLIPBOARD_IMG_PS] {
             let prepped = ps_bridge::with_utf8_preamble(script);
@@ -730,6 +826,7 @@ mod tests {
         }
         assert!(CAPTURE_PS.contains("CopyFromScreen"));
         assert!(CAPTURE_PS.contains("System.Drawing.Bitmap"));
+        assert!(CAPTURE_PS.contains("image/jpeg"));
         assert!(CAPTURE_PS.contains("ImageFormat]::Png"));
         assert!(GEOMETRY_PS.contains("GetForegroundWindow"));
         assert!(GEOMETRY_PS.contains("GetCursorPos"));

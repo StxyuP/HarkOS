@@ -138,75 +138,7 @@ pub fn type_unicode_text(text: &str) -> Result<(), String> {
     if text.is_empty() {
         return Ok(());
     }
-    #[repr(C)]
-    #[derive(Clone, Copy)]
-    struct KeybdInput {
-        w_vk: u16,
-        w_scan: u16,
-        dw_flags: u32,
-        time: u32,
-        dw_extra_info: usize,
-    }
-    #[repr(C)]
-    #[derive(Clone, Copy)]
-    union InputUnion {
-        ki: KeybdInput,
-        _pad: [u8; 32],
-    }
-    #[repr(C)]
-    #[derive(Clone, Copy)]
-    struct Input {
-        r#type: u32,
-        u: InputUnion,
-    }
-    const INPUT_KEYBOARD: u32 = 1;
-    const KEYEVENTF_KEYUP: u32 = 0x0002;
-    const KEYEVENTF_UNICODE: u32 = 0x0004;
-
-    #[link(name = "user32")]
-    extern "system" {
-        fn SendInput(c_inputs: u32, p_inputs: *const Input, cb_size: i32) -> u32;
-    }
-
-    let utf16: Vec<u16> = text.encode_utf16().collect();
-    let mut inputs: Vec<Input> = Vec::with_capacity(utf16.len() * 2);
-    for code in utf16 {
-        inputs.push(Input {
-            r#type: INPUT_KEYBOARD,
-            u: InputUnion {
-                ki: KeybdInput {
-                    w_vk: 0,
-                    w_scan: code,
-                    dw_flags: KEYEVENTF_UNICODE,
-                    time: 0,
-                    dw_extra_info: 0,
-                },
-            },
-        });
-        inputs.push(Input {
-            r#type: INPUT_KEYBOARD,
-            u: InputUnion {
-                ki: KeybdInput {
-                    w_vk: 0,
-                    w_scan: code,
-                    dw_flags: KEYEVENTF_UNICODE | KEYEVENTF_KEYUP,
-                    time: 0,
-                    dw_extra_info: 0,
-                },
-            },
-        });
-    }
-    let sent = unsafe {
-        SendInput(
-            inputs.len() as u32,
-            inputs.as_ptr(),
-            std::mem::size_of::<Input>() as i32,
-        )
-    };
-    if sent == 0 {
-        return Err("SendInput injected 0 events (foreground window may be elevated)".to_string());
-    }
-    Ok(())
+    crate::tools::act::input::type_text_native_direct(text)
 }
 
 #[cfg(not(windows))]

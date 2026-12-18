@@ -1,3 +1,4 @@
+#![allow(dead_code)]
 pub(super) const POINT_CLICK_PS: &str = r#"
 param([string]$ArgFile)
 $cfg = Get-Content -Raw -Encoding UTF8 $ArgFile | ConvertFrom-Json

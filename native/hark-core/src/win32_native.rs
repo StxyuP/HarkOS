@@ -35,6 +35,13 @@ mod imp {
         bottom: i32,
     }
 
+    #[repr(C)]
+    #[derive(Default)]
+    struct Point {
+        x: i32,
+        y: i32,
+    }
+
     type EnumWindowsProc = unsafe extern "system" fn(hwnd: isize, lparam: isize) -> i32;
 
     #[link(name = "user32")]
@@ -45,6 +52,8 @@ mod imp {
         fn GetWindowRect(hwnd: isize, lp_rect: *mut Rect) -> i32;
         fn GetWindowThreadProcessId(hwnd: isize, lpdw_process_id: *mut u32) -> u32;
         fn GetSystemMetrics(n_index: i32) -> i32;
+        fn GetCursorPos(lp_point: *mut Point) -> i32;
+        fn SetProcessDpiAwarenessContext(value: isize) -> i32;
         fn EnumWindows(lp_enum_func: EnumWindowsProc, lparam: isize) -> i32;
         fn IsWindowVisible(hwnd: isize) -> i32;
         fn OpenClipboard(hwnd_new_owner: isize) -> i32;
@@ -221,6 +230,39 @@ mod imp {
             Ok(decode_utf16_z(slice))
         }
     }
+
+    pub fn ensure_per_monitor_dpi() {
+        use std::sync::Once;
+        static INIT: Once = Once::new();
+        INIT.call_once(|| unsafe {
+            let _ = SetProcessDpiAwarenessContext(-4);
+        });
+    }
+
+    pub fn screen_geometry() -> (String, [i64; 4], (i64, i64), [i64; 4]) {
+        ensure_per_monitor_dpi();
+        unsafe {
+            let mut sw = GetSystemMetrics(SM_CXSCREEN) as i64;
+            let mut sh = GetSystemMetrics(SM_CYSCREEN) as i64;
+            if sw <= 0 {
+                sw = 1920;
+            }
+            if sh <= 0 {
+                sh = 1080;
+            }
+            let screen = [0, 0, sw, sh];
+            let win = active_window().ok();
+            let title = win.as_ref().map(|w| w.title.clone()).unwrap_or_default();
+            let window_rect = win.as_ref().map(|w| w.rect).unwrap_or(screen);
+            let mut pt = Point::default();
+            let cursor = if GetCursorPos(&mut pt) != 0 {
+                (pt.x as i64, pt.y as i64)
+            } else {
+                (0, 0)
+            };
+            (title, window_rect, cursor, screen)
+        }
+    }
 }
 
 #[cfg(not(windows))]
@@ -238,6 +280,12 @@ mod imp {
     pub fn clipboard_read_text() -> Result<String, String> {
         Err("Windows API unavailable on this OS.".to_string())
     }
+
+    pub fn ensure_per_monitor_dpi() {}
+
+    pub fn screen_geometry() -> (String, [i64; 4], (i64, i64), [i64; 4]) {
+        (String::new(), [0, 0, 1920, 1080], (0, 0), [0, 0, 1920, 1080])
+    }
 }
 
 /// Returns the active foreground window's handle, title, pid, and bounding rectangle.
@@ -253,6 +301,16 @@ pub fn list_windows(include_empty: bool) -> Result<Vec<WindowInfo>, String> {
 /// Reads plain Unicode text from the Windows clipboard without spawning PowerShell.
 pub fn clipboard_read_text() -> Result<String, String> {
     imp::clipboard_read_text()
+}
+
+/// Enables Per-Monitor DPI v2 awareness once per process.
+pub fn ensure_per_monitor_dpi() {
+    imp::ensure_per_monitor_dpi()
+}
+
+/// Returns `(foreground_title, window_rect, cursor_xy, screen_rect)` in-process.
+pub fn screen_geometry() -> (String, [i64; 4], (i64, i64), [i64; 4]) {
+    imp::screen_geometry()
 }
 
 #[cfg(test)]

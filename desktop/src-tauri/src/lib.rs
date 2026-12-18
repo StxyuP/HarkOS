@@ -122,27 +122,64 @@ pub fn run() {
             app_settings::test_safety_reviewer
         ])
         .setup(|app| {
-            // Primary 2-key global shortcut: Alt+` toggles the Orb Commander
-            let sc_res = app.global_shortcut().on_shortcut("Alt+Backquote", |app, _shortcut, event| {
+            // Primary global shortcut: Alt+Backquote (fallback Ctrl+Alt+H) toggles the Orb Commander
+            let orb_sc = app.global_shortcut().on_shortcut("Alt+Backquote", |app, _shortcut, event| {
                 if event.state() == ShortcutState::Pressed {
                     let _ = orb_window::set_window_visible(app, "orb", None, true);
                 }
             });
-            append_runtime_log(&format!("[setup] shortcut Alt+Backquote: {:?}", sc_res.is_ok()));
+            let orb_hotkey_label = if orb_sc.is_ok() {
+                append_runtime_log("[setup] shortcut Alt+Backquote: ok");
+                "Alt+`"
+            } else {
+                append_runtime_log(&format!("[setup] shortcut Alt+Backquote failed: {:?}", orb_sc.err()));
+                let fb = app.global_shortcut().on_shortcut("Ctrl+Alt+H", |app, _shortcut, event| {
+                    if event.state() == ShortcutState::Pressed {
+                        let _ = orb_window::set_window_visible(app, "orb", None, true);
+                    }
+                });
+                append_runtime_log(&format!("[setup] shortcut fallback Ctrl+Alt+H: {:?}", fb.is_ok()));
+                if fb.is_ok() { "Ctrl+Alt+H" } else { "Tray" }
+            };
+
+            // Global Live Dictate shortcut: Alt+Shift+D (fallback Ctrl+Alt+D) — never steals cursor focus
+            let dict_sc = app.global_shortcut().on_shortcut("Alt+Shift+D", |app, _shortcut, event| {
+                if event.state() == ShortcutState::Pressed {
+                    if let Some(win) = app.get_webview_window("orb") {
+                        let _ = win.eval("window.dispatchEvent(new CustomEvent('hark:toggle-dictate'))");
+                    }
+                }
+            });
+            let dict_hotkey_label = if dict_sc.is_ok() {
+                append_runtime_log("[setup] shortcut Alt+Shift+D (dictate): ok");
+                "Alt+Shift+D"
+            } else {
+                append_runtime_log(&format!("[setup] shortcut Alt+Shift+D failed: {:?}", dict_sc.err()));
+                let fb = app.global_shortcut().on_shortcut("Ctrl+Alt+D", |app, _shortcut, event| {
+                    if event.state() == ShortcutState::Pressed {
+                        if let Some(win) = app.get_webview_window("orb") {
+                            let _ = win.eval("window.dispatchEvent(new CustomEvent('hark:toggle-dictate'))");
+                        }
+                    }
+                });
+                append_runtime_log(&format!("[setup] shortcut fallback Ctrl+Alt+D (dictate): {:?}", fb.is_ok()));
+                if fb.is_ok() { "Ctrl+Alt+D" } else { "Orb" }
+            };
 
             if let Some(ghost) = app.get_webview_window("ghost_cursor") {
                 let _ = ghost.set_ignore_cursor_events(true);
             }
 
-            if let (Ok(orb_item), Ok(live_item), Ok(stealth_item), Ok(quit_item)) = (
-                MenuItem::with_id(app, "orb", "Toggle Orb Commander (Alt+`)", true, None::<&str>),
+            if let (Ok(orb_item), Ok(live_item), Ok(dictate_item), Ok(stealth_item), Ok(quit_item)) = (
+                MenuItem::with_id(app, "orb", format!("Toggle Orb Commander ({orb_hotkey_label})"), true, None::<&str>),
                 MenuItem::with_id(app, "live", "Toggle Live Commander", true, None::<&str>),
+                MenuItem::with_id(app, "dictate", format!("Toggle Live Dictate ({dict_hotkey_label})"), true, None::<&str>),
                 MenuItem::with_id(app, "stealth", "Toggle Stealth (Hide from Screen Share)", true, None::<&str>),
                 MenuItem::with_id(app, "quit", "Quit HarkOS", true, None::<&str>),
             ) {
-                if let Ok(menu) = Menu::with_items(app, &[&orb_item, &live_item, &stealth_item, &quit_item]) {
+                if let Ok(menu) = Menu::with_items(app, &[&orb_item, &live_item, &dictate_item, &stealth_item, &quit_item]) {
                     let mut tray_builder = TrayIconBuilder::new()
-                        .tooltip("HarkOS Orb (Alt+`)")
+                        .tooltip(format!("HarkOS Orb ({orb_hotkey_label})"))
                         .menu(&menu)
                         .on_menu_event(|app, event| match event.id.as_ref() {
                             "orb" => {
@@ -154,11 +191,17 @@ pub fn run() {
                                     let _ = win.eval("window.dispatchEvent(new CustomEvent('hark:toggle-live'))");
                                 }
                             }
+                            "dictate" => {
+                                if let Some(win) = app.get_webview_window("orb") {
+                                    let _ = win.eval("window.dispatchEvent(new CustomEvent('hark:toggle-dictate'))");
+                                }
+                            }
                             "stealth" => {
                                 orb_window::apply_stealth(app, !orb_window::is_stealth());
                             }
                             "quit" => {
                                 let _ = hark_core::live::session::global_manager().stop();
+                                let _ = hark_core::live::dictate::global_dictate_manager().stop();
                                 app.exit(0);
                             }
                             _ => {}

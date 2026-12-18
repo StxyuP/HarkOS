@@ -219,7 +219,39 @@
     if (e.key === 'Escape') { closeCard(); toggleArc(false); }
   });
 
+  let dictateBusy = false;
+  async function toggleDictate() {
+    if (dictateBusy) return;
+    dictateBusy = true;
+    engine.triggerShock();
+    try {
+      const st = await callInvoke('dictate_status');
+      const active = Boolean(st.ok && st.data?.active);
+      if (!active) {
+        engine.setMood('working');
+        showPill('กำลังเปิด Live Dictate...', 'amber', 0);
+        const res = await callInvoke('dictate_start', { autoType: true });
+        if (res.ok) {
+          engine.setMood('listening');
+          showPill('Live Dictate เปิดแล้ว · พูดได้เลย (Alt+Shift+D หยุด)', 'amber', 3200);
+        } else {
+          engine.setMood('error');
+          showPill(`เปิด Dictate ไม่สำเร็จ: ${res.error}`, 'error', 4200);
+          setTimeout(() => { if (!liveActive) engine.setMood('idle'); }, 2200);
+        }
+      } else {
+        await callInvoke('dictate_stop');
+        if (!liveActive) engine.setMood('idle');
+        showPill('ปิด Live Dictate แล้ว', 'default', 2200);
+      }
+      if (currentCard === 'dictate') modes.dictate();
+    } finally {
+      dictateBusy = false;
+    }
+  }
+
   window.addEventListener('hark:toggle-live', () => toggleLive());
+  window.addEventListener('hark:toggle-dictate', () => toggleDictate());
   window.addEventListener('hark:native-drop', async (e) => {
     const files = e.detail || [];
     if (files.length > 0) {
