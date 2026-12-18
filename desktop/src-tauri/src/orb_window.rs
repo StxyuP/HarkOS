@@ -44,18 +44,24 @@ pub fn set_window_visible(
 pub fn show_orb_bottom_right(app: &tauri::AppHandle) {
     if let Some(win) = app.get_webview_window("orb") {
         ORB_EXPANDED.store(false, Ordering::SeqCst);
+        let _ = win.set_shadow(false);
         let _ = win.set_size(LogicalSize::new(ORB_COMPACT_W, ORB_COMPACT_H));
         if let Ok(Some(mon)) = win.primary_monitor() {
+            let pos = mon.position();
             let size = mon.size();
             let scale = mon.scale_factor();
+            let logical_x = pos.x as f64 / scale;
+            let logical_y = pos.y as f64 / scale;
             let logical_w = size.width as f64 / scale;
             let logical_h = size.height as f64 / scale;
-            let target_x = (logical_w - ORB_COMPACT_W - 12.0).max(0.0);
-            let target_y = (logical_h - ORB_COMPACT_H - 54.0).max(0.0);
+            let target_x = (logical_x + logical_w - ORB_COMPACT_W - 12.0).max(logical_x);
+            let target_y = (logical_y + logical_h - ORB_COMPACT_H - 54.0).max(logical_y);
             let _ = win.set_position(LogicalPosition::new(target_x, target_y));
         }
         let _ = win.set_content_protected(is_stealth());
+        let _ = win.unminimize();
         let _ = win.show();
+        let _ = win.set_focus();
     }
 }
 

@@ -247,6 +247,8 @@
       liveActive = true;
       engine.setMood('listening');
       updateActiveBtn('live');
+    } else {
+      showPill('HarkOS พร้อมใช้งาน · คลิกซ้าย Live · คลิกขวา เมนู', 'amber', 3200);
     }
   })();
 })();

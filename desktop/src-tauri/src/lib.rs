@@ -34,6 +34,11 @@ fn ensure_writable_data_dir() -> Option<PathBuf> {
 }
 
 fn runtime_log_path() -> Option<PathBuf> {
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            return Some(dir.join("harkos-runtime.log"));
+        }
+    }
     ensure_writable_data_dir().map(|d| d.join("runtime.log"))
 }
 
@@ -53,13 +58,29 @@ fn report_client_diag(event: String, detail: String) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    if let Some(log_path) = runtime_log_path() {
+        let _ = std::fs::write(
+            &log_path,
+            format!(
+                "[boot] pid={} exe={:?} HarkOS starting\n",
+                std::process::id(),
+                std::env::current_exe().ok()
+            ),
+        );
+    }
+    std::panic::set_hook(Box::new(|info| {
+        append_runtime_log(&format!("[PANIC] {info}"));
+    }));
+
     if let Some(data_dir) = ensure_writable_data_dir() {
-        let log_path = data_dir.join("runtime.log");
-        let _ = std::fs::write(&log_path, format!("[boot] pid={} HarkOS starting\n", std::process::id()));
         if std::env::var_os("WEBVIEW2_USER_DATA_FOLDER").is_none() {
-            std::env::set_var("WEBVIEW2_USER_DATA_FOLDER", data_dir.join("wv2"));
+            let wv2_dir = data_dir.join("wv2_v2");
+            let _ = std::fs::create_dir_all(&wv2_dir);
+            std::env::set_var("WEBVIEW2_USER_DATA_FOLDER", &wv2_dir);
         }
         append_runtime_log(&format!("[boot] wv2={:?}", std::env::var_os("WEBVIEW2_USER_DATA_FOLDER")));
+    } else {
+        append_runtime_log("[boot] WARN: no writable data dir found");
     }
 
     let app = tauri::Builder::default()
@@ -83,11 +104,12 @@ pub fn run() {
         ])
         .setup(|app| {
             // Primary 2-key global shortcut: Alt+` toggles the Orb Commander
-            let _ = app.global_shortcut().on_shortcut("Alt+Backquote", |app, _shortcut, event| {
+            let sc_res = app.global_shortcut().on_shortcut("Alt+Backquote", |app, _shortcut, event| {
                 if event.state() == ShortcutState::Pressed {
                     let _ = orb_window::set_window_visible(app, "orb", None, true);
                 }
             });
+            append_runtime_log(&format!("[setup] shortcut Alt+Backquote: {:?}", sc_res.is_ok()));
 
             if let Some(ghost) = app.get_webview_window("ghost_cursor") {
                 let _ = ghost.set_ignore_cursor_events(true);
