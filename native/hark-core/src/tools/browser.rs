@@ -132,8 +132,11 @@ impl Tool for Browser {
             // Ref-based input: validate the ref arguments here (browser_dispatch.py), then
             // resolve the snapshot ref and dispatch trusted input over CDP.
             "click" | "fill" | "select" | "check" | "upload" | "hover" | "type" => {
-                let ref_raw = args.get("ref");
-                if ref_raw.map(|v| v.is_null()).unwrap_or(true) {
+                let ref_raw = args
+                    .get("ref")
+                    .filter(|v| !v.is_null())
+                    .or_else(|| args.get("target_ref").filter(|v| !v.is_null()));
+                if ref_raw.is_none() {
                     return Ok(missing_ref_error(&action));
                 }
                 let Some(ref_index) = int_arg(ref_raw) else {

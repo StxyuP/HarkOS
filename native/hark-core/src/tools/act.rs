@@ -4196,8 +4196,15 @@ fn screenshot_save_result(mode: &str, out_dir: &Path) -> Value {
 }
 
 fn system_action(args: &Value) -> Result<Value, String> {
-    let op_original = first_truthy_str(args, &["op", "kind"]);
+    let op_original = first_truthy_str(args, &["op", "kind", "media_action"]);
     let raw = op_original.trim().to_lowercase();
+    if matches!(raw.as_str(), "volume_down" | "volume_up") && args.get("value").map(|v| v.is_null()).unwrap_or(true) {
+        let mut m = json!({ "media_action": raw });
+        if let Some(steps) = args.get("steps").or_else(|| args.get("amount")) {
+            m["steps"] = steps.clone();
+        }
+        return Ok(media_action(&m));
+    }
     let norm = system_op_alias(&raw).unwrap_or(raw.as_str()).to_string();
     if !SYSTEM_OPS.contains(&norm.as_str()) {
         return Ok(json!({"error": format!("Unknown system op '{}'. Use {}.", op_original, SYSTEM_OPS_SORTED)}));

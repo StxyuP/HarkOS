@@ -303,7 +303,30 @@ fn resolve_scoped_path(raw: &str) -> Result<PathBuf, String> {
     } else if is_abs {
         raw_p.clone()
     } else {
-        base.join(&raw_p)
+        let direct = base.join(&raw_p);
+        if !direct.exists() {
+            if let Some(base_name) = base.file_name().and_then(|s| s.to_str()) {
+                let mut comps = raw_p.components();
+                if let Some(Component::Normal(first)) = comps.next() {
+                    if first.to_string_lossy().eq_ignore_ascii_case(base_name) {
+                        let rest: PathBuf = comps.collect();
+                        if rest.as_os_str().is_empty() {
+                            base.clone()
+                        } else {
+                            base.join(rest)
+                        }
+                    } else {
+                        direct
+                    }
+                } else {
+                    direct
+                }
+            } else {
+                direct
+            }
+        } else {
+            direct
+        }
     };
     let target = normalize_path(&joined);
     if is_secret_path(raw) || is_secret_path(&target) {

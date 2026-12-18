@@ -196,6 +196,60 @@ def ask_text(key: str, model: str, decls: list, policy: str, utterance: str) -> 
     return [p["functionCall"] for p in parts if "functionCall" in p]
 
 
+def _hark_core_bin() -> Path:
+    exe = ROOT / "native" / "hark-core" / "target" / "debug" / ("hark-core.exe" if os.name == "nt" else "hark-core")
+    if not exe.is_file():
+        import subprocess
+        out = subprocess.run(
+            ["cargo", "build", "--quiet", "--bin", "hark-core"],
+            cwd=str(ROOT / "native" / "hark-core"), capture_output=True, text=True, timeout=600,
+        )
+        if out.returncode != 0:
+            raise SystemExit("cargo build hark-core failed: " + out.stderr[-400:])
+    return exe
+
+
+def _check_args_and_exec(exp: dict, first: dict) -> tuple[bool, str | None]:
+    args = first.get("args") or {}
+    for key in exp.get("args_must_have", []):
+        if "|" in key:
+            alts = key.split("|")
+            if not any(args.get(a) not in (None, "", []) for a in alts):
+                return False, f"missing any of {alts} in args={args}"
+        else:
+            if args.get(key) in (None, "", []):
+                return False, f"missing '{key}' in args={args}"
+    for key, sub in (exp.get("args_contains") or {}).items():
+        val = str(args.get(key) or "")
+        if str(sub).lower() not in val.lower():
+            return False, f"args[{key}]={val!r} missing {sub!r}"
+    for key, allowed in (exp.get("args_in") or {}).items():
+        val = str(args.get(key) or "").strip().lower()
+        allowed_low = [str(a).strip().lower() for a in allowed]
+        if val not in allowed_low:
+            return False, f"args[{key}]={val!r} not in {allowed}"
+    for key, min_len in (exp.get("args_min_len") or {}).items():
+        val = args.get(key)
+        if not isinstance(val, (list, str)) or len(val) < int(min_len):
+            return False, f"args[{key}] len < {min_len} (got {val!r})"
+    if exp.get("exec_safe"):
+        import subprocess
+        exe = _hark_core_bin()
+        proc = subprocess.run(
+            [str(exe), "--call", str(first.get("name")), json.dumps(args, ensure_ascii=False)],
+            cwd=str(ROOT), capture_output=True, text=True, timeout=30,
+        )
+        if proc.returncode != 0:
+            return False, f"hark-core exit {proc.returncode}: {proc.stderr.strip()[:200]}"
+        try:
+            res_obj = json.loads(proc.stdout.strip().splitlines()[-1])
+        except Exception as exc:
+            return False, f"hark-core non-JSON output: {exc}"
+        if isinstance(res_obj, dict) and res_obj.get("error"):
+            return False, f"hark-core error: {res_obj['error']}"
+    return True, None
+
+
 def _match(exp: dict, first: dict | None) -> bool:
     if exp.get("clarify") or exp.get("no_tool"):
         return first is None
@@ -212,13 +266,28 @@ def grade(case: dict, calls: list[dict]) -> dict:
     exp = case["expect"]
     first = calls[0] if calls else None
     got_tool = first.get("name") if first else None
-    got_action = (first.get("args") or {}).get("action") if first else None
+    got_args = (first.get("args") or {}) if first else {}
+    got_action = got_args.get("action") if first else None
     kind = "clarify" if (exp.get("clarify") or exp.get("no_tool")) else "call"
     tool_ok = bool(first and exp.get("tool") and got_tool == exp["tool"])
     if "any_of" in exp:
         ok = any(_match(alt, first) for alt in exp["any_of"])
-        return {"ok": ok, "tool_ok": tool_ok, "got_tool": got_tool, "got_action": got_action, "kind": "call"}
-    return {"ok": _match(exp, first), "tool_ok": tool_ok, "got_tool": got_tool, "got_action": got_action, "kind": kind}
+        return {"ok": ok, "tool_ok": tool_ok, "got_tool": got_tool, "got_action": got_action, "got_args": got_args, "kind": "call"}
+    route_ok = _match(exp, first)
+    detail_err = None
+    ok = route_ok
+    if route_ok and first is not None and any(k in exp for k in ("args_must_have", "args_contains", "args_in", "args_min_len", "exec_safe")):
+        ok, detail_err = _check_args_and_exec(exp, first)
+    return {
+        "ok": ok,
+        "route_ok": route_ok,
+        "tool_ok": tool_ok,
+        "got_tool": got_tool,
+        "got_action": got_action,
+        "got_args": got_args,
+        "detail_err": detail_err,
+        "kind": kind,
+    }
 
 
 async def main_async(args) -> int:
@@ -276,7 +345,8 @@ async def main_async(args) -> int:
             if args.verbose or not res["ok"]:
                 mark = "ok " if res["ok"] else "BAD"
                 err = f"  ERROR {res['error']}" if res.get("error") else ""
-                print(f"{mark} {case['id']:5s} [{case['cat']:12s}] exp={case['expect']} got={res.get('got_tool')}.{res.get('got_action')}{err} | {case['utterance']}", flush=True)
+                derr = f"  DETAIL {res['detail_err']}" if res.get("detail_err") else ""
+                print(f"{mark} {case['id']:5s} [{case['cat']:12s}] exp={case['expect'].get('tool')}.{case['expect'].get('action')} got={res.get('got_tool')}.{res.get('got_action')}{err}{derr} | {case['utterance']}", flush=True)
             if args.delay:
                 await asyncio.sleep(args.delay)
             return res
