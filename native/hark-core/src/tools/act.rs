@@ -33,11 +33,11 @@ impl Tool for Act {
     }
 
     fn declaration(&self) -> Value {
-        serde_json::from_str(r#"{"name": "act", "description": "Desktop input & OS control: open (launch app/URL), apps (list running programs), focus (switch to open app), click/double_click/right_click/drag (DEFAULT for clicking any named button/control), visual_click (ONLY when asked to visually search/find a button first then click), visual_point (point/highlight element on screen), scroll, type (type text into focused app/email field), hotkey, media (play/pause/next/prev/mute music), window (close/min/max/snap/pin/monitor — never hotkey), system (OS volume/brightness/dark_mode/dnd/lock/sleep/kill), chain. Never call look or screen first.", "parameters": {"type": "OBJECT", "properties": {"action": {"type": "STRING", "enum": ["open", "apps", "focus", "click", "double_click", "right_click", "drag", "scroll", "type", "hotkey", "media", "window", "system", "visual_click", "visual_point", "chain"]}, "actions": {"type": "ARRAY", "items": {"type": "OBJECT"}}, "op": {"type": "STRING"}, "target": {"type": "STRING"}, "value": {"type": "STRING"}, "monitor": {"type": "INTEGER"}, "browser": {"type": "STRING"}, "kind": {"type": "STRING", "enum": ["auto", "app", "music", "url", "search"]}, "site": {"type": "STRING", "enum": ["youtube", "spotify", "google", "web"]}, "media_action": {"type": "STRING", "enum": ["mute", "next", "play_pause", "previous", "stop", "volume_down", "volume_up"]}, "steps": {"type": "INTEGER"}, "name": {"type": "STRING"}, "id": {"type": "STRING"}, "text": {"type": "STRING"}, "keys": {"type": "STRING"}, "direction": {"type": "STRING", "enum": ["up", "down", "left", "right"]}, "amount": {"type": "INTEGER"}, "x": {"type": "INTEGER"}, "y": {"type": "INTEGER"}, "x1": {"type": "INTEGER"}, "y1": {"type": "INTEGER"}, "x2": {"type": "INTEGER"}, "y2": {"type": "INTEGER"}}, "required": ["action"]}}"#).expect("static declaration")
+        serde_json::from_str(r#"{"name": "act", "description": "Desktop input & OS control: open (launch app/URL), apps (list running programs), focus (switch to open app), click/double_click/right_click (click any named or visual button/icon — auto-resolves via UIA with automatic vision grounding fallback, never call look first), drag, visual_point (point/highlight element on screen without clicking), scroll, type (type text into focused app/email field), hotkey, media (play/pause/next/prev/mute music), window (close/min/max/snap/pin/monitor — never hotkey), system (OS volume/brightness/dark_mode/dnd/lock/sleep/kill), chain (ALWAYS use chain with actions:[...] when user asks for 2+ desktop steps in one request, e.g. open app then type, or focus app then press hotkey — never emit only the first step).", "parameters": {"type": "OBJECT", "properties": {"action": {"type": "STRING", "enum": ["open", "apps", "focus", "click", "double_click", "right_click", "drag", "scroll", "type", "hotkey", "media", "window", "system", "visual_point", "chain"]}, "actions": {"type": "ARRAY", "items": {"type": "OBJECT"}}, "op": {"type": "STRING"}, "target": {"type": "STRING"}, "value": {"type": "STRING"}, "monitor": {"type": "INTEGER"}, "browser": {"type": "STRING"}, "kind": {"type": "STRING", "enum": ["auto", "app", "music", "url", "search"]}, "site": {"type": "STRING", "enum": ["youtube", "spotify", "google", "web"]}, "media_action": {"type": "STRING", "enum": ["mute", "next", "play_pause", "previous", "stop", "volume_down", "volume_up"]}, "steps": {"type": "INTEGER"}, "name": {"type": "STRING"}, "id": {"type": "STRING"}, "text": {"type": "STRING"}, "keys": {"type": "STRING"}, "direction": {"type": "STRING", "enum": ["up", "down", "left", "right"]}, "amount": {"type": "INTEGER"}, "x": {"type": "INTEGER"}, "y": {"type": "INTEGER"}, "x1": {"type": "INTEGER"}, "y1": {"type": "INTEGER"}, "x2": {"type": "INTEGER"}, "y2": {"type": "INTEGER"}}, "required": ["action"]}}"#).expect("static declaration")
     }
 
     fn routing_hint(&self) -> &'static str {
-        "Desktop & OS: open (launch new app), focus (switch to open app: ไปที่/สลับไปแอป), apps (list running apps: มีโปรแกรมอะไรเปิดอยู่ — not screen), window (close/min/max/snap/pin/monitor — never hotkey), system (OS volume ลดเสียง/เพิ่มเสียง, brightness, dark_mode, lock, sleep), media (music/playback: play/pause/next/prev/ปิดเสียงเพลง), type (type text into focused app/email/search box), click/right_click/double_click (DEFAULT for กดปุ่ม/คลิก/คลิกขวา/click the ... button), visual_click (ONLY for หาปุ่ม…แล้วคลิก), visual_point (ชี้จุด/ชี้ตำแหน่ง) — never call look first. Browser tabs/forms belong to browser."
+        "Desktop & OS: open (launch new app), focus (switch to open app: ไปที่/สลับไปแอป), apps (list running programs/apps: มีโปรแกรมอะไรเปิดอยู่ — windows list is screen(list_windows)), window (close/min/max/snap/pin/monitor — never hotkey), system (OS volume ลดเสียง/เพิ่มเสียง, brightness, dark_mode, lock, sleep), media (music/playback: play/pause/next/prev/ปิดเสียงเพลง), type (type text into focused app/email/search box), click/right_click/double_click/drag (unified UIA + automatic vision fallback for ANY button/icon), visual_point (ชี้จุด/ชี้ตำแหน่ง without clicking), chain (2+ desktop steps in one sentence: e.g. เปิด X แล้วพิมพ์ Y / สลับไป X แล้วกด Ctrl+S — ALWAYS use chain, never just the first action). Never call look first."
     }
 
     fn call(&self, args: &Value) -> Result<Value, String> {
@@ -2056,9 +2056,10 @@ fn click_action(action: &str, args: &Value) -> Value {
         }
         return v;
     }
-    // desktop_input.desktop_click: the control is resolved by its accessible name in
-    // the focused window (note: Python reads `name`/`role`/`id`, not `target`).
-    let name = cap_chars(py_or_empty(args.get("name")).trim(), 120);
+    // Unified click: try fast Win32 UIA control resolution first, then fall back to
+    // vision_grounding automatically when UIA cannot find the control (e.g. canvas/icon).
+    let raw_name = first_truthy_str(args, &["name", "target"]);
+    let name = cap_chars(raw_name.trim(), 120);
     let role = cap_chars(py_or_empty(args.get("role")).trim(), 30);
     let element_id = cap_chars(py_or_empty(args.get("id")).trim(), 80);
     if name.is_empty() && element_id.is_empty() {
@@ -2069,7 +2070,32 @@ fn click_action(action: &str, args: &Value) -> Value {
         _ => 0,
     };
     let payload = json!({"name": name, "role": role, "index": index, "id": element_id});
-    ps_file(CLICK_PS, &payload, 15.0)
+    let uia_res = ps_file(CLICK_PS, &payload, 15.0);
+    if uia_res.get("error").is_none() {
+        return uia_res;
+    }
+    // Automatic vision-grounding fallback when UIA misses a named/visual target.
+    let skip_vision = args.get("no_vision").and_then(|v| v.as_bool()).unwrap_or(false);
+    if !skip_vision && !name.is_empty() {
+        let op = match action {
+            "right_click" => "right",
+            "double_click" => "double",
+            _ => "",
+        };
+        let mut vis_args = json!({ "target": name, "op": op });
+        if let Some(browser) = args.get("browser").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+            vis_args["browser"] = json!(browser);
+        }
+        if let Ok(mut vis_res) = visual_click_action(&vis_args) {
+            if vis_res.get("error").is_none() {
+                if let Some(obj) = vis_res.as_object_mut() {
+                    obj.insert("fallback".to_string(), json!("vision"));
+                }
+                return vis_res;
+            }
+        }
+    }
+    uia_res
 }
 
 fn drag_action(args: &Value) -> Value {

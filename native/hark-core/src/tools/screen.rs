@@ -28,11 +28,11 @@ impl Tool for Screen {
     }
 
     fn declaration(&self) -> Value {
-        serde_json::from_str(r#"{"name": "screen", "description": "Screen/OS facts: window (active), list_windows (window titles/positions; running apps list is act apps), ui (elements), clipboard (read/check clipboard text: อ่านคลิปบอร์ดให้ที), clip_history, downloads, system (OS health/RAM/disk/battery), time. Screenshots are look.", "parameters": {"type": "OBJECT", "properties": {"action": {"type": "STRING", "enum": ["window", "list_windows", "ui", "clipboard", "clip_history", "downloads", "system", "time"]}, "mode": {"type": "STRING", "enum": ["window", "cursor", "desktop", "clipboard"]}, "query": {"type": "STRING"}, "limit": {"type": "INTEGER"}}, "required": ["action"]}}"#).expect("static declaration")
+        serde_json::from_str(r#"{"name": "screen", "description": "Screen/OS facts: window (active), list_windows (list open windows: มีหน้าต่างอะไรเปิดอยู่; running programs list is act apps), ui (elements), clipboard (check clipboard text: อ่านคลิปบอร์ดให้ที — speaking aloud is read_aloud), clip_history, downloads, system (OS health/RAM/disk/battery), time. Screenshots are look.", "parameters": {"type": "OBJECT", "properties": {"action": {"type": "STRING", "enum": ["window", "list_windows", "ui", "clipboard", "clip_history", "downloads", "system", "time"]}, "mode": {"type": "STRING", "enum": ["window", "cursor", "desktop", "clipboard"]}, "query": {"type": "STRING"}, "limit": {"type": "INTEGER"}}, "required": ["action"]}}"#).expect("static declaration")
     }
 
     fn routing_hint(&self) -> &'static str {
-        "Screen and OS facts: window (active), list_windows (window layout — 'มีโปรแกรมอะไรเปิดอยู่' is act(apps)), ui, clipboard (read/inspect clipboard text: อ่านคลิปบอร์ดให้ที — not read_aloud), clip_history, downloads, system (OS health/RAM/disk/battery — action name is 'system'), time (always call for clock/date). Screenshots are look."
+        "Screen and OS facts: window (active), list_windows (open windows: มีหน้าต่างอะไรเปิดอยู่ — 'มีโปรแกรมอะไรเปิดอยู่' is act(apps)), ui, clipboard (inspect clipboard text: อ่านคลิปบอร์ดให้ที — speaking clipboard aloud is read_aloud), clip_history, downloads, system (OS health/RAM/disk/battery — action name is 'system'), time (always call for clock/date). Screenshots are look."
     }
 
     fn call(&self, args: &Value) -> Result<Value, String> {
