@@ -938,7 +938,11 @@ fn run_capture(argv: &[&str], timeout: Duration) -> Result<String, String> {
             Ok(Some(status)) => {
                 let out = reader.join().unwrap_or_default();
                 if !status.success() {
-                    return Ok(String::new());
+                    return Err(format!(
+                        "{} exited with {}",
+                        argv[0],
+                        status.code().unwrap_or(-1)
+                    ));
                 }
                 return Ok(String::from_utf8_lossy(&out).into_owned());
             }

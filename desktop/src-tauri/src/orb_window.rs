@@ -116,8 +116,13 @@ pub fn set_orb_bounds(app: tauri::AppHandle, expanded: bool) -> Result<bool, Str
         new_y = new_y.clamp(min_y, max_y.max(min_y));
     }
 
-    let _ = win.set_size(LogicalSize::new(new_w, new_h));
-    let _ = win.set_position(LogicalPosition::new(new_x, new_y));
+    if expanded {
+        let _ = win.set_position(LogicalPosition::new(new_x, new_y));
+        let _ = win.set_size(LogicalSize::new(new_w, new_h));
+    } else {
+        let _ = win.set_size(LogicalSize::new(new_w, new_h));
+        let _ = win.set_position(LogicalPosition::new(new_x, new_y));
+    }
     Ok(expanded)
 }
 

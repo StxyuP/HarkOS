@@ -675,7 +675,7 @@ mod tests {
     #[test]
     fn timeout_kills_the_process_and_reports_it() {
         #[cfg(windows)]
-        let args = json!({"command": "ping -n 8 127.0.0.1", "shell": "cmd", "timeout": 1});
+        let args = json!({"command": "Start-Sleep -Seconds 8", "shell": "powershell", "timeout": 1});
         #[cfg(not(windows))]
         let args = json!({"command": "sleep 8", "shell": "exec", "timeout": 1});
 
