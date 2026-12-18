@@ -1,0 +1,37 @@
+<#
+.SYNOPSIS
+  Build HarkOS (release) and place the ready-to-run HarkOS.exe at the repository root.
+#>
+param(
+  [switch]$SkipTests
+)
+
+$ErrorActionPreference = "Stop"
+$root = Split-Path -Parent $MyInvocation.MyCommand.Path
+Set-Location $root
+
+if (Test-Path "C:\Users\gugmn\.cargo\bin") {
+  $env:PATH = "C:\Users\gugmn\.cargo\bin;$env:PATH"
+  $env:RUSTUP_HOME = "C:\Users\gugmn\.rustup"
+  $env:CARGO_HOME = "C:\Users\gugmn\.cargo"
+}
+
+if (-not $SkipTests) {
+  Write-Host "[1/3] Running Rust tests (hark-core + harkos-desktop)..." -ForegroundColor Cyan
+  cargo test --manifest-path native\hark-core\Cargo.toml --lib live::
+  if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+  cargo test --manifest-path native\hark-core\Cargo.toml --test pipe
+  if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+  cargo test --manifest-path desktop\src-tauri\Cargo.toml --lib
+  if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+}
+
+Write-Host "[2/3] Building HarkOS release binary..." -ForegroundColor Cyan
+Stop-Process -Name "HarkOS","harkos-desktop" -Force -ErrorAction SilentlyContinue
+cargo build --release --manifest-path desktop\src-tauri\Cargo.toml --bin harkos-desktop
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+Write-Host "[3/3] Deploying HarkOS.exe to repository root..." -ForegroundColor Cyan
+Copy-Item -Force "desktop\src-tauri\target\release\harkos-desktop.exe" "$root\HarkOS.exe"
+$info = Get-Item "$root\HarkOS.exe"
+Write-Host ("Done! Ready to launch: {0} ({1:N1} MB)" -f $info.FullName, ($info.Length / 1MB)) -ForegroundColor Green

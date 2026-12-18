@@ -1,0 +1,165 @@
+:root {
+  color-scheme: dark;
+  --ink: #F1ECDF;
+  --muted: #9AA2B5;
+  --amber: #F29F3D;
+  --sky: #4DA6FF;
+  --emerald: #3DD68C;
+  --rose: #F16A6A;
+  --glass: rgba(6, 8, 16, 0.94);
+  --border: rgba(241, 236, 223, 0.16);
+  --border-amber: rgba(242, 159, 61, 0.55);
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body {
+  width: 100%; height: 100%; overflow: hidden;
+  background: transparent;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "IBM Plex Sans Thai", sans-serif;
+  color: var(--ink);
+  user-select: none; -webkit-user-select: none;
+}
+.stage { width: 100%; height: 100%; position: relative; pointer-events: none; }
+
+/* ── Signature Solar Eclipse 3D Particle Orb (bottom-right anchor) ── */
+.orb-shell {
+  position: absolute; right: 16px; bottom: 16px;
+  width: 132px; height: 132px;
+  display: grid; place-items: center;
+  cursor: grab; pointer-events: auto;
+}
+.orb-shell:active { cursor: grabbing; }
+#orbCanvas { width: 132px; height: 132px; display: block; pointer-events: none; }
+
+.arc-toggle {
+  position: absolute; right: 20px; bottom: 142px;
+  width: 24px; height: 24px; border-radius: 999px;
+  border: 1px solid var(--border); background: var(--glass);
+  color: var(--muted); font-size: 13px; line-height: 1;
+  display: grid; place-items: center;
+  cursor: pointer; pointer-events: auto;
+  opacity: 0.78;
+  transition: opacity 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+.arc-toggle:hover, .stage.arc-open .arc-toggle { opacity: 1; border-color: var(--amber); color: var(--amber); }
+
+/* ── Caption / Transcript Pill ── */
+.pill-bar {
+  position: absolute; right: 16px; bottom: 344px;
+  max-width: 428px;
+  background: var(--glass);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 6px 13px;
+  font-size: 11.5px; color: var(--ink);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.55);
+  opacity: 0; transform: translateY(6px);
+  pointer-events: none;
+  transition: opacity 0.18s ease, transform 0.18s ease;
+}
+.pill-bar.visible { opacity: 1; transform: translateY(0); }
+.pill-bar.amber { border-color: var(--border-amber); }
+.pill-bar.rose { border-color: rgba(241, 106, 106, 0.6); color: #FFD1D1; }
+
+/* ── 5-Mode Radial Arc Pills ── */
+.arc-menu { position: absolute; inset: 0; pointer-events: none; }
+.arc-btn {
+  position: absolute; right: 82px; bottom: 82px;
+  height: 30px; padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--glass);
+  color: var(--ink);
+  font-size: 11.5px; font-weight: 500;
+  display: inline-flex; align-items: center; gap: 6px;
+  white-space: nowrap;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.55);
+  cursor: pointer; pointer-events: none;
+  opacity: 0; transform: translate(0, 0) scale(0.7);
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.16s ease, border-color 0.14s ease, color 0.14s ease;
+}
+.arc-btn .dot { width: 6px; height: 6px; border-radius: 999px; background: var(--muted); opacity: 0.7; }
+.arc-btn:hover { border-color: var(--amber); color: var(--amber); }
+.arc-btn.active { border-color: var(--amber); color: var(--ink); }
+.arc-btn.active .dot { background: var(--amber); opacity: 1; box-shadow: 0 0 8px var(--amber); }
+
+.stage.arc-open .arc-btn { opacity: 1; pointer-events: auto; }
+.stage.arc-open .pos-1 { transform: translate(-18px, -118px) scale(1); }
+.stage.arc-open .pos-2 { transform: translate(-74px, -78px) scale(1); }
+.stage.arc-open .pos-3 { transform: translate(-106px, -26px) scale(1); }
+.stage.arc-open .pos-4 { transform: translate(-102px, 28px) scale(1); }
+.stage.arc-open .pos-5 { transform: translate(-66px, 68px) scale(1); }
+
+/* ── Single Compact Mode Card ── */
+.mode-card {
+  position: absolute; right: 156px; bottom: 20px;
+  width: 290px; max-height: 312px;
+  background: var(--glass);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.68);
+  display: flex; flex-direction: column;
+  overflow: hidden;
+  opacity: 0; transform: translateY(8px) scale(0.96);
+  pointer-events: none;
+  transition: opacity 0.18s ease, transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.stage.card-open .mode-card { opacity: 1; transform: translateY(0) scale(1); pointer-events: auto; }
+.card-head {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 9px 12px 8px;
+  border-bottom: 1px solid rgba(241, 236, 223, 0.08);
+}
+.card-title { font-size: 12px; font-weight: 600; display: flex; align-items: center; gap: 6px; }
+.card-title .pip { width: 6px; height: 6px; border-radius: 99px; background: var(--amber); }
+.card-close {
+  background: transparent; border: 0; color: var(--muted);
+  font-size: 14px; cursor: pointer; padding: 2px 6px; border-radius: 6px;
+}
+.card-close:hover { color: var(--ink); background: rgba(241, 236, 223, 0.08); }
+.card-body {
+  padding: 10px 12px 12px;
+  overflow-y: auto;
+  display: flex; flex-direction: column; gap: 8px;
+  font-size: 11.5px;
+}
+.row {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 6px 9px; border-radius: 9px;
+  background: rgba(241, 236, 223, 0.035);
+  border: 1px solid rgba(241, 236, 223, 0.08);
+}
+.row-main { min-width: 0; flex: 1; }
+.row-title { color: var(--ink); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.row-sub { color: var(--muted); font-size: 10px; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dot-ok { width: 6px; height: 6px; border-radius: 99px; background: var(--emerald); flex-shrink: 0; }
+.btn-mini {
+  background: transparent; color: var(--ink);
+  border: 1px solid var(--border); border-radius: 999px;
+  padding: 4px 9px; font-size: 10.5px; cursor: pointer; flex-shrink: 0;
+}
+.btn-mini:hover { border-color: var(--amber); color: var(--amber); }
+.btn-mini:disabled { opacity: 0.45; cursor: not-allowed; }
+.btn-primary {
+  width: 100%; padding: 7px 10px; border-radius: 9px;
+  border: 1px solid var(--border-amber);
+  background: rgba(242, 159, 61, 0.14);
+  color: var(--amber); font-size: 11.5px; font-weight: 600; cursor: pointer;
+}
+.btn-primary:hover { background: rgba(242, 159, 61, 0.24); }
+.btn-row { display: flex; gap: 6px; }
+.btn-row .btn-mini { flex: 1; text-align: center; padding: 6px 0; }
+.input-row { display: flex; gap: 5px; }
+.field {
+  flex: 1; min-width: 0;
+  background: rgba(241, 236, 223, 0.05);
+  border: 1px solid var(--border); border-radius: 8px;
+  padding: 5px 8px; color: var(--ink); font-size: 11px; outline: none;
+  user-select: text; -webkit-user-select: text;
+}
+.field:focus { border-color: var(--amber); }
+.muted-note { color: var(--muted); font-size: 10.5px; line-height: 1.45; }
+.err-note { color: #FFB4B4; font-size: 10.5px; line-height: 1.4; }
+.kv { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 11px; color: var(--muted); }
+.kv strong { color: var(--ink); font-weight: 500; text-align: right; max-width: 175px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sec-label { font-size: 10px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); margin-top: 2px; }

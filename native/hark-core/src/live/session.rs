@@ -496,13 +496,32 @@ impl Drop for LiveSessionHandle {
     }
 }
 
-/// Starts a full native Gemini Live voice session (16 kHz mic + 24 kHz speaker + TLS WS + auto-resume).
+/// Starts a full native Gemini Live voice session with a single API key.
 pub fn start_live_session(
     api_key: String,
+    cfg: LiveConfig,
+    event_tx: Option<mpsc::Sender<LiveEvent>>,
+) -> Result<LiveSessionHandle, String> {
+    let keys = if api_key.trim().is_empty() {
+        Vec::new()
+    } else {
+        vec![api_key]
+    };
+    start_live_session_with_keys(keys, cfg, event_tx)
+}
+
+/// Starts a full native Gemini Live voice session with automatic key-pool rotation on connect/upgrade failure.
+pub fn start_live_session_with_keys(
+    api_keys: Vec<String>,
     mut cfg: LiveConfig,
     event_tx: Option<mpsc::Sender<LiveEvent>>,
 ) -> Result<LiveSessionHandle, String> {
-    if api_key.trim().is_empty() {
+    let api_keys: Vec<String> = api_keys
+        .into_iter()
+        .map(|k| k.trim().to_string())
+        .filter(|k| !k.is_empty())
+        .collect();
+    if api_keys.is_empty() {
         return Err("GEMINI_API_KEY is required to start a live session.".to_string());
     }
     let speaker = Arc::new(AudioOutputStream::open(GEMINI_OUTPUT_RATE)?);
@@ -568,11 +587,13 @@ pub fn start_live_session(
     let worker = thread::Builder::new()
         .name("hark-live-ws".to_string())
         .spawn(move || {
-            let path = live_ws_path(&api_key);
+            let mut key_idx: usize = 0;
+            let mut consecutive_failures: usize = 0;
             while !stop_c.load(Ordering::Relaxed) {
                 if let Some(h) = processor.latest_resume_handle() {
                     cfg.resume_handle = Some(h);
                 }
+                let path = live_ws_path(&api_keys[key_idx]);
                 let mut ws = match connect_tls(
                     GEMINI_LIVE_HOST,
                     GEMINI_LIVE_PORT,
@@ -580,8 +601,16 @@ pub fn start_live_session(
                     &[],
                     Duration::from_secs(15),
                 ) {
-                    Ok(c) => c,
+                    Ok(c) => {
+                        consecutive_failures = 0;
+                        c
+                    }
                     Err(err) => {
+                        consecutive_failures += 1;
+                        if consecutive_failures < api_keys.len() && !stop_c.load(Ordering::Relaxed) {
+                            key_idx = (key_idx + 1) % api_keys.len();
+                            continue;
+                        }
                         if let Some(tx) = &event_tx {
                             let _ = tx.send(LiveEvent::Disconnected { reason: err });
                         }
@@ -592,6 +621,11 @@ pub fn start_live_session(
                     Ok(true) => continue, // GoAway -> auto-reconnect with resume_handle
                     Ok(false) => break,
                     Err(err) => {
+                        consecutive_failures += 1;
+                        if consecutive_failures < api_keys.len() && !stop_c.load(Ordering::Relaxed) {
+                            key_idx = (key_idx + 1) % api_keys.len();
+                            continue;
+                        }
                         if let Some(tx) = &event_tx {
                             let _ = tx.send(LiveEvent::Disconnected { reason: err });
                         }
@@ -654,6 +688,20 @@ impl LiveSessionManager {
         cfg: LiveConfig,
         event_tx: Option<mpsc::Sender<LiveEvent>>,
     ) -> Result<Value, String> {
+        let keys = if api_key.trim().is_empty() {
+            Vec::new()
+        } else {
+            vec![api_key]
+        };
+        self.start_with_keys_and_events(keys, cfg, event_tx)
+    }
+
+    pub fn start_with_keys_and_events(
+        &self,
+        api_keys: Vec<String>,
+        cfg: LiveConfig,
+        event_tx: Option<mpsc::Sender<LiveEvent>>,
+    ) -> Result<Value, String> {
         let mut guard = self
             .active
             .lock()
@@ -661,7 +709,7 @@ impl LiveSessionManager {
         if let Some(mut old) = guard.take() {
             old.stop();
         }
-        let handle = start_live_session(api_key, cfg, event_tx)?;
+        let handle = start_live_session_with_keys(api_keys, cfg, event_tx)?;
         let out = json!({
             "started": true,
             "model": handle.model(),

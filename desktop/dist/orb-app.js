@@ -1,0 +1,224 @@
+// HarkOS Orb Commander — App controller, IPC bridge, dynamic bounds, drag/click & Live bus
+(() => {
+  const stage = document.getElementById('stage');
+  const shell = document.getElementById('orbShell');
+  const canvas = document.getElementById('orbCanvas');
+  const pillBar = document.getElementById('pillBar');
+  const arcToggle = document.getElementById('arcToggle');
+  const cardTitle = document.getElementById('cardTitle');
+  const cardBody = document.getElementById('cardBody');
+  const cardClose = document.getElementById('cardClose');
+
+  async function callInvoke(cmd, args = {}) {
+    if (!window.__TAURI_INTERNALS__?.invoke) {
+      return { ok: false, error: 'Tauri runtime not available' };
+    }
+    try {
+      const data = await window.__TAURI_INTERNALS__.invoke(cmd, args);
+      return { ok: true, data };
+    } catch (err) {
+      return { ok: false, error: typeof err === 'string' ? err : (err?.message || String(err)) };
+    }
+  }
+  const callCore = (method, params = {}) => callInvoke('core_call', { method, params });
+
+  function esc(str) {
+    return String(str ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  let lastExpanded = false;
+  function syncBounds() {
+    const expanded =
+      stage.classList.contains('arc-open') ||
+      stage.classList.contains('card-open') ||
+      pillBar.classList.contains('visible');
+    if (expanded !== lastExpanded) {
+      lastExpanded = expanded;
+      callInvoke('set_orb_bounds', { expanded });
+    }
+  }
+
+  let pillTimer = 0;
+  function showPill(text, tone = 'default', duration = 3600) {
+    if (!text) return;
+    pillBar.textContent = text;
+    pillBar.classList.toggle('amber', tone === 'amber');
+    pillBar.classList.toggle('rose', tone === 'error');
+    pillBar.classList.add('visible');
+    syncBounds();
+    clearTimeout(pillTimer);
+    if (duration > 0) {
+      pillTimer = setTimeout(() => {
+        pillBar.classList.remove('visible');
+        syncBounds();
+      }, duration);
+    }
+  }
+
+  const engine = window.createOrbEngine(canvas, stage, shell);
+  let liveActive = false, liveBusy = false, currentCard = null;
+
+  const modes = window.createOrbModes({
+    callInvoke,
+    callCore,
+    showPill,
+    esc,
+    cardTitle,
+    cardBody,
+    isLiveActive: () => liveActive,
+  });
+
+  function updateActiveBtn(mode) {
+    document.querySelectorAll('.arc-btn').forEach((btn) => {
+      const isLive = btn.dataset.mode === 'live' && liveActive;
+      btn.classList.toggle('active', btn.dataset.mode === mode || isLive);
+    });
+  }
+
+  function closeCard() {
+    currentCard = null;
+    stage.classList.remove('card-open');
+    syncBounds();
+  }
+
+  function toggleArc(force) {
+    const next = typeof force === 'boolean' ? force : !stage.classList.contains('arc-open');
+    stage.classList.toggle('arc-open', next);
+    if (!next) closeCard();
+    syncBounds();
+  }
+
+  async function toggleLive() {
+    if (liveBusy) return;
+    liveBusy = true;
+    engine.triggerShock();
+    try {
+      if (!liveActive) {
+        engine.setMood('working');
+        showPill('กำลังเชื่อมต่อ Gemini Live...', 'amber', 0);
+        const res = await callInvoke('live_start', { params: {} });
+        if (res.ok) {
+          liveActive = true;
+          engine.setMood('listening');
+          updateActiveBtn('live');
+          const model = res.data?.model || 'gemini-4-live';
+          showPill(`Listening (${model}) · พูดสั่งงานได้เลย`, 'amber', 4200);
+        } else {
+          engine.setMood('error');
+          showPill(`เริ่ม Live ไม่สำเร็จ: ${res.error}`, 'error', 4800);
+          setTimeout(() => { if (!liveActive) engine.setMood('idle'); }, 2600);
+        }
+      } else {
+        showPill('กำลังวางสาย...', 'default', 0);
+        const res = await callInvoke('live_stop');
+        liveActive = false;
+        updateActiveBtn(currentCard);
+        engine.setMood('idle');
+        showPill(res.ok ? 'วางสายแล้ว' : `หยุด Live ผิดพลาด: ${res.error}`, res.ok ? 'default' : 'error', 2200);
+      }
+    } finally {
+      liveBusy = false;
+    }
+  }
+
+  async function openMode(mode) {
+    if (mode === 'live') {
+      toggleArc(false);
+      return toggleLive();
+    }
+    const handler = modes[mode];
+    if (!handler) return;
+    currentCard = mode;
+    stage.classList.add('card-open');
+    stage.classList.remove('arc-open');
+    updateActiveBtn(mode);
+    syncBounds();
+    return handler();
+  }
+
+  // Clean drag (>6px -> native start_orb_drag) vs click (<6px -> toggleLive)
+  let downX = 0, downY = 0, pointerDown = false, didDrag = false;
+  shell.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    pointerDown = true;
+    didDrag = false;
+    downX = e.clientX;
+    downY = e.clientY;
+  });
+  shell.addEventListener('pointermove', (e) => {
+    if (!pointerDown || didDrag) return;
+    if (Math.hypot(e.clientX - downX, e.clientY - downY) > 6) {
+      didDrag = true;
+      pointerDown = false;
+      callInvoke('start_orb_drag');
+    }
+  });
+  window.addEventListener('pointerup', (e) => {
+    if (!pointerDown) return;
+    pointerDown = false;
+    if (e.button !== 0 || didDrag) return;
+    if (currentCard) { closeCard(); return; }
+    if (stage.classList.contains('arc-open')) { toggleArc(false); return; }
+    toggleLive();
+  });
+
+  shell.addEventListener('contextmenu', (e) => { e.preventDefault(); toggleArc(); });
+  arcToggle.addEventListener('click', (e) => { e.stopPropagation(); toggleArc(); });
+  cardClose.addEventListener('click', closeCard);
+
+  document.querySelectorAll('.arc-btn').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      openMode(btn.dataset.mode);
+    });
+  });
+
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') { closeCard(); toggleArc(false); }
+  });
+
+  window.addEventListener('hark:toggle-live', () => toggleLive());
+  window.addEventListener('hark:native-drop', async (e) => {
+    const files = e.detail || [];
+    if (files.length > 0) {
+      const res = await callCore('tool.call', {
+        name: 'read_aloud',
+        args: { action: 'start', source: files[0], speak: 'local' },
+      });
+      if (res.ok && !res.data?.error) {
+        showPill(`กำลังอ่านไฟล์: ${res.data?.title || files[0]}`, 'amber', 3200);
+      } else {
+        showPill(res.data?.error || res.error || 'อ่านไฟล์ไม่สำเร็จ', 'error', 3600);
+      }
+    }
+  });
+  window.addEventListener('hark:core-event', (e) => {
+    const d = e.detail || {};
+    if (d.status) engine.setMood(d.status);
+    if (d.kind === 'live_stopped' || d.kind === 'disconnected') {
+      liveActive = false;
+      updateActiveBtn(currentCard);
+    }
+    const line = d.detail || d.step || '';
+    if (line) {
+      const tone = d.status === 'error' ? 'error' : (d.status === 'listening' ? 'amber' : 'default');
+      showPill(line, tone, d.status === 'idle' ? 2200 : 4200);
+    }
+    if (currentCard === 'feed' && (d.kind === 'receipt' || d.kind === 'tool_done')) modes.feed();
+  });
+
+  // Render immediately on frame 1; sync Live state asynchronously in the background.
+  engine.start();
+  (async () => {
+    const st = await callInvoke('live_status');
+    if (st.ok && st.data?.active) {
+      liveActive = true;
+      engine.setMood('listening');
+      updateActiveBtn('live');
+    }
+  })();
+})();

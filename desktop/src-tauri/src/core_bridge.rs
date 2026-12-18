@@ -1,0 +1,215 @@
+use std::sync::atomic::{AtomicU64, Ordering};
+use tauri::Manager;
+
+use crate::ghost_cursor::maybe_trigger_ghost_from_value;
+
+static CORE_SEQ: AtomicU64 = AtomicU64::new(1);
+
+pub fn emit_core_event(app: &tauri::AppHandle, detail: &serde_json::Value) {
+    if let Ok(js_detail) = serde_json::to_string(detail) {
+        let js = format!(
+            "window.dispatchEvent(new CustomEvent('hark:core-event', {{ detail: {js_detail} }}))"
+        );
+        if let Some(win) = app.get_webview_window("orb") {
+            let _ = win.eval(&js);
+        }
+    }
+}
+
+pub fn core_call_inner(
+    method: String,
+    params: Option<serde_json::Value>,
+) -> Result<serde_json::Value, String> {
+    let req = hark_core::pipe::Request {
+        v: hark_core::pipe::PROTOCOL_VERSION,
+        id: CORE_SEQ.fetch_add(1, Ordering::SeqCst),
+        method,
+        params: params.unwrap_or(serde_json::Value::Null),
+    };
+    let res = hark_core::pipe::dispatch(&req);
+    if res.ok {
+        Ok(res.result.unwrap_or(serde_json::Value::Null))
+    } else {
+        Err(res.error.unwrap_or_else(|| "core call failed".to_string()))
+    }
+}
+
+fn receipt_line(receipt: &serde_json::Value) -> String {
+    let tool = receipt.get("tool").and_then(|v| v.as_str()).unwrap_or("");
+    let action = receipt.get("action").and_then(|v| v.as_str()).unwrap_or("");
+    let target = receipt.get("target").and_then(|v| v.as_str()).unwrap_or("");
+    let clipped: String = target.chars().take(64).collect();
+    format!("{tool} {action} · {clipped}").trim().to_string()
+}
+
+/// Collects all unique API keys (explicit param > GEMINI_API_KEY env > keys.json pool) for automatic Live failover.
+fn resolve_live_api_keys(params: Option<&serde_json::Value>) -> Vec<String> {
+    let mut keys: Vec<String> = Vec::new();
+    let mut push_unique = |k: String| {
+        let trimmed = k.trim().to_string();
+        if !trimmed.is_empty() && !keys.contains(&trimmed) {
+            keys.push(trimmed);
+        }
+    };
+    if let Some(k) = params.and_then(|p| p.get("api_key")).and_then(|v| v.as_str()) {
+        push_unique(k.to_string());
+    }
+    if let Ok(env_k) = std::env::var("GEMINI_API_KEY") {
+        push_unique(env_k);
+    }
+    for k in hark_core::tools::vision_grounding::load_api_keys() {
+        push_unique(k);
+    }
+    keys
+}
+
+fn start_native_live_with_ui(
+    app: &tauri::AppHandle,
+    params: Option<&serde_json::Value>,
+) -> Result<serde_json::Value, String> {
+    let api_keys = resolve_live_api_keys(params);
+    let mut cfg = hark_core::live::protocol::LiveConfig::default();
+    if let Some(p) = params {
+        if let Some(m) = p.get("model").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+            cfg.model = m.to_string();
+        }
+        if let Some(v) = p.get("voice").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+            cfg.voice = v.to_string();
+        }
+        if let Some(s) = p.get("system_instruction").and_then(|v| v.as_str()) {
+            cfg.system_instruction = s.to_string();
+        }
+    }
+    let (ev_tx, ev_rx) = std::sync::mpsc::channel::<hark_core::live::session::LiveEvent>();
+    let out = hark_core::live::session::global_manager()
+        .start_with_keys_and_events(api_keys, cfg, Some(ev_tx))?;
+    let app_clone = app.clone();
+    let _ = std::thread::Builder::new()
+        .name("hark-live-ui-bridge".to_string())
+        .spawn(move || {
+            while let Ok(ev) = ev_rx.recv() {
+                let payload = ev.to_orb_json();
+                if let Some(gt) = payload.get("ghost_target") {
+                    if gt.is_object() {
+                        maybe_trigger_ghost_from_value(&app_clone, gt, "sky");
+                    }
+                }
+                emit_core_event(&app_clone, &payload);
+            }
+        });
+    Ok(out)
+}
+
+fn stop_native_live_with_ui(app: &tauri::AppHandle) -> serde_json::Value {
+    let out = hark_core::live::session::global_manager().stop();
+    emit_core_event(
+        app,
+        &serde_json::json!({
+            "kind": "live_stopped",
+            "status": "idle",
+            "pct": 0,
+            "step": "Live stopped",
+            "detail": "วางสายแล้ว",
+        }),
+    );
+    out
+}
+
+#[tauri::command]
+pub fn get_key_pool_status() -> serde_json::Value {
+    let env_key = std::env::var("GEMINI_API_KEY")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .is_some();
+    let pool_count = hark_core::tools::vision_grounding::load_api_keys().len();
+    serde_json::json!({
+        "ready": env_key || pool_count > 0,
+        "pool_count": pool_count,
+        "env_key": env_key,
+    })
+}
+
+#[tauri::command]
+pub fn get_desktop_runtime() -> serde_json::Value {
+    serde_json::json!({
+        "native": true,
+        "version": env!("CARGO_PKG_VERSION"),
+        "transport": "in-process",
+        "core": hark_core::pipe::PROTOCOL_VERSION,
+    })
+}
+
+#[tauri::command]
+pub fn core_status() -> serde_json::Value {
+    serde_json::json!({
+        "core": "hark-core",
+        "protocol": hark_core::pipe::PROTOCOL_VERSION,
+        "version": env!("CARGO_PKG_VERSION"),
+    })
+}
+
+#[tauri::command]
+pub async fn live_status() -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(|| hark_core::live::session::global_manager().status())
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn live_start(
+    app: tauri::AppHandle,
+    params: Option<serde_json::Value>,
+) -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(move || start_native_live_with_ui(&app, params.as_ref()))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn live_stop(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(move || stop_native_live_with_ui(&app))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn core_call(
+    app: tauri::AppHandle,
+    method: String,
+    params: Option<serde_json::Value>,
+) -> Result<serde_json::Value, String> {
+    if method == "live.start" {
+        return live_start(app, params).await;
+    }
+    if method == "live.stop" {
+        return live_stop(app).await;
+    }
+    let method_clone = method.clone();
+    let params_clone = params.clone();
+    let out = tauri::async_runtime::spawn_blocking(move || core_call_inner(method_clone, params_clone))
+        .await
+        .map_err(|e| e.to_string())??;
+
+    if method == "tool.call" {
+        if let Some(p) = params.as_ref() {
+            let name = p.get("name").and_then(|v| v.as_str()).unwrap_or("");
+            let args = p.get("args").cloned().unwrap_or(serde_json::Value::Null);
+            if let Some(gt) = hark_core::live::session::extract_ghost_target(name, &args, &out) {
+                maybe_trigger_ghost_from_value(&app, &gt, "amber");
+            }
+        }
+    }
+
+    if let Some(receipt) = out.get("_receipt") {
+        let line = receipt_line(receipt);
+        let detail = serde_json::json!({
+            "kind": "receipt",
+            "step": line,
+            "detail": line,
+            "status": "done",
+            "receipt": receipt,
+        });
+        emit_core_event(&app, &detail);
+    }
+    Ok(out)
+}

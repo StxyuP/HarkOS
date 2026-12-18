@@ -15,13 +15,16 @@ bench/.pcm_cache/
 
 # Local docs — internal audits/notes stay untracked; README showcase media is tracked
 docs/*
-!docs/preview-studio.png
 !docs/harkos-demo.mp4
 
-# Local workspace clutter — not part of the repo
+# Local workspace clutter & root launcher binary
+HarkOS.exe
+Microsoft/
+tests/routing/results-*.json
 dashboard/
 upstream/
 *.bak
+*.used
 browser-profile/
 
 # Tauri v2 Desktop App build artifacts
