@@ -7,6 +7,16 @@ pub const GEMINI_INPUT_RATE: u32 = 16_000;
 /// Gemini Live speaker output sample rate (24 kHz mono PCM16).
 pub const GEMINI_OUTPUT_RATE: u32 = 24_000;
 
+/// Default streaming mic chunk duration in milliseconds (40 ms = 640 samples = 1280 bytes at 16 kHz).
+pub const DEFAULT_CHUNK_MS: u32 = 40;
+
+/// Computes exact byte length for one mono PCM16 chunk at `sample_rate` and `chunk_ms`.
+pub fn pcm16_chunk_bytes(sample_rate: u32, chunk_ms: u32) -> usize {
+    let sr = sample_rate.clamp(8_000, 48_000) as usize;
+    let ms = chunk_ms.clamp(10, 500) as usize;
+    ((sr * ms) / 1000).max(1) * 2
+}
+
 /// One Windows audio capture or playback endpoint reported by `winmm`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AudioDevice {
@@ -379,6 +389,298 @@ mod imp {
         }
         Ok(())
     }
+
+    enum SpeakerCmd {
+        Play(Vec<u8>),
+        Clear,
+        Shutdown,
+    }
+
+    /// Streaming 24 kHz mono PCM16 speaker queue with instant `waveOutReset` barge-in clear.
+    pub struct AudioOutputStream {
+        tx: std::sync::mpsc::Sender<SpeakerCmd>,
+        worker: Option<thread::JoinHandle<()>>,
+    }
+
+    impl AudioOutputStream {
+        pub fn open(sample_rate: u32) -> Result<Self, String> {
+            let sr = sample_rate.clamp(8_000, 48_000);
+            let (tx, rx) = std::sync::mpsc::channel::<SpeakerCmd>();
+            let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Result<(), String>>();
+
+            let worker = thread::Builder::new()
+                .name("hark-audio-out".to_string())
+                .spawn(move || {
+                    let fmt = mono_pcm16_format(sr);
+                    let mut hwo: *mut c_void = ptr::null_mut();
+                    let rc = unsafe { waveOutOpen(&mut hwo, WAVE_MAPPER, &fmt, 0, 0, CALLBACK_NULL) };
+                    if rc != MMSYSERR_NOERROR || hwo.is_null() {
+                        let _ = ready_tx.send(Err(format!("waveOutOpen failed (mmresult={rc})")));
+                        return;
+                    }
+                    let _guard = WaveOutGuard(hwo);
+                    let _ = ready_tx.send(Ok(()));
+
+                    let hdr_size = size_of::<WaveHdr>() as u32;
+                    let mut inflight: std::collections::VecDeque<(Box<WaveHdr>, Box<[u8]>)> =
+                        std::collections::VecDeque::new();
+
+                    let reap = |queue: &mut std::collections::VecDeque<(Box<WaveHdr>, Box<[u8]>)>| {
+                        while let Some((hdr, _)) = queue.front() {
+                            let flags = unsafe {
+                                ptr::read_volatile(ptr::addr_of!(hdr.dw_flags))
+                            };
+                            if (flags & WHDR_DONE) == 0 {
+                                break;
+                            }
+                            if let Some((mut done_hdr, _buf)) = queue.pop_front() {
+                                unsafe {
+                                    waveOutUnprepareHeader(hwo, &mut *done_hdr, hdr_size);
+                                }
+                            }
+                        }
+                    };
+
+                    loop {
+                        match rx.recv_timeout(Duration::from_millis(10)) {
+                            Ok(SpeakerCmd::Play(bytes)) => {
+                                reap(&mut inflight);
+                                if bytes.is_empty() {
+                                    continue;
+                                }
+                                let mut boxed = bytes.into_boxed_slice();
+                                let mut hdr = Box::new(WaveHdr {
+                                    lp_data: boxed.as_mut_ptr(),
+                                    dw_buffer_length: boxed.len() as u32,
+                                    ..WaveHdr::default()
+                                });
+                                let rc = unsafe { waveOutPrepareHeader(hwo, &mut *hdr, hdr_size) };
+                                if rc != MMSYSERR_NOERROR {
+                                    continue;
+                                }
+                                let rc = unsafe { waveOutWrite(hwo, &mut *hdr, hdr_size) };
+                                if rc != MMSYSERR_NOERROR {
+                                    unsafe {
+                                        waveOutUnprepareHeader(hwo, &mut *hdr, hdr_size);
+                                    }
+                                    continue;
+                                }
+                                inflight.push_back((hdr, boxed));
+                            }
+                            Ok(SpeakerCmd::Clear) => {
+                                unsafe {
+                                    waveOutReset(hwo);
+                                }
+                                while let Some((mut hdr, _buf)) = inflight.pop_front() {
+                                    unsafe {
+                                        waveOutUnprepareHeader(hwo, &mut *hdr, hdr_size);
+                                    }
+                                }
+                            }
+                            Ok(SpeakerCmd::Shutdown)
+                            | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                                unsafe {
+                                    waveOutReset(hwo);
+                                }
+                                while let Some((mut hdr, _buf)) = inflight.pop_front() {
+                                    unsafe {
+                                        waveOutUnprepareHeader(hwo, &mut *hdr, hdr_size);
+                                    }
+                                }
+                                break;
+                            }
+                            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                                reap(&mut inflight);
+                            }
+                        }
+                    }
+                })
+                .map_err(|e| format!("spawn audio-out thread: {e}"))?;
+
+            match ready_rx.recv() {
+                Ok(Ok(())) => Ok(Self {
+                    tx,
+                    worker: Some(worker),
+                }),
+                Ok(Err(e)) => {
+                    let _ = worker.join();
+                    Err(e)
+                }
+                Err(_) => {
+                    let _ = worker.join();
+                    Err("audio-out thread exited during init".to_string())
+                }
+            }
+        }
+
+        /// Enqueues raw little-endian PCM16 bytes for immediate streaming playback.
+        pub fn push_pcm16_le(&self, bytes: Vec<u8>) {
+            let _ = self.tx.send(SpeakerCmd::Play(bytes));
+        }
+
+        /// Immediately flushes queued speaker audio via `waveOutReset()` (<5 ms barge-in).
+        pub fn clear(&self) {
+            let _ = self.tx.send(SpeakerCmd::Clear);
+        }
+    }
+
+    impl Drop for AudioOutputStream {
+        fn drop(&mut self) {
+            let _ = self.tx.send(SpeakerCmd::Shutdown);
+            if let Some(h) = self.worker.take() {
+                let _ = h.join();
+            }
+        }
+    }
+
+    /// Quad-buffered streaming 16 kHz mono PCM16 microphone capture.
+    pub struct AudioInputStream {
+        stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        worker: Option<thread::JoinHandle<()>>,
+    }
+
+    impl AudioInputStream {
+        pub fn start(
+            sample_rate: u32,
+            chunk_ms: u32,
+            tx: std::sync::mpsc::Sender<Vec<u8>>,
+        ) -> Result<Self, String> {
+            let sr = sample_rate.clamp(8_000, 48_000);
+            let chunk_bytes = super::pcm16_chunk_bytes(sr, chunk_ms);
+            let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let stop_c = std::sync::Arc::clone(&stop);
+            let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Result<(), String>>();
+
+            let worker = thread::Builder::new()
+                .name("hark-audio-in".to_string())
+                .spawn(move || {
+                    let fmt = mono_pcm16_format(sr);
+                    let mut hwi: *mut c_void = ptr::null_mut();
+                    let rc = unsafe { waveInOpen(&mut hwi, WAVE_MAPPER, &fmt, 0, 0, CALLBACK_NULL) };
+                    if rc != MMSYSERR_NOERROR || hwi.is_null() {
+                        let _ = ready_tx.send(Err(format!("waveInOpen failed (mmresult={rc})")));
+                        return;
+                    }
+                    let _guard = WaveInGuard(hwi);
+                    let hdr_size = size_of::<WaveHdr>() as u32;
+
+                    const RING_SLOTS: usize = 4;
+                    let mut slots: Vec<(Box<WaveHdr>, Box<[u8]>)> = Vec::with_capacity(RING_SLOTS);
+                    for _ in 0..RING_SLOTS {
+                        let mut buf = vec![0u8; chunk_bytes].into_boxed_slice();
+                        let mut hdr = Box::new(WaveHdr {
+                            lp_data: buf.as_mut_ptr(),
+                            dw_buffer_length: buf.len() as u32,
+                            ..WaveHdr::default()
+                        });
+                        let rc = unsafe { waveInPrepareHeader(hwi, &mut *hdr, hdr_size) };
+                        if rc != MMSYSERR_NOERROR {
+                            for (mut prev, _) in slots {
+                                unsafe {
+                                    waveInUnprepareHeader(hwi, &mut *prev, hdr_size);
+                                }
+                            }
+                            let _ = ready_tx
+                                .send(Err(format!("waveInPrepareHeader failed (mmresult={rc})")));
+                            return;
+                        }
+                        let rc = unsafe { waveInAddBuffer(hwi, &mut *hdr, hdr_size) };
+                        if rc != MMSYSERR_NOERROR {
+                            unsafe {
+                                waveInUnprepareHeader(hwi, &mut *hdr, hdr_size);
+                            }
+                            for (mut prev, _) in slots {
+                                unsafe {
+                                    waveInUnprepareHeader(hwi, &mut *prev, hdr_size);
+                                }
+                            }
+                            let _ = ready_tx
+                                .send(Err(format!("waveInAddBuffer failed (mmresult={rc})")));
+                            return;
+                        }
+                        slots.push((hdr, buf));
+                    }
+
+                    let rc = unsafe { waveInStart(hwi) };
+                    if rc != MMSYSERR_NOERROR {
+                        unsafe {
+                            waveInReset(hwi);
+                        }
+                        for (mut hdr, _) in slots {
+                            unsafe {
+                                waveInUnprepareHeader(hwi, &mut *hdr, hdr_size);
+                            }
+                        }
+                        let _ = ready_tx.send(Err(format!("waveInStart failed (mmresult={rc})")));
+                        return;
+                    }
+                    let _ = ready_tx.send(Ok(()));
+
+                    while !stop_c.load(std::sync::atomic::Ordering::Relaxed) {
+                        let mut any_ready = false;
+                        for (hdr, buf) in &mut slots {
+                            let flags = unsafe {
+                                ptr::read_volatile(ptr::addr_of!(hdr.dw_flags))
+                            };
+                            if (flags & WHDR_DONE) == 0 {
+                                continue;
+                            }
+                            any_ready = true;
+                            let recorded = (hdr.dw_bytes_recorded as usize).min(buf.len());
+                            if recorded > 0 && tx.send(buf[..recorded].to_vec()).is_err() {
+                                stop_c.store(true, std::sync::atomic::Ordering::Relaxed);
+                                break;
+                            }
+                            hdr.dw_bytes_recorded = 0;
+                            hdr.dw_flags &= !WHDR_DONE;
+                            let _ = unsafe { waveInAddBuffer(hwi, &mut **hdr, hdr_size) };
+                        }
+                        if !any_ready {
+                            thread::sleep(Duration::from_millis(5));
+                        }
+                    }
+
+                    unsafe {
+                        waveInStop(hwi);
+                        waveInReset(hwi);
+                    }
+                    for (mut hdr, _) in slots {
+                        unsafe {
+                            waveInUnprepareHeader(hwi, &mut *hdr, hdr_size);
+                        }
+                    }
+                })
+                .map_err(|e| format!("spawn audio-in thread: {e}"))?;
+
+            match ready_rx.recv() {
+                Ok(Ok(())) => Ok(Self {
+                    stop,
+                    worker: Some(worker),
+                }),
+                Ok(Err(e)) => {
+                    let _ = worker.join();
+                    Err(e)
+                }
+                Err(_) => {
+                    let _ = worker.join();
+                    Err("audio-in thread exited during init".to_string())
+                }
+            }
+        }
+
+        pub fn stop(&self) {
+            self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+
+    impl Drop for AudioInputStream {
+        fn drop(&mut self) {
+            self.stop();
+            if let Some(h) = self.worker.take() {
+                let _ = h.join();
+            }
+        }
+    }
 }
 
 #[cfg(not(windows))]
@@ -400,7 +702,30 @@ mod imp {
     pub fn play_pcm16(_samples: &[i16], _sample_rate: u32) -> Result<(), String> {
         Err("Windows audio I/O unavailable on this OS.".to_string())
     }
+
+    pub struct AudioOutputStream;
+    impl AudioOutputStream {
+        pub fn open(_sample_rate: u32) -> Result<Self, String> {
+            Err("Windows audio I/O unavailable on this OS.".to_string())
+        }
+        pub fn push_pcm16_le(&self, _bytes: Vec<u8>) {}
+        pub fn clear(&self) {}
+    }
+
+    pub struct AudioInputStream;
+    impl AudioInputStream {
+        pub fn start(
+            _sample_rate: u32,
+            _chunk_ms: u32,
+            _tx: std::sync::mpsc::Sender<Vec<u8>>,
+        ) -> Result<Self, String> {
+            Err("Windows audio I/O unavailable on this OS.".to_string())
+        }
+        pub fn stop(&self) {}
+    }
 }
+
+pub use imp::{AudioInputStream, AudioOutputStream};
 
 /// Lists available Windows audio input (microphone) devices.
 pub fn list_input_devices() -> Vec<AudioDevice> {

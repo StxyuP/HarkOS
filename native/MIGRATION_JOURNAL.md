@@ -356,3 +356,9 @@ transport under `native/hark-core/src/live/`:
 - `live/ws.rs`: self-contained RFC6455 TLS WebSocket client over `native-tls` (already in
   `Cargo.lock`) with FIPS 180-4 SHA-1 `Sec-WebSocket-Accept` verification, fragment reassembly,
   and automatic Pong replies.
+- `audio_io.rs` streaming upgrade + `live/session.rs`: added quad-buffered 16 kHz `AudioInputStream`
+  (40 ms chunks) and streaming 24 kHz `AudioOutputStream` with instant `waveOutReset()` barge-in
+  `clear()`, wired into `LiveEventProcessor` + `drive_transport` + `start_live_session` (async
+  `NON_BLOCKING` tool runner via `tools::dispatch` + `receipt::record`, `ToolCallCancellation`
+  abort, native `look` JPEG injection, 1.5s ambient active-window tracker, `GoAway` auto-reconnect
+  using `resume_handle`), exposed via `live.status` / `live.start` / `live.stop` RPCs in `pipe.rs`.

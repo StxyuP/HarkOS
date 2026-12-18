@@ -298,3 +298,36 @@ fn audio_devices_reports_gemini_rates_and_lists() {
     assert!(res["inputs"].is_array());
     assert!(res["outputs"].is_array());
 }
+
+#[test]
+fn live_status_stop_and_missing_key_validation() {
+    let status = dispatch(&Request {
+        v: PROTOCOL_VERSION,
+        id: 30,
+        method: "live.status".to_string(),
+        params: serde_json::json!({}),
+    });
+    assert!(status.ok);
+    let body = status.result.expect("status result");
+    assert_eq!(body["active"], serde_json::json!(false));
+    assert_eq!(body["input_rate"], serde_json::json!(16000));
+    assert_eq!(body["output_rate"], serde_json::json!(24000));
+
+    let bad = dispatch(&Request {
+        v: PROTOCOL_VERSION,
+        id: 31,
+        method: "live.start".to_string(),
+        params: serde_json::json!({"api_key": ""}),
+    });
+    assert!(!bad.ok);
+    assert!(bad.error.unwrap().contains("GEMINI_API_KEY"));
+
+    let stop = dispatch(&Request {
+        v: PROTOCOL_VERSION,
+        id: 32,
+        method: "live.stop".to_string(),
+        params: serde_json::json!({}),
+    });
+    assert!(stop.ok);
+    assert_eq!(stop.result.expect("stop")["stopped"], serde_json::json!(false));
+}

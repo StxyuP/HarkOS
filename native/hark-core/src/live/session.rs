@@ -1,0 +1,698 @@
+//! Native Gemini Live session runner: streaming mic/speaker, barge-in, async tools, and auto-resume.
+
+use crate::audio::bytes_from_base64;
+use crate::audio_io::{
+    AudioInputStream, AudioOutputStream, DEFAULT_CHUNK_MS, GEMINI_INPUT_RATE, GEMINI_OUTPUT_RATE,
+};
+use crate::live::protocol::{
+    build_ambient_context_message, build_audio_chunk_message, build_image_frame_message,
+    build_setup_message, build_tool_response_message, default_scheduling, is_non_blocking_tool,
+    live_ws_path, parse_server_message, IncomingToolCall, LiveConfig, ServerEvent, ToolCallResult,
+    GEMINI_LIVE_HOST, GEMINI_LIVE_PORT,
+};
+use crate::live::ws::{connect_tls, WsMessage, WsTransport};
+use crate::{receipt, tools, win32_native};
+use serde_json::{json, Value};
+use std::collections::HashSet;
+use std::io::{Read, Write};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc, Mutex, OnceLock};
+use std::thread;
+use std::time::{Duration, Instant};
+
+/// Structured UI/runtime event emitted by an active native Gemini Live session.
+#[derive(Debug, Clone, PartialEq)]
+pub enum LiveEvent {
+    Connected { resumed: bool },
+    InputTranscript(String),
+    OutputTranscript(String),
+    ModelText(String),
+    Interrupted,
+    TurnComplete,
+    ToolStarted { id: String, name: String },
+    ToolFinished {
+        id: String,
+        name: String,
+        ok: bool,
+        receipt: Option<Value>,
+    },
+    ToolCancelled(Vec<String>),
+    ResumptionHandle(String),
+    GoAway { time_left: Option<String> },
+    Disconnected { reason: String },
+}
+
+/// Sink for speaker audio (real `AudioOutputStream` in prod, mock in unit tests).
+pub trait SpeakerSink: Send + Sync {
+    fn push_audio(&self, pcm16_le: Vec<u8>);
+    fn clear_barge_in(&self);
+}
+
+impl SpeakerSink for AudioOutputStream {
+    fn push_audio(&self, pcm16_le: Vec<u8>) {
+        self.push_pcm16_le(pcm16_le);
+    }
+
+    fn clear_barge_in(&self) {
+        self.clear();
+    }
+}
+
+/// Runs one tool call through `hark-core`'s dispatch + receipt journal, returning `(output, ok, receipt)`.
+pub fn execute_tool_with_receipt(name: &str, args: &Value) -> (Value, bool, Option<Value>) {
+    match tools::dispatch(name, args) {
+        Ok(mut result) => {
+            let is_err = result.get("error").is_some()
+                || result.get("ok").and_then(|v| v.as_bool()) == Some(false)
+                || result.get("refused").and_then(|v| v.as_bool()) == Some(true);
+            let rec = receipt::record(name, args, &result);
+            if let Some(ref entry) = rec {
+                if let Some(obj) = result.as_object_mut() {
+                    obj.insert("_receipt".to_string(), entry.clone());
+                }
+            }
+            (result, !is_err, rec)
+        }
+        Err(err) => (json!({"error": err}), false, None),
+    }
+}
+
+/// Extracts raw JPEG bytes from a `look` tool output if present, for native multimodal injection.
+fn extract_look_jpeg(name: &str, output: &Value) -> Option<Vec<u8>> {
+    if name != "look" {
+        return None;
+    }
+    if let Some(b64) = output.get("jpeg_base64").and_then(|v| v.as_str()) {
+        if let Ok(bytes) = bytes_from_base64(b64) {
+            if !bytes.is_empty() {
+                return Some(bytes);
+            }
+        }
+    }
+    if let Some(path) = output.get("path").and_then(|v| v.as_str()) {
+        if path.to_lowercase().ends_with(".jpg") || path.to_lowercase().ends_with(".jpeg") {
+            if let Ok(bytes) = std::fs::read(path) {
+                if !bytes.is_empty() {
+                    return Some(bytes);
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Event-driven core that processes parsed `ServerEvent`s, dispatches tools, handles barge-in & cancellation.
+pub struct LiveEventProcessor<S: SpeakerSink + 'static> {
+    speaker: Arc<S>,
+    out_tx: mpsc::Sender<String>,
+    event_tx: Option<mpsc::Sender<LiveEvent>>,
+    cancelled: Arc<Mutex<HashSet<String>>>,
+    resume_handle: Arc<Mutex<Option<String>>>,
+    non_blocking_enabled: bool,
+}
+
+impl<S: SpeakerSink + 'static> LiveEventProcessor<S> {
+    pub fn new(
+        speaker: Arc<S>,
+        out_tx: mpsc::Sender<String>,
+        event_tx: Option<mpsc::Sender<LiveEvent>>,
+        non_blocking_enabled: bool,
+    ) -> Self {
+        Self {
+            speaker,
+            out_tx,
+            event_tx,
+            cancelled: Arc::new(Mutex::new(HashSet::new())),
+            resume_handle: Arc::new(Mutex::new(None)),
+            non_blocking_enabled,
+        }
+    }
+
+    pub fn latest_resume_handle(&self) -> Option<String> {
+        self.resume_handle.lock().ok().and_then(|g| g.clone())
+    }
+
+    fn emit(&self, ev: LiveEvent) {
+        if let Some(tx) = &self.event_tx {
+            let _ = tx.send(ev);
+        }
+    }
+
+    /// Processes one parsed `ServerEvent`. Returns `true` if `GoAway` requested a graceful reconnect.
+    pub fn handle_event(&self, event: ServerEvent) -> bool {
+        match event {
+            ServerEvent::SetupComplete => {
+                let resumed = self.latest_resume_handle().is_some();
+                self.emit(LiveEvent::Connected { resumed });
+                false
+            }
+            ServerEvent::AudioChunk { pcm16_le, .. } => {
+                self.speaker.push_audio(pcm16_le);
+                false
+            }
+            ServerEvent::Interrupted => {
+                self.speaker.clear_barge_in();
+                self.emit(LiveEvent::Interrupted);
+                false
+            }
+            ServerEvent::InputTranscript(t) => {
+                self.emit(LiveEvent::InputTranscript(t));
+                false
+            }
+            ServerEvent::OutputTranscript(t) => {
+                self.emit(LiveEvent::OutputTranscript(t));
+                false
+            }
+            ServerEvent::ModelText(t) => {
+                self.emit(LiveEvent::ModelText(t));
+                false
+            }
+            ServerEvent::TurnComplete => {
+                self.emit(LiveEvent::TurnComplete);
+                false
+            }
+            ServerEvent::ToolCallCancellation(ids) => {
+                if let Ok(mut set) = self.cancelled.lock() {
+                    for id in &ids {
+                        set.insert(id.clone());
+                    }
+                }
+                self.emit(LiveEvent::ToolCancelled(ids));
+                false
+            }
+            ServerEvent::SessionResumptionUpdate { handle, resumable } => {
+                if resumable && !handle.is_empty() {
+                    if let Ok(mut slot) = self.resume_handle.lock() {
+                        *slot = Some(handle.clone());
+                    }
+                    self.emit(LiveEvent::ResumptionHandle(handle));
+                }
+                false
+            }
+            ServerEvent::GoAway { time_left } => {
+                self.emit(LiveEvent::GoAway { time_left });
+                true
+            }
+            ServerEvent::ToolCall(calls) => {
+                for call in calls {
+                    self.dispatch_tool_call(call);
+                }
+                false
+            }
+        }
+    }
+
+    fn dispatch_tool_call(&self, call: IncomingToolCall) {
+        let use_async = self.non_blocking_enabled && is_non_blocking_tool(&call.name);
+        self.emit(LiveEvent::ToolStarted {
+            id: call.id.clone(),
+            name: call.name.clone(),
+        });
+
+        let out_tx = self.out_tx.clone();
+        let event_tx = self.event_tx.clone();
+        let cancelled = Arc::clone(&self.cancelled);
+
+        let run_one = move || {
+            if cancelled
+                .lock()
+                .map(|s| s.contains(&call.id))
+                .unwrap_or(false)
+            {
+                return;
+            }
+            let (output, ok, rec) = execute_tool_with_receipt(&call.name, &call.args);
+
+            // Check cancellation again before sending toolResponse back over WebSocket.
+            if cancelled
+                .lock()
+                .map(|mut s| s.remove(&call.id))
+                .unwrap_or(false)
+            {
+                return;
+            }
+
+            // If `look` captured a JPEG, also push it into `realtimeInput` so the model sees it natively.
+            if let Some(jpeg) = extract_look_jpeg(&call.name, &output) {
+                let img_msg = build_image_frame_message(&jpeg);
+                let _ = out_tx.send(img_msg.to_string());
+            }
+
+            let scheduling = if use_async {
+                Some(default_scheduling(&call.name, !ok))
+            } else {
+                None
+            };
+
+            let resp_msg = build_tool_response_message(&[ToolCallResult {
+                id: call.id.clone(),
+                name: call.name.clone(),
+                output,
+                scheduling,
+            }]);
+            let _ = out_tx.send(resp_msg.to_string());
+
+            if let Some(tx) = event_tx {
+                let _ = tx.send(LiveEvent::ToolFinished {
+                    id: call.id,
+                    name: call.name,
+                    ok,
+                    receipt: rec,
+                });
+            }
+        };
+
+        if use_async {
+            let _ = thread::Builder::new()
+                .name("hark-live-tool".to_string())
+                .spawn(run_one);
+        } else {
+            run_one();
+        }
+    }
+}
+
+/// Drives one connected `WsTransport` until closed, stopped, or `GoAway` is received.
+pub fn drive_transport<S, W>(
+    ws: &mut WsTransport<W>,
+    cfg: &LiveConfig,
+    processor: &LiveEventProcessor<S>,
+    out_rx: &mpsc::Receiver<String>,
+    stop: &AtomicBool,
+) -> Result<bool, String>
+where
+    S: SpeakerSink + 'static,
+    W: Read + Write,
+{
+    let setup = build_setup_message(cfg);
+    ws.send_text(&setup.to_string())?;
+
+    let mut wants_reconnect = false;
+    while !stop.load(Ordering::Relaxed) {
+        while let Ok(frame) = out_rx.try_recv() {
+            ws.send_text(&frame)?;
+        }
+        match ws.recv_message()? {
+            Some(WsMessage::Text(text)) => {
+                if let Ok(events) = parse_server_message(&text) {
+                    for ev in events {
+                        if processor.handle_event(ev) {
+                            wants_reconnect = true;
+                        }
+                    }
+                }
+                while let Ok(frame) = out_rx.try_recv() {
+                    ws.send_text(&frame)?;
+                }
+                if wants_reconnect {
+                    let _ = ws.send_close();
+                    return Ok(true);
+                }
+            }
+            Some(WsMessage::Binary(_)) => {}
+            Some(WsMessage::Close) | None => return Ok(false),
+        }
+    }
+    let _ = ws.send_close();
+    Ok(false)
+}
+
+/// Handle to a running background native Gemini Live session.
+pub struct LiveSessionHandle {
+    stop: Arc<AtomicBool>,
+    model: String,
+    voice: String,
+    resume_handle: Arc<Mutex<Option<String>>>,
+    worker: Option<thread::JoinHandle<()>>,
+}
+
+impl LiveSessionHandle {
+    pub fn is_running(&self) -> bool {
+        !self.stop.load(Ordering::Relaxed)
+    }
+
+    pub fn model(&self) -> &str {
+        &self.model
+    }
+
+    pub fn voice(&self) -> &str {
+        &self.voice
+    }
+
+    pub fn has_resume_handle(&self) -> bool {
+        self.resume_handle
+            .lock()
+            .map(|g| g.is_some())
+            .unwrap_or(false)
+    }
+
+    pub fn stop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(h) = self.worker.take() {
+            let _ = h.join();
+        }
+    }
+}
+
+impl Drop for LiveSessionHandle {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+/// Starts a full native Gemini Live voice session (16 kHz mic + 24 kHz speaker + TLS WS + auto-resume).
+pub fn start_live_session(
+    api_key: String,
+    mut cfg: LiveConfig,
+    event_tx: Option<mpsc::Sender<LiveEvent>>,
+) -> Result<LiveSessionHandle, String> {
+    if api_key.trim().is_empty() {
+        return Err("GEMINI_API_KEY is required to start a live session.".to_string());
+    }
+    let speaker = Arc::new(AudioOutputStream::open(GEMINI_OUTPUT_RATE)?);
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop_c = Arc::clone(&stop);
+    let model = cfg.model.clone();
+    let voice = cfg.voice.clone();
+
+    if cfg.active_window.is_none() {
+        if let Ok(win) = win32_native::active_window() {
+            if !win.title.is_empty() {
+                cfg.active_window = Some(win.title);
+            }
+        }
+    }
+
+    let (out_tx, out_rx) = mpsc::channel::<String>();
+    let (mic_tx, mic_rx) = mpsc::channel::<Vec<u8>>();
+    let _mic = AudioInputStream::start(GEMINI_INPUT_RATE, DEFAULT_CHUNK_MS, mic_tx)?;
+
+    let processor = LiveEventProcessor::new(
+        Arc::clone(&speaker),
+        out_tx.clone(),
+        event_tx.clone(),
+        cfg.enable_non_blocking,
+    );
+    let resume_slot = Arc::clone(&processor.resume_handle);
+
+    // Forward mic chunks + periodic ambient active-window changes into `out_tx`.
+    let stop_mic = Arc::clone(&stop);
+    let out_tx_mic = out_tx.clone();
+    let initial_win = cfg.active_window.clone().unwrap_or_default();
+    let _ = thread::Builder::new()
+        .name("hark-live-mic-pump".to_string())
+        .spawn(move || {
+            let _keep_mic_alive = _mic;
+            let mut last_win = initial_win;
+            let mut last_win_check = Instant::now();
+            while !stop_mic.load(Ordering::Relaxed) {
+                match mic_rx.recv_timeout(Duration::from_millis(50)) {
+                    Ok(pcm) => {
+                        let msg = build_audio_chunk_message(&pcm, GEMINI_INPUT_RATE);
+                        if out_tx_mic.send(msg.to_string()).is_err() {
+                            break;
+                        }
+                    }
+                    Err(mpsc::RecvTimeoutError::Timeout) => {}
+                    Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                }
+                if last_win_check.elapsed() >= Duration::from_millis(1500) {
+                    last_win_check = Instant::now();
+                    if let Ok(win) = win32_native::active_window() {
+                        if !win.title.is_empty() && win.title != last_win {
+                            last_win = win.title.clone();
+                            let ctx = build_ambient_context_message(&last_win);
+                            let _ = out_tx_mic.send(ctx.to_string());
+                        }
+                    }
+                }
+            }
+        });
+
+    let worker = thread::Builder::new()
+        .name("hark-live-ws".to_string())
+        .spawn(move || {
+            let path = live_ws_path(&api_key);
+            while !stop_c.load(Ordering::Relaxed) {
+                if let Some(h) = processor.latest_resume_handle() {
+                    cfg.resume_handle = Some(h);
+                }
+                let mut ws = match connect_tls(
+                    GEMINI_LIVE_HOST,
+                    GEMINI_LIVE_PORT,
+                    &path,
+                    &[],
+                    Duration::from_secs(15),
+                ) {
+                    Ok(c) => c,
+                    Err(err) => {
+                        if let Some(tx) = &event_tx {
+                            let _ = tx.send(LiveEvent::Disconnected { reason: err });
+                        }
+                        break;
+                    }
+                };
+                match drive_transport(&mut ws, &cfg, &processor, &out_rx, &stop_c) {
+                    Ok(true) => continue, // GoAway -> auto-reconnect with resume_handle
+                    Ok(false) => break,
+                    Err(err) => {
+                        if let Some(tx) = &event_tx {
+                            let _ = tx.send(LiveEvent::Disconnected { reason: err });
+                        }
+                        break;
+                    }
+                }
+            }
+            stop_c.store(true, Ordering::Relaxed);
+        })
+        .map_err(|e| format!("spawn live-ws thread: {e}"))?;
+
+    Ok(LiveSessionHandle {
+        stop,
+        model,
+        voice,
+        resume_handle: resume_slot,
+        worker: Some(worker),
+    })
+}
+
+/// Process-wide manager holding at most one active native Gemini Live voice session.
+pub struct LiveSessionManager {
+    active: Mutex<Option<LiveSessionHandle>>,
+}
+
+impl LiveSessionManager {
+    fn new() -> Self {
+        Self {
+            active: Mutex::new(None),
+        }
+    }
+
+    pub fn status(&self) -> Value {
+        let guard = self.active.lock().ok();
+        let active_ref = guard.as_ref().and_then(|g| g.as_ref());
+        match active_ref {
+            Some(h) if h.is_running() => json!({
+                "active": true,
+                "model": h.model(),
+                "voice": h.voice(),
+                "resume_handle_present": h.has_resume_handle(),
+                "input_rate": GEMINI_INPUT_RATE,
+                "output_rate": GEMINI_OUTPUT_RATE,
+            }),
+            _ => json!({
+                "active": false,
+                "input_rate": GEMINI_INPUT_RATE,
+                "output_rate": GEMINI_OUTPUT_RATE,
+            }),
+        }
+    }
+
+    pub fn start(&self, api_key: String, cfg: LiveConfig) -> Result<Value, String> {
+        let mut guard = self
+            .active
+            .lock()
+            .map_err(|_| "live session manager lock poisoned".to_string())?;
+        if let Some(mut old) = guard.take() {
+            old.stop();
+        }
+        let handle = start_live_session(api_key, cfg, None)?;
+        let out = json!({
+            "started": true,
+            "model": handle.model(),
+            "voice": handle.voice(),
+        });
+        *guard = Some(handle);
+        Ok(out)
+    }
+
+    pub fn stop(&self) -> Value {
+        if let Ok(mut guard) = self.active.lock() {
+            if let Some(mut h) = guard.take() {
+                h.stop();
+                return json!({"stopped": true});
+            }
+        }
+        json!({"stopped": false})
+    }
+}
+
+/// Returns the process-wide `LiveSessionManager` used by `pipe.rs` and Tauri in-process calls.
+pub fn global_manager() -> &'static LiveSessionManager {
+    static MGR: OnceLock<LiveSessionManager> = OnceLock::new();
+    MGR.get_or_init(LiveSessionManager::new)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::audio::base64_from_bytes;
+    use std::io::Cursor;
+
+    struct MockSpeaker {
+        chunks: Mutex<Vec<Vec<u8>>>,
+        clears: Mutex<usize>,
+    }
+
+    impl MockSpeaker {
+        fn new() -> Self {
+            Self {
+                chunks: Mutex::new(Vec::new()),
+                clears: Mutex::new(0),
+            }
+        }
+    }
+
+    impl SpeakerSink for MockSpeaker {
+        fn push_audio(&self, pcm16_le: Vec<u8>) {
+            self.chunks.lock().unwrap().push(pcm16_le);
+        }
+        fn clear_barge_in(&self) {
+            *self.clears.lock().unwrap() += 1;
+        }
+    }
+
+    struct DuplexMem {
+        rx: Cursor<Vec<u8>>,
+        tx: Vec<u8>,
+    }
+
+    impl Read for DuplexMem {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            self.rx.read(buf)
+        }
+    }
+
+    impl Write for DuplexMem {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.tx.extend_from_slice(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    fn server_text_frame(text: &str) -> Vec<u8> {
+        let payload = text.as_bytes();
+        let mut f = vec![0x81];
+        if payload.len() < 126 {
+            f.push(payload.len() as u8);
+        } else {
+            f.push(126);
+            f.extend_from_slice(&(payload.len() as u16).to_be_bytes());
+        }
+        f.extend_from_slice(payload);
+        f
+    }
+
+    #[test]
+    fn session_processor_handles_barge_in_blocking_tool_and_cancellation() {
+        let speaker = Arc::new(MockSpeaker::new());
+        let (out_tx, out_rx) = mpsc::channel();
+        let (ev_tx, ev_rx) = mpsc::channel();
+        let proc = LiveEventProcessor::new(Arc::clone(&speaker), out_tx, Some(ev_tx), true);
+
+        // 1. Audio arrives -> speaker plays; Interrupted -> speaker clears immediately.
+        proc.handle_event(ServerEvent::AudioChunk {
+            pcm16_le: vec![10, 20, 30, 40],
+            mime_type: "audio/pcm;rate=24000".to_string(),
+        });
+        assert_eq!(speaker.chunks.lock().unwrap().len(), 1);
+        proc.handle_event(ServerEvent::Interrupted);
+        assert_eq!(*speaker.clears.lock().unwrap(), 1);
+
+        // 2. Fast blocking tool (`screen` action=time) executes inline and sends toolResponse.
+        proc.handle_event(ServerEvent::ToolCall(vec![IncomingToolCall {
+            id: "call-time-1".to_string(),
+            name: "screen".to_string(),
+            args: json!({"action": "time"}),
+        }]));
+        let sent = out_rx.try_recv().expect("toolResponse frame");
+        let parsed: Value = serde_json::from_str(&sent).expect("valid json");
+        assert_eq!(parsed["toolResponse"]["functionResponses"][0]["id"], "call-time-1");
+        assert_eq!(
+            parsed["toolResponse"]["functionResponses"][0]["response"]["status"],
+            "ok"
+        );
+
+        // 3. Cancelled tool id is dropped before execution.
+        proc.handle_event(ServerEvent::ToolCallCancellation(vec![
+            "call-cancelled".to_string(),
+        ]));
+        proc.handle_event(ServerEvent::ToolCall(vec![IncomingToolCall {
+            id: "call-cancelled".to_string(),
+            name: "screen".to_string(),
+            args: json!({"action": "time"}),
+        }]));
+        assert!(out_rx.try_recv().is_err(), "cancelled call must not emit toolResponse");
+
+        // 4. Resumption handle + GoAway triggers reconnect signal (`true`).
+        proc.handle_event(ServerEvent::SessionResumptionUpdate {
+            handle: "resume-xyz".to_string(),
+            resumable: true,
+        });
+        assert_eq!(proc.latest_resume_handle().as_deref(), Some("resume-xyz"));
+        assert!(proc.handle_event(ServerEvent::GoAway {
+            time_left: Some("10s".to_string()),
+        }));
+
+        let events: Vec<LiveEvent> = ev_rx.try_iter().collect();
+        assert!(events.contains(&LiveEvent::Interrupted));
+        assert!(events.contains(&LiveEvent::ResumptionHandle("resume-xyz".to_string())));
+    }
+
+    #[test]
+    fn drive_transport_sends_setup_plays_audio_and_requests_reconnect_on_go_away() {
+        let audio_b64 = base64_from_bytes(&[1, 0, 2, 0]);
+        let mut wire = Vec::new();
+        wire.extend(server_text_frame(&json!({"setupComplete": {}}).to_string()));
+        wire.extend(server_text_frame(
+            &json!({
+                "serverContent": {
+                    "modelTurn": {
+                        "parts": [{"inlineData": {"mimeType": "audio/pcm;rate=24000", "data": audio_b64}}]
+                    }
+                }
+            })
+            .to_string(),
+        ));
+        wire.extend(server_text_frame(
+            &json!({"goAway": {"timeLeft": "5s"}}).to_string(),
+        ));
+
+        let mut ws = WsTransport::new(DuplexMem {
+            rx: Cursor::new(wire),
+            tx: Vec::new(),
+        });
+        let speaker = Arc::new(MockSpeaker::new());
+        let (out_tx, out_rx) = mpsc::channel();
+        let proc = LiveEventProcessor::new(Arc::clone(&speaker), out_tx, None, true);
+        let stop = AtomicBool::new(false);
+
+        let reconnect =
+            drive_transport(&mut ws, &LiveConfig::default(), &proc, &out_rx, &stop).expect("drive");
+        assert!(reconnect, "GoAway must request graceful reconnect");
+        assert_eq!(speaker.chunks.lock().unwrap().as_slice(), &[vec![1, 0, 2, 0]]);
+    }
+}

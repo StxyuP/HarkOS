@@ -163,6 +163,41 @@ pub fn dispatch(req: &Request) -> Response {
                 }),
             )
         }
+        "live.status" => Response::ok(req.id, crate::live::session::global_manager().status()),
+        "live.start" => {
+            let api_key = req
+                .params
+                .get("api_key")
+                .and_then(|v| v.as_str())
+                .map(str::to_string)
+                .or_else(|| std::env::var("GEMINI_API_KEY").ok())
+                .unwrap_or_default();
+            let mut cfg = crate::live::protocol::LiveConfig::default();
+            if let Some(m) = req
+                .params
+                .get("model")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+            {
+                cfg.model = m.to_string();
+            }
+            if let Some(v) = req
+                .params
+                .get("voice")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+            {
+                cfg.voice = v.to_string();
+            }
+            if let Some(s) = req.params.get("system_instruction").and_then(|v| v.as_str()) {
+                cfg.system_instruction = s.to_string();
+            }
+            match crate::live::session::global_manager().start(api_key, cfg) {
+                Ok(val) => Response::ok(req.id, val),
+                Err(err) => Response::err(req.id, err),
+            }
+        }
+        "live.stop" => Response::ok(req.id, crate::live::session::global_manager().stop()),
         other => Response::err(req.id, format!("unknown method: {other}")),
     }
 }
