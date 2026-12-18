@@ -262,6 +262,7 @@ pub struct LiveEventProcessor<S: SpeakerSink + 'static> {
     event_tx: Option<mpsc::Sender<LiveEvent>>,
     cancelled: Arc<Mutex<HashSet<String>>>,
     resume_handle: Arc<Mutex<Option<String>>>,
+    collector: Arc<super::continuity::CallTranscriptCollector>,
     non_blocking_enabled: bool,
 }
 
@@ -278,8 +279,13 @@ impl<S: SpeakerSink + 'static> LiveEventProcessor<S> {
             event_tx,
             cancelled: Arc::new(Mutex::new(HashSet::new())),
             resume_handle: Arc::new(Mutex::new(None)),
+            collector: Arc::new(super::continuity::CallTranscriptCollector::new("native-live")),
             non_blocking_enabled,
         }
+    }
+
+    pub fn collector(&self) -> Arc<super::continuity::CallTranscriptCollector> {
+        Arc::clone(&self.collector)
     }
 
     pub fn latest_resume_handle(&self) -> Option<String> {
@@ -310,18 +316,22 @@ impl<S: SpeakerSink + 'static> LiveEventProcessor<S> {
                 false
             }
             ServerEvent::InputTranscript(t) => {
+                self.collector.push_user_text(&t);
                 self.emit(LiveEvent::InputTranscript(t));
                 false
             }
             ServerEvent::OutputTranscript(t) => {
+                self.collector.push_model_text(&t);
                 self.emit(LiveEvent::OutputTranscript(t));
                 false
             }
             ServerEvent::ModelText(t) => {
+                self.collector.push_model_text(&t);
                 self.emit(LiveEvent::ModelText(t));
                 false
             }
             ServerEvent::TurnComplete => {
+                self.collector.complete_turn();
                 self.emit(LiveEvent::TurnComplete);
                 false
             }
@@ -357,6 +367,7 @@ impl<S: SpeakerSink + 'static> LiveEventProcessor<S> {
     }
 
     fn dispatch_tool_call(&self, call: IncomingToolCall) {
+        self.collector.note_tool(&call.name, &call.args);
         let use_async = self.non_blocking_enabled && is_non_blocking_tool(&call.name);
         self.emit(LiveEvent::ToolStarted {
             id: call.id.clone(),
@@ -572,9 +583,19 @@ pub fn start_live_session_with_keys(
 
     if cfg.active_window.is_none() {
         if let Ok(win) = win32_native::active_window() {
-            if !win.title.is_empty() {
+            if !win.title.is_empty() && !win.title.to_lowercase().contains("harkos") {
                 cfg.active_window = Some(win.title);
             }
+        }
+    }
+
+    // Inject compact Call Continuity from the last 3 calls into system_instruction.
+    let continuity_ctx = super::continuity::build_default_call_context(3, "native-live");
+    if !continuity_ctx.is_empty() {
+        if cfg.system_instruction.trim().is_empty() {
+            cfg.system_instruction = continuity_ctx;
+        } else {
+            cfg.system_instruction = format!("{}\n\n{}", cfg.system_instruction.trim(), continuity_ctx);
         }
     }
 
@@ -589,6 +610,11 @@ pub fn start_live_session_with_keys(
         cfg.enable_non_blocking,
     );
     let resume_slot = Arc::clone(&processor.resume_handle);
+    let collector_mic = processor.collector();
+    let collector_ws = processor.collector();
+    if let Some(ref w) = cfg.active_window {
+        collector_mic.note_window(w);
+    }
 
     // Forward mic chunks + periodic ambient active-window changes into `out_tx`.
     let stop_mic = Arc::clone(&stop);
@@ -614,8 +640,12 @@ pub fn start_live_session_with_keys(
                 if last_win_check.elapsed() >= Duration::from_millis(1500) {
                     last_win_check = Instant::now();
                     if let Ok(win) = win32_native::active_window() {
-                        if !win.title.is_empty() && win.title != last_win {
+                        if !win.title.is_empty()
+                            && !win.title.to_lowercase().contains("harkos")
+                            && win.title != last_win
+                        {
                             last_win = win.title.clone();
+                            collector_mic.note_window(&last_win);
                             let ctx = build_ambient_context_message(&last_win);
                             let _ = out_tx_mic.send(ctx.to_string());
                         }
@@ -682,6 +712,7 @@ pub fn start_live_session_with_keys(
                     }
                 }
             }
+            let _ = collector_ws.finish_and_record();
             stop_c.store(true, Ordering::Relaxed);
         })
         .map_err(|e| format!("spawn live-ws thread: {e}"))?;
