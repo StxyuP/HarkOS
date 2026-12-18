@@ -801,7 +801,10 @@
       if (currentCard === 'feed' && (d.kind === 'receipt' || d.kind === 'tool_done')) renderFeed();
     });
 
-    // Sync initial Live state on boot
+    // Draw the Orb immediately on boot (never block rendering on async IPC)
+    ensureLoop();
+
+    // Sync initial Live state asynchronously in the background
     (async () => {
       const st = await callInvoke('live_status');
       if (st.ok && st.data?.active) {
@@ -809,7 +812,6 @@
         setMood('listening');
         updateActiveBtn('live');
       }
-      ensureLoop();
     })();
   </script>
 </body>
