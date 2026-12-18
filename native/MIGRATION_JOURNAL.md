@@ -339,3 +339,20 @@ with `#[repr(C, packed(1))]` layouts verified against `windows-sys` (`WAVEFORMAT
 - `audio_io::record_pcm16` (16 kHz mono PCM16 mic capture via `waveIn*` + RAII `WaveInGuard`)
   and `audio_io::play_pcm16` (24 kHz mono PCM16 speaker playback via `waveOut*` + RAII
   `WaveOutGuard`), plus pure-Rust `encode_wav_pcm16` RIFF/WAVE encoder.
+
+## Native Gemini Live protocol + TLS WebSocket (`live/`, 2026-12-18)
+
+Added zero-new-crate Gemini Live (`BidiGenerateContent`) protocol and RFC6455 TLS WebSocket
+transport under `native/hark-core/src/live/`:
+
+- `live/protocol.rs`: `build_setup_message` pulls all 13 tools from `tools::catalog()` +
+  `tools::policy_text()`, tags slow tools (`ask_web`, `browser`, `shell`, `look`, `read_aloud`,
+  `set_timer`, `act`) with `behavior: "NON_BLOCKING"`, enables `contextWindowCompression` and
+  `sessionResumption`; includes `build_audio_chunk_message`, `build_image_frame_message`,
+  `build_ambient_context_message` (`turnComplete: false`), `shape_tool_output_for_voice`
+  (strips binary blobs, redacts secrets via `policy.rs`, caps long text), `build_tool_response_message`
+  (`INTERRUPT` / `WHEN_IDLE` / `SILENT`), and `parse_server_message` (`AudioChunk`, `Interrupted`,
+  `ToolCall`, `ToolCallCancellation`, `SessionResumptionUpdate`, `GoAway`).
+- `live/ws.rs`: self-contained RFC6455 TLS WebSocket client over `native-tls` (already in
+  `Cargo.lock`) with FIPS 180-4 SHA-1 `Sec-WebSocket-Accept` verification, fragment reassembly,
+  and automatic Pong replies.
