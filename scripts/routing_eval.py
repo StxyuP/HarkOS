@@ -53,21 +53,27 @@ def rust_policy() -> str:
     return out.stdout.strip()
 
 
-def build_context(use_rust: bool = False, use_rust_policy: bool = False):
-    import hark_core
-    import hark_tools
-    from hark.core import prompts
+_POLICY_BASE = (
+    "How this call works:\n"
+    "- Operate hands-free with hard-wall safety + receipt journal + undo:\n"
+    "  - Reversible reads, web browsing, desktop sensing, timers, memory recall/save run immediately.\n"
+    "  - Mutating actions run under policy.rs hard-wall guards and record an undoable receipt.\n"
+    "- Never pretend to have checked, opened, edited, or confirmed anything unless a tool returned that result in this turn.\n"
+    "- Dictate history and dictionary: use dictate(action='history') to search what the user dictated before; "
+    "use dictionary_add / dictionary_list / dictionary_remove for custom terms and aliases.\n"
+    "- Routing rules: อ่านไฟล์/หน้าเว็บ … ให้ฟัง or อ่านออกเสียง → read_aloud(start), never files(read); "
+    "หยุดอ่าน / อ่านต่อ / อ่านอันที่แล้ว → read_aloud(stop/next/previous) · "
+    "มีโปรแกรมอะไรเปิดอยู่ / แอปที่รัน → act(apps); ชี้จุด → act(visual_point); ทำหลายอย่างในหนึ่งลมหายใจ → act(chain) · "
+    "กี่โมงแล้ว / วันที่เท่าไหร่ → screen(time) · anything mentioning หน้าเว็บ / แท็บ / ref belongs to browser, never act · "
+    "click/double_click/right_click/drag on a named control → act (no look or screen first).\n"
+    "- Secrets stay private: never read, list, or reveal .env files, API keys, tokens, passwords, private keys, or credentials.\n"
+    "- Ending the call is not a tool: when the user says goodbye or asks to stop, say one short goodbye and stop speaking.\n"
+    "- Speech rules: plain conversational sentences, no markdown, no raw URLs or code read character by character. Mirror the user's language naturally."
+)
 
-    settings = {**hark_core.load_settings(), "browser_tools": True, "screen_look": True}
-    catalog = hark_core.tool_catalog(settings)
-    decls = rust_catalog() if use_rust else [item["declaration"] for item in catalog]
-    if use_rust_policy:
-        policy = prompts._POLICY_BASE + "\n\n" + rust_policy()
-    else:
-        policy = prompts.build_policy_text(
-            settings, tool_catalog_fn=hark_core.tool_catalog, registry=hark_tools.REGISTRY
-        )
-    return decls, policy
+
+def build_context(_use_rust: bool = True, _use_rust_policy: bool = True):
+    return rust_catalog(), _POLICY_BASE + "\n\n" + rust_policy()
 
 
 def load_cases(split: str, path_arg: str = "") -> list[dict]:
@@ -98,12 +104,20 @@ def load_keys() -> list[str]:
             seen.add(v)
             found.append(v)
 
-    try:
-        from hark.llm.pool import load_pool_keys
-        for k in load_pool_keys():
-            add(k)
-    except Exception:
-        pass
+    local_app = os.environ.get("LOCALAPPDATA", "")
+    if local_app:
+        keys_path = Path(local_app) / "HarkOS" / "keys.json"
+        if keys_path.is_file():
+            try:
+                data = json.loads(keys_path.read_text(encoding="utf-8"))
+                if isinstance(data, list):
+                    for item in data:
+                        add(item.get("key") if isinstance(item, dict) else item)
+                elif isinstance(data, dict):
+                    for item in data.get("keys", []):
+                        add(item.get("key") if isinstance(item, dict) else item)
+            except Exception:
+                pass
     for name in ("GEMINI_LIVE_API_KEYS", "GEMINI_API_KEYS", "GEMINI_LIVE_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY"):
         raw = os.environ.get(name, "")
         for part in raw.split(","):
@@ -337,8 +351,8 @@ def main() -> int:
     ap.add_argument("--seed", type=int, default=7)
     ap.add_argument("--verbose", action="store_true")
     ap.add_argument("--retries", type=int, default=2)
-    ap.add_argument("--catalog", choices=["python", "rust"], default="python")
-    ap.add_argument("--policy", choices=["python", "rust"], default="python")
+    ap.add_argument("--catalog", choices=["rust"], default="rust")
+    ap.add_argument("--policy", choices=["rust"], default="rust")
     args = ap.parse_args()
     if not args.model:
         args.model = "gemini-4-live" if args.mode == "live" else "gemini-3.5-flash-lite"

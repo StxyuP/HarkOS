@@ -362,3 +362,11 @@ transport under `native/hark-core/src/live/`:
   `NON_BLOCKING` tool runner via `tools::dispatch` + `receipt::record`, `ToolCallCancellation`
   abort, native `look` JPEG injection, 1.5s ambient active-window tracker, `GoAway` auto-reconnect
   using `resume_handle`), exposed via `live.status` / `live.start` / `live.stop` RPCs in `pipe.rs`.
+
+## Python backend retired (2026-12-18)
+
+Permanently removed the entire legacy Python backend (`hark/`, 12 root `hark_*.py` modules,
+`tests/test_*.py`, `tests/conftest.py`, `pytest.ini`, `requirements-*.txt`, Python/Rust parity
+scaffolding scripts, and stale git worktrees `hark-native` and `hark-p2secrets`). Rewired
+`scripts/routing_eval.py` to run purely against `hark-core` (`--emit-catalog` / `--emit-policy`)
+with zero Python backend imports. HarkOS is now 100% native Rust (`desktop/` Tauri + `native/hark-core/`).
