@@ -20,6 +20,7 @@ pub mod settings;
 pub mod speech;
 pub mod text;
 pub mod theme;
+pub mod win32_native;
 
 /// Resolves the `native/contracts` directory that holds the executed-truth fixtures.
 pub fn contracts_dir() -> std::path::PathBuf {

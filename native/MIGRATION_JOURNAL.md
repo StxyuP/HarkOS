@@ -313,3 +313,16 @@ Consolidated the four scattered security guards (`files.rs` secret path blocklis
 Remaining after Phase 4: production cutover (`desktop/src-tauri/src/lib.rs` still spawns
 `hark-engine.exe`; Python `hark/tools/registry.py` and `hark/core/approvals.py` remain until
 native audio/Gemini loop replaces the Python backend).
+
+## Native Win32 fast-path (`win32_native.rs`, 2026-12-18)
+
+Replaced three PowerShell `Add-Type` spawns in `tools/screen.rs` (`WINDOW_PS`, `LIST_WINDOWS_PS`,
+`CLIPBOARD_PS`) with zero-dependency in-process Win32 FFI (`native/hark-core/src/win32_native.rs`,
+`user32.dll` + `kernel32.dll`):
+
+- `win32_native::active_window`, `win32_native::list_windows`, `win32_native::clipboard_read_text`
+  with RAII `ClipboardGuard`/`GlobalLockGuard` and bounded `GlobalSize` UTF-16LE decoding.
+  Sub-millisecond execution (`0.00s` across all 3 live tests vs ~300–600 ms/call via PowerShell).
+- Consolidated `screen.rs` duplicate `SECRET_CLIP_PATTERN` into `crate::policy::contains_secret_value`.
+- Fixed real divisor bug in `screen.rs::memory_and_disk()` (`1024^4` TB → `1024^3` GB), restoring
+  accurate `ram_total_gb` / `disk_total_gb` values.

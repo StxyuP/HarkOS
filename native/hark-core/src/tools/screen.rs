@@ -13,13 +13,11 @@
 
 use super::Tool;
 use super::ps_bridge;
-use fancy_regex::Regex;
 use serde_json::{json, Value};
 use std::io::Read;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::OnceLock;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub struct Screen;
@@ -426,112 +424,8 @@ fn ps_file(script_body: &str, payload: &Value, timeout: f64) -> Value {
 }
 
 // ---------------------------------------------------------------------------
-// PowerShell scripts
+// PowerShell scripts (UI Automation only; window/list_windows/clipboard use win32_native)
 // ---------------------------------------------------------------------------
-
-/// Active foreground window `{hwnd, title, rect}` (vision.get_active_window_info).
-const WINDOW_PS: &str = r#"
-param([string]$ArgFile)
-Add-Type @"
-using System;
-using System.Runtime.InteropServices;
-using System.Text;
-public static class HarkWinInfo {
-  [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
-  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
-  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowTextLengthW(IntPtr hWnd);
-  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowTextW(IntPtr hWnd, StringBuilder sb, int max);
-  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT r);
-  [DllImport("user32.dll")] public static extern int GetSystemMetrics(int n);
-  public static string[] Active() {
-    IntPtr hwnd = GetForegroundWindow();
-    if (hwnd == IntPtr.Zero) {
-      int sw = GetSystemMetrics(0); if (sw <= 0) sw = 1920;
-      int sh = GetSystemMetrics(1); if (sh <= 0) sh = 1080;
-      return new string[] { "0", "", "0", "0", sw.ToString(), sh.ToString() };
-    }
-    int n = GetWindowTextLengthW(hwnd);
-    var sb = new StringBuilder(n + 1);
-    if (n > 0) GetWindowTextW(hwnd, sb, n + 1);
-    RECT r;
-    GetWindowRect(hwnd, out r);
-    return new string[] { hwnd.ToInt64().ToString(), sb.ToString().Trim(), r.Left.ToString(), r.Top.ToString(), r.Right.ToString(), r.Bottom.ToString() };
-  }
-}
-"@
-$r = [HarkWinInfo]::Active()
-@{ hwnd = [long]$r[0]; title = $r[1]; rect = @([int]$r[2], [int]$r[3], [int]$r[4], [int]$r[5]) } | ConvertTo-Json -Compress
-"#;
-
-/// Visible top-level windows (desktop.list_windows), fields `hwnd,title,pid,rect`.
-const LIST_WINDOWS_PS: &str = r#"
-param([string]$ArgFile)
-$cfg = Get-Content -Raw -Encoding UTF8 $ArgFile | ConvertFrom-Json
-$includeEmpty = [bool]$cfg.include_empty
-Add-Type @"
-using System;
-using System.Collections.Generic;
-using System.Runtime.InteropServices;
-using System.Text;
-public static class HarkWinList {
-  public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
-  [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
-  [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc cb, IntPtr lParam);
-  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
-  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowTextLengthW(IntPtr hWnd);
-  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowTextW(IntPtr hWnd, StringBuilder sb, int max);
-  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT r);
-  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
-  public static List<string> List(bool includeEmpty) {
-    var rows = new List<string>();
-    EnumWindows(delegate(IntPtr hWnd, IntPtr lParam) {
-      if (!IsWindowVisible(hWnd)) return true;
-      int n = GetWindowTextLengthW(hWnd);
-      if (n <= 0 && !includeEmpty) return true;
-      var sb = new StringBuilder(n + 1);
-      if (n > 0) GetWindowTextW(hWnd, sb, n + 1);
-      string title = sb.ToString().Trim();
-      if (title.Length == 0 && !includeEmpty) return true;
-      RECT r;
-      GetWindowRect(hWnd, out r);
-      uint pid;
-      GetWindowThreadProcessId(hWnd, out pid);
-      rows.Add(hWnd.ToInt64().ToString() + "\t" + pid.ToString() + "\t" + r.Left.ToString() + "\t" + r.Top.ToString() + "\t" + r.Right.ToString() + "\t" + r.Bottom.ToString() + "\t" + title);
-      return true;
-    }, IntPtr.Zero);
-    return rows;
-  }
-}
-"@
-$rows = [HarkWinList]::List($includeEmpty)
-$out = New-Object System.Collections.Generic.List[object]
-foreach ($line in $rows) {
-  $parts = $line -split "`t", 7
-  $out.Add([pscustomobject]@{ hwnd = [long]$parts[0]; title = $parts[6]; pid = [int]$parts[1]; rect = @([int]$parts[2], [int]$parts[3], [int]$parts[4], [int]$parts[5]) })
-}
-@{ windows = @($out.ToArray()); count = $out.Count } | ConvertTo-Json -Compress -Depth 4
-"#;
-
-/// Clipboard plain text via System.Windows.Forms (Windows PowerShell 5.1 is STA);
-/// retries a busy clipboard four times with 20 ms gaps, like desktop_local._get_clipboard_text.
-const CLIPBOARD_PS: &str = r#"
-param([string]$ArgFile)
-Add-Type -AssemblyName System.Windows.Forms
-$ok = $false
-$text = ""
-for ($i = 0; $i -lt 4; $i++) {
-  try {
-    $text = [System.Windows.Forms.Clipboard]::GetText()
-    if ($null -eq $text) { $text = "" }
-    $ok = $true
-    break
-  } catch {
-    if ($i -lt 3) { Start-Sleep -Milliseconds 20 }
-  }
-}
-if (-not $ok) { @{ error = 'Clipboard is busy.' } | ConvertTo-Json -Compress; exit 0 }
-@{ text = $text } | ConvertTo-Json -Compress
-"#;
 
 /// Verbatim copy of hark/tools/desktop_input.py `_UI_TREE_PS`: visible, non-password
 /// elements of the focused window via Windows UI Automation.
@@ -572,18 +466,11 @@ ConvertTo-Json -Compress -InputObject @($out | ForEach-Object { $_ }) -Depth 3
 "#;
 
 // ---------------------------------------------------------------------------
-// secret clipboard guard (win_system._SECRET_CLIP_RE)
+// secret clipboard guard (delegated to policy.rs)
 // ---------------------------------------------------------------------------
 
-const SECRET_CLIP_PATTERN: &str = r"(?i)(?:sk-[A-Za-z0-9]{16,}|AIza[0-9A-Za-z\-_]{25,}|gh[pousr]_[A-Za-z0-9]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|xox[baprs]-[A-Za-z0-9\-]{12,}|\b(?:api_key|password|secret_key)\s*[=:]\s*\S+)";
-
-fn secret_clip_re() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(SECRET_CLIP_PATTERN).expect("secret clipboard pattern compiles"))
-}
-
 fn is_secret_text(text: &str) -> bool {
-    secret_clip_re().is_match(text).unwrap_or(false)
+    crate::policy::contains_secret_value(text)
 }
 
 // ---------------------------------------------------------------------------
@@ -609,6 +496,7 @@ fn normalize_rect(val: Option<&Value>) -> Vec<i64> {
     rect
 }
 
+#[cfg(test)]
 fn normalize_window(row: &Value) -> Value {
     let hwnd = row.get("hwnd").and_then(|v| v.as_i64()).unwrap_or(0);
     let title = row
@@ -622,6 +510,7 @@ fn normalize_window(row: &Value) -> Value {
 }
 
 /// Accept the array PowerShell emits, a lone object (single-element unwrap), or nothing.
+#[cfg(test)]
 fn normalize_windows(val: Option<&Value>) -> Vec<Value> {
     match val {
         Some(Value::Array(items)) => items.iter().map(normalize_window).collect(),
@@ -631,7 +520,14 @@ fn normalize_windows(val: Option<&Value>) -> Vec<Value> {
 }
 
 fn active_window_info() -> Value {
-    ps_file(WINDOW_PS, &json!({}), 15.0)
+    match crate::win32_native::active_window() {
+        Ok(info) => json!({
+            "hwnd": info.hwnd,
+            "title": info.title,
+            "rect": info.rect,
+        }),
+        Err(err) => json!({"error": err}),
+    }
 }
 
 fn active_window_title() -> String {
@@ -669,13 +565,17 @@ fn window_result() -> Value {
 }
 
 fn list_windows_result(include_empty: bool) -> Value {
-    let raw = ps_file(LIST_WINDOWS_PS, &json!({"include_empty": include_empty}), 15.0);
-    if let Some(err) = raw.get("error") {
-        return json!({"error": err});
+    match crate::win32_native::list_windows(include_empty) {
+        Ok(rows) => {
+            let windows: Vec<Value> = rows
+                .into_iter()
+                .map(|w| json!({"hwnd": w.hwnd, "title": w.title, "pid": w.pid, "rect": w.rect}))
+                .collect();
+            let count = windows.len();
+            json!({"status": "ok", "windows": windows, "count": count})
+        }
+        Err(err) => json!({"error": err}),
     }
-    let windows = normalize_windows(raw.get("windows"));
-    let count = windows.len();
-    json!({"status": "ok", "windows": windows, "count": count})
 }
 
 /// Python `_clean_tree`: visible, non-secret elements, one per role+name.
@@ -726,15 +626,10 @@ fn ui_result(limit: Option<i64>) -> Value {
     json!({"status": "ok", "window": window, "elements": clean, "count": count})
 }
 
-/// Raw clipboard text via the shared PowerShell bridge. `Err` carries the failure
+/// Raw clipboard text via in-process Win32 FFI. `Err` carries the failure
 /// message without the `Could not read clipboard:` prefix.
 pub(crate) fn clipboard_read_raw() -> Result<String, String> {
-    let raw = ps_file(CLIPBOARD_PS, &json!({}), 10.0);
-    if let Some(err) = raw.get("error") {
-        let msg = err.as_str().map(|s| s.to_string()).unwrap_or_else(|| err.to_string());
-        return Err(msg);
-    }
-    Ok(raw.get("text").and_then(|v| v.as_str()).unwrap_or("").to_string())
+    crate::win32_native::clipboard_read_text()
 }
 
 /// `clipboard`: read plain text, refuse secrets, cap at 4000 chars (desktop_local.read_clipboard).
@@ -964,7 +859,7 @@ fn system_result(limit: i64) -> Value {
 #[cfg(windows)]
 fn memory_and_disk() -> Vec<(&'static str, f64)> {
     let mut out: Vec<(&'static str, f64)> = Vec::new();
-    let gb = 1024.0f64 * 1024.0 * 1024.0 * 1024.0;
+    let gb = 1024.0f64 * 1024.0 * 1024.0;
     if let Some(ms) = win_sys::memory_status() {
         let total = round_to(ms.total_phys as f64 / gb, 2);
         let free = round_to(ms.avail_phys as f64 / gb, 2);
@@ -1261,6 +1156,7 @@ mod win_sys {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fancy_regex::Regex;
 
     /// Scratch dir under the crate's target dir: this host's system temp dir refuses
     /// directory creation from the cargo test binary.
@@ -1336,7 +1232,7 @@ mod tests {
         assert!(plain.starts_with("[Console]::OutputEncoding"), "{plain}");
         assert!(plain.ends_with("Get-Date\n"), "{plain}");
         // every shipped script keeps param() as the first statement
-        for script in [WINDOW_PS, LIST_WINDOWS_PS, CLIPBOARD_PS, UI_TREE_PS] {
+        for script in [UI_TREE_PS] {
             let prepped = ps_bridge::with_utf8_preamble(script);
             let first = prepped.trim_start().lines().next().unwrap_or("");
             assert!(first.starts_with("param("), "{first}");
