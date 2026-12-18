@@ -226,3 +226,31 @@ the target is a local native app, and no build script referenced it.
 - `ask_web` query-only mode is now ported too (DuckDuckGo-lite snippets, snippet
   answer + sources); live smoke test currently gets a DDG challenge page (HTTP 202)
   and returns the documented `Web lookup failed: no results` payload.
+
+## Final tool handler pass (2026-12-18)
+
+Every enum action of all 13 tools now has a Rust handler; no action returns
+`handler not ported yet` (the trait default stays as an honest guard for future tools).
+
+- `act`: added `vision_grounding` module (Gemini bbox → screen point/rect, key pool,
+  model ladder, `ureq` + native-tls), `visual_click`/`visual_point`, window workspaces
+  (`save_workspace`/`load_workspace`/`list_workspaces` persisted to `workspaces.json`),
+  and system `clip_history`, `network`, `empty_trash`, `capture`, `brief`,
+  `screenshot_save` (capture PNG → JPEG q75 in `~/Pictures/HarkOS`), `listen_audio`
+  (ffmpeg dshow fallback + Gemini audio summary, duration clamp 1..60s),
+  `transform_selection` (clipboard-preserving, secret-refusing, tone presets) and
+  `region_ocr` (CopyFromScreen JPEG q85 + Gemini vision OCR, copies non-secret text).
+- `screen`: exported clipboard raw read/record helpers so `copy` now fills the persisted
+  clip-history ring buffer (`history_saved` is real); `home_dir`/`local_stamp`/
+  `recent_downloads` are shared with `act`.
+- `pipe.rs`: added `tool.call` (`params.name`, optional `params.args`) routed to
+  `hark_core::tools::dispatch`; Tauri `core_call("tool.call", …)` is tested in-process.
+  Production Python callers are still **not switched** — no Python was deleted.
+- Live artifacts: `screenshot_save_live_writes_a_real_jpeg_to_a_scratch_dir` and
+  `region_capture_live_returns_jpeg_bytes` pass under `--ignored`; PowerShell parse
+  gate covers 22 scripts.
+
+Gates: `cargo test` → 328 passed, 18 ignored, 0 failed; `cargo test --lib` in
+`desktop/src-tauri` → 3/3; `python scripts/handler_parity.py` → 29/29;
+`python scripts/rust_catalog_parity.py` → 13/13; `python -m pytest tests/ -q` →
+510 passed, 110 skipped.

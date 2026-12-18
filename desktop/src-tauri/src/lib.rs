@@ -409,7 +409,20 @@ mod tests {
 
     #[test]
     fn unknown_core_method_is_an_error_not_a_default() {
-        let err = core_call("tool.call".to_string(), Some(serde_json::json!({}))).unwrap_err();
+        let err = core_call("does.not.exist".to_string(), Some(serde_json::json!({}))).unwrap_err();
         assert!(err.contains("unknown method"), "unexpected error: {err}");
+    }
+
+    #[test]
+    fn tool_call_reaches_rust_tools_in_process() {
+        let out = core_call(
+            "tool.call".to_string(),
+            Some(serde_json::json!({
+                "name": "self_inspect",
+                "args": { "action": "status" }
+            })),
+        )
+        .expect("tool.call");
+        assert_eq!(out["status"], serde_json::json!("ok"));
     }
 }

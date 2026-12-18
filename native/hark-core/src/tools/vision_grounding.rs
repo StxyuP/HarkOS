@@ -1,0 +1,520 @@
+//! Universal visual grounding — Gemini bbox → screen coordinates.
+//!
+//! Port of `hark/tools/visual_grounding.py`: capture a window, ask Gemini for the
+//! normalized `[ymin, xmin, ymax, xmax]` box (0..1000) of a described UI target,
+//! and convert it to absolute screen pixels. The handler stays here; the click and
+//! type primitives live in `act`.
+//!
+//! Keys come from the same place the Python build reads: `HARK_KEYS_PATH`, else
+//! the resolved user profile's `keys.json`, else the legacy
+//! `~/.config/gemini-api/keys.json`; `GEMINI_API_KEY` / `GOOGLE_API_KEY` are a
+//! last-resort fallback. A missing key is reported, never guessed.
+
+use fancy_regex::Regex;
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+const API_ROOT: &str = "https://generativelanguage.googleapis.com";
+const MODEL_LADDER: [&str; 2] = ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"];
+
+const BBOX_PROMPT: &str = "Locate the UI element described as: '{target}'.\n\
+Return ONLY a JSON object with keys: \
+{{\"found\": true, \"box_2d\": [ymin, xmin, ymax, xmax], \"label\": \"short label\"}} \
+where coordinates are integers normalized to 0..1000 relative to the image.\n\
+If the element is not visible in the image, return {{\"found\": false, \"reason\": \"not visible\"}}.";
+
+fn py_truthy(v: Option<&Value>) -> bool {
+    match v {
+        None | Some(Value::Null) => false,
+        Some(Value::Bool(b)) => *b,
+        Some(Value::Number(n)) => n.as_f64().map(|f| f != 0.0).unwrap_or(false),
+        Some(Value::String(s)) => !s.is_empty(),
+        Some(Value::Array(a)) => !a.is_empty(),
+        Some(Value::Object(o)) => !o.is_empty(),
+    }
+}
+
+fn py_round_i64(f: f64) -> i64 {
+    f.round_ties_even() as i64
+}
+
+fn cap_chars(s: &str, max: usize) -> String {
+    s.chars().take(max).collect()
+}
+
+/// Extract `{found, box_2d, label, reason}` from a Gemini JSON/markdown response.
+pub fn parse_bbox_response(text: &str) -> Option<Value> {
+    let raw = text.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    let fenced = Regex::new(r"(?s)```(?:json)?\s*(\{.*?\})\s*```")
+        .expect("bbox fence regex")
+        .captures(raw)
+        .ok()
+        .flatten()
+        .and_then(|c| c.get(1).map(|m| m.as_str().to_string()));
+    let mut candidate = fenced.unwrap_or_else(|| raw.to_string());
+    if !candidate.starts_with('{') {
+        let found = Regex::new(r"(?s)\{.*\}")
+            .expect("bbox object regex")
+            .find(&candidate)
+            .ok()
+            .flatten()
+            .map(|m| m.as_str().to_string());
+        candidate = found?;
+    }
+    let data: Value = serde_json::from_str(&candidate).ok()?;
+    if !data.is_object() {
+        return None;
+    }
+    if !py_truthy(data.get("found")) {
+        let reason = data
+            .get("reason")
+            .filter(|v| py_truthy(Some(v)))
+            .map(|v| match v {
+                Value::String(s) => s.clone(),
+                other => other.to_string(),
+            })
+            .unwrap_or_else(|| "target not visible".to_string());
+        return Some(json!({"found": false, "reason": reason}));
+    }
+    let box_2d = data.get("box_2d")?.as_array()?;
+    if box_2d.len() != 4 {
+        return None;
+    }
+    let mut nums = [0i64; 4];
+    for (i, v) in box_2d.iter().enumerate() {
+        let f = match v {
+            Value::Number(n) => n.as_f64()?,
+            Value::String(s) => s.trim().parse::<f64>().ok()?,
+            _ => return None,
+        };
+        nums[i] = py_round_i64(f).clamp(0, 1000);
+    }
+    let (mut ymin, mut xmin, mut ymax, mut xmax) = (nums[0], nums[1], nums[2], nums[3]);
+    if ymax < ymin {
+        std::mem::swap(&mut ymin, &mut ymax);
+    }
+    if xmax < xmin {
+        std::mem::swap(&mut xmin, &mut xmax);
+    }
+    let label = data
+        .get("label")
+        .filter(|v| py_truthy(Some(v)))
+        .map(|v| match v {
+            Value::String(s) => s.clone(),
+            other => other.to_string(),
+        })
+        .unwrap_or_default();
+    Some(json!({
+        "found": true,
+        "box_2d": [ymin, xmin, ymax, xmax],
+        "label": cap_chars(&label, 80),
+    }))
+}
+
+fn int4(rect: &[i64]) -> [i64; 4] {
+    [rect[0], rect[1], rect[2], rect[3]]
+}
+
+/// Normalized `[ymin, xmin, ymax, xmax]` + window rect → pixel `{x, y, w, h, cx, cy}`.
+pub fn bbox_to_screen_rect(box_2d: &[i64], rect: &[i64]) -> Value {
+    let [ymin, xmin, ymax, xmax] = int4(box_2d);
+    let [left, top, right, bottom] = int4(rect);
+    let win_w = (right - left).max(1) as f64;
+    let win_h = (bottom - top).max(1) as f64;
+    let x = py_round_i64(left as f64 + (xmin as f64 / 1000.0) * win_w);
+    let y = py_round_i64(top as f64 + (ymin as f64 / 1000.0) * win_h);
+    let w = 16.max(py_round_i64(((xmax - xmin) as f64 / 1000.0) * win_w));
+    let h = 16.max(py_round_i64(((ymax - ymin) as f64 / 1000.0) * win_h));
+    json!({"x": x, "y": y, "w": w, "h": h, "cx": x + w / 2, "cy": y + h / 2})
+}
+
+/// Normalized box center + window rect → absolute `(x, y)`.
+pub fn bbox_to_screen_point(box_2d: &[i64], rect: &[i64]) -> (i64, i64) {
+    let [ymin, xmin, ymax, xmax] = int4(box_2d);
+    let [left, top, right, bottom] = int4(rect);
+    let width = (right - left).max(1) as f64;
+    let height = (bottom - top).max(1) as f64;
+    let x = py_round_i64(left as f64 + ((xmin + xmax) as f64 / 2000.0) * width);
+    let y = py_round_i64(top as f64 + ((ymin + ymax) as f64 / 2000.0) * height);
+    (x, y)
+}
+
+// ---------------------------------------------------------------------------
+// key pool resolution (hark/core/paths.py + hark/llm/pool.load_pool_keys)
+// ---------------------------------------------------------------------------
+
+fn home_dir() -> PathBuf {
+    std::env::var_os("USERPROFILE")
+        .or_else(|| std::env::var_os("HOME"))
+        .map(PathBuf::from)
+        .unwrap_or_default()
+}
+
+fn env_nonempty(name: &str) -> Option<String> {
+    std::env::var(name)
+        .ok()
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
+}
+
+fn legacy_profile_exists(root: &Path) -> bool {
+    const MARKERS: [&str; 10] = [
+        "config.json",
+        "keys.json",
+        "sessions.jsonl",
+        "dictionary.json",
+        "vectors.sqlite",
+        "profile.yaml",
+        "timers.json",
+        "evolution",
+        "snapshots",
+        "hark",
+    ];
+    root.is_dir() && MARKERS.iter().any(|m| root.join(m).exists())
+}
+
+pub(crate) fn user_root() -> PathBuf {
+    if let Some(home) = env_nonempty("HARK_HOME") {
+        return PathBuf::from(home);
+    }
+    let home = home_dir();
+    let legacy = home.join(".hark");
+    if legacy_profile_exists(&legacy) {
+        return legacy;
+    }
+    if cfg!(windows) {
+        let base = env_nonempty("LOCALAPPDATA")
+            .or_else(|| env_nonempty("APPDATA"))
+            .map(PathBuf::from)
+            .unwrap_or_else(|| home.join("AppData").join("Local"));
+        base.join("Hark")
+    } else if cfg!(target_os = "macos") {
+        home.join("Library").join("Application Support").join("Hark")
+    } else {
+        env_nonempty("XDG_DATA_HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| home.join(".local").join("share"))
+            .join("hark")
+    }
+}
+
+fn api_keys_path() -> PathBuf {
+    if let Some(path) = env_nonempty("HARK_KEYS_PATH") {
+        return PathBuf::from(path);
+    }
+    let preferred = user_root().join("keys.json");
+    let legacy = home_dir().join(".config").join("gemini-api").join("keys.json");
+    if !preferred.is_file() && legacy.is_file() {
+        return legacy;
+    }
+    preferred
+}
+
+/// Unique non-empty keys from `keys.json`, then env fallbacks.
+pub fn load_api_keys() -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut push = |raw: &str| {
+        let v = raw.trim();
+        if !v.is_empty() && !out.iter().any(|k| k == v) {
+            out.push(v.to_string());
+        }
+    };
+    if let Ok(text) = std::fs::read_to_string(api_keys_path()) {
+        if let Ok(data) = serde_json::from_str::<Value>(&text) {
+            let items = match &data {
+                Value::Object(obj) => obj.get("keys").cloned().unwrap_or(Value::Null),
+                Value::Array(_) => data.clone(),
+                _ => Value::Null,
+            };
+            if let Value::Array(list) = items {
+                for item in list {
+                    match item {
+                        Value::String(s) => push(&s),
+                        Value::Object(obj) => {
+                            let s = obj
+                                .get("key")
+                                .or_else(|| obj.get("api_key"))
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("");
+                            push(s);
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+    for name in ["GEMINI_API_KEY", "GOOGLE_API_KEY"] {
+        if let Some(key) = env_nonempty(name) {
+            push(&key);
+        }
+    }
+    out
+}
+
+// ---------------------------------------------------------------------------
+// Gemini call
+// ---------------------------------------------------------------------------
+
+fn extract_text(resp: &Value) -> String {
+    let parts = resp
+        .get("candidates")
+        .and_then(|v| v.get(0))
+        .and_then(|v| v.get("content"))
+        .and_then(|v| v.get("parts"))
+        .and_then(|v| v.as_array());
+    let Some(parts) = parts else {
+        return String::new();
+    };
+    parts
+        .iter()
+        .filter_map(|p| p.get("text").and_then(|t| t.as_str()))
+        .map(|t| t.trim())
+        .filter(|t| !t.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn redact(text: &str) -> String {
+    Regex::new(r"AIza[0-9A-Za-z_\-]{10,}")
+        .expect("key redaction regex")
+        .replace_all(text, "[redacted]")
+        .into_owned()
+}
+
+fn post_gemini(url: &str, key: &str, payload: &Value, timeout_s: u64) -> Result<Value, (u16, String)> {
+    let agent = ureq::AgentBuilder::new()
+        .timeout(Duration::from_secs(timeout_s.max(1)))
+        .build();
+    match agent
+        .post(url)
+        .set("Content-Type", "application/json")
+        .set("x-goog-api-key", key)
+        .send_string(&payload.to_string())
+    {
+        Ok(resp) => {
+            let body = resp.into_string().unwrap_or_default();
+            serde_json::from_str(&body).map_err(|e| (0, redact(&format!("bad JSON from Gemini: {e}: {body}"))))
+        }
+        Err(ureq::Error::Status(code, resp)) => {
+            let body = resp.into_string().unwrap_or_default();
+            Err((code, redact(&cap_chars(&body, 300))))
+        }
+        Err(e) => Err((0, redact(&format!("Network error: {e}")))),
+    }
+}
+
+/// Call Gemini `generateContent` with arbitrary parts through the same model ladder
+/// and key list (`pool.generate_multimodal`). Returns `{model, text}` or `{error}`.
+pub fn generate_multimodal(
+    parts: Vec<Value>,
+    temperature: f64,
+    max_tokens: i64,
+    response_mime_type: &str,
+    timeout_s: u64,
+) -> Value {
+    let keys = load_api_keys();
+    if keys.is_empty() {
+        return json!({
+            "error": format!(
+                "No Gemini API key configured. Add one to {} or set GEMINI_API_KEY.",
+                api_keys_path().display()
+            )
+        });
+    }
+    let mut gen_cfg = json!({
+        "temperature": temperature,
+        "maxOutputTokens": max_tokens,
+    });
+    if !response_mime_type.is_empty() {
+        gen_cfg["responseMimeType"] = json!(response_mime_type);
+    }
+    let payload = json!({
+        "contents": [{"role": "user", "parts": parts}],
+        "generationConfig": gen_cfg,
+    });
+    let mut last_error = String::new();
+    for model in MODEL_LADDER {
+        let url = format!("{API_ROOT}/v1beta/models/{model}:generateContent");
+        for key in &keys {
+            match post_gemini(&url, key, &payload, timeout_s) {
+                Ok(resp) => {
+                    return json!({"model": model, "text": extract_text(&resp)});
+                }
+                Err((code, body)) => {
+                    last_error = if code == 0 {
+                        body
+                    } else {
+                        format!("{model} HTTP {code}: {body}")
+                    };
+                    if code == 400 || code == 401 || code == 403 || code == 404 {
+                        return json!({"error": last_error});
+                    }
+                }
+            }
+        }
+    }
+    json!({"error": if last_error.is_empty() { "Gemini call failed".to_string() } else { last_error }})
+}
+
+/// Ask Gemini for the normalized box of `target`; retries the model ladder and keys.
+pub fn locate_target_bbox(image_b64: &str, mime: &str, target: &str, timeout_s: u64) -> Value {
+    let keys = load_api_keys();
+    if keys.is_empty() {
+        return json!({
+            "error": format!(
+                "No Gemini API key configured. Add one to {} or set GEMINI_API_KEY.",
+                api_keys_path().display()
+            )
+        });
+    }
+    let prompt = BBOX_PROMPT.replace("{target}", &target.replace('\'', "\\'"));
+    let payload = json!({
+        "contents": [{
+            "role": "user",
+            "parts": [
+                {"inlineData": {"mimeType": if mime.trim().is_empty() { "image/jpeg" } else { mime }, "data": image_b64}},
+                {"text": prompt},
+            ]
+        }],
+        "generationConfig": {
+            "temperature": 0.0,
+            "maxOutputTokens": 128,
+            "responseMimeType": "application/json",
+        }
+    });
+    let mut last_error = String::new();
+    for model in MODEL_LADDER {
+        let url = format!("{API_ROOT}/v1beta/models/{model}:generateContent");
+        for key in &keys {
+            match post_gemini(&url, key, &payload, timeout_s) {
+                Ok(resp) => {
+                    let text = extract_text(&resp);
+                    return match parse_bbox_response(&text) {
+                        Some(parsed) => {
+                            let mut out = json!({"model": model});
+                            if let Value::Object(obj) = parsed {
+                                for (k, v) in obj {
+                                    out[&k] = v;
+                                }
+                            }
+                            out
+                        }
+                        None => json!({
+                            "error": format!(
+                                "Could not parse visual bounding box from {model}: {}",
+                                cap_chars(&text, 120)
+                            )
+                        }),
+                    };
+                }
+                Err((code, body)) => {
+                    last_error = if code == 0 {
+                        body
+                    } else {
+                        format!("{model} HTTP {code}: {body}")
+                    };
+                    // Auth errors and a bad request will fail on every key/model.
+                    if code == 400 || code == 401 || code == 403 || code == 404 {
+                        return json!({"error": last_error});
+                    }
+                }
+            }
+        }
+    }
+    json!({"error": if last_error.is_empty() { "Gemini vision call failed".to_string() } else { last_error }})
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bbox_parses_plain_fenced_and_reason_responses() {
+        let plain = parse_bbox_response(
+            r#"{"found": true, "box_2d": [100.4, 200.6, 300, 400], "label": "Save button"}"#,
+        )
+        .expect("plain");
+        assert_eq!(plain["found"], true);
+        assert_eq!(plain["box_2d"], json!([100, 201, 300, 400]));
+        assert_eq!(plain["label"], "Save button");
+
+        let fenced = parse_bbox_response(
+            "```json\n{\"found\": true, \"box_2d\": [300, 400, 100, 200], \"label\": \"x\"}\n```",
+        )
+        .expect("fenced");
+        assert_eq!(fenced["box_2d"], json!([100, 200, 300, 400]), "reversed box is normalized");
+
+        let missing = parse_bbox_response(r#"{"found": false}"#).expect("missing");
+        assert_eq!(missing, json!({"found": false, "reason": "target not visible"}));
+        let reason = parse_bbox_response(r#"{"found": false, "reason": "covered by a dialog"}"#)
+            .expect("reason");
+        assert_eq!(reason["reason"], "covered by a dialog");
+
+        assert!(parse_bbox_response("no json here").is_none());
+        assert!(parse_bbox_response(r#"{"found": true, "box_2d": [1,2,3]}"#).is_none());
+        assert!(parse_bbox_response(r#"{"found": true, "box_2d": ["a",2,3,4]}"#).is_none());
+    }
+
+    #[test]
+    fn bbox_coordinates_match_python_rounding_and_floor() {
+        let rect = [100, 50, 1100, 850];
+        let rect_px = bbox_to_screen_rect(&[100, 200, 300, 400], &rect);
+        assert_eq!(rect_px["x"], 300);
+        assert_eq!(rect_px["y"], 130);
+        assert_eq!(rect_px["w"], 200);
+        assert_eq!(rect_px["h"], 160);
+        assert_eq!(rect_px["cx"], 400);
+        assert_eq!(rect_px["cy"], 210);
+
+        let (x, y) = bbox_to_screen_point(&[100, 200, 300, 400], &rect);
+        assert_eq!((x, y), (400, 210));
+
+        // a zero-size box still yields the 16px minimum, like the Python helper
+        let tiny = bbox_to_screen_rect(&[500, 500, 500, 500], &rect);
+        assert_eq!(tiny["w"], 16);
+        assert_eq!(tiny["h"], 16);
+    }
+
+    #[test]
+    fn keys_load_from_hark_keys_path_and_ignore_blanks() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("target")
+            .join("tmp")
+            .join(format!("vision-keys-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("keys.json");
+        std::fs::write(
+            &path,
+            r#"{"keys": [{"key": "AIzaTESTKEY000000000000000000000"}, "AIzaTESTKEY000000000000000000000", {"api_key": " "}]}"#,
+        )
+        .unwrap();
+        let prev = std::env::var_os("HARK_KEYS_PATH");
+        std::env::set_var("HARK_KEYS_PATH", &path);
+        let keys = load_api_keys();
+        match prev {
+            Some(v) => std::env::set_var("HARK_KEYS_PATH", v),
+            None => std::env::remove_var("HARK_KEYS_PATH"),
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(keys, vec!["AIzaTESTKEY000000000000000000000"]);
+    }
+
+    #[test]
+    fn missing_key_is_reported_not_guessed() {
+        let prev = std::env::var_os("HARK_KEYS_PATH");
+        std::env::set_var("HARK_KEYS_PATH", "Z:/definitely/missing/keys.json");
+        let out = locate_target_bbox("", "image/png", "Save", 1);
+        match prev {
+            Some(v) => std::env::set_var("HARK_KEYS_PATH", v),
+            None => std::env::remove_var("HARK_KEYS_PATH"),
+        }
+        let err = out["error"].as_str().unwrap_or("");
+        assert!(err.contains("No Gemini API key configured"), "{err}");
+    }
+}

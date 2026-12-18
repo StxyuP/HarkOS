@@ -18,6 +18,7 @@ serde = { version = "1", features = ["derive"], optional = true }
 serde_json = { version = "1", features = ["preserve_order"], optional = true }
 fancy-regex = "0.14"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util"], optional = true }
+ureq = { version = "2", default-features = false, features = ["native-tls"] }
 
 [features]
 default = ["json-support", "pipe"]

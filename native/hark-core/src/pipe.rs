@@ -107,6 +107,22 @@ pub fn dispatch(req: &Request) -> Response {
             ),
             Err(e) => Response::err(req.id, e.to_string()),
         },
+        "tool.call" => {
+            let Some(name) = req.params.get("name").and_then(|v| v.as_str()) else {
+                return Response::err(
+                    req.id,
+                    "tool.call requires params.name (the tool to invoke)".to_string(),
+                );
+            };
+            if name.trim().is_empty() {
+                return Response::err(req.id, "tool.call params.name must not be empty".to_string());
+            }
+            let args = req.params.get("args").cloned().unwrap_or_else(|| serde_json::json!({}));
+            match crate::tools::dispatch(name.trim(), &args) {
+                Ok(result) => Response::ok(req.id, result),
+                Err(e) => Response::err(req.id, e),
+            }
+        }
         other => Response::err(req.id, format!("unknown method: {other}")),
     }
 }

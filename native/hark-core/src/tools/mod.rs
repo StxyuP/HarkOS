@@ -17,6 +17,7 @@ pub mod screen;
 pub mod self_inspect;
 pub mod set_timer;
 pub mod shell;
+pub mod vision_grounding;
 
 use serde_json::{json, Value};
 

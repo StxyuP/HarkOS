@@ -178,7 +178,7 @@ fn normalize_action(raw: &str) -> String {
     }
 }
 
-fn home_dir() -> PathBuf {
+pub(crate) fn home_dir() -> PathBuf {
     for key in ["USERPROFILE", "HOME"] {
         if let Ok(v) = std::env::var(key) {
             if !v.trim().is_empty() {
@@ -252,6 +252,30 @@ fn current_time_string() -> String {
         .unwrap_or(0);
     let (y, mo, d, wd, h, mi, s) = civil_from_unix(secs);
     format_time(y, mo, d, wd, h, mi, s, "UTC")
+}
+
+/// Local stamp `YYYY-MM-DD HH:MM` (or with `:SS`) — `time.strftime` for capture/brief.
+pub(crate) fn local_stamp(with_seconds: bool) -> String {
+    #[cfg(windows)]
+    {
+        if let Some((y, mo, d, h, mi, s)) = win_time::local_clock() {
+            return if with_seconds {
+                format!("{y:04}-{mo:02}-{d:02} {h:02}:{mi:02}:{s:02}")
+            } else {
+                format!("{y:04}-{mo:02}-{d:02} {h:02}:{mi:02}")
+            };
+        }
+    }
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let (y, mo, d, _, h, mi, s) = civil_from_unix(secs);
+    if with_seconds {
+        format!("{y:04}-{mo:02}-{d:02} {h:02}:{mi:02}:{s:02}")
+    } else {
+        format!("{y:04}-{mo:02}-{d:02} {h:02}:{mi:02}")
+    }
 }
 
 /// Unix seconds (UTC) -> (year, month 1..12, day, weekday 0=Sunday, hour, minute, second).
@@ -334,6 +358,19 @@ mod win_time {
     extern "system" {
         fn GetLocalTime(lp_system_time: *mut SystemTime);
         fn GetTimeZoneInformation(lp_time_zone_information: *mut TimeZoneInformation) -> u32;
+    }
+
+    /// Local Win32 clock fields (year, month, day, hour, minute, second).
+    pub fn local_clock() -> Option<(u16, u16, u16, u16, u16, u16)> {
+        let mut st = SystemTime::zero();
+        // SAFETY: `st` is a valid, aligned stack struct matching the Win32 SYSTEMTIME.
+        unsafe {
+            GetLocalTime(&mut st);
+        }
+        if st.year == 0 || !(1..=12).contains(&st.month) || st.day == 0 {
+            return None;
+        }
+        Some((st.year, st.month, st.day, st.hour, st.minute, st.second))
     }
 
     /// Local clock plus the Windows-localized zone name: Python's `%Z` on Windows comes
@@ -689,19 +726,23 @@ fn ui_result(limit: Option<i64>) -> Value {
     json!({"status": "ok", "window": window, "elements": clean, "count": count})
 }
 
-/// `clipboard`: read plain text, refuse secrets, cap at 4000 chars (desktop_local.read_clipboard).
-fn clipboard_result() -> Value {
+/// Raw clipboard text via the shared PowerShell bridge. `Err` carries the failure
+/// message without the `Could not read clipboard:` prefix.
+pub(crate) fn clipboard_read_raw() -> Result<String, String> {
     let raw = ps_file(CLIPBOARD_PS, &json!({}), 10.0);
     if let Some(err) = raw.get("error") {
         let msg = err.as_str().map(|s| s.to_string()).unwrap_or_else(|| err.to_string());
-        return json!({"error": format!("Could not read clipboard: {msg}")});
+        return Err(msg);
     }
-    let text = raw
-        .get("text")
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .trim()
-        .to_string();
+    Ok(raw.get("text").and_then(|v| v.as_str()).unwrap_or("").to_string())
+}
+
+/// `clipboard`: read plain text, refuse secrets, cap at 4000 chars (desktop_local.read_clipboard).
+fn clipboard_result() -> Value {
+    let text = match clipboard_read_raw() {
+        Ok(t) => t.trim().to_string(),
+        Err(msg) => return json!({"error": format!("Could not read clipboard: {msg}")}),
+    };
     if text.is_empty() {
         return json!({"status": "empty", "text": ""});
     }
@@ -724,7 +765,7 @@ fn clipboard_result() -> Value {
 
 const PARTIAL_SUFFIXES: [&str; 3] = [".crdownload", ".part", ".tmp"];
 
-fn recent_downloads(limit: i64, query: &str, root: &Path) -> Value {
+pub(crate) fn recent_downloads(limit: i64, query: &str, root: &Path) -> Value {
     if !root.is_dir() {
         return json!({"error": format!("Downloads folder not found: {}", root.display())});
     }
@@ -800,7 +841,7 @@ const CLIP_TEXT_MAX_CHARS: usize = 1500;
 /// `$HARK_HOME/screen_clip_history.json` when HARK_HOME is set, else
 /// `<temp>/hark/screen_clip_history.json`. Resolved only in `call()`; every helper
 /// takes the path so tests point at a scratch directory.
-fn default_clip_history_path() -> PathBuf {
+pub(crate) fn default_clip_history_path() -> PathBuf {
     match std::env::var_os("HARK_HOME") {
         Some(home) if !home.is_empty() => PathBuf::from(home).join("screen_clip_history.json"),
         _ => std::env::temp_dir()
@@ -849,7 +890,7 @@ fn save_clip_history(path: &Path, items: &[Value]) {
 /// Python `record_clipboard`: skip blank/secret text, drop a repeat of the newest
 /// entry, clip the stored text at 1500 chars (`chars` keeps the full length), keep
 /// the newest 20, newest first, and persist.
-fn record_clipboard_at(path: &Path, text: &str) -> bool {
+pub(crate) fn record_clipboard_at(path: &Path, text: &str) -> bool {
     if text.trim().is_empty() || is_secret_text(text) {
         return false;
     }
@@ -875,7 +916,7 @@ fn record_clipboard_at(path: &Path, text: &str) -> bool {
 }
 
 /// Python `get_clip_history(limit)`: `limit or 10`, clamped to 1..=20.
-fn get_clip_history_at(path: &Path, limit: i64) -> Value {
+pub(crate) fn get_clip_history_at(path: &Path, limit: i64) -> Value {
     let lim = if limit == 0 { 10 } else { limit.clamp(1, 20) } as usize;
     let items: Vec<Value> = load_clip_history(path).into_iter().take(lim).collect();
     let count = items.len();

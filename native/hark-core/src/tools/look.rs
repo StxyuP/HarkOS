@@ -424,7 +424,7 @@ fn cleanup_scripts(dir: &Path) {
     let _ = std::fs::remove_file(dir.join("args.json"));
 }
 
-fn screen_capture_result(mode: &str, max_width: i64) -> Value {
+pub(crate) fn screen_capture_result(mode: &str, max_width: i64) -> Value {
     let dir = match make_scratch_dir() {
         Ok(d) => d,
         Err(e) => return json!({"error": format!("Could not capture the screen: {e}")}),

@@ -49,10 +49,13 @@ fn dispatch_runs_the_ported_self_inspect_status() {
 }
 
 #[test]
-fn dispatch_reports_unported_handlers_instead_of_defaulting() {
-    // act(visual_click) needs vision grounding and stays unported — it must say so.
-    let err = tools::dispatch("act", &json!({"action": "visual_click"})).unwrap_err();
-    assert!(err.contains("not ported yet"), "{err}");
+fn dispatch_validates_visual_click_and_rejects_unknown_tools() {
+    // visual_click is live now: a missing target is an error value, not a panic.
+    let out = tools::dispatch("act", &json!({"action": "visual_click"})).expect("act returns a value");
+    assert_eq!(
+        out["error"],
+        "visual_click requires target (description of what to click on screen)."
+    );
     let err2 = tools::dispatch("nope", &json!({})).unwrap_err();
     assert!(err2.contains("unknown tool: nope"), "{err2}");
     assert!(err2.contains("self_inspect"), "{err2}");

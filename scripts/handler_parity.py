@@ -134,6 +134,23 @@ case("files.write missing path", "files", {"action": "write"},
 case("dictate.dictionary_add missing", "dictate", {"action": "dictionary_add"},
      lambda p, r: p.get("error") == r.get("error"))
 
+case("act.system region_ocr bad spec", "act",
+     {"action": "system", "op": "region_ocr", "value": "1,2,3"},
+     lambda p, r: p.get("error") == r.get("error"))
+
+case("act.window list_workspaces", "act", {"action": "window", "op": "workspaces"},
+     lambda p, r: p.get("status") == r.get("status") == "ok"
+     and p.get("workspaces") == r.get("workspaces"))
+
+case("act.workspace save empty name", "act",
+     {"action": "window", "op": "save_workspace", "target": "   "},
+     lambda p, r: p.get("error") == r.get("error"))
+
+case("act.workspace load missing", "act",
+     {"action": "window", "op": "load_workspace", "target": "no-such-workspace-xyz"},
+     lambda p, r: p.get("error") == r.get("error")
+     and p.get("available") == r.get("available"))
+
 
 def main() -> int:
     if not EXE.exists():

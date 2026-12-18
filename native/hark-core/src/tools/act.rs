@@ -11,20 +11,21 @@
 //!   double_click / right_click (screen point or UIA control by name), drag, scroll,
 //!   type (clipboard paste), hotkey, media, windows, window (snap/center/max/min/
 //!   restore/pin/unpin/move_monitor/close/opacity/tile_pair/desktop_left|right|new/
-//!   list), system (volume/mute/unmute/toggle_mute, brightness, dark_mode, dnd, lock,
-//!   sleep, kill, copy, paste, notify, reveal, battery), chain.
-//! Not ported: `visual_click` / `visual_point` (need Gemini vision grounding), window
-//! workspaces (save/load/list), system clip_history / listen_audio / network /
-//! screenshot_save / empty_trash / transform_selection / capture / brief / region_ocr.
+//!   list/save_workspace/load_workspace/list_workspaces), system (volume/mute/unmute/toggle_mute,
+//!   brightness, dark_mode, dnd, lock, sleep, kill, copy, paste, notify, reveal, battery,
+//!   clip_history, network, empty_trash, capture, brief, screenshot_save, listen_audio,
+//!   transform_selection, region_ocr), visual_click / visual_point (capture + Gemini
+//!   bbox grounding in `vision_grounding`), chain. Every enum action is handled.
 
 use super::Tool;
 use super::ps_bridge;
 use fancy_regex::Regex;
 use serde_json::{json, Value};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub struct Act;
 
@@ -1118,7 +1119,8 @@ fn dispatch_action(action: &str, args: &Value) -> Result<Value, String> {
         }
         "window" => window_action(args),
         "system" => system_action(args),
-        "visual_click" | "visual_point" => Err(format!("act {action}: handler not ported yet")),
+        "visual_click" => visual_click_action(args),
+        "visual_point" => visual_point_action(args),
         "chain" => chain_action(args),
         _ => Ok(json!({"error": "act action must be open, apps, focus, click, double_click, right_click, drag, scroll, type, hotkey, media, windows, window, tab, system, visual_click, visual_point, or chain."})),
     }
@@ -1536,6 +1538,238 @@ fn win_op_alias(op: &str) -> Option<&'static str> {
     })
 }
 
+// ---------------------------------------------------------------------------
+// window workspaces (win_windows.save_workspace / load_workspace / list_workspaces)
+// ---------------------------------------------------------------------------
+
+fn default_workspace_path() -> PathBuf {
+    match std::env::var_os("HARK_HOME") {
+        Some(home) if !home.is_empty() => PathBuf::from(home).join("workspaces.json"),
+        _ => std::env::temp_dir().join("hark").join("workspaces.json"),
+    }
+}
+
+fn load_workspace_store(path: &Path) -> serde_json::Map<String, Value> {
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+        .and_then(|v| v.as_object().cloned())
+        .unwrap_or_default()
+}
+
+fn now_stamp_utc() -> String {
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let days = secs.div_euclid(86_400);
+    let rem = secs.rem_euclid(86_400);
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = mp + if mp < 10 { 3 } else { -9 };
+    let y = y + if m <= 2 { 1 } else { 0 };
+    format!(
+        "{:04}-{:02}-{:02} {:02}:{:02}:{:02}",
+        y,
+        m,
+        d,
+        rem / 3600,
+        (rem % 3600) / 60,
+        rem % 60
+    )
+}
+
+fn clean_workspace_name(name: &str) -> String {
+    name.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn save_workspace_at(path: &Path, name: &str, wins: &[Value]) -> Value {
+    let clean = clean_workspace_name(name);
+    if clean.is_empty() {
+        return json!({"error": "save_workspace requires a profile name, e.g. 'coding'."});
+    }
+    let mut entries: Vec<Value> = Vec::new();
+    for w in wins {
+        let Some(rect) = w.get("rect").and_then(|r| r.as_array()) else { continue };
+        if rect.len() != 4 {
+            continue;
+        }
+        let mut nums = [0i64; 4];
+        let mut ok = true;
+        for (i, item) in rect.iter().enumerate() {
+            if let Some(n) = py_int(item) {
+                nums[i] = n;
+            } else {
+                ok = false;
+                break;
+            }
+        }
+        if !ok {
+            continue;
+        }
+        if (nums[2] - nums[0]) < 80 || (nums[3] - nums[1]) < 60 {
+            continue;
+        }
+        let proc_name = py_or_empty(w.get("process"));
+        let title: String = py_or_empty(w.get("title")).chars().take(120).collect();
+        entries.push(json!({
+            "process": proc_name,
+            "title": title,
+            "rect": nums.to_vec(),
+        }));
+    }
+    let mut data = load_workspace_store(path);
+    data.insert(
+        clean.clone(),
+        json!({
+            "saved_at": now_stamp_utc(),
+            "windows": entries,
+        }),
+    );
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if let Ok(body) = serde_json::to_string_pretty(&Value::Object(data)) {
+        let _ = std::fs::write(path, format!("{body}\n"));
+    }
+    let count = entries.len();
+    json!({
+        "status": "ok",
+        "op": "save_workspace",
+        "name": clean,
+        "count": count,
+        "path": path.display().to_string(),
+    })
+}
+
+fn list_workspaces_at(path: &Path) -> Value {
+    let data = load_workspace_store(path);
+    let mut summary = serde_json::Map::new();
+    for (k, v) in data.iter() {
+        if let Some(obj) = v.as_object() {
+            let count = obj
+                .get("windows")
+                .and_then(|w| w.as_array())
+                .map(|a| a.len())
+                .unwrap_or(0);
+            summary.insert(k.clone(), json!(count));
+        }
+    }
+    let count = summary.len();
+    json!({
+        "status": "ok",
+        "op": "list_workspaces",
+        "count": count,
+        "workspaces": Value::Object(summary),
+    })
+}
+
+fn load_workspace_at<F>(
+    path: &Path,
+    name: &str,
+    wins: &[Value],
+    mut mover: F,
+) -> Value
+where
+    F: FnMut(i64, i64, i64, i64, i64) -> Result<(), String>,
+{
+    let clean = clean_workspace_name(name);
+    if clean.is_empty() {
+        return json!({"error": "load_workspace requires a profile name."});
+    }
+    let data = load_workspace_store(path);
+    let key = data
+        .keys()
+        .find(|k| k.to_lowercase() == clean.to_lowercase())
+        .cloned();
+    let Some(key) = key else {
+        let mut available: Vec<String> = data.keys().cloned().collect();
+        available.sort();
+        return json!({
+            "error": format!("Workspace '{clean}' not found."),
+            "available": available,
+        });
+    };
+    let saved = data
+        .get(&key)
+        .and_then(|v| v.get("windows"))
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
+    let mut used: Vec<i64> = Vec::new();
+    let mut restored = 0usize;
+    let mut missing: Vec<String> = Vec::new();
+    for item in saved {
+        let proc_q = py_or_empty(item.get("process")).to_lowercase();
+        let proc_q = proc_q.strip_suffix(".exe").unwrap_or(&proc_q).to_string();
+        let title_q = py_or_empty(item.get("title")).to_lowercase();
+        let title_prefix: String = title_q.chars().take(24).collect();
+        let mut hit: Option<Value> = None;
+        for w in wins {
+            let h = w.get("hwnd").and_then(py_int).unwrap_or(0);
+            if h == 0 || used.contains(&h) {
+                continue;
+            }
+            let wp_raw = py_or_empty(w.get("process")).to_lowercase();
+            let wp = wp_raw.strip_suffix(".exe").unwrap_or(&wp_raw);
+            let wt = py_or_empty(w.get("title")).to_lowercase();
+            if (!proc_q.is_empty() && wp == proc_q)
+                || (!title_q.is_empty() && wt.contains(&title_prefix))
+            {
+                hit = Some(w.clone());
+                break;
+            }
+        }
+        let Some(hit) = hit else {
+            let label = {
+                let p = py_or_empty(item.get("process"));
+                if !p.is_empty() {
+                    p
+                } else {
+                    let t = py_or_empty(item.get("title"));
+                    if t.is_empty() { "unknown".to_string() } else { t }
+                }
+            };
+            missing.push(label);
+            continue;
+        };
+        let Some(raw_rect) = item.get("rect").and_then(|v| v.as_array()) else { continue };
+        if raw_rect.len() != 4 {
+            continue;
+        }
+        let mut nums = [0i64; 4];
+        let mut ok = true;
+        for (i, v) in raw_rect.iter().enumerate() {
+            if let Some(n) = py_int(v) {
+                nums[i] = n;
+            } else {
+                ok = false;
+                break;
+            }
+        }
+        if !ok {
+            continue;
+        }
+        let hwnd = hit.get("hwnd").and_then(py_int).unwrap_or(0);
+        used.push(hwnd);
+        let _ = mover(hwnd, nums[0], nums[1], (nums[2] - nums[0]).max(200), (nums[3] - nums[1]).max(150));
+        restored += 1;
+    }
+    json!({
+        "status": "ok",
+        "op": "load_workspace",
+        "name": key,
+        "restored": restored,
+        "missing": missing,
+    })
+}
+
 fn winop(op: &str, hwnd: i64, x: i64, y: i64, w: i64, h: i64, alpha: i64) -> Result<(), String> {
     let payload = json!({"op": op, "hwnd": hwnd, "x": x, "y": y, "w": w, "h": h, "alpha": alpha});
     let v = ps_file_try(WINOP_PS, &payload, 15.0)?;
@@ -1648,11 +1882,50 @@ fn window_action(args: &Value) -> Result<Value, String> {
             "valid_ops": ops,
         }));
     }
-    if matches!(
-        norm.as_str(),
-        "save_workspace" | "load_workspace" | "list_workspaces"
-    ) {
-        return Err(format!("act window {norm}: handler not ported yet"));
+    if norm == "list_workspaces" {
+        return Ok(list_workspaces_at(&default_workspace_path()));
+    }
+    if norm == "save_workspace" {
+        let clean = clean_workspace_name(&target);
+        if clean.is_empty() {
+            return Ok(json!({"error": "save_workspace requires a profile name, e.g. 'coding'."}));
+        }
+        let lw = list_windows_value(false);
+        let wins = lw
+            .get("windows")
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_default();
+        return Ok(save_workspace_at(&default_workspace_path(), &clean, &wins));
+    }
+    if norm == "load_workspace" {
+        let clean = clean_workspace_name(&target);
+        if clean.is_empty() {
+            return Ok(json!({"error": "load_workspace requires a profile name."}));
+        }
+        let path = default_workspace_path();
+        let data = load_workspace_store(&path);
+        let key = data
+            .keys()
+            .find(|k| k.to_lowercase() == clean.to_lowercase())
+            .cloned();
+        if key.is_none() {
+            let mut available: Vec<String> = data.keys().cloned().collect();
+            available.sort();
+            return Ok(json!({
+                "error": format!("Workspace '{clean}' not found."),
+                "available": available,
+            }));
+        }
+        let lw = list_windows_value(false);
+        let wins = lw
+            .get("windows")
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_default();
+        return Ok(load_workspace_at(&path, &clean, &wins, |hwnd, x, y, w, h| {
+            winop("move", hwnd, x, y, w, h, 0)
+        }));
     }
     if matches!(norm.as_str(), "desktop_left" | "desktop_right" | "desktop_new") {
         let hk = match norm.as_str() {
@@ -3026,11 +3299,15 @@ fn copy_result(value: &Value, target: &str) -> Value {
         return json!({"error": "copy needs text in value or target."});
     }
     let v = ps_file(COPY_PS, &json!({"text": payload}), 15.0);
-    if !truthy(v.get("ok")) {
+    let ok = truthy(v.get("ok"));
+    if !ok {
         return json!({"error": "Could not set Windows clipboard."});
     }
-    // The clipboard history ring buffer lives in the Python process; not available here.
-    json!({"status": "ok", "op": "copy", "chars": payload.chars().count(), "history_saved": false})
+    let saved = super::screen::record_clipboard_at(
+        &super::screen::default_clip_history_path(),
+        &payload,
+    );
+    json!({"status": "ok", "op": "copy", "chars": payload.chars().count(), "history_saved": saved})
 }
 
 fn paste_result(value: &Value, target: &str) -> Value {
@@ -3105,6 +3382,802 @@ fn lock_sleep_result(op: &str) -> Value {
     json!({"status": "ok", "op": op})
 }
 
+const EMPTY_TRASH_PS: &str = r#"
+param([string]$ArgFile)
+Add-Type @"
+using System;
+using System.Runtime.InteropServices;
+public static class HarkOSRecycle {
+  [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+  public static extern int SHEmptyRecycleBinW(IntPtr hwnd, string root, uint flags);
+  public static int Empty() { return SHEmptyRecycleBinW(IntPtr.Zero, null, 7u); }
+}
+"@
+$rc = [HarkOSRecycle]::Empty()
+@{ rc = [int]$rc } | ConvertTo-Json -Compress
+"#;
+
+fn parse_netsh_wlan(out: &str) -> (String, String) {
+    let mut ssid = String::new();
+    let mut signal = String::new();
+    for line in out.lines() {
+        let t = line.trim_start();
+        for (key, slot) in [("SSID", &mut ssid), ("Signal", &mut signal)] {
+            if slot.is_empty() && t.starts_with(key) {
+                let rest = &t[key.len()..];
+                let rest = rest.trim_start();
+                if let Some(after) = rest.strip_prefix(':') {
+                    *slot = after.trim().to_string();
+                }
+            }
+        }
+        if !ssid.is_empty() && !signal.is_empty() {
+            break;
+        }
+    }
+    (ssid, signal)
+}
+
+fn network_result() -> Value {
+    let mut local_ip = String::new();
+    let mut online = false;
+    if let Ok(sock) = std::net::UdpSocket::bind("0.0.0.0:0") {
+        if sock.connect("8.8.8.8:80").is_ok() {
+            if let Ok(addr) = sock.local_addr() {
+                local_ip = addr.ip().to_string();
+                online = !local_ip.is_empty();
+            }
+        }
+    }
+    let mut ssid = String::new();
+    let mut signal = String::new();
+    let mut cmd = Command::new("netsh");
+    cmd.args(["wlan", "show", "interfaces"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    if let Ok(out) = cmd.output() {
+        if out.status.success() {
+            let text = String::from_utf8_lossy(&out.stdout);
+            let (s, g) = parse_netsh_wlan(&text);
+            ssid = s;
+            signal = g;
+        }
+    }
+    json!({
+        "status": "ok",
+        "op": "network",
+        "online": online,
+        "local_ip": local_ip,
+        "ssid": ssid,
+        "signal": signal,
+    })
+}
+
+fn empty_trash_result() -> Value {
+    let v = ps_file(EMPTY_TRASH_PS, &json!({}), 20.0);
+    let Some(rc) = v.get("rc").and_then(py_int) else {
+        return json!({"error": format!("SHEmptyRecycleBinW failed ({})", py_or_empty(v.get("error")))});
+    };
+    if rc == 0 || rc == -2_147_418_113 || (rc as u32) == 0x8000_FFFF {
+        return json!({"status": "ok", "op": "empty_trash", "already_empty": rc != 0});
+    }
+    json!({"error": format!("SHEmptyRecycleBinW failed ({rc})")})
+}
+
+fn captures_path() -> PathBuf {
+    super::vision_grounding::user_root().join("captures.md")
+}
+
+fn passive_context() -> (String, String) {
+    match active_window_value() {
+        Ok(v) => (
+            py_or_empty(v.get("process")),
+            py_or_empty(v.get("title")),
+        ),
+        Err(_) => (String::new(), String::new()),
+    }
+}
+
+/// `_quick_capture(note, capture_file=...)` with injectable path/context/time.
+fn quick_capture_at(note: &str, path: &Path, ctx: (&str, &str), stamp: &str) -> Value {
+    let clean = note.split_whitespace().collect::<Vec<_>>().join(" ");
+    if clean.is_empty() || clean.eq_ignore_ascii_case("list") {
+        if !path.is_file() {
+            return json!({
+                "status": "ok",
+                "op": "capture",
+                "mode": "list",
+                "count": 0,
+                "items": [],
+                "path": path.display().to_string(),
+            });
+        }
+        let text = std::fs::read_to_string(path).unwrap_or_default();
+        let lines: Vec<String> = text
+            .lines()
+            .map(|l| l.trim().to_string())
+            .filter(|l| !l.is_empty())
+            .collect();
+        let start = lines.len().saturating_sub(10);
+        let recent: Vec<Value> = lines[start..].iter().cloned().map(Value::String).collect();
+        let count = recent.len();
+        return json!({
+            "status": "ok",
+            "op": "capture",
+            "mode": "list",
+            "count": count,
+            "items": recent,
+            "path": path.display().to_string(),
+        });
+    }
+    if secret_clip_re().is_match(&clean).unwrap_or(false) {
+        return json!({
+            "refused": true,
+            "layer": "secrets",
+            "reason": "Capture looks like a secret/credential; refused to save.",
+        });
+    }
+    let proc_raw = ctx.0;
+    let proc_name = proc_raw.strip_suffix(".exe").unwrap_or(proc_raw).trim();
+    let title = cap_chars(ctx.1.trim(), 60);
+    let tag = if !proc_name.is_empty() && !title.is_empty() {
+        format!("{proc_name}: {title}")
+    } else if !proc_name.is_empty() {
+        proc_name.to_string()
+    } else if !title.is_empty() {
+        title
+    } else {
+        "desktop".to_string()
+    };
+    let entry = format!("- **{stamp}** [{tag}] {clean}\n");
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let written = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .and_then(|mut fh| fh.write_all(entry.as_bytes()));
+    if let Err(e) = written {
+        return json!({"error": format!("Could not save capture: {e}")});
+    }
+    json!({
+        "status": "ok",
+        "op": "capture",
+        "path": path.display().to_string(),
+        "saved": clean,
+        "context": tag,
+    })
+}
+
+fn brief_at(path: &Path) -> Value {
+    let dl = super::screen::recent_downloads(3, "", &super::screen::home_dir().join("Downloads"));
+    let caps = quick_capture_at("list", path, ("", ""), "");
+    let (proc_name, title) = passive_context();
+    let active_window = if cfg!(windows) {
+        json!({"process": proc_name, "title": title})
+    } else {
+        json!({"process": "", "title": ""})
+    };
+    let battery = if cfg!(windows) { battery_result() } else { json!({}) };
+    let recent_downloads = dl.get("files").cloned().unwrap_or_else(|| json!([]));
+    let caps_items = caps
+        .get("items")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
+    let start = caps_items.len().saturating_sub(5);
+    let recent_captures: Vec<Value> = caps_items[start..].to_vec();
+    json!({
+        "status": "ok",
+        "op": "brief",
+        "time": super::screen::local_stamp(true),
+        "active_window": active_window,
+        "battery": battery,
+        "network": network_result(),
+        "recent_downloads": recent_downloads,
+        "recent_captures": recent_captures,
+    })
+}
+
+fn transform_prompt(instruction: &str) -> String {
+    match instruction.to_lowercase().as_str() {
+        "translate_en" => "Translate the text to natural, clear English. Return ONLY the translated text.".to_string(),
+        "translate_th" => "แปลข้อความนี้เป็นภาษาไทยที่เป็นธรรมชาติและสละสลวย ส่งกลับเฉพาะข้อความที่แปลแล้วเท่านั้น".to_string(),
+        "fix_grammar" => "Fix grammar, spelling, and clarity while preserving the original language and tone. Return ONLY the corrected text.".to_string(),
+        "summarize" => "Summarize concisely in 1-3 short bullet points in the same language. Return ONLY the summary.".to_string(),
+        "shorter" => "Make this shorter and punchier while preserving the core meaning and language. Return ONLY the rewritten text.".to_string(),
+        "formal" => "Rewrite in a polished professional tone in the same language. Return ONLY the rewritten text.".to_string(),
+        _ => format!("{instruction}. Return ONLY the transformed text."),
+    }
+}
+
+fn infer_app_tone(active_app: &str) -> &'static str {
+    let low = active_app.trim().to_lowercase();
+    if low.is_empty() {
+        return "";
+    }
+    let chat = ["line", "discord", "slack", "telegram", "messenger", "whatsapp"];
+    if chat.iter().any(|k| low.contains(k)) {
+        return "casual, concise, natural chat tone";
+    }
+    let mail = ["outlook", "thunderbird", "gmail", "mail", "winword", "word", "google docs"];
+    if mail.iter().any(|k| low.contains(k)) {
+        return "polite, clear, professional tone";
+    }
+    let code = [
+        "code",
+        "cursor",
+        "windowsterminal",
+        "powershell",
+        "cmd",
+        "pycharm",
+        "rider",
+        "terminal",
+    ];
+    if code.iter().any(|k| low.contains(k)) {
+        return "technical precision; preserve code identifiers, flags, and English technical terms verbatim";
+    }
+    ""
+}
+
+fn clipboard_set_raw(text: &str) -> Result<(), String> {
+    let v = ps_file(COPY_PS, &json!({"text": text}), 15.0);
+    if truthy(v.get("ok")) {
+        Ok(())
+    } else {
+        Err("Could not open Windows clipboard.".to_string())
+    }
+}
+
+/// `_transform_selection` with injectable clipboard, hotkey, typing and LLM so
+/// tests never touch the real clipboard, keyboard or network.
+fn transform_selection_core<R, W, H, T, L>(
+    instruction: &str,
+    active_app: Option<&str>,
+    mut read_clip: R,
+    mut write_clip: W,
+    mut hotkey: H,
+    mut send_type: T,
+    mut llm: L,
+) -> Value
+where
+    R: FnMut() -> Result<String, String>,
+    W: FnMut(&str) -> Result<(), String>,
+    H: FnMut(&str) -> Value,
+    T: FnMut(&str) -> Value,
+    L: FnMut(&str) -> Value,
+{
+    let orig_clip = read_clip().unwrap_or_default();
+    let result = (|| -> Value {
+        let hk = hotkey("ctrl+c");
+        if hk.get("error").is_some() {
+            return hk;
+        }
+        std::thread::sleep(Duration::from_millis(90));
+        let selected = match read_clip() {
+            Ok(s) => s.trim().to_string(),
+            Err(e) => {
+                return json!({"error": format!("Could not read selected text from clipboard: {e}")})
+            }
+        };
+        if selected.is_empty() {
+            return json!({"error": "No text selected (clipboard unchanged). Highlight text first."});
+        }
+        if secret_clip_re().is_match(&selected).unwrap_or(false) {
+            return json!({
+                "refused": true,
+                "layer": "secrets",
+                "reason": "Selected text looks like a secret/credential; refused to send to LLM.",
+            });
+        }
+        let norm_inst = {
+            let t = instruction.trim();
+            if t.is_empty() { "fix_grammar".to_string() } else { t.to_string() }
+        };
+        let mut prompt = transform_prompt(&norm_inst);
+        let app_ctx = match active_app {
+            Some(a) => a.to_string(),
+            None => {
+                let (p, t) = passive_context();
+                format!("{p} {t}").trim().to_string()
+            }
+        };
+        let tone = infer_app_tone(&app_ctx);
+        let lower = norm_inst.to_lowercase();
+        if !tone.is_empty() && (lower == "fix_grammar" || lower == "shorter") {
+            prompt = format!("{prompt} Context tone: {tone}.");
+        }
+        let input_text: String = selected.chars().take(4000).collect();
+        let out = llm(&format!("{prompt}\n\n---\n{input_text}"));
+        let out_text = py_or_empty(out.get("text")).trim().to_string();
+        if out.get("error").is_some() || out_text.is_empty() {
+            let err_msg = if let Some(e) = out.get("error") {
+                let s = py_or_empty(Some(e));
+                if s.is_empty() { "Transform returned empty text.".to_string() } else { s }
+            } else {
+                "Transform failed.".to_string()
+            };
+            return json!({"error": err_msg});
+        }
+        let tp = send_type(&out_text);
+        if tp.get("error").is_some() {
+            return tp;
+        }
+        let mut res = json!({
+            "status": "ok",
+            "op": "transform_selection",
+            "instruction": norm_inst,
+            "input_chars": selected.chars().count(),
+            "output_chars": out_text.chars().count(),
+            "preview": cap_chars(&out_text, 120),
+        });
+        if !tone.is_empty() {
+            res["tone"] = json!(tone);
+        }
+        res
+    })();
+    if !orig_clip.is_empty() {
+        let _ = write_clip(&orig_clip);
+    }
+    result
+}
+
+fn transform_selection_result(instruction: &str) -> Value {
+    transform_selection_core(
+        instruction,
+        None,
+        super::screen::clipboard_read_raw,
+        clipboard_set_raw,
+        |keys| hotkey_send(keys),
+        |text| type_text(text),
+        |prompt| {
+            super::vision_grounding::generate_multimodal(
+                vec![json!({"text": prompt})],
+                0.2,
+                256,
+                "",
+                20,
+            )
+        },
+    )
+}
+
+const REGION_JPEG_PS: &str = r#"
+param([string]$ArgFile)
+$cfg = Get-Content -Raw -Encoding UTF8 $ArgFile | ConvertFrom-Json
+Add-Type -AssemblyName System.Drawing
+Add-Type @"
+using System;
+using System.Runtime.InteropServices;
+public static class HarkRegionDpi {
+  [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr value);
+  [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+  public static void Init() {
+    try { SetProcessDpiAwarenessContext(new IntPtr(-4)); } catch {}
+    try { SetProcessDPIAware(); } catch {}
+  }
+}
+"@
+[HarkRegionDpi]::Init()
+$left = [int]$cfg.left
+$top = [int]$cfg.top
+$w = [Math]::Max(1, [int]$cfg.right - $left)
+$h = [Math]::Max(1, [int]$cfg.bottom - $top)
+$maxW = [int]$cfg.max_width
+$img = $null
+$ms = $null
+try {
+  $img = [System.Drawing.Bitmap]::new($w, $h)
+  $g = [System.Drawing.Graphics]::FromImage($img)
+  try {
+    $g.CopyFromScreen($left, $top, 0, 0, [System.Drawing.Size]::new($w, $h))
+  } finally {
+    $g.Dispose()
+  }
+  if ($maxW -gt 0 -and $w -gt $maxW) {
+    $newW = $maxW
+    $newH = [Math]::Max(1, [Math]::Floor($h * ($maxW / [double]$w)))
+    $dst = [System.Drawing.Bitmap]::new($newW, $newH)
+    $gd = [System.Drawing.Graphics]::FromImage($dst)
+    try {
+      $gd.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+      $gd.DrawImage($img, 0, 0, $newW, $newH)
+    } finally {
+      $gd.Dispose()
+    }
+    $img.Dispose()
+    $img = $dst
+    $w = $newW
+    $h = $newH
+  }
+  $codec = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq 'image/jpeg' } | Select-Object -First 1
+  $ep = [System.Drawing.Imaging.EncoderParameters]::new(1)
+  $ep.Param[0] = [System.Drawing.Imaging.EncoderParameter]::new([System.Drawing.Imaging.Encoder]::Quality, [long]85)
+  $ms = [System.IO.MemoryStream]::new()
+  $img.Save($ms, $codec, $ep)
+  $b64 = [Convert]::ToBase64String($ms.ToArray())
+  @{ ok = $true; width = $w; height = $h; b64 = $b64 } | ConvertTo-Json -Compress
+} catch {
+  @{ error = $_.Exception.Message } | ConvertTo-Json -Compress
+} finally {
+  if ($null -ne $ms) { $ms.Dispose() }
+  if ($null -ne $img) { $img.Dispose() }
+}
+"#;
+
+fn capture_region_jpeg(rect: &[i64; 4]) -> Result<Vec<u8>, String> {
+    let v = ps_file(
+        REGION_JPEG_PS,
+        &json!({
+            "left": rect[0],
+            "top": rect[1],
+            "right": rect[2],
+            "bottom": rect[3],
+            "max_width": 1600,
+        }),
+        25.0,
+    );
+    if !truthy(v.get("ok")) {
+        let msg = py_or_empty(v.get("error"));
+        return Err(if msg.is_empty() { "No screenshot backend available.".to_string() } else { msg });
+    }
+    let b64 = py_or_empty(v.get("b64"));
+    if b64.is_empty() {
+        return Err("Region capture returned no image bytes.".to_string());
+    }
+    crate::audio::bytes_from_base64(&b64).map_err(|e| e.to_string())
+}
+
+fn normalize_ocr_rect(rect: [i64; 4]) -> Result<[i64; 4], Value> {
+    let left = rect[0].min(rect[2]);
+    let right = rect[0].max(rect[2]);
+    let top = rect[1].min(rect[3]);
+    let bottom = rect[1].max(rect[3]);
+    if (right - left) < 16 || (bottom - top) < 16 {
+        return Err(json!({"error": "Selected region is too small (minimum 16x16 pixels)."}));
+    }
+    Ok([left.max(0), top.max(0), right, bottom])
+}
+
+fn region_ocr_core<C, L>(rect: [i64; 4], question: &str, mut capture: C, mut llm: L) -> Value
+where
+    C: FnMut([i64; 4]) -> Result<Vec<u8>, String>,
+    L: FnMut(&str, &str) -> Value,
+{
+    let clamped = match normalize_ocr_rect(rect) {
+        Ok(r) => r,
+        Err(e) => return e,
+    };
+    let raw = match capture(clamped) {
+        Ok(b) => b,
+        Err(e) => return json!({"error": format!("Region capture failed: {e}")}),
+    };
+    let b64 = crate::audio::base64_from_bytes(&raw);
+    let prompt = if question.trim().is_empty() {
+        "Extract all visible text from this screen region accurately, preserving layout. Return ONLY the extracted text.".to_string()
+    } else {
+        question.trim().to_string()
+    };
+    let out = llm(&b64, &prompt);
+    if out.get("error").is_some() {
+        let err = py_or_empty(out.get("error"));
+        return json!({"error": if err.is_empty() { "Region OCR failed.".to_string() } else { err }});
+    }
+    let text = py_or_empty(out.get("text")).trim().to_string();
+    json!({
+        "status": "ok",
+        "op": "region_ocr",
+        "rect": clamped.to_vec(),
+        "text": text,
+        "bytes": raw.len(),
+    })
+}
+
+fn region_ocr_result(rect: [i64; 4], question: &str) -> Value {
+    region_ocr_core(
+        rect,
+        question,
+        |rect| capture_region_jpeg(&rect),
+        |b64, prompt| {
+            super::vision_grounding::generate_multimodal(
+                vec![
+                    json!({"inlineData": {"mimeType": "image/jpeg", "data": b64}}),
+                    json!({"text": prompt}),
+                ],
+                0.2,
+                256,
+                "",
+                20,
+            )
+        },
+    )
+}
+
+/// Parse `'x1,y1,x2,y2|optional question'` the way win_system.region_ocr does.
+fn parse_ocr_spec(spec: &str) -> Result<([i64; 4], String), Value> {
+    let (rect_part, q_part) = match spec.split_once('|') {
+        Some((r, q)) => (r, q),
+        None => (spec, ""),
+    };
+    let mut nums: Vec<i64> = Vec::new();
+    for chunk in rect_part.split(',') {
+        let t = chunk.trim();
+        let digits = t.strip_prefix('-').unwrap_or(t);
+        if !digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit()) {
+            if let Ok(n) = t.parse::<i64>() {
+                nums.push(n);
+            }
+        }
+    }
+    if nums.len() != 4 {
+        return Err(json!({"error": "region_ocr requires 'x1,y1,x2,y2' (optional '|question')."}));
+    }
+    Ok(([nums[0], nums[1], nums[2], nums[3]], q_part.trim().to_string()))
+}
+
+fn region_ocr_with_copy(rect: [i64; 4], question: &str) -> Value {
+    let mut res = region_ocr_result(rect, question);
+    if res.get("status").and_then(|v| v.as_str()) == Some("ok") {
+        let text = py_or_empty(res.get("text"));
+        if !text.is_empty() && !secret_clip_re().is_match(&text).unwrap_or(false) {
+            if clipboard_set_raw(&text).is_ok() {
+                let _ = super::screen::record_clipboard_at(
+                    &super::screen::default_clip_history_path(),
+                    &text,
+                );
+                res["copied"] = json!(true);
+            }
+        }
+    }
+    res
+}
+
+fn clamp_duration(seconds: &Value) -> f64 {
+    let val = match seconds {
+        Value::Number(n) => n.as_f64().unwrap_or(8.0),
+        Value::String(s) => s.trim().parse::<f64>().unwrap_or(8.0),
+        Value::Bool(b) => if *b { 1.0 } else { 0.0 },
+        _ => 8.0,
+    };
+    let v = if val.is_nan() { 8.0 } else { val };
+    v.clamp(1.0, 60.0)
+}
+
+fn capture_system_audio(seconds: &Value, target: &Path) -> Value {
+    let dur = clamp_duration(seconds);
+    if !cfg!(windows) {
+        return json!({"error": "System audio loopback is only supported on Windows."});
+    }
+    for dev_name in ["virtual-audio-capturer", "Stereo Mix (Realtek(R) Audio)"] {
+        let _ = std::fs::remove_file(target);
+        let mut cmd = Command::new("ffmpeg");
+        cmd.args([
+            "-y",
+            "-f",
+            "dshow",
+            "-i",
+            &format!("audio={dev_name}"),
+            "-t",
+            &format!("{dur:.1}"),
+            "-ar",
+            "16000",
+            "-ac",
+            "1",
+        ])
+        .arg(target)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x0800_0000);
+        }
+        let mut child = match cmd.spawn() {
+            Ok(c) => c,
+            Err(_) => continue,
+        };
+        let deadline = std::time::Instant::now() + Duration::from_secs_f64(dur + 10.0);
+        let mut timed_out = false;
+        let mut status_ok = false;
+        loop {
+            match child.try_wait() {
+                Ok(Some(st)) => {
+                    status_ok = st.success();
+                    break;
+                }
+                Ok(None) => {
+                    if std::time::Instant::now() >= deadline {
+                        timed_out = true;
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                Err(_) => break,
+            }
+        }
+        if timed_out {
+            continue;
+        }
+        let size = std::fs::metadata(target).map(|m| m.len()).unwrap_or(0);
+        if status_ok && size > 100 {
+            return json!({
+                "status": "ok",
+                "path": target.display().to_string(),
+                "seconds": dur,
+                "backend": format!("ffmpeg:{dev_name}"),
+                "bytes": size,
+            });
+        }
+    }
+    json!({
+        "error": "No Windows WASAPI loopback backend available.",
+        "hint": "Install 'pip install sounddevice numpy' (WASAPI loopback) or enable Stereo Mix with ffmpeg.",
+    })
+}
+
+fn summarize_system_audio(wav_path: &str, prompt: &str) -> Value {
+    let p = Path::new(wav_path);
+    if !p.is_file() {
+        return json!({"error": format!("Audio file not found: {}", p.display())});
+    }
+    let bytes = match std::fs::read(p) {
+        Ok(b) => b,
+        Err(e) => return json!({"error": format!("Could not read audio file: {e}")}),
+    };
+    let audio_b64 = crate::audio::base64_from_bytes(&bytes);
+    let instruction = if prompt.trim().is_empty() {
+        "Listen to this computer audio clip and summarize what is being said concisely in Thai.".to_string()
+    } else {
+        prompt.trim().to_string()
+    };
+    let out = super::vision_grounding::generate_multimodal(
+        vec![
+            json!({"inlineData": {"mimeType": "audio/wav", "data": audio_b64}}),
+            json!({"text": instruction}),
+        ],
+        0.2,
+        512,
+        "",
+        25,
+    );
+    if let Some(e) = out.get("error") {
+        return json!({"error": py_or_empty(Some(e))});
+    }
+    json!({
+        "status": "ok",
+        "model": py_or_empty(out.get("model")),
+        "summary": py_or_empty(out.get("text")).trim().to_string(),
+    })
+}
+
+fn listen_and_summarize_core<C, S>(seconds: &Value, prompt: &str, mut capture: C, mut summarize: S) -> Value
+where
+    C: FnMut(&Value) -> Value,
+    S: FnMut(&str, &str) -> Value,
+{
+    let cap = capture(seconds);
+    if cap.get("error").is_some() {
+        return cap;
+    }
+    let wav_path = py_or_empty(cap.get("path"));
+    let res = summarize(&wav_path, prompt);
+    if res.get("error").is_some() {
+        return res;
+    }
+    json!({
+        "status": "ok",
+        "op": "listen_audio",
+        "seconds": cap.get("seconds").cloned().unwrap_or(Value::Null),
+        "backend": py_or_empty(cap.get("backend")),
+        "summary": py_or_empty(res.get("summary")),
+        "model": py_or_empty(res.get("model")),
+    })
+}
+
+fn listen_audio_result(seconds: &Value, prompt: &str) -> Value {
+    let target = std::env::temp_dir().join(format!("hark_sys_audio_{}.wav", std::process::id()));
+    let target_c = target.clone();
+    let res = listen_and_summarize_core(
+        seconds,
+        prompt,
+        |sec| capture_system_audio(sec, &target_c),
+        |path, p| summarize_system_audio(path, p),
+    );
+    let _ = std::fs::remove_file(&target);
+    res
+}
+
+const JPEG_FROM_PNG_PS: &str = r#"
+param([string]$ArgFile)
+$cfg = Get-Content -Raw -Encoding UTF8 $ArgFile | ConvertFrom-Json
+Add-Type -AssemblyName System.Drawing
+try {
+  $img = [System.Drawing.Image]::FromFile([string]$cfg.src)
+  try {
+    $codec = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq 'image/jpeg' } | Select-Object -First 1
+    $ep = [System.Drawing.Imaging.EncoderParameters]::new(1)
+    $ep.Param[0] = [System.Drawing.Imaging.EncoderParameter]::new([System.Drawing.Imaging.Encoder]::Quality, [long]$cfg.quality)
+    $img.Save([string]$cfg.out, $codec, $ep)
+    @{ ok = $true } | ConvertTo-Json -Compress
+  } finally {
+    $img.Dispose()
+  }
+} catch {
+  @{ error = $_.Exception.Message } | ConvertTo-Json -Compress
+}
+"#;
+
+fn screenshot_mode(raw: &str) -> &'static str {
+    match raw.trim().to_lowercase().as_str() {
+        "window" => "window",
+        "cursor" => "cursor",
+        _ => "desktop",
+    }
+}
+
+fn screenshot_save_result(mode: &str, out_dir: &Path) -> Value {
+    let norm_mode = screenshot_mode(mode);
+    let cap = super::look::screen_capture_result(norm_mode, 1280);
+    if let Some(err) = cap.get("error") {
+        let msg = err.as_str().map(|s| s.to_string()).unwrap_or_else(|| err.to_string());
+        return json!({"error": msg});
+    }
+    let src = py_or_empty(cap.get("path"));
+    if src.is_empty() || !Path::new(&src).is_file() {
+        return json!({"error": "Screenshot capture failed."});
+    }
+    let stamp: String = super::screen::local_stamp(true)
+        .chars()
+        .filter(|c| c.is_ascii_digit())
+        .collect();
+    let name = if stamp.len() >= 14 {
+        format!("hark-{}-{}.jpg", &stamp[..8], &stamp[8..14])
+    } else {
+        format!("hark-{stamp}.jpg")
+    };
+    if let Err(e) = std::fs::create_dir_all(out_dir) {
+        let _ = std::fs::remove_file(&src);
+        return json!({"error": format!("Could not create screenshot folder: {e}")});
+    }
+    let dest = out_dir.join(name);
+    let converted = ps_file(
+        JPEG_FROM_PNG_PS,
+        &json!({
+            "src": src,
+            "out": dest.to_string_lossy(),
+            "quality": 75,
+        }),
+        20.0,
+    );
+    let _ = std::fs::remove_file(&src);
+    if converted.get("ok").is_none() {
+        let detail = if converted.get("error").is_some() {
+            py_or_empty(converted.get("error"))
+        } else {
+            "no result from JPEG encoder".to_string()
+        };
+        return json!({"error": format!("Could not encode screenshot JPEG: {detail}")});
+    }
+    let bytes = std::fs::metadata(&dest).map(|m| m.len()).unwrap_or(0);
+    json!({
+        "status": "ok",
+        "op": "screenshot_save",
+        "path": dest.to_string_lossy(),
+        "bytes": bytes,
+        "mode": norm_mode,
+    })
+}
+
 fn system_action(args: &Value) -> Result<Value, String> {
     let op_original = first_truthy_str(args, &["op", "kind"]);
     let raw = op_original.trim().to_lowercase();
@@ -3121,10 +4194,61 @@ fn system_action(args: &Value) -> Result<Value, String> {
     };
     let target = first_truthy_str(args, &["target", "name"]);
     match norm.as_str() {
-        "clip_history" | "listen_audio" | "network" | "screenshot_save" | "empty_trash"
-        | "transform_selection" | "capture" | "brief" | "region_ocr" => {
-            Err(format!("act system {norm}: handler not ported yet"))
+        "clip_history" => {
+            let lim = match clamp_pct(&value) {
+                Some(v) if v != 0 => v,
+                _ => 10,
+            };
+            Ok(super::screen::get_clip_history_at(
+                &super::screen::default_clip_history_path(),
+                lim,
+            ))
         }
+        "network" => Ok(network_result()),
+        "empty_trash" => Ok(empty_trash_result()),
+        "capture" => {
+            let note = if value.is_null() { target.clone() } else { py_str(&value) };
+            let ctx = passive_context();
+            Ok(quick_capture_at(
+                &note,
+                &captures_path(),
+                (&ctx.0, &ctx.1),
+                &super::screen::local_stamp(false),
+            ))
+        }
+        "brief" => Ok(brief_at(&captures_path())),
+        "screenshot_save" => {
+            let raw = if truthy(Some(&value)) {
+                py_str(&value)
+            } else if !target.is_empty() {
+                target.clone()
+            } else {
+                "desktop".to_string()
+            };
+            Ok(screenshot_save_result(
+                &raw,
+                &super::screen::home_dir().join("Pictures").join("HarkOS"),
+            ))
+        }
+        "transform_selection" => {
+            let raw = if !value.is_null() {
+                py_str(&value)
+            } else if !target.trim().is_empty() {
+                target.clone()
+            } else {
+                "fix_grammar".to_string()
+            };
+            let inst = if raw.trim().is_empty() { "fix_grammar".to_string() } else { raw.trim().to_string() };
+            Ok(transform_selection_result(&inst))
+        }
+        "region_ocr" => {
+            let spec = if !value.is_null() { py_str(&value) } else { target.clone() };
+            match parse_ocr_spec(spec.trim()) {
+                Ok((rect, question)) => Ok(region_ocr_with_copy(rect, &question)),
+                Err(e) => Ok(e),
+            }
+        }
+        "listen_audio" => Ok(listen_audio_result(&value, &target)),
         "battery" => Ok(battery_result()),
         "reveal" => Ok(reveal_result(&value, &target)),
         "paste" => Ok(paste_result(&value, &target)),
@@ -3156,6 +4280,161 @@ fn system_action(args: &Value) -> Result<Value, String> {
 // ---------------------------------------------------------------------------
 // chain
 // ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
+// visual grounding (hark.tools.visual_grounding)
+// ---------------------------------------------------------------------------
+
+fn visual_capture(what: &str, window: &str) -> Result<Value, String> {
+    if !window.trim().is_empty() {
+        let _ = focus_action(&json!({"target": window}));
+    }
+    let cap = super::look::screen_capture_result("window", 1280);
+    let image = py_or_empty(cap.get("image"));
+    let rect_ok = cap
+        .get("rect")
+        .and_then(|v| v.as_array())
+        .map(|a| a.len() == 4)
+        .unwrap_or(false);
+    if image.is_empty() || !rect_ok {
+        return Ok(json!({"error": format!("{what} could not capture the screen.")}));
+    }
+    Ok(cap)
+}
+
+fn bbox_i64s(located: &Value) -> Vec<i64> {
+    located
+        .get("box_2d")
+        .and_then(|v| v.as_array())
+        .map(|a| a.iter().filter_map(py_int).collect())
+        .unwrap_or_default()
+}
+
+fn arrival_error(clean_target: &str, what: &str, located: &Value, window: &str) -> Option<Value> {
+    if let Some(err) = located.get("error") {
+        return Some(json!({"error": py_or_empty(Some(err)), "window": window}));
+    }
+    if !truthy(located.get("found")) {
+        let reason = py_or_empty(located.get("reason"));
+        let reason = if reason.is_empty() { "not visible".to_string() } else { reason };
+        return Some(json!({
+            "error": format!("Visual target '{clean_target}' was not found on screen ({reason})."),
+            "window": window,
+        }));
+    }
+    let _ = what;
+    None
+}
+
+fn visual_click_action(args: &Value) -> Result<Value, String> {
+    let clean_target = first_truthy_str(args, &["target", "name"]).trim().to_string();
+    if clean_target.is_empty() {
+        return Ok(json!({"error": "visual_click requires target (description of what to click on screen)."}));
+    }
+    let window = first_truthy_str(args, &["browser"]);
+    let cap = visual_capture("visual_click", &window)?;
+    let image = py_or_empty(cap.get("image"));
+    let rect: Vec<i64> = cap
+        .get("rect")
+        .and_then(|v| v.as_array())
+        .map(|a| a.iter().filter_map(py_int).collect())
+        .unwrap_or_default();
+    let mime_raw = py_or_empty(cap.get("mime"));
+    let mime = if mime_raw.is_empty() { "image/jpeg".to_string() } else { mime_raw };
+    let win_title = py_or_empty(cap.get("window"));
+    let located = super::vision_grounding::locate_target_bbox(&image, &mime, &clean_target, 18);
+    if let Some(err) = arrival_error(&clean_target, "visual_click", &located, &win_title) {
+        return Ok(err);
+    }
+    let box_2d = bbox_i64s(&located);
+    if box_2d.len() != 4 || rect.len() != 4 {
+        return Ok(json!({"error": format!("Visual target '{clean_target}' was not found on screen (not visible)."), "window": win_title}));
+    }
+    let (abs_x, abs_y) = super::vision_grounding::bbox_to_screen_point(&box_2d, &rect);
+    let px_rect = super::vision_grounding::bbox_to_screen_rect(&box_2d, &rect);
+    let label = {
+        let l = py_or_empty(located.get("label"));
+        if l.is_empty() { clean_target.clone() } else { l }
+    };
+    let op = first_truthy_str(args, &["op"]).to_lowercase();
+    let button = if op == "right" { "right" } else { "left" };
+    let clicks: i64 = if op == "double" { 2 } else { 1 };
+    let action_name = if button == "right" {
+        "right_click"
+    } else if clicks >= 2 {
+        "double_click"
+    } else {
+        "click"
+    };
+    let click_res = click_action(action_name, &json!({"x": abs_x, "y": abs_y}));
+    if click_res.get("error").is_some() {
+        return Ok(click_res);
+    }
+    let mut result = json!({
+        "status": "clicked",
+        "target": clean_target,
+        "label": label,
+        "x": abs_x,
+        "y": abs_y,
+        "rect": px_rect,
+        "bbox": box_2d,
+        "window": win_title,
+    });
+    let type_text_arg = first_truthy_str(args, &["text"]);
+    if !type_text_arg.is_empty() {
+        let type_res = type_text(&type_text_arg);
+        result["typed"] = json!(type_text_arg);
+        if let Some(err) = type_res.get("error") {
+            result["type_error"] = json!(py_or_empty(Some(err)));
+        }
+    }
+    Ok(result)
+}
+
+fn visual_point_action(args: &Value) -> Result<Value, String> {
+    let clean_target = first_truthy_str(args, &["target", "name"]).trim().to_string();
+    if clean_target.is_empty() {
+        return Ok(json!({"error": "visual_point requires target (description of what to highlight on screen)."}));
+    }
+    let window = first_truthy_str(args, &["browser"]);
+    let cap = visual_capture("visual_point", &window)?;
+    let image = py_or_empty(cap.get("image"));
+    let rect: Vec<i64> = cap
+        .get("rect")
+        .and_then(|v| v.as_array())
+        .map(|a| a.iter().filter_map(py_int).collect())
+        .unwrap_or_default();
+    let mime_raw = py_or_empty(cap.get("mime"));
+    let mime = if mime_raw.is_empty() { "image/jpeg".to_string() } else { mime_raw };
+    let win_title = py_or_empty(cap.get("window"));
+    let located = super::vision_grounding::locate_target_bbox(&image, &mime, &clean_target, 18);
+    if let Some(err) = arrival_error(&clean_target, "visual_point", &located, &win_title) {
+        return Ok(err);
+    }
+    let box_2d = bbox_i64s(&located);
+    if box_2d.len() != 4 || rect.len() != 4 {
+        return Ok(json!({"error": format!("Visual target '{clean_target}' was not found on screen (not visible)."), "window": win_title}));
+    }
+    let px_rect = super::vision_grounding::bbox_to_screen_rect(&box_2d, &rect);
+    let label = {
+        let l = py_or_empty(located.get("label"));
+        if l.is_empty() { clean_target.clone() } else { l }
+    };
+    let note_raw = first_truthy_str(args, &["text", "value"]);
+    let note = if note_raw.trim().is_empty() {
+        format!("Click {label}")
+    } else {
+        note_raw.trim().to_string()
+    };
+    Ok(json!({
+        "status": "pointed",
+        "target": clean_target,
+        "label": label,
+        "note": note,
+        "rect": px_rect,
+        "bbox": box_2d,
+    }))
+}
 
 fn chain_action(args: &Value) -> Result<Value, String> {
     let raw_steps: &Vec<Value> = match args.get("actions") {
@@ -3567,12 +4846,58 @@ mod tests {
         assert_eq!(system_op_alias("loopback"), Some("listen_audio"));
         assert_eq!(system_op_alias("nope"), None);
 
-        for op in ["clip_history", "listen_audio", "network", "screenshot_save", "empty_trash", "transform_selection", "capture", "brief", "region_ocr"] {
-            let err = tool
-                .call(&json!({"action": "system", "op": op}))
-                .expect_err("unported system op");
-            assert_eq!(err, format!("act system {op}: handler not ported yet"));
-        }
+        assert_eq!(listen_and_summarize_core(
+            &json!(5),
+            "",
+            |_| json!({"status": "ok", "path": "x.wav", "seconds": 5.0, "backend": "ffmpeg:test"}),
+            |path, prompt| {
+                assert_eq!(path, "x.wav");
+                assert_eq!(prompt, "");
+                json!({"status": "ok", "model": "fake-model", "summary": "spoken words"})
+            }
+        )["summary"], "spoken words");
+        // capture runs fully local; test the injectable helper instead of user storage
+        let dir = scratch_dir("capture");
+        let path = dir.join("captures.md");
+        let saved = quick_capture_at("  remember   the milk ", &path, ("Code.exe", " main script "), "2026-12-18 09:30");
+        assert_eq!(saved["status"], "ok");
+        assert_eq!(saved["saved"], "remember the milk");
+        assert_eq!(saved["context"], "Code: main script");
+        let listed = quick_capture_at("list", &path, ("", ""), "");
+        assert_eq!(listed["count"], 1);
+        assert_eq!(listed["items"][0], "- **2026-12-18 09:30** [Code: main script] remember the milk");
+        let _ = std::fs::remove_dir_all(&dir);
+        let brief = tool
+            .call(&json!({"action": "system", "op": "brief"}))
+            .expect("brief result");
+        assert_eq!(brief["status"], "ok");
+        assert_eq!(brief["op"], "brief");
+        assert!(brief["network"]["status"] == "ok" || brief["network"].get("error").is_some());
+        assert_eq!(screenshot_mode("WINDOW"), "window");
+        assert_eq!(screenshot_mode(" cursor "), "cursor");
+        assert_eq!(screenshot_mode("desktop"), "desktop");
+        assert_eq!(screenshot_mode("bogus"), "desktop");
+
+        // clip_history and network are local now (no live network or desktop needed)
+        let clip = tool
+            .call(&json!({"action": "system", "op": "clip_history", "value": 3}))
+            .expect("clip_history result");
+        assert_eq!(clip["status"], "ok");
+        assert!(clip["items"].is_array());
+        let net = tool
+            .call(&json!({"action": "system", "op": "network"}))
+            .expect("network result");
+        assert_eq!(net["status"], "ok");
+        assert_eq!(net["op"], "network");
+        assert!(net["online"].is_boolean());
+        assert!(net["local_ip"].is_string());
+        assert!(net["ssid"].is_string());
+        assert!(net["signal"].is_string());
+        let sample = "    Name                   : Wi-Fi\r\n    SSID                   : HomeNet\r\n    BSSID                  : aa:bb\r\n    Signal                 : 87% \r\n";
+        let (ssid, signal) = parse_netsh_wlan(sample);
+        assert_eq!(ssid, "HomeNet");
+        assert_eq!(signal, "87%");
+        assert_eq!(parse_netsh_wlan("    BSSID : aa\r\n    SSID : \r\n"), (String::new(), String::new()));
         // bad audio value and bad app name fail before any PowerShell call
         let bad_vol = tool
             .call(&json!({"action": "system", "op": "volume", "value": "loud"}))
@@ -3673,22 +4998,27 @@ mod tests {
     }
 
     #[test]
-    fn unported_actions_and_window_ops_say_so() {
+    fn visual_actions_validate_target_and_workspaces_are_ported() {
         let tool = Act;
-        for action in ["visual_click", "visual_point"] {
-            let err = tool
-                .call(&json!({"action": action, "target": "Save"}))
-                .expect_err("unported action");
-            assert_eq!(err, format!("act {action}: handler not ported yet"));
-        }
-        let ws = tool
+        let no_click = tool
+            .call(&json!({"action": "visual_click"}))
+            .expect("visual_click error value");
+        assert_eq!(
+            no_click["error"],
+            "visual_click requires target (description of what to click on screen)."
+        );
+        let no_point = tool
+            .call(&json!({"action": "visual_point"}))
+            .expect("visual_point error value");
+        assert_eq!(
+            no_point["error"],
+            "visual_point requires target (description of what to highlight on screen)."
+        );
+        let listed = tool
             .call(&json!({"action": "window", "op": "workspaces"}))
-            .expect_err("unported window op");
-        assert_eq!(ws, "act window list_workspaces: handler not ported yet");
-        let ws2 = tool
-            .call(&json!({"action": "window", "op": "workspace_save", "target": "work"}))
-            .expect_err("unported window op");
-        assert_eq!(ws2, "act window save_workspace: handler not ported yet");
+            .expect("list_workspaces returns a value");
+        assert_eq!(listed["status"], "ok");
+        assert_eq!(listed["op"], "list_workspaces");
         // unknown window op is an invalid_arg value listing the sorted valid ops
         let bad = tool
             .call(&json!({"action": "window", "op": "explode"}))
@@ -3701,6 +5031,368 @@ mod tests {
         assert!(ops.contains(&"snap_left"));
         assert!(ops.contains(&"tile_pair"));
         assert!(ops.len() <= 40);
+    }
+
+    #[test]
+    fn workspace_store_saves_lists_and_restores_without_live_desktop() {
+        let dir = scratch_dir("workspaces");
+        let path = dir.join("workspaces.json");
+        let wins = vec![
+            json!({"hwnd": 11, "title": "Code - main", "process": "Code.exe", "rect": [10, 20, 810, 620]}),
+            json!({"hwnd": 22, "title": "Tiny", "process": "x.exe", "rect": [0, 0, 10, 10]}),
+        ];
+        let saved = save_workspace_at(&path, "  coding   mode ", &wins);
+        assert_eq!(saved["status"], "ok");
+        assert_eq!(saved["op"], "save_workspace");
+        assert_eq!(saved["name"], "coding mode");
+        assert_eq!(saved["count"], 1, "tiny windows are filtered out");
+        assert!(path.is_file());
+
+        let listed = list_workspaces_at(&path);
+        assert_eq!(listed["status"], "ok");
+        assert_eq!(listed["count"], 1);
+        assert_eq!(listed["workspaces"]["coding mode"], 1);
+
+        let mut moved: Vec<(i64, i64, i64, i64, i64)> = Vec::new();
+        let current = vec![json!({"hwnd": 77, "title": "Code - main", "process": "code.exe", "rect": [0, 0, 100, 100]})];
+        let loaded = load_workspace_at(&path, "CODING MODE", &current, |hwnd, x, y, w, h| {
+            moved.push((hwnd, x, y, w, h));
+            Ok(())
+        });
+        assert_eq!(loaded["status"], "ok");
+        assert_eq!(loaded["op"], "load_workspace");
+        assert_eq!(loaded["name"], "coding mode");
+        assert_eq!(loaded["restored"], 1);
+        assert_eq!(moved, vec![(77, 10, 20, 800, 600)]);
+
+        let missing = load_workspace_at(&path, "gaming", &current, |_, _, _, _, _| Ok(()));
+        assert_eq!(missing["error"], "Workspace 'gaming' not found.");
+        assert_eq!(missing["available"], json!(["coding mode"]));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn workspace_store_tolerates_corrupt_json_and_rejects_empty_names() {
+        let dir = scratch_dir("workspaces-corrupt");
+        let path = dir.join("workspaces.json");
+        std::fs::write(&path, "{not json").unwrap();
+        let listed = list_workspaces_at(&path);
+        assert_eq!(listed["count"], 0);
+        assert_eq!(listed["workspaces"], json!({}));
+
+        let empty_save = save_workspace_at(&path, "   ", &[]);
+        assert_eq!(empty_save["error"], "save_workspace requires a profile name, e.g. 'coding'.");
+        let empty_load = load_workspace_at(&path, "", &[], |_, _, _, _, _| Ok(()));
+        assert_eq!(empty_load["error"], "load_workspace requires a profile name.");
+
+        // a corrupt store is overwritten cleanly by the next save
+        let saved = save_workspace_at(&path, "work", &[]);
+        assert_eq!(saved["count"], 0);
+        assert_eq!(list_workspaces_at(&path)["count"], 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    #[ignore]
+    fn screenshot_save_live_writes_a_real_jpeg_to_a_scratch_dir() {
+        let dir = scratch_dir("screenshot-live");
+        let res = screenshot_save_result("desktop", &dir);
+        assert_eq!(res["status"], "ok", "{res}");
+        assert_eq!(res["op"], "screenshot_save");
+        let path = PathBuf::from(res["path"].as_str().unwrap());
+        let bytes = std::fs::read(&path).expect("jpeg written");
+        assert!(bytes.len() > 1000, "{}", bytes.len());
+        assert_eq!(&bytes[..2], &[0xFF, 0xD8], "JPEG magic");
+        assert_eq!(bytes.len() as u64, res["bytes"].as_u64().unwrap());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    #[ignore]
+    fn region_capture_live_returns_jpeg_bytes() {
+        let bytes = capture_region_jpeg(&[10, 10, 310, 210]).expect("region jpeg");
+        assert!(bytes.len() > 1000, "{}", bytes.len());
+        assert_eq!(&bytes[..2], &[0xFF, 0xD8], "JPEG magic");
+    }
+
+    #[test]
+    fn listen_audio_clamps_duration_and_reports_backend_errors() {
+        assert_eq!(clamp_duration(&json!(0)), 1.0);
+        assert_eq!(clamp_duration(&json!(-5)), 1.0);
+        assert_eq!(clamp_duration(&json!(12.5)), 12.5);
+        assert_eq!(clamp_duration(&json!("30")), 30.0);
+        assert_eq!(clamp_duration(&json!("bad")), 8.0);
+        assert_eq!(clamp_duration(&json!(null)), 8.0);
+        assert_eq!(clamp_duration(&json!(100)), 60.0);
+
+        let ok = listen_and_summarize_core(
+            &json!(5),
+            "translate to English",
+            |_| json!({"status": "ok", "path": "clip.wav", "seconds": 5.0, "backend": "ffmpeg:Stereo Mix"}),
+            |path, prompt| {
+                assert_eq!(path, "clip.wav");
+                assert_eq!(prompt, "translate to English");
+                json!({"status": "ok", "model": "fake-model", "summary": "  hello  "})
+            },
+        );
+        assert_eq!(ok["status"], "ok");
+        assert_eq!(ok["op"], "listen_audio");
+        assert_eq!(ok["seconds"], 5.0);
+        assert_eq!(ok["backend"], "ffmpeg:Stereo Mix");
+        assert_eq!(ok["model"], "fake-model");
+
+        let capture_err = listen_and_summarize_core(
+            &json!(5),
+            "",
+            |_| json!({"error": "No Windows WASAPI loopback backend available."}),
+            |_, _| json!({"status": "ok", "summary": "never"}),
+        );
+        assert_eq!(capture_err["error"], "No Windows WASAPI loopback backend available.");
+
+        let summary_err = listen_and_summarize_core(
+            &json!(5),
+            "",
+            |_| json!({"status": "ok", "path": "clip.wav", "seconds": 5.0, "backend": "ffmpeg:x"}),
+            |_, _| json!({"error": "Audio file not found: clip.wav"}),
+        );
+        assert_eq!(summary_err["error"], "Audio file not found: clip.wav");
+    }
+
+    #[test]
+    fn region_ocr_spec_rect_validation_and_core_flow() {
+        use std::cell::RefCell;
+        use std::rc::Rc;
+
+        let (rect, q) = parse_ocr_spec("10, 20, 300, 400|what does this say?").expect("spec");
+        assert_eq!(rect, [10, 20, 300, 400]);
+        assert_eq!(q, "what does this say?");
+        let (rect2, q2) = parse_ocr_spec("-5,10,200,100").expect("no question");
+        assert_eq!(rect2, [-5, 10, 200, 100]);
+        assert_eq!(q2, "");
+        assert_eq!(
+            parse_ocr_spec("1,2,3").expect_err("too few")["error"],
+            "region_ocr requires 'x1,y1,x2,y2' (optional '|question')."
+        );
+        assert_eq!(
+            parse_ocr_spec("a,b,c,d").expect_err("garbage")["error"],
+            "region_ocr requires 'x1,y1,x2,y2' (optional '|question')."
+        );
+
+        let tiny = region_ocr_core(
+            [10, 10, 25, 200],
+            "",
+            |_| Ok(vec![]),
+            |_, _| json!({"text": "unused"}),
+        );
+        assert_eq!(tiny["error"], "Selected region is too small (minimum 16x16 pixels).");
+
+        let seen_rect = Rc::new(RefCell::new([0i64; 4]));
+        let seen_q = Rc::new(RefCell::new(String::new()));
+        let seen_rect_c = seen_rect.clone();
+        let seen_q_c = seen_q.clone();
+        let res = region_ocr_core(
+            [300, 400, 100, 200],
+            "extract text",
+            move |r| {
+                *seen_rect_c.borrow_mut() = r;
+                Ok(vec![1u8, 2, 3, 4])
+            },
+            move |b64: &str, prompt: &str| {
+                assert!(!b64.is_empty());
+                *seen_q_c.borrow_mut() = prompt.to_string();
+                json!({"text": " hello "})
+            },
+        );
+        assert_eq!(res["status"], "ok");
+        assert_eq!(res["op"], "region_ocr");
+        assert_eq!(res["rect"], json!([100, 200, 300, 400]), "reversed coords normalize");
+        assert_eq!(res["text"], "hello");
+        assert_eq!(res["bytes"], 4);
+        assert_eq!(*seen_rect.borrow(), [100, 200, 300, 400]);
+        assert_eq!(seen_q.borrow().as_str(), "extract text");
+
+        // negative top/left clamp to 0; default prompt and empty error fallback
+        let seen_rect2 = Rc::new(RefCell::new([0i64; 4]));
+        let seen_rect2_c = seen_rect2.clone();
+        let q2 = Rc::new(RefCell::new(String::new()));
+        let q2_c = q2.clone();
+        let res2 = region_ocr_core(
+            [-10, -20, 100, 100],
+            "   ",
+            move |r| {
+                *seen_rect2_c.borrow_mut() = r;
+                Ok(vec![0u8; 2])
+            },
+            move |_, prompt: &str| {
+                *q2_c.borrow_mut() = prompt.to_string();
+                json!({"text": ""})
+            },
+        );
+        assert_eq!(res2["rect"], json!([0, 0, 100, 100]));
+        assert!(q2.borrow().starts_with("Extract all visible text"));
+
+        let fail = region_ocr_core(
+            [0, 0, 100, 100],
+            "",
+            |_| Err("boom".to_string()),
+            |_, _| json!({"text": "never"}),
+        );
+        assert_eq!(fail["error"], "Region capture failed: boom");
+        let api_err = region_ocr_core(
+            [0, 0, 100, 100],
+            "",
+            |_| Ok(vec![1]),
+            |_, _| json!({"error": ""}),
+        );
+        assert_eq!(api_err["error"], "Region OCR failed.");
+    }
+
+    #[test]
+    fn transform_selection_helpers_mirror_presets_tones_and_core_flow() {
+        use std::cell::{Cell, RefCell};
+        use std::rc::Rc;
+
+        assert!(transform_prompt("FIX_GRAMMAR").starts_with("Fix grammar, spelling"));
+        assert_eq!(
+            transform_prompt("shorter"),
+            "Make this shorter and punchier while preserving the core meaning and language. Return ONLY the rewritten text."
+        );
+        assert_eq!(
+            transform_prompt("be polite"),
+            "be polite. Return ONLY the transformed text."
+        );
+        assert_eq!(infer_app_tone(""), "");
+        assert_eq!(infer_app_tone("LINE"), "casual, concise, natural chat tone");
+        assert_eq!(infer_app_tone("Outlook mail"), "polite, clear, professional tone");
+        assert!(infer_app_tone("Code.exe - main.rs").starts_with("technical precision"));
+        assert_eq!(infer_app_tone("notepad"), "");
+
+        let clip = Rc::new(RefCell::new("old clipboard".to_string()));
+        let restored = Rc::new(RefCell::new(String::new()));
+        let typed = Rc::new(RefCell::new(String::new()));
+        let prompt_seen = Rc::new(RefCell::new(String::new()));
+        let clip_r = clip.clone();
+        let clip_h = clip.clone();
+        let restored_w = restored.clone();
+        let typed_c = typed.clone();
+        let prompt_c = prompt_seen.clone();
+        let res = transform_selection_core(
+            "fix_grammar",
+            Some("Code.exe - main.rs"),
+            move || Ok(clip_r.borrow().clone()),
+            move |text: &str| {
+                *restored_w.borrow_mut() = text.to_string();
+                Ok(())
+            },
+            move |keys: &str| {
+                assert_eq!(keys, "ctrl+c");
+                *clip_h.borrow_mut() = "Helo wrld ".to_string();
+                json!({"status": "sent", "keys": keys})
+            },
+            move |text: &str| {
+                *typed_c.borrow_mut() = text.to_string();
+                json!({"status": "typed"})
+            },
+            move |prompt: &str| {
+                *prompt_c.borrow_mut() = prompt.to_string();
+                json!({"model": "fake", "text": "Hello world"})
+            },
+        );
+        assert_eq!(res["status"], "ok", "{res}");
+        assert_eq!(res["op"], "transform_selection");
+        assert_eq!(res["instruction"], "fix_grammar");
+        assert_eq!(res["input_chars"], 9);
+        assert_eq!(res["output_chars"], 11);
+        assert_eq!(res["preview"], "Hello world");
+        assert!(res["tone"].as_str().unwrap().starts_with("technical precision"));
+        assert_eq!(typed.borrow().as_str(), "Hello world");
+        assert_eq!(restored.borrow().as_str(), "old clipboard");
+        let prompt = prompt_seen.borrow().clone();
+        assert!(prompt.contains("Context tone: technical precision"), "{prompt}");
+        assert!(prompt.ends_with("---\nHelo wrld"), "{prompt}");
+
+        // secret selection is refused before any LLM call, and the clipboard is restored
+        let restored2 = Rc::new(RefCell::new(String::new()));
+        let called = Rc::new(Cell::new(false));
+        let reads = Rc::new(Cell::new(0));
+        let reads_c = reads.clone();
+        let restored_w2 = restored2.clone();
+        let called_c = called.clone();
+        let refused = transform_selection_core(
+            "fix_grammar",
+            Some("notepad"),
+            move || {
+                let n = reads_c.get();
+                reads_c.set(n + 1);
+                Ok(if n == 0 { "orig".to_string() } else { "api_key = abc123".to_string() })
+            },
+            move |text: &str| {
+                *restored_w2.borrow_mut() = text.to_string();
+                Ok(())
+            },
+            |_| json!({"status": "sent"}),
+            |_| json!({"status": "typed"}),
+            move |_| {
+                called_c.set(true);
+                json!({"text": "nope"})
+            },
+        );
+        assert_eq!(refused["refused"], true);
+        assert!(!called.get(), "secret text must never reach the LLM");
+        assert_eq!(restored2.borrow().as_str(), "orig");
+
+        // empty selection, LLM error and hotkey error paths
+        let empty = transform_selection_core(
+            "shorter",
+            Some("notepad"),
+            || Ok("   ".to_string()),
+            |_| Ok(()),
+            |_| json!({"status": "sent"}),
+            |_| json!({"status": "typed"}),
+            |_| json!({"text": "unused"}),
+        );
+        assert_eq!(empty["error"], "No text selected (clipboard unchanged). Highlight text first.");
+
+        let reads = Rc::new(Cell::new(0));
+        let reads_c = reads.clone();
+        let llm_err = transform_selection_core(
+            "shorter",
+            Some("notepad"),
+            move || {
+                let n = reads_c.get();
+                reads_c.set(n + 1);
+                Ok(if n == 0 { "orig".to_string() } else { "some selection".to_string() })
+            },
+            |_| Ok(()),
+            |_| json!({"status": "sent"}),
+            |_| json!({"status": "typed"}),
+            |_| json!({"error": "rate limited"}),
+        );
+        assert_eq!(llm_err["error"], "rate limited");
+
+        let restored3 = Rc::new(RefCell::new(String::new()));
+        let reads = Rc::new(Cell::new(0));
+        let reads_c = reads.clone();
+        let restored_w3 = restored3.clone();
+        let hk_err = transform_selection_core(
+            "shorter",
+            Some("notepad"),
+            move || {
+                let n = reads_c.get();
+                reads_c.set(n + 1);
+                Ok(if n == 0 { "orig".to_string() } else { "sel".to_string() })
+            },
+            move |text: &str| {
+                *restored_w3.borrow_mut() = text.to_string();
+                Ok(())
+            },
+            |_| json!({"error": "hotkey blocked"}),
+            |_| json!({"status": "typed"}),
+            |_| json!({"text": "unused"}),
+        );
+        assert_eq!(hk_err["error"], "hotkey blocked");
+        assert_eq!(restored3.borrow().as_str(), "orig");
     }
 
     #[test]
@@ -3975,6 +5667,9 @@ foreach ($f in @($cfg.files)) {
             ("notify", NOTIFY_PS),
             ("battery", BATTERY_PS),
             ("launch", LAUNCH_PS),
+            ("empty_trash", EMPTY_TRASH_PS),
+            ("jpeg_from_png", JPEG_FROM_PNG_PS),
+            ("region_jpeg", REGION_JPEG_PS),
         ] {
             let p = dir.join(format!("{name}.ps1"));
             let text = ps_bridge::with_utf8_preamble(script);
@@ -3987,7 +5682,7 @@ foreach ($f in @($cfg.files)) {
         let out = ps_file(PARSE_CHECK_PS, &json!({"files": files}), 30.0);
         let errors = out.get("errors").and_then(|v| v.as_array()).cloned().unwrap_or_default();
         assert!(errors.is_empty(), "parse errors: {errors:?} / {out}");
-        assert_eq!(out["count"], 19);
+        assert_eq!(out["count"], 22);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

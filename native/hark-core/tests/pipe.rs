@@ -89,3 +89,41 @@ fn response_omits_absent_fields() {
     assert!(!text.contains("result"), "absent result must not serialize: {text}");
     assert!(!text.contains("error"), "absent error must not serialize: {text}");
 }
+
+#[test]
+fn tool_call_invokes_the_rust_dispatch_seam() {
+    let req = Request {
+        v: PROTOCOL_VERSION,
+        id: 11,
+        method: "tool.call".to_string(),
+        params: serde_json::json!({
+            "name": "self_inspect",
+            "args": { "action": "status" }
+        }),
+    };
+    let resp = dispatch(&req);
+    assert!(resp.ok, "tool.call must succeed: {resp:?}");
+    let result = resp.result.expect("tool.call must carry a result");
+    assert_eq!(result["status"], serde_json::json!("ok"));
+    assert_eq!(result["core"], serde_json::json!("hark-core"));
+
+    let missing_name = Request {
+        v: PROTOCOL_VERSION,
+        id: 12,
+        method: "tool.call".to_string(),
+        params: serde_json::json!({}),
+    };
+    let resp = dispatch(&missing_name);
+    assert!(!resp.ok);
+    assert!(resp.error.unwrap().contains("params.name"));
+
+    let unknown = Request {
+        v: PROTOCOL_VERSION,
+        id: 13,
+        method: "tool.call".to_string(),
+        params: serde_json::json!({ "name": "no_such_tool", "args": {} }),
+    };
+    let resp = dispatch(&unknown);
+    assert!(!resp.ok);
+    assert!(resp.error.unwrap().contains("unknown tool: no_such_tool"));
+}
