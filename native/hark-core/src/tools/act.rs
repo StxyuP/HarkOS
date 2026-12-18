@@ -19,12 +19,10 @@
 
 use super::Tool;
 use super::ps_bridge;
-use fancy_regex::Regex;
 use serde_json::{json, Value};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::OnceLock;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub struct Act;
@@ -1084,15 +1082,8 @@ Start-Process -FilePath ([string]$cfg.target)
 @{ ok = $true } | ConvertTo-Json -Compress
 "#;
 
-// ---------------------------------------------------------------------------
-// secret clipboard guard (win_system._SECRET_CLIP_RE)
-// ---------------------------------------------------------------------------
-
-const SECRET_CLIP_PATTERN: &str = r"(?i)(?:sk-[A-Za-z0-9]{16,}|AIza[0-9A-Za-z\-_]{25,}|gh[pousr]_[A-Za-z0-9]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|xox[baprs]-[A-Za-z0-9\-]{12,}|\b(?:api_key|password|secret_key)\s*[=:]\s*\S+)";
-
-fn secret_clip_re() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(SECRET_CLIP_PATTERN).expect("secret clipboard pattern compiles"))
+fn is_secret_clip(text: &str) -> bool {
+    crate::policy::contains_secret_value(text)
 }
 
 // ---------------------------------------------------------------------------
@@ -3319,7 +3310,7 @@ fn paste_result(value: &Value, target: &str) -> Value {
     if payload.is_empty() {
         return json!({"error": "paste needs text in value or target."});
     }
-    if secret_clip_re().is_match(&payload).unwrap_or(false) {
+    if is_secret_clip(&payload) {
         return json!({"error": "Refused: paste text matched secret pattern."});
     }
     let typed = type_text(&payload);
@@ -3516,7 +3507,7 @@ fn quick_capture_at(note: &str, path: &Path, ctx: (&str, &str), stamp: &str) -> 
             "path": path.display().to_string(),
         });
     }
-    if secret_clip_re().is_match(&clean).unwrap_or(false) {
+    if is_secret_clip(&clean) {
         return json!({
             "refused": true,
             "layer": "secrets",
@@ -3670,7 +3661,7 @@ where
         if selected.is_empty() {
             return json!({"error": "No text selected (clipboard unchanged). Highlight text first."});
         }
-        if secret_clip_re().is_match(&selected).unwrap_or(false) {
+        if is_secret_clip(&selected) {
             return json!({
                 "refused": true,
                 "layer": "secrets",
@@ -3926,7 +3917,7 @@ fn region_ocr_with_copy(rect: [i64; 4], question: &str) -> Value {
     let mut res = region_ocr_result(rect, question);
     if res.get("status").and_then(|v| v.as_str()) == Some("ok") {
         let text = py_or_empty(res.get("text"));
-        if !text.is_empty() && !secret_clip_re().is_match(&text).unwrap_or(false) {
+        if !text.is_empty() && !is_secret_clip(&text) {
             if clipboard_set_raw(&text).is_ok() {
                 let _ = super::screen::record_clipboard_at(
                     &super::screen::default_clip_history_path(),

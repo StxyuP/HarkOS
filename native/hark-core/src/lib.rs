@@ -13,6 +13,7 @@ pub mod orb;
 pub mod receipt;
 #[cfg(all(windows, feature = "pipe"))]
 pub mod pipe;
+pub mod policy;
 pub mod secrets;
 #[cfg(feature = "json-support")]
 pub mod settings;

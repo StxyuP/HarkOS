@@ -195,34 +195,6 @@ fn bool_arg(args: &Value, key: &str, default: bool) -> bool {
     }
 }
 
-// ---------------------------------------------------------------------------
-// path resolution + hard secret blocklist (ported from hark/core/policy.py)
-// ---------------------------------------------------------------------------
-
-const SECRET_BLOCKLIST_RULES: &[&str] = &[
-    r"(^|/)[^/]*\.env(\.[^/]*)?$",
-    r"(^|/)[^/]*secret[^/]*(/|$)",
-    r"(^|/)[^/]*credential[^/]*(/|$)",
-    r"(^|/)keys\.json$",
-    r"(^|/)\.ssh(/|$)",
-    r"(^|/)\.gnupg(/|$)",
-    r"(^|/)\.aws(/|$)",
-    r"(^|/)(login data( for account)?|cookies(\.sqlite)?|web data|local state|logins\.json|key[34]\.db)$",
-    r"\.(pem|key|pfx|p12|kdbx)$",
-    r"(^|/)id_(rsa|dsa|ecdsa|ed25519)(\.pub)?$",
-    r"(^|/)(\.netrc|\.npmrc|\.pypirc|\.git-credentials|master\.key)$",
-];
-
-fn secret_rules() -> &'static Vec<Regex> {
-    static RULES: OnceLock<Vec<Regex>> = OnceLock::new();
-    RULES.get_or_init(|| {
-        SECRET_BLOCKLIST_RULES
-            .iter()
-            .map(|p| Regex::new(&format!("(?i){p}")).expect("secret blocklist rule compiles"))
-            .collect()
-    })
-}
-
 fn home_dir() -> PathBuf {
     for key in ["USERPROFILE", "HOME"] {
         if let Ok(v) = std::env::var(key) {
@@ -244,37 +216,8 @@ fn expand_user(raw: &str) -> String {
     raw.to_string()
 }
 
-/// Python `_normalize_path_for_check`: quotes stripped, `~` expanded, backslashes to
-/// slashes, `//` collapsed, `.` segments dropped.
-fn normalize_for_secret(raw: &str) -> String {
-    let text = raw.trim().trim_matches(|c| c == '"' || c == '\'').trim();
-    if text.is_empty() {
-        return String::new();
-    }
-    let expanded = expand_user(text);
-    let mut posix = expanded.replace('\\', "/");
-    while posix.contains("//") {
-        posix = posix.replace("//", "/");
-    }
-    let is_abs = posix.starts_with('/');
-    let parts: Vec<&str> = posix
-        .split('/')
-        .filter(|s| !s.is_empty() && *s != ".")
-        .collect();
-    let mut out = if is_abs { "/".to_string() } else { String::new() };
-    out.push_str(&parts.join("/"));
-    out
-}
-
 fn is_secret_path<P: AsRef<Path>>(path: P) -> bool {
-    let raw = path.as_ref().to_string_lossy();
-    let norm = normalize_for_secret(&raw);
-    if norm.is_empty() {
-        return false;
-    }
-    secret_rules()
-        .iter()
-        .any(|rx| rx.is_match(&norm).unwrap_or(false))
+    crate::policy::is_secret_path(path)
 }
 
 /// Case-insensitive path key on Windows, used for containment checks.

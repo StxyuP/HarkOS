@@ -292,5 +292,24 @@ Gates: `cargo test` (native/hark-core) → 408 passed, 18 ignored, 0 failed
 `rg "approval\.answer|approvalBar|apApprove|pendingApprovalId" desktop/dist`
 → no hits.
 
-Not done yet (waiting on พี่โชค): Phase 4 hard-wall consolidation (single
-`policy.rs` secret/deny source, catastrophic shell deny list).
+## Phase 4 — hard-wall consolidation (`policy.rs`, 2026-12-18)
+
+Consolidated the four scattered security guards (`files.rs` secret path blocklist,
+`shell.rs` secret command check, `act.rs` clipboard secret literal guard, and
+`receipt.rs` redaction rules) into a single module `native/hark-core/src/policy.rs`:
+
+- `policy::is_secret_path`: single canonical secret file/path blocklist (`files.rs` delegates here).
+- `policy::is_secret_command`: case-insensitive secret-path guard for shell commands (closes the
+  prior case-sensitivity gap on `.ENV`/`.SSH` and adds `.p12`/`.kdbx`/`id_*`/`.npmrc`/`.netrc`).
+- `policy::catastrophic_shell_reason`: hard-denies irreversible/destructive commands before
+  spawning (`format`, `diskpart`, `clear-disk`, `bcdedit`, `vssadmin delete shadows`, `cipher /w`,
+  root/system recursive deletes, `reg delete HKLM/HKCR`, `shutdown`/`Stop-Computer`,
+  remote pipe-to-shell `curl|irm|iwr ... | iex|sh|bash`, `powershell -enc`, raw `dd`, fork bomb),
+  returning `{ok: false, code: "policy_denied", reason}` in `shell.rs`.
+- `policy::contains_secret_value` & `policy::redact_secrets`: single source for `act.rs`
+  clipboard/LLM refusal and `receipt.rs` journal redaction (extended to private key blocks and
+  Slack `xox*` tokens).
+
+Remaining after Phase 4: production cutover (`desktop/src-tauri/src/lib.rs` still spawns
+`hark-engine.exe`; Python `hark/tools/registry.py` and `hark/core/approvals.py` remain until
+native audio/Gemini loop replaces the Python backend).

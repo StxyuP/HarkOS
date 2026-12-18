@@ -8,13 +8,11 @@
 //! Only paths, action names, digests, backup names, sizes, and a redacted shell
 //! command. The journal is a receipt, not a keylogger.
 
-use fancy_regex::Regex;
 use serde_json::{json, Map, Value};
 use std::cell::RefCell;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Explicit journal override (tests and sandboxes).
@@ -94,36 +92,9 @@ pub fn iso_utc_now() -> String {
     )
 }
 
-fn redact_patterns() -> &'static Vec<Regex> {
-    static PATS: OnceLock<Vec<Regex>> = OnceLock::new();
-    PATS.get_or_init(|| {
-        [
-            r"AIza[0-9A-Za-z_\-]{10,}",
-            r"sk-[A-Za-z0-9_\-]{10,}",
-            r"gh[pousr]_[A-Za-z0-9]{10,}",
-            r"(?i)bearer\s+[A-Za-z0-9._\-]{8,}",
-            r"(?i)(token|api[_-]?key|secret|password)\s*[=:]\s*\S{6,}",
-        ]
-        .iter()
-        .filter_map(|p| Regex::new(p).ok())
-        .collect()
-    })
-}
-
 /// Mask credential-looking substrings before a string reaches the journal.
 pub fn redact(text: &str) -> String {
-    let mut out = text.to_string();
-    for re in redact_patterns() {
-        out = re
-            .replace_all(&out, |caps: &fancy_regex::Captures| {
-                match caps.get(1) {
-                    Some(key) => format!("{}=[redacted]", key.as_str()),
-                    None => "[redacted]".to_string(),
-                }
-            })
-            .into_owned();
-    }
-    out
+    crate::policy::redact_secrets(text)
 }
 
 fn obj() -> Map<String, Value> {
