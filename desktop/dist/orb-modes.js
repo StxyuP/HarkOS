@@ -52,17 +52,26 @@ window.createOrbModes = function createOrbModes({ callInvoke, callCore, showPill
   }
 
   async function dictate() {
-    cardTitle.textContent = 'Dictate · Live & Dictionary';
+    cardTitle.textContent = 'Dictate · 3 Modes';
     cardBody.innerHTML = '<div class="muted-note">กำลังโหลดข้อมูล Dictate...</div>';
-    const [statusRes, histRes, dictRes] = await Promise.all([
+    const [statusRes, cfgRes, histRes, dictRes] = await Promise.all([
       callInvoke('dictate_status'),
+      callInvoke('get_app_settings'),
       callCore('tool.call', { name: 'dictate', args: { action: 'history', limit: 4 } }),
       callCore('tool.call', { name: 'dictate', args: { action: 'dictionary_list' } }),
     ]);
     const isActive = statusRes.ok && Boolean(statusRes.data?.active);
+    let selectedMode = (isActive ? statusRes.data?.mode : cfgRes.data?.dictate_mode) || 'smart';
+    let selectedLang = (isActive ? statusRes.data?.target_lang : cfgRes.data?.dictate_target_lang) || 'en';
     const items = histRes.ok ? (histRes.data?.items || []) : [];
     const pmap = dictRes.ok ? (dictRes.data?.phonetic_map || {}) : {};
     const entries = Object.entries(pmap);
+
+    const modeHint = {
+      smart: 'ตัดคำฟุ่มเฟือย + แก้คำกลางประโยค + จำคำใหม่ลงพจนานุกรมอัตโนมัติ',
+      verbatim: 'พิมพ์ตรงตามที่พูด 100% ไม่ตัดคำ (เหมาะกับนิยาย/บทพูด/ชื่อเฉพาะ)',
+      translate: 'พูดไทย → พิมพ์เป็นภาษาปลายทางสดๆ รอบเดียว (Single-Hop)',
+    };
 
     const dictHtml = entries.length
       ? entries.slice(0, 5).map(([spoken, canonical]) => `
@@ -75,19 +84,33 @@ window.createOrbModes = function createOrbModes({ callInvoke, callCore, showPill
     const histHtml = items.length
       ? items.slice(0, 3).map((it) => {
           const txt = it.final_text || it.raw_text || String(it);
-          return `<div class="row"><div class="row-main"><div class="row-title">${esc(txt)}</div></div></div>`;
+          const tag = it.mode ? `[${it.mode}] ` : '';
+          return `<div class="row"><div class="row-main"><div class="row-title">${esc(tag + txt)}</div></div></div>`;
         }).join('')
       : '<div class="muted-note">ยังไม่มีประวัติการพิมพ์ด้วยเสียง</div>';
 
+    const langRowHtml = selectedMode === 'translate'
+      ? `<div class="seg-group" id="dictLangRow">
+          ${['en', 'jp', 'ko', 'cn'].map((c) => `<button type="button" class="seg-btn ${selectedLang === c ? 'active cyan' : ''}" data-dict-lang="${c}">${c.toUpperCase()}</button>`).join('')}
+        </div>`
+      : '';
+
     cardBody.innerHTML = `
+      <div class="seg-group" id="dictModeRow">
+        <button type="button" class="seg-btn ${selectedMode === 'smart' ? 'active' : ''}" data-dict-mode="smart">Smart</button>
+        <button type="button" class="seg-btn ${selectedMode === 'verbatim' ? 'active silver' : ''}" data-dict-mode="verbatim">Verbatim</button>
+        <button type="button" class="seg-btn ${selectedMode === 'translate' ? 'active cyan' : ''}" data-dict-mode="translate">Translate</button>
+      </div>
+      ${langRowHtml}
+      <div class="muted-note">${esc(modeHint[selectedMode] || modeHint.smart)}</div>
       <div class="btn-row">
-        <button type="button" class="btn-primary" id="btnToggleLiveDictate">${isActive ? 'หยุดพิมพ์สด (Stop)' : 'เริ่มพิมพ์สด (Live Dictate)'}</button>
+        <button type="button" class="btn-primary" id="btnToggleLiveDictate">${isActive ? 'หยุดพิมพ์สด (Stop)' : 'เริ่มพิมพ์สด (Alt+Shift+D)'}</button>
       </div>
       <label class="set-row" style="cursor:pointer;">
         <span>พิมพ์ลงเคอร์เซอร์อัตโนมัติ</span>
         <input type="checkbox" id="chkAutoType" checked />
       </label>
-      <div class="muted-note" id="dictateLiveBox" style="padding:6px 8px;border-radius:8px;border:1px solid rgba(241,236,223,0.1);min-height:22px;">${esc(statusRes.data?.text || (isActive ? 'กำลังฟัง… พูดได้เลยครับ' : 'วางเคอร์เซอร์ไว้ในช่องพิมพ์ แล้วกดเริ่มพิมพ์สด'))}</div>
+      <div class="muted-note" id="dictateLiveBox" style="padding:6px 8px;border-radius:8px;border:1px solid rgba(241,236,223,0.1);min-height:22px;">${esc(statusRes.data?.text || (isActive ? 'กำลังฟัง… พูดได้เลยครับ' : 'วางเคอร์เซอร์ไว้ในช่องพิมพ์ แล้วกด Alt+Shift+D'))}</div>
       <div class="sec-label">สอนคำศัพท์ใหม่ (Spoken → Canonical)</div>
       <div class="input-row">
         <input class="field" id="dictSpoken" placeholder="คำที่พูด เช่น ฮาร์ค" />
@@ -99,14 +122,36 @@ window.createOrbModes = function createOrbModes({ callInvoke, callCore, showPill
       <div class="sec-label">ประวัติล่าสุด (${items.length})</div>
       ${histHtml}`;
 
+    cardBody.querySelectorAll('[data-dict-mode]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        selectedMode = btn.dataset.dictMode;
+        await callInvoke('set_dictate_prefs', { mode: selectedMode, targetLang: selectedLang });
+        dictate();
+      });
+    });
+
+    cardBody.querySelectorAll('[data-dict-lang]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        selectedLang = btn.dataset.dictLang;
+        await callInvoke('set_dictate_prefs', { mode: selectedMode, targetLang: selectedLang });
+        dictate();
+      });
+    });
+
     document.getElementById('btnToggleLiveDictate').onclick = async () => {
       const btn = document.getElementById('btnToggleLiveDictate');
       btn.disabled = true;
       if (!isActive) {
         const autoType = Boolean(document.getElementById('chkAutoType')?.checked);
-        const startRes = await callInvoke('dictate_start', { model: null, autoType });
+        const startRes = await callInvoke('dictate_start', {
+          model: null,
+          mode: selectedMode,
+          targetLang: selectedLang,
+          autoType,
+        });
         if (startRes.ok) {
-          showPill('Dictate เริ่มทำงานแล้ว — พูดเพื่อพิมพ์สด', 'amber', 2800);
+          const tone = selectedMode === 'translate' ? 'cyan' : (selectedMode === 'verbatim' ? 'default' : 'amber');
+          showPill(`Dictate (${selectedMode}) เริ่มแล้ว — พูดเพื่อพิมพ์สด`, tone, 2800);
           dictate();
         } else {
           showPill(`เริ่ม Dictate ไม่สำเร็จ: ${startRes.error}`, 'error', 3600);

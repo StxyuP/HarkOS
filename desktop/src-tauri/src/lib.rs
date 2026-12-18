@@ -118,6 +118,7 @@ pub fn run() {
             core_bridge::dictate_start,
             core_bridge::dictate_stop,
             core_bridge::dictate_status,
+            app_settings::set_dictate_prefs,
             orb_window::get_orb_space,
             app_settings::test_safety_reviewer
         ])

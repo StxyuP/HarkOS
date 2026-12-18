@@ -47,6 +47,7 @@
     pillBar.textContent = text;
     pillBar.classList.toggle('amber', tone === 'amber');
     pillBar.classList.toggle('rose', tone === 'error');
+    pillBar.classList.toggle('cyan', tone === 'cyan');
     pillBar.classList.add('visible');
     syncBounds();
     clearTimeout(pillTimer);
@@ -233,7 +234,11 @@
         const res = await callInvoke('dictate_start', { autoType: true });
         if (res.ok) {
           engine.setMood('listening');
-          showPill('Live Dictate เปิดแล้ว · พูดได้เลย (Alt+Shift+D หยุด)', 'amber', 3200);
+          const m = res.data?.mode || 'smart';
+          const lang = String(res.data?.target_lang || 'en').toUpperCase();
+          const tone = m === 'translate' ? 'cyan' : (m === 'verbatim' ? 'default' : 'amber');
+          const badge = m === 'translate' ? `● Translate → ${lang}` : (m === 'verbatim' ? '● Verbatim' : '● Smart');
+          showPill(`${badge} · พูดได้เลย (Alt+Shift+D หยุด)`, tone, 3200);
         } else {
           engine.setMood('error');
           showPill(`เปิด Dictate ไม่สำเร็จ: ${res.error}`, 'error', 4200);
@@ -275,14 +280,14 @@
     }
     const line = d.detail || d.step || '';
     if (line) {
-      const tone = d.status === 'error' ? 'error' : (d.status === 'listening' ? 'amber' : 'default');
+      const tone = d.tone || (d.status === 'error' ? 'error' : (d.status === 'listening' ? 'amber' : 'default'));
       showPill(line, tone, d.status === 'idle' ? 2200 : 4200);
     }
     if (currentCard === 'feed' && (d.kind === 'receipt' || d.kind === 'tool_done')) modes.feed();
-    if (currentCard === 'dictate' && (d.kind === 'dictate_interim' || d.kind === 'dictate_confirmed' || d.kind === 'dictate_status' || d.kind === 'dictate_stopped')) {
+    if (currentCard === 'dictate' && (d.kind === 'dictate_interim' || d.kind === 'dictate_confirmed' || d.kind === 'dictate_learned' || d.kind === 'dictate_status' || d.kind === 'dictate_stopped')) {
       const box = document.getElementById('dictateLiveBox');
       if (box && d.detail) box.textContent = d.detail;
-      if (d.kind === 'dictate_stopped') modes.dictate();
+      if (d.kind === 'dictate_stopped' || d.kind === 'dictate_learned') modes.dictate();
     }
   });
 

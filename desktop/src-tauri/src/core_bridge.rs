@@ -202,15 +202,32 @@ pub async fn dictate_status() -> Result<serde_json::Value, String> {
 pub async fn dictate_start(
     app: tauri::AppHandle,
     model: Option<String>,
+    mode: Option<String>,
+    target_lang: Option<String>,
     auto_type: Option<bool>,
 ) -> Result<serde_json::Value, String> {
     let keys = resolve_live_api_keys(None);
     let do_type = auto_type.unwrap_or(true);
+    let saved = crate::app_settings::current();
+    let mode_str = mode
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or(saved.dictate_mode);
+    let lang_str = target_lang
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or(saved.dictate_target_lang);
+    let persisted = crate::app_settings::save_dictate_prefs(&mode_str, &lang_str);
+    let parsed_mode = hark_core::live::dictate::DictateMode::from_str_loose(&persisted.dictate_mode);
+    let cfg = hark_core::live::dictate::DictateConfig {
+        model,
+        mode: parsed_mode,
+        target_lang: persisted.dictate_target_lang,
+        auto_type: do_type,
+    };
     tauri::async_runtime::spawn_blocking(move || {
         let (ev_tx, ev_rx) =
             std::sync::mpsc::channel::<hark_core::live::dictate::DictateEvent>();
         let out = hark_core::live::dictate::global_dictate_manager()
-            .start(keys, model, do_type, Some(ev_tx))?;
+            .start_with_config(keys, cfg, Some(ev_tx))?;
         let app_clone = app.clone();
         let _ = std::thread::Builder::new()
             .name("hark-dictate-ui-bridge".to_string())
@@ -220,7 +237,11 @@ pub async fn dictate_start(
                     let kind = payload.get("kind").and_then(|v| v.as_str()).unwrap_or("");
                     if matches!(
                         kind,
-                        "dictate_status" | "dictate_confirmed" | "dictate_error" | "dictate_stopped"
+                        "dictate_status"
+                            | "dictate_confirmed"
+                            | "dictate_learned"
+                            | "dictate_error"
+                            | "dictate_stopped"
                     ) {
                         let detail = payload.get("detail").and_then(|v| v.as_str()).unwrap_or("");
                         crate::append_runtime_log(&format!("[dictate] event={kind} detail={detail}"));

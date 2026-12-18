@@ -48,6 +48,7 @@ html, body {
 .pill-bar.visible { opacity: 1; transform: translateY(0); }
 .pill-bar.amber { border-color: var(--border-amber); }
 .pill-bar.rose { border-color: rgba(241, 106, 106, 0.6); color: #FFD1D1; }
+.pill-bar.cyan { border-color: rgba(77, 208, 225, 0.65); color: #B8F4FA; }
 
 /* ── 5-Mode Radial Arc Pills ── */
 .arc-menu { position: absolute; inset: 0; pointer-events: none; }
@@ -168,3 +169,9 @@ html, body {
 .set-row span { flex-shrink: 0; }
 .select-field { max-width: 176px; background: #0C101E; color: var(--ink); cursor: pointer; }
 .select-field option { background: #0C101E; color: var(--ink); }
+.seg-group { display: flex; gap: 4px; padding: 3px; border-radius: 10px; background: rgba(241, 236, 223, 0.04); border: 1px solid rgba(241, 236, 223, 0.08); }
+.seg-btn { flex: 1; padding: 5px 4px; border-radius: 7px; border: 1px solid transparent; background: transparent; color: var(--muted); font-size: 11px; font-weight: 500; cursor: pointer; transition: all 0.14s ease; }
+.seg-btn:hover { color: var(--ink); }
+.seg-btn.active { background: rgba(242, 159, 61, 0.16); border-color: var(--border-amber); color: var(--amber); }
+.seg-btn.active.cyan { background: rgba(77, 208, 225, 0.16); border-color: rgba(77, 208, 225, 0.55); color: #B8F4FA; }
+.seg-btn.active.silver { background: rgba(241, 236, 223, 0.14); border-color: rgba(241, 236, 223, 0.35); color: var(--ink); }

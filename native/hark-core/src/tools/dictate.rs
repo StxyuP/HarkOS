@@ -61,8 +61,24 @@ pub fn apply_dictionary_replacements(text: &str) -> String {
     out
 }
 
+/// Saves a learned `(spoken -> canonical)` pair into `dictionary.json` (best-effort).
+pub fn learn_dictionary_pair(spoken: &str, canonical: &str) -> bool {
+    let s = spoken.trim();
+    let c = canonical.trim();
+    if s.is_empty() || c.is_empty() || s.eq_ignore_ascii_case(c) {
+        return false;
+    }
+    add_term(&dictionary_path(), s, c, "term").is_ok()
+}
+
 /// Appends one completed Live Dictate entry to `dictate_history.jsonl`.
-pub fn append_history_entry(raw_text: &str, final_text: &str, model: &str) {
+pub fn append_history_entry_with_mode(
+    raw_text: &str,
+    final_text: &str,
+    model: &str,
+    mode: &str,
+    target_lang: &str,
+) {
     let path = history_path();
     if let Some(parent) = path.parent() {
         let _ = fs::create_dir_all(parent);
@@ -71,16 +87,26 @@ pub fn append_history_entry(raw_text: &str, final_text: &str, model: &str) {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
-    let entry = json!({
+    let mut entry = json!({
         "ts": ts,
+        "mode": mode,
         "raw_text": raw_text,
         "final_text": final_text,
         "model": model,
     });
+    if mode == "translate" && !target_lang.trim().is_empty() {
+        entry["target_language"] = json!(target_lang.trim());
+    }
     if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(&path) {
         use std::io::Write;
         let _ = writeln!(f, "{entry}");
     }
+}
+
+/// Backwards-compatible wrapper for appending a smart-mode dictate history entry.
+#[allow(dead_code)]
+pub fn append_history_entry(raw_text: &str, final_text: &str, model: &str) {
+    append_history_entry_with_mode(raw_text, final_text, model, "smart", "");
 }
 
 // -- storage -----------------------------------------------------------------
