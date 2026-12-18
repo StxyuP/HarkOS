@@ -78,6 +78,19 @@ html, body {
 .stage.arc-open .pos-4 { transform: translate(-102px, 28px) scale(1); }
 .stage.arc-open .pos-5 { transform: translate(-66px, 68px) scale(1); }
 
+/* Right-side adaptive overflow menu: fans out when space exists, collapses to +N near edge */
+.arc-btn.arc-more,
+.arc-btn.arc-extra { opacity: 0; pointer-events: none; }
+.dot.dot-rose { background: var(--rose, #FF6B7A); opacity: 0.9; }
+.stage.arc-open:not(.edge-right) .arc-btn.arc-extra.rpos-1 { opacity: 1; pointer-events: auto; transform: translate(54px, -58px) scale(1); }
+.stage.arc-open:not(.edge-right) .arc-btn.arc-extra.rpos-2 { opacity: 1; pointer-events: auto; transform: translate(56px, 14px) scale(1); }
+.stage.arc-open.edge-right .arc-btn.arc-more {
+  opacity: 1; pointer-events: auto;
+  transform: translate(12px, 68px) scale(1);
+  border-color: var(--border-amber);
+  color: var(--amber);
+}
+
 /* ── Single Compact Mode Card ── */
 .mode-card {
   position: absolute; right: 156px; bottom: 20px;

@@ -115,6 +115,10 @@ pub fn run() {
             core_bridge::live_stop,
             core_bridge::get_desktop_runtime,
             core_bridge::quit_app,
+            core_bridge::dictate_start,
+            core_bridge::dictate_stop,
+            core_bridge::dictate_status,
+            orb_window::get_orb_space,
             app_settings::test_safety_reviewer
         ])
         .setup(|app| {

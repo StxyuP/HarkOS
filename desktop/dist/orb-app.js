@@ -109,8 +109,13 @@
     syncBounds();
   }
 
-  function toggleArc(force) {
+  async function toggleArc(force) {
     const next = typeof force === 'boolean' ? force : !stage.classList.contains('arc-open');
+    if (next) {
+      const sp = await callInvoke('get_orb_space');
+      const rightSpace = sp.ok ? Number(sp.data?.space_right ?? 0) : 0;
+      stage.classList.toggle('edge-right', rightSpace < 110);
+    }
     stage.classList.toggle('arc-open', next);
     if (!next) closeCard();
     syncBounds();
@@ -152,6 +157,17 @@
     if (mode === 'live') {
       toggleArc(false);
       return toggleLive();
+    }
+    if (mode === 'stealth') {
+      toggleArc(false);
+      const r = await callInvoke('set_stealth_mode', {});
+      if (r.ok) showPill(r.data ? 'Stealth เปิดแล้ว (ซ่อนจากการแชร์จอ)' : 'Stealth ปิดแล้ว', 'amber', 2200);
+      return;
+    }
+    if (mode === 'quit') {
+      toggleArc(false);
+      await callInvoke('quit_app');
+      return;
     }
     const handler = modes[mode];
     if (!handler) return;
@@ -231,6 +247,11 @@
       showPill(line, tone, d.status === 'idle' ? 2200 : 4200);
     }
     if (currentCard === 'feed' && (d.kind === 'receipt' || d.kind === 'tool_done')) modes.feed();
+    if (currentCard === 'dictate' && (d.kind === 'dictate_interim' || d.kind === 'dictate_confirmed' || d.kind === 'dictate_status' || d.kind === 'dictate_stopped')) {
+      const box = document.getElementById('dictateLiveBox');
+      if (box && d.detail) box.textContent = d.detail;
+      if (d.kind === 'dictate_stopped') modes.dictate();
+    }
   });
 
   // Capture any uncaught JS error to %LOCALAPPDATA%\HarkOS\runtime.log

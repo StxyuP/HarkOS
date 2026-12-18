@@ -55,6 +55,13 @@ pub(super) fn click_action(action: &str, args: &Value) -> Value {
                 }
                 return vis_res;
             }
+            if let Some(vis_err) = vis_res.get("error").cloned() {
+                let mut merged = uia_res;
+                if let Some(obj) = merged.as_object_mut() {
+                    obj.insert("vision_error".to_string(), vis_err);
+                }
+                return merged;
+            }
         }
     }
     uia_res

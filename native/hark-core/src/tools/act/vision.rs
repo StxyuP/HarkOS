@@ -4,7 +4,21 @@ pub(super) fn visual_capture(what: &str, window: &str) -> Result<Value, String> 
     if !window.trim().is_empty() {
         let _ = focus_action(&json!({"target": window}));
     }
-    let cap = super::look::screen_capture_result("window", 1280);
+    let mut cap = super::look::screen_capture_result("window", 1280);
+    let win_title = py_or_empty(cap.get("window")).to_lowercase();
+    let image_empty = py_or_empty(cap.get("image")).is_empty();
+    let rect_ok = cap
+        .get("rect")
+        .and_then(|v| v.as_array())
+        .map(|a| a.len() == 4)
+        .unwrap_or(false);
+    // If HarkOS Orb itself has focus or window capture failed, fall back to full desktop capture.
+    if image_empty || !rect_ok || win_title.contains("harkos") {
+        let desktop_cap = super::look::screen_capture_result("desktop", 1280);
+        if !py_or_empty(desktop_cap.get("image")).is_empty() {
+            cap = desktop_cap;
+        }
+    }
     let image = py_or_empty(cap.get("image"));
     let rect_ok = cap
         .get("rect")
@@ -12,6 +26,10 @@ pub(super) fn visual_capture(what: &str, window: &str) -> Result<Value, String> 
         .map(|a| a.len() == 4)
         .unwrap_or(false);
     if image.is_empty() || !rect_ok {
+        let err = py_or_empty(cap.get("error"));
+        if !err.is_empty() {
+            return Ok(json!({"error": format!("{what} could not capture the screen: {err}")}));
+        }
         return Ok(json!({"error": format!("{what} could not capture the screen.")}));
     }
     Ok(cap)

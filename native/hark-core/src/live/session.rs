@@ -5,7 +5,7 @@ use crate::audio_io::{
     AudioInputStream, AudioOutputStream, DEFAULT_CHUNK_MS, GEMINI_INPUT_RATE, GEMINI_OUTPUT_RATE,
 };
 use crate::live::protocol::{
-    build_ambient_context_message, build_audio_chunk_message, build_image_frame_message,
+    build_ambient_context_message, build_audio_chunk_message, build_image_frame_message_with_mime,
     build_setup_message, build_tool_response_message, default_scheduling, is_non_blocking_tool,
     live_ws_path, parse_server_message, IncomingToolCall, LiveConfig, ServerEvent, ToolCallResult,
     GEMINI_LIVE_HOST, GEMINI_LIVE_PORT,
@@ -166,23 +166,47 @@ pub fn execute_tool_with_receipt(name: &str, args: &Value) -> (Value, bool, Opti
     }
 }
 
-/// Extracts raw JPEG bytes from a `look` tool output if present, for native multimodal injection.
-fn extract_look_jpeg(name: &str, output: &Value) -> Option<Vec<u8>> {
+/// Extracts raw image bytes and MIME type from a `look` tool output if present, for native multimodal injection.
+/// Matches `tools/look.rs` (`"image"` + `"mime"`), plus legacy `"jpeg_base64"` and file `"path"`.
+fn extract_look_image(name: &str, output: &Value) -> Option<(Vec<u8>, String)> {
     if name != "look" {
         return None;
     }
-    if let Some(b64) = output.get("jpeg_base64").and_then(|v| v.as_str()) {
+    let mime = output
+        .get("mime")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.trim().is_empty())
+        .map(|s| s.trim().to_string())
+        .unwrap_or_else(|| "image/png".to_string());
+    if let Some(b64) = output
+        .get("image")
+        .or_else(|| output.get("jpeg_base64"))
+        .and_then(|v| v.as_str())
+    {
         if let Ok(bytes) = bytes_from_base64(b64) {
             if !bytes.is_empty() {
-                return Some(bytes);
+                let detected = if output.get("image").is_some() {
+                    mime
+                } else {
+                    "image/jpeg".to_string()
+                };
+                return Some((bytes, detected));
             }
         }
     }
     if let Some(path) = output.get("path").and_then(|v| v.as_str()) {
-        if path.to_lowercase().ends_with(".jpg") || path.to_lowercase().ends_with(".jpeg") {
+        let lower = path.to_lowercase();
+        let file_mime = if lower.ends_with(".png") {
+            Some("image/png")
+        } else if lower.ends_with(".jpg") || lower.ends_with(".jpeg") {
+            Some("image/jpeg")
+        } else {
+            None
+        };
+        if let Some(m) = file_mime {
             if let Ok(bytes) = std::fs::read(path) {
                 if !bytes.is_empty() {
-                    return Some(bytes);
+                    return Some((bytes, m.to_string()));
                 }
             }
         }
@@ -362,9 +386,9 @@ impl<S: SpeakerSink + 'static> LiveEventProcessor<S> {
                 return;
             }
 
-            // If `look` captured a JPEG, also push it into `realtimeInput` so the model sees it natively.
-            if let Some(jpeg) = extract_look_jpeg(&call.name, &output) {
-                let img_msg = build_image_frame_message(&jpeg);
+            // If `look` captured an image, also push it into `realtimeInput` so the model sees it natively.
+            if let Some((img_bytes, mime)) = extract_look_image(&call.name, &output) {
+                let img_msg = build_image_frame_message_with_mime(&img_bytes, &mime);
                 let _ = out_tx.send(img_msg.to_string());
             }
 

@@ -107,7 +107,20 @@ fn start_native_live_with_ui(
                 let kind = payload.get("kind").and_then(|v| v.as_str()).unwrap_or("");
                 if matches!(kind, "live" | "connected" | "disconnected" | "transcript_in" | "transcript_out" | "tool_start" | "tool_done" | "error") {
                     let detail = payload.get("detail").and_then(|v| v.as_str()).unwrap_or("");
-                    crate::append_runtime_log(&format!("[live] event={kind} detail={detail}"));
+                    if kind == "tool_done" && payload.get("status").and_then(|v| v.as_str()) == Some("error") {
+                        let rec_err = payload
+                            .get("receipt")
+                            .and_then(|r| {
+                                r.get("error")
+                                    .or_else(|| r.get("summary"))
+                                    .or_else(|| r.get("target"))
+                            })
+                            .map(|v| v.to_string())
+                            .unwrap_or_default();
+                        crate::append_runtime_log(&format!("[live] event={kind} detail={detail} receipt={rec_err}"));
+                    } else {
+                        crate::append_runtime_log(&format!("[live] event={kind} detail={detail}"));
+                    }
                 }
                 if let Some(gt) = payload.get("ghost_target") {
                     if gt.is_object() {
@@ -172,7 +185,62 @@ pub fn core_status() -> serde_json::Value {
 pub fn quit_app(app: tauri::AppHandle) {
     crate::append_runtime_log("[app] quit requested from UI");
     let _ = hark_core::live::session::global_manager().stop();
+    let _ = hark_core::live::dictate::global_dictate_manager().stop();
     app.exit(0);
+}
+
+#[tauri::command]
+pub async fn dictate_status() -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        hark_core::live::dictate::global_dictate_manager().status()
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn dictate_start(
+    app: tauri::AppHandle,
+    model: Option<String>,
+    auto_type: Option<bool>,
+) -> Result<serde_json::Value, String> {
+    let keys = resolve_live_api_keys(None);
+    let do_type = auto_type.unwrap_or(true);
+    tauri::async_runtime::spawn_blocking(move || {
+        let (ev_tx, ev_rx) =
+            std::sync::mpsc::channel::<hark_core::live::dictate::DictateEvent>();
+        let out = hark_core::live::dictate::global_dictate_manager()
+            .start(keys, model, do_type, Some(ev_tx))?;
+        let app_clone = app.clone();
+        let _ = std::thread::Builder::new()
+            .name("hark-dictate-ui-bridge".to_string())
+            .spawn(move || {
+                while let Ok(ev) = ev_rx.recv() {
+                    let payload = ev.to_orb_json();
+                    let kind = payload.get("kind").and_then(|v| v.as_str()).unwrap_or("");
+                    if matches!(
+                        kind,
+                        "dictate_status" | "dictate_confirmed" | "dictate_error" | "dictate_stopped"
+                    ) {
+                        let detail = payload.get("detail").and_then(|v| v.as_str()).unwrap_or("");
+                        crate::append_runtime_log(&format!("[dictate] event={kind} detail={detail}"));
+                    }
+                    emit_core_event(&app_clone, &payload);
+                }
+            });
+        Ok(out)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn dictate_stop() -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        hark_core::live::dictate::global_dictate_manager().stop()
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 #[tauri::command]

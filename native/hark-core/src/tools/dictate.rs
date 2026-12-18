@@ -36,6 +36,53 @@ fn history_path() -> PathBuf {
     base_dir().join("dictate_history.jsonl")
 }
 
+/// Applies `dictionary.json` (`phonetic_map` + `aliases`) replacements longest-key-first.
+pub fn apply_dictionary_replacements(text: &str) -> String {
+    let doc = load_dictionary(&dictionary_path());
+    let mut pairs: Vec<(String, String)> = Vec::new();
+    for bucket in ["phonetic_map", "aliases"] {
+        if let Some(obj) = doc.get(bucket).and_then(|v| v.as_object()) {
+            for (k, v) in obj {
+                let spoken = k.trim();
+                let canon = v.as_str().unwrap_or("").trim();
+                if !spoken.is_empty() && !canon.is_empty() {
+                    pairs.push((spoken.to_string(), canon.to_string()));
+                }
+            }
+        }
+    }
+    pairs.sort_by(|a, b| b.0.chars().count().cmp(&a.0.chars().count()));
+    let mut out = text.to_string();
+    for (spoken, canon) in pairs {
+        if out.contains(&spoken) {
+            out = out.replace(&spoken, &canon);
+        }
+    }
+    out
+}
+
+/// Appends one completed Live Dictate entry to `dictate_history.jsonl`.
+pub fn append_history_entry(raw_text: &str, final_text: &str, model: &str) {
+    let path = history_path();
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let entry = json!({
+        "ts": ts,
+        "raw_text": raw_text,
+        "final_text": final_text,
+        "model": model,
+    });
+    if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(&path) {
+        use std::io::Write;
+        let _ = writeln!(f, "{entry}");
+    }
+}
+
 // -- storage -----------------------------------------------------------------
 
 /// Mirror of `DictateDictionary.load`: defaults merged with the file, with the

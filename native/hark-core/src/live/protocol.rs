@@ -211,16 +211,26 @@ pub fn build_audio_chunk_message(pcm16_le: &[u8], sample_rate: u32) -> Value {
     })
 }
 
-/// Builds a `realtimeInput.video` frame carrying a JPEG screen/camera frame for native multimodal vision.
-pub fn build_image_frame_message(jpeg_bytes: &[u8]) -> Value {
+/// Builds a `realtimeInput.video` frame carrying an image screen/camera frame for native multimodal vision.
+pub fn build_image_frame_message_with_mime(bytes: &[u8], mime_type: &str) -> Value {
+    let mime = if mime_type.trim().is_empty() {
+        "image/jpeg"
+    } else {
+        mime_type.trim()
+    };
     json!({
         "realtimeInput": {
             "video": {
-                "mimeType": "image/jpeg",
-                "data": base64_from_bytes(jpeg_bytes)
+                "mimeType": mime,
+                "data": base64_from_bytes(bytes)
             }
         }
     })
+}
+
+/// Builds a `realtimeInput.video` frame carrying a JPEG screen/camera frame for native multimodal vision.
+pub fn build_image_frame_message(jpeg_bytes: &[u8]) -> Value {
+    build_image_frame_message_with_mime(jpeg_bytes, "image/jpeg")
 }
 
 /// Builds a silent `clientContent` context update (`turnComplete: false`) for active-window tracking.

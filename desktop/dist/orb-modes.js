@@ -52,18 +52,20 @@ window.createOrbModes = function createOrbModes({ callInvoke, callCore, showPill
   }
 
   async function dictate() {
-    cardTitle.textContent = 'Dictate · Dictionary';
+    cardTitle.textContent = 'Dictate · Live & Dictionary';
     cardBody.innerHTML = '<div class="muted-note">กำลังโหลดข้อมูล Dictate...</div>';
-    const [histRes, dictRes] = await Promise.all([
+    const [statusRes, histRes, dictRes] = await Promise.all([
+      callInvoke('dictate_status'),
       callCore('tool.call', { name: 'dictate', args: { action: 'history', limit: 4 } }),
       callCore('tool.call', { name: 'dictate', args: { action: 'dictionary_list' } }),
     ]);
+    const isActive = statusRes.ok && Boolean(statusRes.data?.active);
     const items = histRes.ok ? (histRes.data?.items || []) : [];
     const pmap = dictRes.ok ? (dictRes.data?.phonetic_map || {}) : {};
     const entries = Object.entries(pmap);
 
     const dictHtml = entries.length
-      ? entries.slice(0, 6).map(([spoken, canonical]) => `
+      ? entries.slice(0, 5).map(([spoken, canonical]) => `
           <div class="row">
             <div class="row-main"><div class="row-title">${esc(spoken)} → ${esc(canonical)}</div></div>
             <button type="button" class="btn-mini" data-del-term="${esc(spoken)}">ลบ</button>
@@ -78,16 +80,44 @@ window.createOrbModes = function createOrbModes({ callInvoke, callCore, showPill
       : '<div class="muted-note">ยังไม่มีประวัติการพิมพ์ด้วยเสียง</div>';
 
     cardBody.innerHTML = `
+      <div class="btn-row">
+        <button type="button" class="btn-primary" id="btnToggleLiveDictate">${isActive ? 'หยุดพิมพ์สด (Stop)' : 'เริ่มพิมพ์สด (Live Dictate)'}</button>
+      </div>
+      <label class="set-row" style="cursor:pointer;">
+        <span>พิมพ์ลงเคอร์เซอร์อัตโนมัติ</span>
+        <input type="checkbox" id="chkAutoType" checked />
+      </label>
+      <div class="muted-note" id="dictateLiveBox" style="padding:6px 8px;border-radius:8px;border:1px solid rgba(241,236,223,0.1);min-height:22px;">${esc(statusRes.data?.text || (isActive ? 'กำลังฟัง… พูดได้เลยครับ' : 'วางเคอร์เซอร์ไว้ในช่องพิมพ์ แล้วกดเริ่มพิมพ์สด'))}</div>
       <div class="sec-label">สอนคำศัพท์ใหม่ (Spoken → Canonical)</div>
       <div class="input-row">
         <input class="field" id="dictSpoken" placeholder="คำที่พูด เช่น ฮาร์ค" />
         <input class="field" id="dictCanon" placeholder="คำที่ถูก เช่น HarkOS" />
       </div>
-      <button type="button" class="btn-primary" id="btnAddTerm">เพิ่มคำศัพท์</button>
+      <button type="button" class="btn-mini" id="btnAddTerm">เพิ่มคำศัพท์</button>
       <div class="sec-label">คำศัพท์ที่สอนไว้ (${entries.length})</div>
       ${dictHtml}
       <div class="sec-label">ประวัติล่าสุด (${items.length})</div>
       ${histHtml}`;
+
+    document.getElementById('btnToggleLiveDictate').onclick = async () => {
+      const btn = document.getElementById('btnToggleLiveDictate');
+      btn.disabled = true;
+      if (!isActive) {
+        const autoType = Boolean(document.getElementById('chkAutoType')?.checked);
+        const startRes = await callInvoke('dictate_start', { model: null, autoType });
+        if (startRes.ok) {
+          showPill('Dictate เริ่มทำงานแล้ว — พูดเพื่อพิมพ์สด', 'amber', 2800);
+          dictate();
+        } else {
+          showPill(`เริ่ม Dictate ไม่สำเร็จ: ${startRes.error}`, 'error', 3600);
+          btn.disabled = false;
+        }
+      } else {
+        await callInvoke('dictate_stop');
+        showPill('หยุด Dictate แล้ว', 'default', 2200);
+        dictate();
+      }
+    };
 
     document.getElementById('btnAddTerm').onclick = async () => {
       const spoken = document.getElementById('dictSpoken').value.trim();
@@ -339,5 +369,26 @@ window.createOrbModes = function createOrbModes({ callInvoke, callCore, showPill
     };
   }
 
-  return { feed, dictate, read, settings };
+  async function more() {
+    cardTitle.textContent = 'More · Quick Actions';
+    const stRes = await callInvoke('get_stealth_mode');
+    let stealthOn = stRes.ok && Boolean(stRes.data);
+    cardBody.innerHTML = `
+      <div class="muted-note">เมนูลัดฝั่งขวาจะขยายออกอัตโนมัติเมื่อลาก Orb ออกจากขอบจอ</div>
+      <div class="btn-row">
+        <button type="button" class="btn-mini" id="btnMoreStealth">Stealth: ${stealthOn ? 'ON' : 'OFF'}</button>
+      </div>
+      <button type="button" class="btn-mini" id="btnMoreQuit" style="border-color:rgba(241,106,106,0.45);color:#FFD1D1;">ออกจากโปรแกรม (Quit HarkOS)</button>`;
+    document.getElementById('btnMoreStealth').onclick = async () => {
+      const r = await callInvoke('set_stealth_mode', { enabled: !stealthOn });
+      if (r.ok) {
+        stealthOn = Boolean(r.data);
+        document.getElementById('btnMoreStealth').textContent = `Stealth: ${stealthOn ? 'ON' : 'OFF'}`;
+        showPill(stealthOn ? 'Stealth เปิดแล้ว (ซ่อนจากการแชร์จอ)' : 'Stealth ปิดแล้ว', 'amber', 2200);
+      }
+    };
+    document.getElementById('btnMoreQuit').onclick = () => callInvoke('quit_app');
+  }
+
+  return { feed, dictate, read, settings, more };
 };

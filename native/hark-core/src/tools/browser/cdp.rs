@@ -235,7 +235,34 @@ pub(super) fn page_targets(arr: &[Value]) -> Vec<Value> {
         .collect()
 }
 
+/// Fast TCP reachability probe matching Python `browser.py`'s 0.15s socket check,
+/// so we never block in PowerShell `Invoke-WebRequest` when no CDP browser is listening.
+fn probe_cdp_tcp(base: &str) -> Result<(), String> {
+    let stripped = base
+        .trim_start_matches("http://")
+        .trim_start_matches("https://");
+    let host_port = stripped.split('/').next().unwrap_or("127.0.0.1:9222");
+    let default_port = if base.starts_with("https://") { 443 } else { 9222 };
+    let target = if host_port.contains(':') {
+        host_port.to_string()
+    } else {
+        format!("{host_port}:{default_port}")
+    };
+    let addrs = target
+        .to_socket_addrs()
+        .map_err(|e| format!("invalid CDP endpoint {target}: {e}"))?;
+    for addr in addrs {
+        if TcpStream::connect_timeout(&addr, Duration::from_millis(180)).is_ok() {
+            return Ok(());
+        }
+    }
+    Err(format!(
+        "No CDP browser is listening on {target}. Do not retry browser; use act(open/click/visual_click/scroll) or look() on the user's open browser window instead."
+    ))
+}
+
 pub(super) fn list_targets(base: &str) -> Result<Vec<Value>, String> {
+    probe_cdp_tcp(base)?;
     let body = http_request("GET", &format!("{base}/json/list"))?;
     let v: Value = serde_json::from_str(body.trim())
         .map_err(|e| format!("unexpected /json/list response: {e}"))?;
