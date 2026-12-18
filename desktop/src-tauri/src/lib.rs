@@ -33,17 +33,39 @@ fn ensure_writable_data_dir() -> Option<PathBuf> {
     None
 }
 
+fn runtime_log_path() -> Option<PathBuf> {
+    ensure_writable_data_dir().map(|d| d.join("runtime.log"))
+}
+
+fn append_runtime_log(line: &str) {
+    if let Some(path) = runtime_log_path() {
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+            use std::io::Write;
+            let _ = writeln!(f, "{line}");
+        }
+    }
+}
+
+#[tauri::command]
+fn report_client_diag(event: String, detail: String) {
+    append_runtime_log(&format!("[client] {event}: {detail}"));
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    if std::env::var_os("WEBVIEW2_USER_DATA_FOLDER").is_none() {
-        if let Some(data_dir) = ensure_writable_data_dir() {
+    if let Some(data_dir) = ensure_writable_data_dir() {
+        let log_path = data_dir.join("runtime.log");
+        let _ = std::fs::write(&log_path, format!("[boot] pid={} HarkOS starting\n", std::process::id()));
+        if std::env::var_os("WEBVIEW2_USER_DATA_FOLDER").is_none() {
             std::env::set_var("WEBVIEW2_USER_DATA_FOLDER", data_dir.join("wv2"));
         }
+        append_runtime_log(&format!("[boot] wv2={:?}", std::env::var_os("WEBVIEW2_USER_DATA_FOLDER")));
     }
 
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
+            report_client_diag,
             orb_window::toggle_native_orb,
             orb_window::set_orb_bounds,
             orb_window::start_orb_drag,

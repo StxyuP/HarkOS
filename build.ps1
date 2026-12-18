@@ -33,5 +33,8 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 Write-Host "[3/3] Deploying HarkOS.exe to repository root..." -ForegroundColor Cyan
 Copy-Item -Force "desktop\src-tauri\target\release\harkos-desktop.exe" "$root\HarkOS.exe"
+if (Test-Path "desktop\src-tauri\target\debug") {
+  Copy-Item -Force "desktop\src-tauri\target\release\harkos-desktop.exe" "desktop\src-tauri\target\debug\harkos-desktop.exe"
+}
 $info = Get-Item "$root\HarkOS.exe"
 Write-Host ("Done! Ready to launch: {0} ({1:N1} MB)" -f $info.FullName, ($info.Length / 1MB)) -ForegroundColor Green

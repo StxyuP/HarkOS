@@ -211,10 +211,38 @@
     if (currentCard === 'feed' && (d.kind === 'receipt' || d.kind === 'tool_done')) modes.feed();
   });
 
-  // Render immediately on frame 1; sync Live state asynchronously in the background.
+  // Capture any uncaught JS error to %LOCALAPPDATA%\HarkOS\runtime.log
+  window.addEventListener('error', (e) => {
+    callInvoke('report_client_diag', { event: 'js_error', detail: `${e.message} @ ${e.filename}:${e.lineno}` });
+  });
+  window.addEventListener('unhandledrejection', (e) => {
+    callInvoke('report_client_diag', { event: 'promise_rejection', detail: String(e.reason || 'unknown') });
+  });
+
+  // Render immediately on frame 1; verify canvas pixels + sync Live state asynchronously.
   engine.start();
+  requestAnimationFrame(() => {
+    try {
+      const ctx = canvas.getContext('2d');
+      const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+      let nonZero = 0, amber = 0;
+      for (let i = 0; i < data.length; i += 4) {
+        if (data[i + 3] > 20) {
+          nonZero++;
+          if (data[i] > 180 && data[i + 1] > 100 && data[i + 2] < 120) amber++;
+        }
+      }
+      callInvoke('report_client_diag', {
+        event: 'orb_ready',
+        detail: `canvas=${canvas.width}x${canvas.height} painted=${nonZero} amber=${amber} tauri=${Boolean(window.__TAURI_INTERNALS__?.invoke)}`,
+      });
+    } catch (err) {
+      callInvoke('report_client_diag', { event: 'orb_probe_err', detail: String(err) });
+    }
+  });
   (async () => {
     const st = await callInvoke('live_status');
+    callInvoke('report_client_diag', { event: 'live_status', detail: JSON.stringify(st) });
     if (st.ok && st.data?.active) {
       liveActive = true;
       engine.setMood('listening');
