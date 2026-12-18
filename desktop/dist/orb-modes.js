@@ -266,7 +266,8 @@ window.createOrbModes = function createOrbModes({ callInvoke, callCore, showPill
       <div class="btn-row">
         <button type="button" class="btn-mini" id="btnTestSafety">ทดสอบ Safety Gate</button>
         <button type="button" class="btn-mini" id="btnTestGhost">ทดสอบ Ghost Cursor</button>
-      </div>`;
+      </div>
+      <button type="button" class="btn-mini" id="btnQuitApp" style="border-color:rgba(241,106,106,0.45);color:#FFD1D1;">ออกจากโปรแกรม (Quit HarkOS)</button>`;
 
     const btnSearch = document.getElementById('btnSetSearch');
     const btnStealth = document.getElementById('btnSetStealth');
@@ -331,6 +332,10 @@ window.createOrbModes = function createOrbModes({ callInvoke, callCore, showPill
         physical: false,
       });
       if (!res.ok) showPill(`Ghost Cursor ผิดพลาด: ${res.error}`, 'error', 3200);
+    };
+
+    document.getElementById('btnQuitApp').onclick = () => {
+      callInvoke('quit_app');
     };
   }
 

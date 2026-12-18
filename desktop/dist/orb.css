@@ -29,21 +29,9 @@ html, body {
 .orb-shell:active { cursor: grabbing; }
 #orbCanvas { width: 132px; height: 132px; display: block; pointer-events: none; }
 
-.arc-toggle {
-  position: absolute; right: 20px; bottom: 142px;
-  width: 24px; height: 24px; border-radius: 999px;
-  border: 1px solid var(--border); background: var(--glass);
-  color: var(--muted); font-size: 13px; line-height: 1;
-  display: grid; place-items: center;
-  cursor: pointer; pointer-events: auto;
-  opacity: 0.78;
-  transition: opacity 0.15s ease, border-color 0.15s ease, color 0.15s ease;
-}
-.arc-toggle:hover, .stage.arc-open .arc-toggle { opacity: 1; border-color: var(--amber); color: var(--amber); }
-
-/* ── Caption / Transcript Pill ── */
+/* ── Caption / Transcript Pill (hugs cleanly right above the Orb) ── */
 .pill-bar {
-  position: absolute; right: 16px; bottom: 344px;
+  position: absolute; right: 16px; bottom: 158px;
   max-width: 428px;
   background: var(--glass);
   border: 1px solid var(--border);
@@ -54,8 +42,9 @@ html, body {
   box-shadow: 0 10px 24px rgba(0, 0, 0, 0.55);
   opacity: 0; transform: translateY(6px);
   pointer-events: none;
-  transition: opacity 0.18s ease, transform 0.18s ease;
+  transition: opacity 0.18s ease, transform 0.18s ease, bottom 0.18s ease;
 }
+.stage.card-open .pill-bar { bottom: 342px; }
 .pill-bar.visible { opacity: 1; transform: translateY(0); }
 .pill-bar.amber { border-color: var(--border-amber); }
 .pill-bar.rose { border-color: rgba(241, 106, 106, 0.6); color: #FFD1D1; }

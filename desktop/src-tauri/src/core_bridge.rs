@@ -105,7 +105,7 @@ fn start_native_live_with_ui(
             while let Ok(ev) = ev_rx.recv() {
                 let payload = ev.to_orb_json();
                 let kind = payload.get("kind").and_then(|v| v.as_str()).unwrap_or("");
-                if matches!(kind, "connected" | "disconnected" | "tool_start" | "tool_done" | "error") {
+                if matches!(kind, "live" | "connected" | "disconnected" | "transcript_in" | "transcript_out" | "tool_start" | "tool_done" | "error") {
                     let detail = payload.get("detail").and_then(|v| v.as_str()).unwrap_or("");
                     crate::append_runtime_log(&format!("[live] event={kind} detail={detail}"));
                 }
@@ -166,6 +166,13 @@ pub fn core_status() -> serde_json::Value {
         "protocol": hark_core::pipe::PROTOCOL_VERSION,
         "version": env!("CARGO_PKG_VERSION"),
     })
+}
+
+#[tauri::command]
+pub fn quit_app(app: tauri::AppHandle) {
+    crate::append_runtime_log("[app] quit requested from UI");
+    let _ = hark_core::live::session::global_manager().stop();
+    app.exit(0);
 }
 
 #[tauri::command]

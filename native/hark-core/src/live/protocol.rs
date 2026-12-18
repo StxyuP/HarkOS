@@ -198,26 +198,27 @@ pub fn build_setup_message(cfg: &LiveConfig) -> Value {
     })
 }
 
-/// Builds a `realtimeInput` frame carrying raw PCM16 little-endian microphone bytes.
+/// Builds a `realtimeInput.audio` frame carrying raw PCM16 little-endian microphone bytes.
+/// Matches Gemini 4 Live / Live 1 v1beta schema (and Python `hark/agent/dictate_live.py`).
 pub fn build_audio_chunk_message(pcm16_le: &[u8], sample_rate: u32) -> Value {
     json!({
         "realtimeInput": {
-            "mediaChunks": [{
+            "audio": {
                 "mimeType": format!("audio/pcm;rate={sample_rate}"),
                 "data": base64_from_bytes(pcm16_le)
-            }]
+            }
         }
     })
 }
 
-/// Builds a `realtimeInput` frame carrying a JPEG screen/camera frame for native multimodal vision.
+/// Builds a `realtimeInput.video` frame carrying a JPEG screen/camera frame for native multimodal vision.
 pub fn build_image_frame_message(jpeg_bytes: &[u8]) -> Value {
     json!({
         "realtimeInput": {
-            "mediaChunks": [{
+            "video": {
                 "mimeType": "image/jpeg",
                 "data": base64_from_bytes(jpeg_bytes)
-            }]
+            }
         }
     })
 }

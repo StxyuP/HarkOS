@@ -4,7 +4,6 @@
   const shell = document.getElementById('orbShell');
   const canvas = document.getElementById('orbCanvas');
   const pillBar = document.getElementById('pillBar');
-  const arcToggle = document.getElementById('arcToggle');
   const cardTitle = document.getElementById('cardTitle');
   const cardBody = document.getElementById('cardBody');
   const cardClose = document.getElementById('cardClose');
@@ -191,7 +190,6 @@
   });
 
   shell.addEventListener('contextmenu', (e) => { e.preventDefault(); toggleArc(); });
-  arcToggle.addEventListener('click', (e) => { e.stopPropagation(); toggleArc(); });
   cardClose.addEventListener('click', closeCard);
 
   document.querySelectorAll('.arc-btn').forEach((btn) => {
