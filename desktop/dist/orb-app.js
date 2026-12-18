@@ -62,6 +62,30 @@
   const engine = window.createOrbEngine(canvas, stage, shell);
   let liveActive = false, liveBusy = false, currentCard = null;
 
+  async function restartLive() {
+    if (!liveActive || liveBusy) return;
+    liveBusy = true;
+    try {
+      engine.setMood('working');
+      showPill('กำลังเชื่อม Live ใหม่ด้วยค่าล่าสุด...', 'amber', 0);
+      await callInvoke('live_stop');
+      const res = await callInvoke('live_start', { params: {} });
+      if (res.ok) {
+        liveActive = true;
+        updateActiveBtn('live');
+        const model = res.data?.model || 'gemini-4-live';
+        showPill(`กำลังเชื่อมต่อ ${model}...`, 'amber', 0);
+      } else {
+        liveActive = false;
+        engine.setMood('error');
+        updateActiveBtn(currentCard);
+        showPill(`เชื่อม Live ใหม่ไม่สำเร็จ: ${res.error}`, 'error', 4800);
+      }
+    } finally {
+      liveBusy = false;
+    }
+  }
+
   const modes = window.createOrbModes({
     callInvoke,
     callCore,
@@ -70,6 +94,7 @@
     cardTitle,
     cardBody,
     isLiveActive: () => liveActive,
+    restartLive,
   });
 
   function updateActiveBtn(mode) {
@@ -103,10 +128,9 @@
         const res = await callInvoke('live_start', { params: {} });
         if (res.ok) {
           liveActive = true;
-          engine.setMood('listening');
           updateActiveBtn('live');
           const model = res.data?.model || 'gemini-4-live';
-          showPill(`Listening (${model}) · พูดสั่งงานได้เลย`, 'amber', 4200);
+          showPill(`กำลังเชื่อมต่อ ${model}... รอสัญญาณพร้อมฟัง`, 'amber', 0);
         } else {
           engine.setMood('error');
           showPill(`เริ่ม Live ไม่สำเร็จ: ${res.error}`, 'error', 4800);

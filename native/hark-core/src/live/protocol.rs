@@ -34,7 +34,7 @@ pub struct LiveConfig {
 impl Default for LiveConfig {
     fn default() -> Self {
         Self {
-            model: "gemini-2.5-flash-native-audio-preview-12-2025".to_string(),
+            model: "gemini-4-live".to_string(),
             voice: "Aoede".to_string(),
             system_instruction: String::new(),
             resume_handle: None,

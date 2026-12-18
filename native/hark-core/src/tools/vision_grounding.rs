@@ -16,7 +16,28 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 const API_ROOT: &str = "https://generativelanguage.googleapis.com";
-const MODEL_LADDER: [&str; 2] = ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"];
+const MODEL_LADDER: [&str; 4] = [
+    "gemini-3.5-flash-lite",
+    "gemini-2.5-flash-lite",
+    "gemma-4-31b-it",
+    "gemini-4-hydrogen",
+];
+
+fn resolved_model_ladder() -> Vec<String> {
+    let mut list: Vec<String> = Vec::new();
+    if let Ok(custom) = std::env::var("HARK_VISION_MODEL") {
+        let trimmed = custom.trim().to_string();
+        if !trimmed.is_empty() {
+            list.push(trimmed);
+        }
+    }
+    for m in MODEL_LADDER {
+        if !list.iter().any(|x| x == m) {
+            list.push(m.to_string());
+        }
+    }
+    list
+}
 
 const BBOX_PROMPT: &str = "Locate the UI element described as: '{target}'.\n\
 Return ONLY a JSON object with keys: \
@@ -338,7 +359,9 @@ pub fn generate_multimodal(
         "generationConfig": gen_cfg,
     });
     let mut last_error = String::new();
-    for model in MODEL_LADDER {
+    let models = resolved_model_ladder();
+    for model_owned in &models {
+        let model = model_owned.as_str();
         let url = format!("{API_ROOT}/v1beta/models/{model}:generateContent");
         for key in &keys {
             match post_gemini(&url, key, &payload, timeout_s) {
@@ -388,7 +411,9 @@ pub fn locate_target_bbox(image_b64: &str, mime: &str, target: &str, timeout_s: 
         }
     });
     let mut last_error = String::new();
-    for model in MODEL_LADDER {
+    let models = resolved_model_ladder();
+    for model_owned in &models {
+        let model = model_owned.as_str();
         let url = format!("{API_ROOT}/v1beta/models/{model}:generateContent");
         for key in &keys {
             match post_gemini(&url, key, &payload, timeout_s) {

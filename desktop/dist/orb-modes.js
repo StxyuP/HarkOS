@@ -1,5 +1,5 @@
 // Pluggable Mode Registry for HarkOS Orb Commander — add new modes as single entries here.
-window.createOrbModes = function createOrbModes({ callInvoke, callCore, showPill, esc, cardTitle, cardBody, isLiveActive }) {
+window.createOrbModes = function createOrbModes({ callInvoke, callCore, showPill, esc, cardTitle, cardBody, isLiveActive, restartLive }) {
   async function feed() {
     cardTitle.textContent = 'Feed · Receipts';
     cardBody.innerHTML = '<div class="muted-note">กำลังโหลดประวัติคำสั่ง...</div>';
@@ -174,40 +174,153 @@ window.createOrbModes = function createOrbModes({ callInvoke, callCore, showPill
   }
 
   async function settings() {
-    cardTitle.textContent = 'Settings · System';
-    cardBody.innerHTML = '<div class="muted-note">กำลังอ่านสถานะระบบจริง...</div>';
-    const [stRes, audRes, keyRes, stealthRes, liveRes] = await Promise.all([
+    cardTitle.textContent = 'Settings · HarkOS';
+    cardBody.innerHTML = '<div class="muted-note">กำลังโหลดการตั้งค่าระบบจริง...</div>';
+    const [stRes, audRes, keyRes, cfgRes, liveRes] = await Promise.all([
       callCore('tool.call', { name: 'self_inspect', args: { action: 'status' } }),
       callCore('audio.devices'),
       callInvoke('get_key_pool_status'),
-      callInvoke('get_stealth_mode'),
+      callInvoke('get_app_settings'),
       callInvoke('live_status'),
     ]);
     const st = stRes.ok ? stRes.data : {};
     const aud = audRes.ok ? audRes.data : {};
     const keys = keyRes.ok ? keyRes.data : {};
-    const stealth = stealthRes.ok ? Boolean(stealthRes.data) : false;
+    const cfg = cfgRes.ok && cfgRes.data ? cfgRes.data : {
+      live_model: 'gemini-4-live',
+      vision_model: 'gemini-3.5-flash-lite',
+      safety_reviewer_model: 'gemini-decision-2',
+      voice: 'Aoede',
+      google_search: true,
+      stealth: false,
+      system_instruction: '',
+    };
     const live = liveRes.ok ? liveRes.data : {};
     const mic = aud?.inputs?.[0]?.name || 'ไม่พบไมโครโฟน';
     const spk = aud?.outputs?.[0]?.name || 'ไม่พบลำโพง';
     const keyLabel = keys.ready ? `พร้อมใช้ (${keys.pool_count || 1} keys)` : 'ยังไม่พบ API Key';
 
+    const opt = (list, cur) => list.map(([v, label]) =>
+      `<option value="${esc(v)}"${v === cur ? ' selected' : ''}>${esc(label)}</option>`
+    ).join('');
+
+    const liveModels = [
+      ['gemini-4-live', 'Gemini 4 Live (Default · 65K TPM)'],
+      ['gemini-live-1', 'Gemini Live 1 (Production · 20 RPD)'],
+      ['gemini-live-duplex-1', 'Gemini Live Duplex 1 (5 RPD)'],
+      ['gemini-3.1-flash-live-preview', 'Gemini 3.1 Flash Live (Legacy)'],
+    ];
+    const visionModels = [
+      ['gemini-3.5-flash-lite', 'Gemini 3.5 Flash-Lite (Default · 500 RPD)'],
+      ['gemini-2.5-flash-lite', 'Gemini 2.5 Flash-Lite (Fast · Free)'],
+      ['gemma-4-31b-it', 'Gemma 4 31B (Multimodal · Free)'],
+      ['gemma-4-26b-a4b-it', 'Gemma 4 26B MoE (Free)'],
+      ['gemini-4-hydrogen', 'Gemini 4 Hydrogen (Free · Slower)'],
+      ['gemini-4-neon', 'Gemini 4 Neon (Paid · Deep)'],
+      ['gemini-4-carbon', 'Gemini 4 Carbon (Paid · Flagship)'],
+    ];
+    const safetyModels = [
+      ['gemini-decision-2', 'Gemini Decision 2 (Default · 10K RPD)'],
+      ['gemini-3.5-flash-lite', 'Gemini 3.5 Flash-Lite (500 RPD)'],
+      ['gemini-2.5-flash-lite', 'Gemini 2.5 Flash-Lite (Free)'],
+    ];
+    const voices = [
+      ['Aoede', 'Aoede'], ['Puck', 'Puck'], ['Charon', 'Charon'],
+      ['Kore', 'Kore'], ['Fenrir', 'Fenrir'], ['Zephyr', 'Zephyr'],
+    ];
+
+    let curSearch = Boolean(cfg.google_search);
+    let curStealth = Boolean(cfg.stealth);
+
     cardBody.innerHTML = `
+      <div class="sec-label">โมเดลและเสียง (Free-Tier Optimized)</div>
+      <div class="set-row">
+        <span>Live Model</span>
+        <select class="field select-field" id="setLiveModel">${opt(liveModels, cfg.live_model)}</select>
+      </div>
+      <div class="set-row">
+        <span>Vision / Work</span>
+        <select class="field select-field" id="setVisionModel">${opt(visionModels, cfg.vision_model)}</select>
+      </div>
+      <div class="set-row">
+        <span>Safety Gate</span>
+        <select class="field select-field" id="setSafetyModel">${opt(safetyModels, cfg.safety_reviewer_model || 'gemini-decision-2')}</select>
+      </div>
+      <div class="set-row">
+        <span>Voice</span>
+        <select class="field select-field" id="setVoice">${opt(voices, cfg.voice)}</select>
+      </div>
+      <div class="sec-label">บุคลิก / คำสั่งเริ่มต้น</div>
+      <input class="field" id="setInstruction" value="${esc(cfg.system_instruction || '')}" placeholder="เช่น ตอบภาษาไทยกระชับ เป็นกันเอง" />
+      <div class="btn-row">
+        <button type="button" class="btn-mini" id="btnSetSearch">Search: ${curSearch ? 'ON' : 'OFF'}</button>
+        <button type="button" class="btn-mini" id="btnSetStealth">Stealth: ${curStealth ? 'ON' : 'OFF'}</button>
+      </div>
+      <button type="button" class="btn-primary" id="btnSaveSettings">บันทึกการตั้งค่า</button>
+      <div class="sec-label">สถานะฮาร์ดแวร์และระบบ</div>
       <div class="kv"><span>Core</span><strong>${esc(st?.core || 'hark-core')} · ${esc(st?.tools || 13)} tools</strong></div>
       <div class="kv"><span>Gemini Keys</span><strong>${esc(keyLabel)}</strong></div>
-      <div class="kv"><span>Live Session</span><strong>${live?.active ? `Active (${esc(live.model || 'live')})` : 'Idle'}</strong></div>
-      <div class="kv"><span>Shortcut</span><strong>Alt + \`</strong></div>
+      <div class="kv"><span>Live</span><strong>${live?.active ? `Active (${esc(live.model || cfg.live_model)})` : 'Idle'}</strong></div>
       <div class="kv"><span>Mic</span><strong>${esc(mic)}</strong></div>
       <div class="kv"><span>Speaker</span><strong>${esc(spk)}</strong></div>
       <div class="btn-row">
-        <button type="button" class="btn-mini" id="btnToggleStealth">Stealth: ${stealth ? 'ON' : 'OFF'}</button>
-        <button type="button" class="btn-mini" id="btnTestGhost">Ghost Cursor</button>
+        <button type="button" class="btn-mini" id="btnTestSafety">ทดสอบ Safety Gate</button>
+        <button type="button" class="btn-mini" id="btnTestGhost">ทดสอบ Ghost Cursor</button>
       </div>`;
 
-    document.getElementById('btnToggleStealth').onclick = async () => {
-      const next = await callInvoke('set_stealth_mode', { enabled: !stealth });
-      if (next.ok) settings();
+    const btnSearch = document.getElementById('btnSetSearch');
+    const btnStealth = document.getElementById('btnSetStealth');
+    btnSearch.onclick = () => {
+      curSearch = !curSearch;
+      btnSearch.textContent = `Search: ${curSearch ? 'ON' : 'OFF'}`;
     };
+    btnStealth.onclick = () => {
+      curStealth = !curStealth;
+      btnStealth.textContent = `Stealth: ${curStealth ? 'ON' : 'OFF'}`;
+    };
+
+    document.getElementById('btnSaveSettings').onclick = async () => {
+      const payload = {
+        live_model: document.getElementById('setLiveModel').value,
+        vision_model: document.getElementById('setVisionModel').value,
+        safety_reviewer_model: document.getElementById('setSafetyModel').value,
+        voice: document.getElementById('setVoice').value,
+        google_search: curSearch,
+        stealth: curStealth,
+        system_instruction: document.getElementById('setInstruction').value.trim(),
+      };
+      const liveChanged =
+        payload.live_model !== cfg.live_model ||
+        payload.voice !== cfg.voice ||
+        payload.google_search !== Boolean(cfg.google_search) ||
+        payload.system_instruction !== (cfg.system_instruction || '').trim();
+      const saved = await callInvoke('save_app_settings', { settings: payload });
+      if (saved.ok) {
+        if (isLiveActive() && liveChanged && typeof restartLive === 'function') {
+          await restartLive();
+        } else {
+          showPill(`บันทึกแล้ว (${payload.live_model} · ${payload.voice})`, 'amber', 2800);
+        }
+        settings();
+      } else {
+        showPill(`บันทึกไม่สำเร็จ: ${saved.error}`, 'error', 3600);
+      }
+    };
+
+    document.getElementById('btnTestSafety').onclick = async () => {
+      showPill('กำลังทดสอบ Decisions API...', 'sky', 2000);
+      const res = await callInvoke('test_safety_reviewer', { command: 'git status' });
+      const d = res.ok ? res.data : null;
+      if (d?.ok) {
+        const score = typeof d.p_readonly === 'number'
+          ? `P(safe)=${(d.p_readonly * 100).toFixed(0)}%`
+          : (d.safe ? 'SAFE' : 'BLOCK');
+        showPill(`${d.model} OK · ${score} · ${d.latency_ms}ms`, 'amber', 3800);
+      } else {
+        showPill(`Safety Gate ผิดพลาด: ${d?.error || res.error || 'unknown'}`, 'error', 4200);
+      }
+    };
+
     document.getElementById('btnTestGhost').onclick = async () => {
       const res = await callInvoke('ghost_cursor_move', {
         x: Math.round(window.screen.width * 0.45),

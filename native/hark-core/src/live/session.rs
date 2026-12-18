@@ -423,30 +423,46 @@ where
     let setup = build_setup_message(cfg);
     ws.send_text(&setup.to_string())?;
 
+    let mut setup_ready = false;
     let mut wants_reconnect = false;
     while !stop.load(Ordering::Relaxed) {
-        while let Ok(frame) = out_rx.try_recv() {
-            ws.send_text(&frame)?;
+        if setup_ready {
+            while let Ok(frame) = out_rx.try_recv() {
+                ws.send_text(&frame)?;
+            }
+        } else {
+            // Discard pre-setup mic chunks so Gemini receives `setup` cleanly first.
+            while out_rx.try_recv().is_ok() {}
         }
-        match ws.recv_message()? {
-            Some(WsMessage::Text(text)) => {
-                if let Ok(events) = parse_server_message(&text) {
-                    for ev in events {
-                        if processor.handle_event(ev) {
-                            wants_reconnect = true;
-                        }
+        let incoming_json = match ws.recv_message()? {
+            Some(WsMessage::Text(text)) => Some(text),
+            // Gemini Live BidiGenerateContent sends JSON responses inside Binary UTF-8 frames!
+            Some(WsMessage::Binary(bytes)) => {
+                Some(String::from_utf8_lossy(&bytes).into_owned())
+            }
+            Some(WsMessage::WouldBlock) => None,
+            Some(WsMessage::Close) | None => return Ok(false),
+        };
+        if let Some(text) = incoming_json {
+            if let Ok(events) = parse_server_message(&text) {
+                for ev in events {
+                    if matches!(ev, ServerEvent::SetupComplete) {
+                        setup_ready = true;
+                    }
+                    if processor.handle_event(ev) {
+                        wants_reconnect = true;
                     }
                 }
+            }
+            if setup_ready {
                 while let Ok(frame) = out_rx.try_recv() {
                     ws.send_text(&frame)?;
                 }
-                if wants_reconnect {
-                    let _ = ws.send_close();
-                    return Ok(true);
-                }
             }
-            Some(WsMessage::Binary(_)) | Some(WsMessage::WouldBlock) => {}
-            Some(WsMessage::Close) | None => return Ok(false),
+            if wants_reconnect {
+                let _ = ws.send_close();
+                return Ok(true);
+            }
         }
     }
     let _ = ws.send_close();
@@ -619,7 +635,16 @@ pub fn start_live_session_with_keys(
                 };
                 match drive_transport(&mut ws, &cfg, &processor, &out_rx, &stop_c) {
                     Ok(true) => continue, // GoAway -> auto-reconnect with resume_handle
-                    Ok(false) => break,
+                    Ok(false) => {
+                        if !stop_c.load(Ordering::Relaxed) {
+                            if let Some(tx) = &event_tx {
+                                let _ = tx.send(LiveEvent::Disconnected {
+                                    reason: "เซิร์ฟเวอร์ Gemini Live ปิดการเชื่อมต่อ".to_string(),
+                                });
+                            }
+                        }
+                        break;
+                    }
                     Err(err) => {
                         consecutive_failures += 1;
                         if consecutive_failures < api_keys.len() && !stop_c.load(Ordering::Relaxed) {
@@ -887,5 +912,57 @@ mod tests {
             drive_transport(&mut ws, &LiveConfig::default(), &proc, &out_rx, &stop).expect("drive");
         assert!(reconnect, "GoAway must request graceful reconnect");
         assert_eq!(speaker.chunks.lock().unwrap().as_slice(), &[vec![1, 0, 2, 0]]);
+    }
+
+    fn server_binary_frame(payload: &[u8]) -> Vec<u8> {
+        let mut frame = vec![0x82];
+        if payload.len() < 126 {
+            frame.push(payload.len() as u8);
+        } else {
+            frame.push(126);
+            frame.extend_from_slice(&(payload.len() as u16).to_be_bytes());
+        }
+        frame.extend_from_slice(payload);
+        frame
+    }
+
+    #[test]
+    fn drive_transport_decodes_binary_json_setup_and_audio_frames() {
+        let audio_b64 = base64_from_bytes(&[9, 0, 8, 0]);
+        let mut wire = Vec::new();
+        wire.extend(server_binary_frame(json!({"setupComplete": {}}).to_string().as_bytes()));
+        wire.extend(server_binary_frame(
+            json!({
+                "serverContent": {
+                    "outputTranscription": { "text": "สวัสดีครับ" },
+                    "modelTurn": {
+                        "parts": [{"inlineData": {"mimeType": "audio/pcm;rate=24000", "data": audio_b64}}]
+                    }
+                }
+            })
+            .to_string()
+            .as_bytes(),
+        ));
+        wire.extend(server_binary_frame(
+            json!({"goAway": {"timeLeft": "3s"}}).to_string().as_bytes(),
+        ));
+
+        let mut ws = WsTransport::new(DuplexMem {
+            rx: Cursor::new(wire),
+            tx: Vec::new(),
+        });
+        let speaker = Arc::new(MockSpeaker::new());
+        let (out_tx, out_rx) = mpsc::channel();
+        let (ev_tx, ev_rx) = mpsc::channel();
+        let proc = LiveEventProcessor::new(Arc::clone(&speaker), out_tx, Some(ev_tx), true);
+        let stop = AtomicBool::new(false);
+
+        let reconnect =
+            drive_transport(&mut ws, &LiveConfig::default(), &proc, &out_rx, &stop).expect("drive");
+        assert!(reconnect, "Binary GoAway frame must request reconnect");
+        assert_eq!(speaker.chunks.lock().unwrap().as_slice(), &[vec![9, 0, 8, 0]]);
+        let events: Vec<LiveEvent> = ev_rx.try_iter().collect();
+        assert!(events.contains(&LiveEvent::Connected { resumed: false }));
+        assert!(events.contains(&LiveEvent::OutputTranscript("สวัสดีครับ".to_string())));
     }
 }

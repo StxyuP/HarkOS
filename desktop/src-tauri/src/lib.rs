@@ -1,3 +1,4 @@
+mod app_settings;
 mod core_bridge;
 mod ghost_cursor;
 mod orb_window;
@@ -11,7 +12,7 @@ use tauri::{
 };
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
-fn ensure_writable_data_dir() -> Option<PathBuf> {
+pub(crate) fn ensure_writable_data_dir() -> Option<PathBuf> {
     let mut candidates: Vec<PathBuf> = Vec::new();
     if let Ok(local) = std::env::var("LOCALAPPDATA") {
         if !local.trim().is_empty() {
@@ -52,7 +53,7 @@ fn runtime_log_path() -> Option<PathBuf> {
     ensure_writable_data_dir().map(|d| d.join("runtime.log"))
 }
 
-fn append_runtime_log(line: &str) {
+pub(crate) fn append_runtime_log(line: &str) {
     if let Some(path) = runtime_log_path() {
         if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
             use std::io::Write;
@@ -97,6 +98,8 @@ pub fn run() {
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
             report_client_diag,
+            app_settings::get_app_settings,
+            app_settings::save_app_settings,
             orb_window::toggle_native_orb,
             orb_window::set_orb_bounds,
             orb_window::start_orb_drag,
@@ -110,7 +113,8 @@ pub fn run() {
             core_bridge::live_status,
             core_bridge::live_start,
             core_bridge::live_stop,
-            core_bridge::get_desktop_runtime
+            core_bridge::get_desktop_runtime,
+            app_settings::test_safety_reviewer
         ])
         .setup(|app| {
             // Primary 2-key global shortcut: Alt+` toggles the Orb Commander
@@ -171,6 +175,11 @@ pub fn run() {
                     let _ = tray_builder.build(app);
                 }
             }
+            let boot_cfg = app_settings::init_on_boot(app.handle());
+            append_runtime_log(&format!(
+                "[setup] settings live_model={} vision_model={} voice={} stealth={}",
+                boot_cfg.live_model, boot_cfg.vision_model, boot_cfg.voice, boot_cfg.stealth
+            ));
             orb_window::show_orb_bottom_right(app.handle());
             Ok(())
         })

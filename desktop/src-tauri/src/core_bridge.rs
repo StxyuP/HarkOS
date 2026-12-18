@@ -68,7 +68,12 @@ fn start_native_live_with_ui(
     params: Option<&serde_json::Value>,
 ) -> Result<serde_json::Value, String> {
     let api_keys = resolve_live_api_keys(params);
+    let saved = crate::app_settings::current();
     let mut cfg = hark_core::live::protocol::LiveConfig::default();
+    cfg.model = saved.live_model;
+    cfg.voice = saved.voice;
+    cfg.google_search = saved.google_search;
+    cfg.system_instruction = saved.system_instruction;
     if let Some(p) = params {
         if let Some(m) = p.get("model").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
             cfg.model = m.to_string();
@@ -76,10 +81,20 @@ fn start_native_live_with_ui(
         if let Some(v) = p.get("voice").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
             cfg.voice = v.to_string();
         }
+        if let Some(g) = p.get("google_search").and_then(|v| v.as_bool()) {
+            cfg.google_search = g;
+        }
         if let Some(s) = p.get("system_instruction").and_then(|v| v.as_str()) {
             cfg.system_instruction = s.to_string();
         }
     }
+    crate::append_runtime_log(&format!(
+        "[live] start model={} voice={} search={} keys={}",
+        cfg.model,
+        cfg.voice,
+        cfg.google_search,
+        api_keys.len()
+    ));
     let (ev_tx, ev_rx) = std::sync::mpsc::channel::<hark_core::live::session::LiveEvent>();
     let out = hark_core::live::session::global_manager()
         .start_with_keys_and_events(api_keys, cfg, Some(ev_tx))?;
@@ -89,6 +104,11 @@ fn start_native_live_with_ui(
         .spawn(move || {
             while let Ok(ev) = ev_rx.recv() {
                 let payload = ev.to_orb_json();
+                let kind = payload.get("kind").and_then(|v| v.as_str()).unwrap_or("");
+                if matches!(kind, "connected" | "disconnected" | "tool_start" | "tool_done" | "error") {
+                    let detail = payload.get("detail").and_then(|v| v.as_str()).unwrap_or("");
+                    crate::append_runtime_log(&format!("[live] event={kind} detail={detail}"));
+                }
                 if let Some(gt) = payload.get("ghost_target") {
                     if gt.is_object() {
                         maybe_trigger_ghost_from_value(&app_clone, gt, "sky");

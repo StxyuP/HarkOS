@@ -9,7 +9,7 @@ use fancy_regex::Regex;
 use std::sync::OnceLock;
 
 /// Model tried after a pre-reply quota close (`GL_FALLBACK_MODEL`).
-pub const FALLBACK_MODEL: &str = "gemini-2.5-flash-native-audio-latest";
+pub const FALLBACK_MODEL: &str = "gemini-4-live";
 
 /// One Gemini socket-close event: optional numeric code and free-text reason.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

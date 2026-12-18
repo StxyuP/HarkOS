@@ -241,6 +241,17 @@ impl<S: Read + Write> WsTransport<S> {
             match opcode {
                 0x8 => {
                     let _ = self.send_frame(0x8, &[]);
+                    if payload.len() >= 2 {
+                        let code = u16::from_be_bytes([payload[0], payload[1]]);
+                        let reason = String::from_utf8_lossy(&payload[2..]).trim().to_string();
+                        if code != 1000 {
+                            return Err(if reason.is_empty() {
+                                format!("ws closed ({code})")
+                            } else {
+                                format!("ws closed ({code}): {reason}")
+                            });
+                        }
+                    }
                     return Ok(Some(WsMessage::Close));
                 }
                 0x9 => {

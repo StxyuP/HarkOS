@@ -62,6 +62,32 @@ impl Tool for Shell {
         }
 
         let (mutating, _reason) = classify_shell(&command);
+        if mutating && !cfg!(test) && std::env::var("HARK_SKIP_AI_SAFETY_REVIEW").is_err() {
+            let review = crate::decisions::review_shell_command(&command);
+            if review.get("ok").and_then(|v| v.as_bool()) == Some(true) {
+                let p_dest = review.get("p_destructive").and_then(|v| v.as_f64());
+                let safe = review.get("safe").and_then(|v| v.as_bool()).unwrap_or(true);
+                let blocked = match p_dest {
+                    Some(p) => p >= 0.75,
+                    None => !safe,
+                };
+                if blocked {
+                    let model = review
+                        .get("model")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("gemini-decision-2");
+                    return Ok(json!({
+                        "ok": false,
+                        "refused": true,
+                        "code": "ai_safety_blocked",
+                        "error": format!("Command blocked by Safety Gate ({model})."),
+                        "safety_review": review,
+                        "mutating": mutating,
+                        "command": command,
+                    }));
+                }
+            }
+        }
         let shell = args.get("shell").and_then(|v| v.as_str()).unwrap_or("powershell");
         let timeout_s = clamp_timeout(args.get("timeout"));
         let cap = DEFAULT_MAX_OUTPUT;

@@ -442,7 +442,7 @@ pub fn settings_sections(status: &StatusInfo) -> SettingsSections {
                     tgl("desktop_tools", s.desktop_tools, "Desktop & media tools", Some("Open websites, control media playback, and read stories aloud.")),
                     tgl("system_checks", s.system_checks, "System checks", Some("Time, disk, memory, git status.")),
                     tgl("readonly_shell", s.readonly_shell, "Read-only commands", Some("macOS and Linux only.")),
-                    txt("readonly_reviewer_model", text_or(&s.readonly_reviewer_model, "gemini-3.5-flash-lite"), "Safety reviewer", Some("Model that reviews read-only commands.")),
+                    txt("readonly_reviewer_model", text_or(&s.readonly_reviewer_model, "gemini-decision-2"), "Safety reviewer", Some("Model that reviews read-only commands.")),
                     tgl("share_chat_context", s.share_chat_context, "Read the open chat", Some("The voice sees recent chat context.")),
                 ],
             },
