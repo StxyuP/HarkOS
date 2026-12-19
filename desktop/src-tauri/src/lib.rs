@@ -13,44 +13,59 @@ use tauri::{
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
 pub(crate) fn ensure_writable_data_dir() -> Option<PathBuf> {
-    let mut candidates: Vec<PathBuf> = Vec::new();
-    if let Ok(local) = std::env::var("LOCALAPPDATA") {
-        if !local.trim().is_empty() {
-            candidates.push(PathBuf::from(local).join("HarkOS"));
-        }
-    }
-    candidates.push(std::env::temp_dir().join("HarkOS"));
-    if let Ok(profile) = std::env::var("USERPROFILE") {
-        if !profile.trim().is_empty() {
-            candidates.push(PathBuf::from(profile).join("AppData").join("LocalLow").join("HarkOS"));
-        }
-    }
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            candidates.push(dir.join(".harkos-data"));
-        }
-    }
-    let probe_name = format!(".write_probe_{}", std::process::id());
-    for dir in candidates {
-        let wv2 = dir.join("wv2_v2");
-        if std::fs::create_dir_all(&wv2).is_ok() {
-            let probe = wv2.join(&probe_name);
-            if std::fs::write(&probe, b"ok").is_ok() {
-                let _ = std::fs::remove_file(&probe);
-                return Some(dir);
+    static CACHED_DIR: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+    CACHED_DIR
+        .get_or_init(|| {
+            let mut candidates: Vec<PathBuf> = Vec::new();
+            if let Ok(local) = std::env::var("LOCALAPPDATA") {
+                if !local.trim().is_empty() {
+                    candidates.push(PathBuf::from(local).join("HarkOS"));
+                }
             }
-        }
-    }
-    None
+            candidates.push(std::env::temp_dir().join("HarkOS"));
+            if let Ok(profile) = std::env::var("USERPROFILE") {
+                if !profile.trim().is_empty() {
+                    candidates.push(
+                        PathBuf::from(profile)
+                            .join("AppData")
+                            .join("LocalLow")
+                            .join("HarkOS"),
+                    );
+                }
+            }
+            if let Ok(exe) = std::env::current_exe() {
+                if let Some(dir) = exe.parent() {
+                    candidates.push(dir.join(".harkos-data"));
+                }
+            }
+            let probe_name = format!(".write_probe_{}", std::process::id());
+            for dir in candidates {
+                let wv2 = dir.join("wv2_v2");
+                if std::fs::create_dir_all(&wv2).is_ok() {
+                    let probe = wv2.join(&probe_name);
+                    if std::fs::write(&probe, b"ok").is_ok() {
+                        let _ = std::fs::remove_file(&probe);
+                        return Some(dir);
+                    }
+                }
+            }
+            None
+        })
+        .clone()
 }
 
 fn runtime_log_path() -> Option<PathBuf> {
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            return Some(dir.join("harkos-runtime.log"));
-        }
-    }
-    ensure_writable_data_dir().map(|d| d.join("runtime.log"))
+    static CACHED_LOG: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+    CACHED_LOG
+        .get_or_init(|| {
+            if let Ok(exe) = std::env::current_exe() {
+                if let Some(dir) = exe.parent() {
+                    return Some(dir.join("harkos-runtime.log"));
+                }
+            }
+            ensure_writable_data_dir().map(|d| d.join("runtime.log"))
+        })
+        .clone()
 }
 
 pub(crate) fn append_runtime_log(line: &str) {
@@ -286,7 +301,12 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building HarkOS desktop app");
 
-    app.run(|_app_handle, _event| {});
+    app.run(|_app_handle, event| {
+        if matches!(event, tauri::RunEvent::Exit) {
+            let _ = hark_core::live::session::global_manager().stop();
+            let _ = hark_core::live::dictate::global_dictate_manager().stop();
+        }
+    });
 }
 
 #[cfg(test)]

@@ -1,9 +1,15 @@
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
 use tauri::Manager;
 
 use crate::ghost_cursor::maybe_trigger_ghost_from_value;
 
 static CORE_SEQ: AtomicU64 = AtomicU64::new(1);
+static AUDIO_SESSION_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+
+fn audio_session_lock() -> &'static Mutex<()> {
+    AUDIO_SESSION_LOCK.get_or_init(|| Mutex::new(()))
+}
 
 pub fn emit_core_event(app: &tauri::AppHandle, detail: &serde_json::Value) {
     if let Ok(js_detail) = serde_json::to_string(detail) {
@@ -96,11 +102,14 @@ fn start_native_live_with_ui(
     app: &tauri::AppHandle,
     params: Option<&serde_json::Value>,
 ) -> Result<serde_json::Value, String> {
-    // Mutual exclusion: Live and Dictate cannot run simultaneously (both capture the mic).
+    // Atomic mutual exclusion: Live and Dictate cannot run simultaneously (both capture the mic).
+    let _audio_guard = audio_session_lock()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     if is_dictate_active_now() {
         crate::append_runtime_log("[live] auto-stopping active Dictate before starting Live");
         let _ = stop_native_dictate_with_ui(app, "ปิด Dictate อัตโนมัติเพื่อสลับเป็น Live");
-        std::thread::sleep(std::time::Duration::from_millis(120));
+        std::thread::sleep(std::time::Duration::from_millis(40));
     }
     let api_keys = resolve_live_api_keys(params);
     let saved = crate::app_settings::current();
@@ -274,11 +283,14 @@ pub async fn dictate_start(
         auto_type: do_type,
     };
     tauri::async_runtime::spawn_blocking(move || {
-        // Mutual exclusion: Dictate and Live cannot run simultaneously (both capture the mic).
+        // Atomic mutual exclusion: Dictate and Live cannot run simultaneously (both capture the mic).
+        let _audio_guard = audio_session_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         if is_live_active_now() {
             crate::append_runtime_log("[dictate] auto-stopping active Live before starting Dictate");
             let _ = stop_native_live_with_ui(&app);
-            std::thread::sleep(std::time::Duration::from_millis(120));
+            std::thread::sleep(std::time::Duration::from_millis(40));
         }
         let (ev_tx, ev_rx) =
             std::sync::mpsc::channel::<hark_core::live::dictate::DictateEvent>();
@@ -312,9 +324,12 @@ pub async fn dictate_start(
 }
 
 #[tauri::command]
-pub async fn dictate_stop() -> Result<serde_json::Value, String> {
-    tauri::async_runtime::spawn_blocking(|| {
-        hark_core::live::dictate::global_dictate_manager().stop()
+pub async fn dictate_stop(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let _audio_guard = audio_session_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        stop_native_dictate_with_ui(&app, "หยุด Dictate แล้ว")
     })
     .await
     .map_err(|e| e.to_string())
@@ -339,9 +354,14 @@ pub async fn live_start(
 
 #[tauri::command]
 pub async fn live_stop(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
-    tauri::async_runtime::spawn_blocking(move || stop_native_live_with_ui(&app))
-        .await
-        .map_err(|e| e.to_string())
+    tauri::async_runtime::spawn_blocking(move || {
+        let _audio_guard = audio_session_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        stop_native_live_with_ui(&app)
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 #[tauri::command]

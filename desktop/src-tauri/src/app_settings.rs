@@ -79,6 +79,11 @@ fn save_to_disk(s: &AppSettings) -> Result<(), String> {
     let path = settings_file_path()
         .ok_or_else(|| "no writable data directory available for settings.json".to_string())?;
     let json = serde_json::to_string_pretty(s).map_err(|e| e.to_string())?;
+    let tmp = path.with_extension("json.tmp");
+    if std::fs::write(&tmp, &json).is_ok() && std::fs::rename(&tmp, &path).is_ok() {
+        return Ok(());
+    }
+    let _ = std::fs::remove_file(&tmp);
     std::fs::write(path, json).map_err(|e| format!("write settings.json: {e}"))
 }
 
@@ -157,6 +162,20 @@ pub fn save_app_settings(app: tauri::AppHandle, settings: AppSettings) -> Result
         clean.live_model, clean.vision_model, clean.safety_reviewer_model, clean.voice, clean.google_search, clean.stealth
     ));
     Ok(clean)
+}
+
+pub fn set_stealth_pref(enabled: bool) {
+    let lock = SETTINGS_CACHE.get_or_init(|| Mutex::new(load_from_disk()));
+    let updated = if let Ok(mut g) = lock.lock() {
+        if g.stealth == enabled {
+            return;
+        }
+        g.stealth = enabled;
+        g.clone()
+    } else {
+        return;
+    };
+    let _ = save_to_disk(&updated);
 }
 
 pub fn save_dictate_prefs(mode: &str, target_lang: &str, style: Option<&str>) -> AppSettings {

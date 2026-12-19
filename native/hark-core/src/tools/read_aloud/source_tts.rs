@@ -207,33 +207,29 @@ pub(super) fn validate_public_url(url: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Fetch a public http(s) URL through PowerShell (no HTTP crate in this core).
+/// Fetch a public http(s) URL via pure-Rust `ureq` (zero PowerShell spawn / zero console flash).
 pub(super) fn fetch_url_text(url: &str) -> Result<(String, String), String> {
+    use std::io::Read;
     validate_public_url(url)?;
-    let script = "$ProgressPreference='SilentlyContinue'; [Console]::OutputEncoding=[Text.Encoding]::UTF8; $r = Invoke-WebRequest -UseBasicParsing -Uri $env:HARK_READ_ALOUD_URL -TimeoutSec 15; Write-Output ('X-CONTENT-TYPE: ' + [string]$r.Headers['Content-Type']); Write-Output ([string]$r.Content)";
-    let out = std::process::Command::new("powershell")
-        .args(["-NoProfile", "-Command", script])
-        .env("HARK_READ_ALOUD_URL", url)
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|e| format!("Could not fetch URL: {e}"))?;
-    if !out.status.success() {
-        return Err(format!(
-            "Could not fetch URL: {}",
-            String::from_utf8_lossy(&out.stderr).trim()
-        ));
-    }
-    let stdout = String::from_utf8_lossy(&out.stdout).to_string();
-    let (ctype, body) = match stdout.split_once('\n') {
-        Some((head, rest)) => (
-            head.trim()
-                .trim_start_matches("X-CONTENT-TYPE:")
-                .trim()
-                .to_lowercase(),
-            rest.to_string(),
-        ),
-        None => (String::new(), stdout),
-    };
+    let agent = ureq::AgentBuilder::new()
+        .timeout(std::time::Duration::from_secs(15))
+        .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) HarkOS/1.0")
+        .build();
+    let resp = agent.get(url).call().map_err(|err| match err {
+        ureq::Error::Status(code, _) => format!("Could not fetch URL: HTTP {code}"),
+        ureq::Error::Transport(t) => format!("Could not fetch URL: {t}"),
+    })?;
+    let ctype = resp
+        .header("content-type")
+        .unwrap_or("")
+        .trim()
+        .to_lowercase();
+    let mut buf = Vec::new();
+    resp.into_reader()
+        .take(2 * 1024 * 1024)
+        .read_to_end(&mut buf)
+        .map_err(|e| format!("Could not read URL body: {e}"))?;
+    let body = String::from_utf8_lossy(&buf).into_owned();
     let head: String = body.chars().take(400).collect::<String>().to_lowercase();
     let head2: String = body.chars().take(1000).collect::<String>().to_lowercase();
     if ctype.contains("html") || head.contains("<html") || head2.contains("<body") {
@@ -330,12 +326,18 @@ pub(super) fn speak_local(text: &str, state_path: &Path) -> Result<(String, Opti
     fs::write(&speech_file, text)
         .map_err(|e| format!("Could not write speech text: {e}"))?;
     let script = "Add-Type -AssemblyName System.Speech; $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; $t = [IO.File]::ReadAllText($env:HARK_READ_ALOUD_TEXT, [Text.Encoding]::UTF8); $s.Speak($t)";
-    let child = std::process::Command::new("powershell")
-        .args(["-NoProfile", "-Command", script])
+    let mut cmd = std::process::Command::new("powershell");
+    cmd.args(["-NoProfile", "-Command", script])
         .env("HARK_READ_ALOUD_TEXT", &speech_file)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
+        .stderr(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    let child = cmd
         .spawn()
         .map_err(|e| format!("No local TTS engine available on this machine. ({e})"))?;
     Ok(("sapi".to_string(), Some(child.id())))
@@ -344,12 +346,17 @@ pub(super) fn speak_local(text: &str, state_path: &Path) -> Result<(String, Opti
 /// Stop the background SAPI player, if one is recorded in state.
 pub(super) fn stop_speaking_pid(pid: Option<u32>) {
     if let Some(pid) = pid {
-        let _ = std::process::Command::new("taskkill")
-            .args(["/PID", &pid.to_string(), "/T", "/F"])
+        let mut cmd = std::process::Command::new("taskkill");
+        cmd.args(["/PID", &pid.to_string(), "/T", "/F"])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
+            .stderr(Stdio::null());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x0800_0000);
+        }
+        let _ = cmd.status();
     }
 }
 

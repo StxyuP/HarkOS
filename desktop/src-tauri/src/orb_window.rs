@@ -173,6 +173,7 @@ pub fn orb_ready_show(app: tauri::AppHandle) -> Result<(), String> {
 
 pub fn apply_stealth(app: &tauri::AppHandle, enabled: bool) -> bool {
     STEALTH_MODE.store(enabled, Ordering::SeqCst);
+    crate::app_settings::set_stealth_pref(enabled);
     for label in ["orb", "ghost_cursor"] {
         if let Some(win) = app.get_webview_window(label) {
             let _ = win.set_content_protected(enabled);
@@ -208,13 +209,13 @@ pub fn set_orb_bounds(
         MODE_CARD => "card",
         _ => "compact",
     };
+    let win = app
+        .get_webview_window("orb")
+        .ok_or_else(|| "orb window not available".to_string())?;
     let prev_mode = ORB_MODE.swap(next_mode, Ordering::SeqCst);
     if prev_mode == next_mode {
         return Ok(mode_name.to_string());
     }
-    let win = app
-        .get_webview_window("orb")
-        .ok_or_else(|| "orb window not available".to_string())?;
     let scale = win.scale_factor().unwrap_or(1.0);
     let old_pos = win
         .outer_position()
@@ -225,7 +226,7 @@ pub fn set_orb_bounds(
     let mut new_x = old_pos.0 + old_cx - new_cx;
     let mut new_y = old_pos.1 + old_cy - new_cy;
 
-    if let Ok(Some(mon)) = win.current_monitor().or_else(|_| win.primary_monitor()) {
+    if let Some(mon) = win.current_monitor().ok().flatten().or_else(|| win.primary_monitor().ok().flatten()) {
         let m_pos = mon.position();
         let m_size = mon.size();
         let min_x = m_pos.x as f64 / scale + 8.0;
@@ -337,7 +338,7 @@ pub fn get_orb_space(app: tauri::AppHandle) -> serde_json::Value {
         .outer_size()
         .map(|s| (s.width as f64 / scale, s.height as f64 / scale))
         .unwrap_or((ORB_COMPACT_W, ORB_COMPACT_H));
-    if let Ok(Some(mon)) = win.current_monitor().or_else(|_| win.primary_monitor()) {
+    if let Some(mon) = win.current_monitor().ok().flatten().or_else(|| win.primary_monitor().ok().flatten()) {
         let m_pos = mon.position();
         let m_size = mon.size();
         let left_edge = m_pos.x as f64 / scale;

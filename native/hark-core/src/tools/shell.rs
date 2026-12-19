@@ -385,12 +385,14 @@ struct RawRun {
 fn kill_tree(child: &mut Child) {
     #[cfg(windows)]
     {
+        use std::os::windows::process::CommandExt;
         let pid = child.id().to_string();
         let _ = Command::new("taskkill")
             .args(["/F", "/T", "/PID", &pid])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
+            .creation_flags(0x0800_0000)
             .status();
     }
     let _ = child.kill();
