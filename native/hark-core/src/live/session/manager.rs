@@ -83,6 +83,7 @@ pub struct LiveSessionHandle {
     model: String,
     voice: String,
     resume_handle: Arc<Mutex<Option<String>>>,
+    mic_worker: Option<thread::JoinHandle<()>>,
     worker: Option<thread::JoinHandle<()>>,
 }
 
@@ -108,6 +109,9 @@ impl LiveSessionHandle {
 
     pub fn stop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
+        if let Some(h) = self.mic_worker.take() {
+            let _ = h.join();
+        }
         if let Some(h) = self.worker.take() {
             let _ = h.join();
         }
@@ -200,7 +204,7 @@ pub fn start_live_session_with_keys(
     let speaker_mic = Arc::clone(&speaker);
     let initial_win = cfg.active_window.clone().unwrap_or_default();
     let proactive_rx = crate::events::subscribe();
-    let _ = thread::Builder::new()
+    let mic_worker = thread::Builder::new()
         .name("hark-live-mic-pump".to_string())
         .spawn(move || {
             let _keep_mic_alive = _mic;
@@ -253,7 +257,8 @@ pub fn start_live_session_with_keys(
                     }
                 }
             }
-        });
+        })
+        .ok();
 
     let worker = thread::Builder::new()
         .name("hark-live-ws".to_string())
@@ -280,6 +285,7 @@ pub fn start_live_session_with_keys(
                         consecutive_failures += 1;
                         if consecutive_failures < api_keys.len() && !stop_c.load(Ordering::Relaxed) {
                             key_idx = (key_idx + 1) % api_keys.len();
+                            thread::sleep(Duration::from_millis(250));
                             continue;
                         }
                         if let Some(tx) = &event_tx {
@@ -315,6 +321,7 @@ pub fn start_live_session_with_keys(
                         consecutive_failures += 1;
                         if consecutive_failures < api_keys.len() && !stop_c.load(Ordering::Relaxed) {
                             key_idx = (key_idx + 1) % api_keys.len();
+                            thread::sleep(Duration::from_millis(250));
                             continue;
                         }
                         if let Some(tx) = &event_tx {
@@ -334,6 +341,7 @@ pub fn start_live_session_with_keys(
         model,
         voice,
         resume_handle: resume_slot,
+        mic_worker,
         worker: Some(worker),
     })
 }

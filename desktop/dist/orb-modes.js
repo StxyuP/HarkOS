@@ -232,8 +232,10 @@ window.createOrbModes = function createOrbModes({ callInvoke, callCore, showPill
   }
 
   async function read() {
+    const seq = ++renderSeq;
     cardTitle.textContent = 'Read Aloud · Local TTS';
     const stRes = await callCore('tool.call', { name: 'read_aloud', args: { action: 'status' } });
+    if (seq !== renderSeq) return;
     const st = stRes.ok ? stRes.data : {};
     const isReading = st?.status === 'reading' || st?.status === 'speaking_local' || Boolean(st?.speaking);
     const statusLine = st?.title
@@ -255,13 +257,20 @@ window.createOrbModes = function createOrbModes({ callInvoke, callCore, showPill
         <button type="button" class="btn-mini" id="btnReadNext">ถัดไป →</button>
       </div>`;
 
+    let readBusy = false;
     async function runRead(args, okLabel) {
-      const r = await callCore('tool.call', { name: 'read_aloud', args });
-      if (r.ok && !r.data?.error) {
-        showPill(okLabel || r.data?.title || 'Read Aloud OK', 'amber', 2600);
-        read();
-      } else {
-        showPill(r.data?.error || r.error || 'อ่านไม่สำเร็จ', 'error', 3600);
+      if (readBusy) return;
+      readBusy = true;
+      try {
+        const r = await callCore('tool.call', { name: 'read_aloud', args });
+        if (r.ok && !r.data?.error) {
+          showPill(okLabel || r.data?.title || 'Read Aloud OK', 'amber', 2600);
+          if (seq === renderSeq) read();
+        } else {
+          showPill(r.data?.error || r.error || 'อ่านไม่สำเร็จ', 'error', 3600);
+        }
+      } finally {
+        readBusy = false;
       }
     }
 
@@ -280,6 +289,7 @@ window.createOrbModes = function createOrbModes({ callInvoke, callCore, showPill
   }
 
   async function settings() {
+    const seq = ++renderSeq;
     cardTitle.textContent = 'Settings · HarkOS';
     cardBody.innerHTML = '<div class="muted-note">กำลังโหลดการตั้งค่าระบบจริง...</div>';
     const [stRes, audRes, keyRes, cfgRes, liveRes] = await Promise.all([
@@ -289,6 +299,7 @@ window.createOrbModes = function createOrbModes({ callInvoke, callCore, showPill
       callInvoke('get_app_settings'),
       callInvoke('live_status'),
     ]);
+    if (seq !== renderSeq) return;
     const st = stRes.ok ? stRes.data : {};
     const aud = audRes.ok ? audRes.data : {};
     const keys = keyRes.ok ? keyRes.data : {};
@@ -394,48 +405,62 @@ window.createOrbModes = function createOrbModes({ callInvoke, callCore, showPill
       btnStealth.classList.toggle('on', curStealth);
     };
 
-    document.getElementById('btnSaveSettings').onclick = async () => {
-      const payload = {
-        live_model: document.getElementById('setLiveModel').value,
-        vision_model: document.getElementById('setVisionModel').value,
-        safety_reviewer_model: document.getElementById('setSafetyModel').value,
-        voice: document.getElementById('setVoice').value,
-        google_search: curSearch,
-        stealth: curStealth,
-        system_instruction: document.getElementById('setInstruction').value.trim(),
-        dictate_mode: cfg.dictate_mode || 'smart',
-        dictate_style: cfg.dictate_style || 'natural',
-        dictate_target_lang: cfg.dictate_target_lang || 'en',
-      };
-      const liveChanged =
-        payload.live_model !== cfg.live_model ||
-        payload.voice !== cfg.voice ||
-        payload.google_search !== Boolean(cfg.google_search) ||
-        payload.system_instruction !== (cfg.system_instruction || '').trim();
-      const saved = await callInvoke('save_app_settings', { settings: payload });
-      if (saved.ok) {
-        if (isLiveActive() && liveChanged && typeof restartLive === 'function') {
-          await restartLive();
+    const btnSave = document.getElementById('btnSaveSettings');
+    btnSave.onclick = async () => {
+      if (btnSave.disabled) return;
+      btnSave.disabled = true;
+      try {
+        const payload = {
+          live_model: document.getElementById('setLiveModel').value,
+          vision_model: document.getElementById('setVisionModel').value,
+          safety_reviewer_model: document.getElementById('setSafetyModel').value,
+          voice: document.getElementById('setVoice').value,
+          google_search: curSearch,
+          stealth: curStealth,
+          system_instruction: document.getElementById('setInstruction').value.trim(),
+          dictate_mode: cfg.dictate_mode || 'smart',
+          dictate_style: cfg.dictate_style || 'smart',
+          dictate_target_lang: cfg.dictate_target_lang || 'en',
+        };
+        const liveChanged =
+          payload.live_model !== cfg.live_model ||
+          payload.voice !== cfg.voice ||
+          payload.google_search !== Boolean(cfg.google_search) ||
+          payload.system_instruction !== (cfg.system_instruction || '').trim();
+        const saved = await callInvoke('save_app_settings', { settings: payload });
+        if (saved.ok) {
+          if (isLiveActive() && liveChanged && typeof restartLive === 'function') {
+            await restartLive();
+          } else {
+            showPill(`บันทึกแล้ว (${payload.live_model} · ${payload.voice})`, 'amber', 2800);
+          }
+          if (seq === renderSeq) settings();
         } else {
-          showPill(`บันทึกแล้ว (${payload.live_model} · ${payload.voice})`, 'amber', 2800);
+          showPill(`บันทึกไม่สำเร็จ: ${saved.error}`, 'error', 3600);
         }
-        settings();
-      } else {
-        showPill(`บันทึกไม่สำเร็จ: ${saved.error}`, 'error', 3600);
+      } finally {
+        btnSave.disabled = false;
       }
     };
 
-    document.getElementById('btnTestSafety').onclick = async () => {
-      showPill('กำลังทดสอบ Decisions API...', 'sky', 2000);
-      const res = await callInvoke('test_safety_reviewer', { command: 'git status' });
-      const d = res.ok ? res.data : null;
-      if (d?.ok) {
-        const score = typeof d.p_readonly === 'number'
-          ? `P(safe)=${(d.p_readonly * 100).toFixed(0)}%`
-          : (d.safe ? 'SAFE' : 'BLOCK');
-        showPill(`${d.model} OK · ${score} · ${d.latency_ms}ms`, 'amber', 3800);
-      } else {
-        showPill(`Safety Gate ผิดพลาด: ${d?.error || res.error || 'unknown'}`, 'error', 4200);
+    const btnSafety = document.getElementById('btnTestSafety');
+    btnSafety.onclick = async () => {
+      if (btnSafety.disabled) return;
+      btnSafety.disabled = true;
+      try {
+        showPill('กำลังทดสอบ Decisions API...', 'sky', 2000);
+        const res = await callInvoke('test_safety_reviewer', { command: 'git status' });
+        const d = res.ok ? res.data : null;
+        if (d?.ok) {
+          const score = typeof d.p_readonly === 'number'
+            ? `P(safe)=${(d.p_readonly * 100).toFixed(0)}%`
+            : (d.safe ? 'SAFE' : 'BLOCK');
+          showPill(`${d.model} OK · ${score} · ${d.latency_ms}ms`, 'amber', 3800);
+        } else {
+          showPill(`Safety Gate ผิดพลาด: ${d?.error || res.error || 'unknown'}`, 'error', 4200);
+        }
+      } finally {
+        btnSafety.disabled = false;
       }
     };
 
@@ -457,8 +482,10 @@ window.createOrbModes = function createOrbModes({ callInvoke, callCore, showPill
   }
 
   async function more() {
+    const seq = ++renderSeq;
     cardTitle.textContent = 'More · Quick Actions';
     const stRes = await callInvoke('get_stealth_mode');
+    if (seq !== renderSeq) return;
     let stealthOn = stRes.ok && Boolean(stRes.data);
     cardBody.innerHTML = `
       <div class="card-section">
@@ -466,16 +493,28 @@ window.createOrbModes = function createOrbModes({ callInvoke, callCore, showPill
         <button type="button" class="btn-mini ${stealthOn ? 'on' : ''}" id="btnMoreStealth">Stealth: ${stealthOn ? 'ON' : 'OFF'}</button>
       </div>
       <button type="button" class="btn-danger" id="btnMoreQuit">ออกจากโปรแกรม (Quit HarkOS)</button>`;
-    document.getElementById('btnMoreStealth').onclick = async () => {
-      const r = await callInvoke('set_stealth_mode', { enabled: !stealthOn });
-      if (r.ok) {
-        stealthOn = Boolean(r.data);
-        document.getElementById('btnMoreStealth').textContent = `Stealth: ${stealthOn ? 'ON' : 'OFF'}`;
-        showPill(stealthOn ? 'Stealth เปิดแล้ว (ซ่อนจากการแชร์จอ)' : 'Stealth ปิดแล้ว', 'amber', 2200);
+    const btnMoreStealth = document.getElementById('btnMoreStealth');
+    btnMoreStealth.onclick = async () => {
+      if (btnMoreStealth.disabled) return;
+      btnMoreStealth.disabled = true;
+      try {
+        const r = await callInvoke('set_stealth_mode', { enabled: !stealthOn });
+        if (r.ok) {
+          stealthOn = Boolean(r.data);
+          btnMoreStealth.textContent = `Stealth: ${stealthOn ? 'ON' : 'OFF'}`;
+          btnMoreStealth.classList.toggle('on', stealthOn);
+          showPill(stealthOn ? 'Stealth เปิดแล้ว (ซ่อนจากการแชร์จอ)' : 'Stealth ปิดแล้ว', 'amber', 2200);
+        }
+      } finally {
+        btnMoreStealth.disabled = false;
       }
     };
     document.getElementById('btnMoreQuit').onclick = () => callInvoke('quit_app');
   }
 
-  return { feed, dictate, read, settings, more };
+  function cancel() {
+    ++renderSeq;
+  }
+
+  return { feed, dictate, read, settings, more, cancel };
 };

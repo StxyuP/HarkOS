@@ -541,7 +541,7 @@ impl DictateLiveManager {
             "active": false,
             "model": DEFAULT_DICTATE_MODELS[0],
             "mode": "smart",
-            "style": "natural",
+            "style": "smart",
             "target_lang": "en",
             "auto_type": true,
             "text": ""
@@ -731,12 +731,18 @@ impl DictateLiveManager {
                             Ok(w) => w,
                             Err(e) => {
                                 last_err = e;
+                                if !stop_c.load(Ordering::Relaxed) {
+                                    thread::sleep(Duration::from_millis(150));
+                                }
                                 continue;
                             }
                         };
                         let setup = build_dictate_setup_for_config(model, mode, &target_lang_t, style);
                         if let Err(e) = ws.send_text(&setup.to_string()) {
                             last_err = e;
+                            if !stop_c.load(Ordering::Relaxed) {
+                                thread::sleep(Duration::from_millis(150));
+                            }
                             continue;
                         }
 
@@ -771,12 +777,13 @@ impl DictateLiveManager {
                             target_lang: target_lang_t.clone(),
                         });
 
-                        while !stop_c.load(Ordering::Relaxed) {
+                        'session: while !stop_c.load(Ordering::Relaxed) {
                             while let Ok(pcm) = mic_rx.try_recv() {
                                 if !pcm.is_empty() {
                                     let msg = build_audio_chunk_message(&pcm, GEMINI_INPUT_RATE);
-                                    if ws.send_text(&msg.to_string()).is_err() {
-                                        break;
+                                    if let Err(e) = ws.send_text(&msg.to_string()) {
+                                        last_err = e;
+                                        break 'session;
                                     }
                                 }
                             }

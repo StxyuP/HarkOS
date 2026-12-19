@@ -248,6 +248,7 @@
   function openOrbit() {
     if (currentCard) {
       currentCard = null;
+      modes.cancel?.();
       stage.classList.remove('card-open');
     }
     pillBar.classList.remove('visible');
@@ -276,6 +277,7 @@
 
   function closeCard() {
     currentCard = null;
+    modes.cancel?.();
     stage.classList.remove('card-open');
     syncBounds();
   }
@@ -295,7 +297,7 @@
   // Quick actions invoked directly from Level-2 Sims Sub-Rings
   async function quickDictateMode(mode) {
     closeOrbit();
-    const res = await callInvoke('set_dictate_prefs', { mode, targetLang: 'en', style: 'natural' });
+    const res = await callInvoke('set_dictate_prefs', { mode, targetLang: 'en', style: 'smart' });
     if (res.ok) {
       const tone = mode === 'translate' ? 'cyan' : (mode === 'verbatim' ? 'default' : 'amber');
       showPill(`ตั้งค่า Dictate เป็นโหมด ${mode.toUpperCase()} แล้ว`, tone, 2600);
