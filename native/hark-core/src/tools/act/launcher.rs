@@ -329,7 +329,15 @@ pub(super) fn scan_path_builtins() -> Vec<AppEntry> {
     entries
 }
 
-pub(super) fn collect_app_entries() -> Vec<AppEntry> {
+fn app_entries_cache() -> &'static std::sync::Mutex<Option<(std::time::Instant, Vec<AppEntry>)>> {
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<Option<(std::time::Instant, Vec<AppEntry>)>>> =
+        std::sync::OnceLock::new();
+    CACHE.get_or_init(|| std::sync::Mutex::new(None))
+}
+
+const APP_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(60);
+
+fn collect_app_entries_fresh() -> Vec<AppEntry> {
     let mut entries = scan_start_menu(&default_start_menu_roots());
     for e in scan_path_builtins() {
         if !entries
@@ -340,6 +348,21 @@ pub(super) fn collect_app_entries() -> Vec<AppEntry> {
         }
     }
     entries
+}
+
+pub(super) fn collect_app_entries() -> Vec<AppEntry> {
+    if let Ok(guard) = app_entries_cache().lock() {
+        if let Some((at, ref cached)) = *guard {
+            if at.elapsed() < APP_CACHE_TTL {
+                return cached.clone();
+            }
+        }
+    }
+    let fresh = collect_app_entries_fresh();
+    if let Ok(mut guard) = app_entries_cache().lock() {
+        *guard = Some((std::time::Instant::now(), fresh.clone()));
+    }
+    fresh
 }
 
 /// AppCatalog.search without the difflib fuzzy pass (substring over name + aliases).
@@ -370,7 +393,15 @@ pub(super) fn apps_action(args: &Value) -> Value {
         Some(v) if truthy(Some(v)) => py_int(v).unwrap_or(40),
         _ => 40,
     };
-    let entries = collect_app_entries();
+    let entries = if truthy(args.get("refresh")) {
+        let fresh = collect_app_entries_fresh();
+        if let Ok(mut guard) = app_entries_cache().lock() {
+            *guard = Some((std::time::Instant::now(), fresh.clone()));
+        }
+        fresh
+    } else {
+        collect_app_entries()
+    };
     let rows = search_apps(&entries, &query, limit);
     json!({"status": "ok", "count": rows.len(), "apps": rows})
 }
