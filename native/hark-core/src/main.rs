@@ -30,6 +30,15 @@ fn main() {
         println!("{}", hark_core::tools::policy_text());
         return;
     }
+    if let Some(pos) = std::env::args().position(|a| a == "--bench-tools") {
+        let runs: usize = std::env::args()
+            .nth(pos + 1)
+            .and_then(|s| s.parse::<usize>().ok())
+            .unwrap_or(3)
+            .clamp(1, 20);
+        run_bench_tools(runs);
+        return;
+    }
 
     #[cfg(all(windows, feature = "pipe"))]
     if std::env::args().any(|a| a == "--serve") {
@@ -84,4 +93,83 @@ fn main() {
         println!("CONTRACTS FAILED dir={}", dir.display());
         std::process::exit(1);
     }
+}
+
+fn run_bench_tools(runs: usize) {
+    let scratch = std::env::temp_dir().join(format!("hark-bench-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&scratch);
+    let _ = std::fs::create_dir_all(&scratch);
+    std::env::set_var("HARK_HOME", &scratch);
+
+    let catalog_chars = hark_core::tools::catalog_chars();
+    let policy_chars = hark_core::tools::policy_text().chars().count();
+    let tool_count = hark_core::tools::all().len();
+
+    let cases: Vec<(&str, serde_json::Value)> = vec![
+        ("screen", serde_json::json!({"action": "time"})),
+        ("screen", serde_json::json!({"action": "window"})),
+        ("screen", serde_json::json!({"action": "list_windows"})),
+        ("screen", serde_json::json!({"action": "system"})),
+        ("look", serde_json::json!({"mode": "desktop"})),
+        ("files", serde_json::json!({"action": "read", "path": "Cargo.toml", "limit": 20})),
+        ("shell", serde_json::json!({"command": "echo hark-bench", "shell": "cmd"})),
+        ("remember", serde_json::json!({"text": "Bench preference: concise Thai replies", "type": "preference"})),
+        ("recall_memory", serde_json::json!({"query": "concise Thai replies", "limit": 5})),
+        ("dictate", serde_json::json!({"action": "dictionary_list"})),
+        ("set_timer", serde_json::json!({"action": "list"})),
+        ("self_inspect", serde_json::json!({"action": "status"})),
+        ("act", serde_json::json!({"action": "apps"})),
+    ];
+
+    let mut rows: Vec<hark_core::metrics::ToolMetric> = Vec::with_capacity(cases.len() * runs);
+    for (tool, args) in &cases {
+        let action = args
+            .get("action")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        for _ in 0..runs {
+            let started = std::time::Instant::now();
+            let (output, ok) = match hark_core::tools::dispatch(tool, args) {
+                Ok(v) => {
+                    let is_err = v.get("error").is_some()
+                        || v.get("ok").and_then(|b| b.as_bool()) == Some(false)
+                        || v.get("refused").and_then(|b| b.as_bool()) == Some(true);
+                    (v, !is_err)
+                }
+                Err(e) => (serde_json::json!({"error": e}), false),
+            };
+            let duration_ms = started.elapsed().as_millis() as u64;
+            let output_chars = serde_json::to_string(&output)
+                .map(|s| s.chars().count())
+                .unwrap_or(0);
+            let error_kind = if ok {
+                None
+            } else {
+                hark_core::metrics::extract_error_kind(&output)
+            };
+            rows.push(hark_core::metrics::ToolMetric {
+                ts: hark_core::now_iso_utc(),
+                tool: (*tool).to_string(),
+                action: action.clone(),
+                source: "bench".to_string(),
+                duration_ms,
+                ok,
+                error_kind,
+                output_chars,
+            });
+        }
+    }
+
+    let _ = std::fs::remove_dir_all(&scratch);
+    let report = serde_json::json!({
+        "schema": {
+            "tool_count": tool_count,
+            "catalog_chars": catalog_chars,
+            "policy_chars": policy_chars,
+            "est_prompt_tokens": (catalog_chars + policy_chars) / 4,
+        },
+        "summary": hark_core::metrics::summarize_rows(&rows),
+    });
+    println!("{}", serde_json::to_string(&report).expect("bench json"));
 }
