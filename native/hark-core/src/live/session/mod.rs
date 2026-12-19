@@ -153,10 +153,97 @@ impl SpeakerSink for AudioOutputStream {
     }
 }
 
+/// Attaches a short, actionable `recovery_hint` to failed tool outputs so the model can
+/// self-correct in one turn without guessing or retrying blocked actions.
+pub(crate) fn attach_recovery_hint(name: &str, args: &Value, output: &mut Value) {
+    let Some(obj) = output.as_object_mut() else {
+        return;
+    };
+    if obj.contains_key("recovery_hint") || obj.contains_key("hint") {
+        return;
+    }
+    let refused = obj.get("refused").and_then(|v| v.as_bool()) == Some(true);
+    let err_lower = obj
+        .get("error")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_lowercase();
+    let action = args
+        .get("action")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_lowercase();
+
+    let hint: Option<&'static str> = if refused
+        || err_lower.contains("secret")
+        || err_lower.contains("credential")
+        || err_lower.contains("catastrophic")
+        || err_lower.contains("blocked by")
+        || err_lower.contains("not allowed")
+    {
+        Some("Do not retry or work around this refusal. Explain briefly to the user that it is blocked by safety policy.")
+    } else if name == "browser" {
+        if err_lower.contains("cdp")
+            || err_lower.contains("9222")
+            || err_lower.contains("connect")
+            || err_lower.contains("refused")
+        {
+            Some("Browser CDP is unavailable. Open the URL with act(action='open') or tell the user to enable Chrome/Edge remote debugging.")
+        } else if err_lower.contains("ref") || err_lower.contains("snapshot") || err_lower.contains("stale") {
+            Some("Call browser(action='snapshot') to refresh interactive refs, then retry with the updated ref.")
+        } else if err_lower.contains("tab") {
+            Some("Call browser(action='tabs') to inspect open tab indices/titles, then retry.")
+        } else {
+            None
+        }
+    } else if name == "files"
+        && (err_lower.contains("not found")
+            || err_lower.contains("no such file")
+            || err_lower.contains("cannot find")
+            || err_lower.contains("does not exist"))
+    {
+        Some("Call files(action='find', query='<filename>') to locate the exact path before reading or editing.")
+    } else if name == "act" {
+        if action == "focus" || action == "window" || err_lower.contains("window") {
+            Some("Call screen(action='list_windows') to see exact open window titles, or act(action='open') if the app is not running.")
+        } else if action == "open" || err_lower.contains("app") || err_lower.contains("shortcut") {
+            Some("Call act(action='apps', query='<name>') to find installed app names.")
+        } else if matches!(action.as_str(), "click" | "right_click" | "double_click") {
+            Some("Retry act(action='click') with a clearer visible label, or call screen(action='ui') to inspect UI elements.")
+        } else {
+            None
+        }
+    } else if name == "read_aloud"
+        && (err_lower.contains("not found") || err_lower.contains("file") || err_lower.contains("source"))
+    {
+        Some("Pass an exact filename/path from files(action='find'), a URL, or 'clipboard' to read_aloud(action='start').")
+    } else if name == "shell" {
+        if err_lower.contains("timeout") || err_lower.contains("timed out") {
+            Some("Command timed out. Narrow the command or increase timeout_s (max 120) if safe.")
+        } else if err_lower.contains("cwd") || err_lower.contains("directory") {
+            Some("Verify the working directory path exists before re-running shell.")
+        } else {
+            None
+        }
+    } else if err_lower.contains("must be")
+        || err_lower.contains("required")
+        || err_lower.contains("missing")
+        || err_lower.contains("unknown action")
+    {
+        Some("Check the valid action enum and required parameters in the tool schema, then retry once with corrected arguments.")
+    } else {
+        None
+    };
+
+    if let Some(h) = hint {
+        obj.insert("recovery_hint".to_string(), json!(h));
+    }
+}
+
 /// Runs one tool call through `hark-core`'s dispatch + receipt journal, returning `(output, ok, receipt)`.
 pub fn execute_tool_with_receipt(name: &str, args: &Value) -> (Value, bool, Option<Value>) {
     let started = std::time::Instant::now();
-    let (output, ok, rec) = match tools::dispatch(name, args) {
+    let (mut output, ok, rec) = match tools::dispatch(name, args) {
         Ok(mut result) => {
             let is_err = result.get("error").is_some()
                 || result.get("ok").and_then(|v| v.as_bool()) == Some(false)
@@ -171,6 +258,9 @@ pub fn execute_tool_with_receipt(name: &str, args: &Value) -> (Value, bool, Opti
         }
         Err(err) => (json!({"error": err}), false, None),
     };
+    if !ok {
+        attach_recovery_hint(name, args, &mut output);
+    }
     crate::metrics::record(
         name,
         args,

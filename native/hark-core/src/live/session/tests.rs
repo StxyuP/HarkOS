@@ -300,3 +300,22 @@ fn voice_quick_command_filter_blocks_ambiguous_english_and_allows_clear_commands
     assert!(P::is_safe_voice_quick_command("เพิ่มเสียง"));
     assert!(P::is_safe_voice_quick_command("ปิดเสียง"));
 }
+
+#[test]
+fn attach_recovery_hint_adds_actionable_guidance_without_overwriting() {
+    let mut refused = json!({"error": "blocked: secret path", "refused": true});
+    attach_recovery_hint("files", &json!({"action": "read"}), &mut refused);
+    assert!(refused["recovery_hint"].as_str().unwrap().contains("Do not retry"));
+
+    let mut stale_ref = json!({"error": "ref 7 not found in snapshot"});
+    attach_recovery_hint("browser", &json!({"action": "click", "ref": 7}), &mut stale_ref);
+    assert!(stale_ref["recovery_hint"].as_str().unwrap().contains("snapshot"));
+
+    let mut missing_file = json!({"error": "No such file or directory"});
+    attach_recovery_hint("files", &json!({"action": "read", "path": "foo.txt"}), &mut missing_file);
+    assert!(missing_file["recovery_hint"].as_str().unwrap().contains("files(action='find'"));
+
+    let mut preserved = json!({"error": "custom", "hint": "already set"});
+    attach_recovery_hint("files", &json!({"action": "read"}), &mut preserved);
+    assert!(preserved.get("recovery_hint").is_none());
+}
