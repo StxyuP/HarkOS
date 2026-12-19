@@ -109,6 +109,7 @@ mod imp {
         fn GetWindowLongW(hwnd: isize, n_index: i32) -> i32;
         fn SetWindowLongW(hwnd: isize, n_index: i32, dw_new_long: i32) -> i32;
         fn SetLayeredWindowAttributes(hwnd: isize, cr_key: u32, b_alpha: u8, dw_flags: u32) -> i32;
+        #[allow(clashing_extern_declarations)]
         fn EnumDisplayMonitors(hdc: *mut c_void, lprc_clip: *mut Rect, lpfn_enum: MonitorEnumProc, dw_data: isize) -> i32;
         fn GetMonitorInfoW(hmonitor: *mut c_void, lpmi: *mut MonitorInfoRaw) -> i32;
         fn OpenClipboard(hwnd_new_owner: isize) -> i32;
