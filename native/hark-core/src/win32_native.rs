@@ -9,6 +9,14 @@ pub struct WindowInfo {
     pub rect: [i64; 4],
 }
 
+/// Metadata for one active Windows display monitor.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MonitorInfo {
+    pub primary: bool,
+    pub bounds: [i64; 4],
+    pub work: [i64; 4],
+}
+
 /// Decodes a NUL-terminated (or bounded) UTF-16LE buffer into a Rust String.
 pub fn decode_utf16_z(buf: &[u16]) -> String {
     let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
@@ -17,7 +25,7 @@ pub fn decode_utf16_z(buf: &[u16]) -> String {
 
 #[cfg(windows)]
 mod imp {
-    use super::{decode_utf16_z, WindowInfo};
+    use super::{decode_utf16_z, MonitorInfo, WindowInfo};
     use std::ffi::c_void;
     use std::thread;
     use std::time::Duration;
@@ -90,6 +98,19 @@ mod imp {
         fn SetProcessDpiAwarenessContext(value: isize) -> i32;
         fn EnumWindows(lp_enum_func: EnumWindowsProc, lparam: isize) -> i32;
         fn IsWindowVisible(hwnd: isize) -> i32;
+        fn IsIconic(hwnd: isize) -> i32;
+        fn ShowWindow(hwnd: isize, n_cmd_show: i32) -> i32;
+        fn MoveWindow(hwnd: isize, x: i32, y: i32, w: i32, h: i32, repaint: i32) -> i32;
+        fn SetWindowPos(hwnd: isize, after: isize, x: i32, y: i32, cx: i32, cy: i32, flags: u32) -> i32;
+        fn BringWindowToTop(hwnd: isize) -> i32;
+        fn SetForegroundWindow(hwnd: isize) -> i32;
+        fn AttachThreadInput(id_attach: u32, id_attach_to: u32, f_attach: i32) -> i32;
+        fn PostMessageW(hwnd: isize, msg: u32, wparam: usize, lparam: isize) -> i32;
+        fn GetWindowLongW(hwnd: isize, n_index: i32) -> i32;
+        fn SetWindowLongW(hwnd: isize, n_index: i32, dw_new_long: i32) -> i32;
+        fn SetLayeredWindowAttributes(hwnd: isize, cr_key: u32, b_alpha: u8, dw_flags: u32) -> i32;
+        fn EnumDisplayMonitors(hdc: *mut c_void, lprc_clip: *mut Rect, lpfn_enum: MonitorEnumProc, dw_data: isize) -> i32;
+        fn GetMonitorInfoW(hmonitor: *mut c_void, lpmi: *mut MonitorInfoRaw) -> i32;
         fn OpenClipboard(hwnd_new_owner: isize) -> i32;
         fn EmptyClipboard() -> i32;
         fn CloseClipboard() -> i32;
@@ -99,6 +120,16 @@ mod imp {
         fn LockWorkStation() -> i32;
         fn GetDC(hwnd: isize) -> isize;
         fn ReleaseDC(hwnd: isize, hdc: isize) -> i32;
+    }
+
+    type MonitorEnumProc = unsafe extern "system" fn(*mut c_void, *mut c_void, *mut Rect, isize) -> i32;
+
+    #[repr(C)]
+    struct MonitorInfoRaw {
+        cb_size: u32,
+        rc_monitor: Rect,
+        rc_work: Rect,
+        dw_flags: u32,
     }
 
     #[link(name = "gdi32")]
@@ -176,6 +207,10 @@ mod imp {
         fn GlobalUnlock(h_mem: *mut c_void) -> i32;
         fn GlobalSize(h_mem: *mut c_void) -> usize;
         fn GetSystemPowerStatus(lp_system_power_status: *mut SystemPowerStatus) -> i32;
+        fn GetCurrentThreadId() -> u32;
+        fn OpenProcess(desired_access: u32, inherit_handle: i32, process_id: u32) -> isize;
+        fn QueryFullProcessImageNameW(h_process: isize, flags: u32, exe_name: *mut u16, size: *mut u32) -> i32;
+        fn CloseHandle(h_object: isize) -> i32;
     }
 
     #[link(name = "shell32")]
@@ -645,11 +680,126 @@ mod imp {
             Ok((dst_w as u32, dst_h as u32))
         }
     }
+
+    pub fn process_name_for_pid(pid: u32) -> String {
+        if pid == 0 {
+            return String::new();
+        }
+        const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+        unsafe {
+            let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            if h == 0 {
+                return String::new();
+            }
+            let mut buf = vec![0u16; 512];
+            let mut len = buf.len() as u32;
+            let ok = QueryFullProcessImageNameW(h, 0, buf.as_mut_ptr(), &mut len);
+            let _ = CloseHandle(h);
+            if ok == 0 || len == 0 {
+                return String::new();
+            }
+            let full = decode_utf16_z(&buf[..(len as usize).min(buf.len())]);
+            std::path::Path::new(&full)
+                .file_stem()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_default()
+        }
+    }
+
+    pub fn focus_window(hwnd: i64) -> Result<(), String> {
+        if hwnd == 0 {
+            return Err("Invalid window handle.".to_string());
+        }
+        let h = hwnd as isize;
+        unsafe {
+            if IsIconic(h) != 0 {
+                let _ = ShowWindow(h, 9); // SW_RESTORE
+            }
+            let fg = GetForegroundWindow();
+            let fg_tid = if fg != 0 { GetWindowThreadProcessId(fg, std::ptr::null_mut()) } else { 0 };
+            let cur_tid = GetCurrentThreadId();
+            let attached = fg_tid != 0 && fg_tid != cur_tid && AttachThreadInput(cur_tid, fg_tid, 1) != 0;
+            let _ = BringWindowToTop(h);
+            let ok = SetForegroundWindow(h) != 0;
+            if attached {
+                let _ = AttachThreadInput(cur_tid, fg_tid, 0);
+            }
+            if ok { Ok(()) } else { Err("SetForegroundWindow failed.".to_string()) }
+        }
+    }
+
+    pub fn list_monitors() -> Result<Vec<MonitorInfo>, String> {
+        ensure_per_monitor_dpi();
+        unsafe extern "system" fn mon_cb(hmon: *mut c_void, _hdc: *mut c_void, _rect: *mut Rect, data: isize) -> i32 {
+            let rows = unsafe { &mut *(data as *mut Vec<MonitorInfo>) };
+            let mut mi = MonitorInfoRaw {
+                cb_size: std::mem::size_of::<MonitorInfoRaw>() as u32,
+                rc_monitor: Rect::default(),
+                rc_work: Rect::default(),
+                dw_flags: 0,
+            };
+            if unsafe { GetMonitorInfoW(hmon, &mut mi) } != 0 {
+                rows.push(MonitorInfo {
+                    primary: (mi.dw_flags & 1) != 0,
+                    bounds: [
+                        mi.rc_monitor.left as i64,
+                        mi.rc_monitor.top as i64,
+                        mi.rc_monitor.right as i64,
+                        mi.rc_monitor.bottom as i64,
+                    ],
+                    work: [
+                        mi.rc_work.left as i64,
+                        mi.rc_work.top as i64,
+                        mi.rc_work.right as i64,
+                        mi.rc_work.bottom as i64,
+                    ],
+                });
+            }
+            1
+        }
+        let mut rows: Vec<MonitorInfo> = Vec::new();
+        unsafe {
+            let _ = EnumDisplayMonitors(std::ptr::null_mut(), std::ptr::null_mut(), mon_cb, (&mut rows as *mut Vec<MonitorInfo>) as isize);
+        }
+        if rows.is_empty() {
+            Err("EnumDisplayMonitors returned no monitors.".to_string())
+        } else {
+            Ok(rows)
+        }
+    }
+
+    pub fn window_op(op: &str, hwnd: i64, x: i32, y: i32, w: i32, h: i32, alpha: u8) -> Result<(), String> {
+        if hwnd == 0 {
+            return Err("Invalid window handle.".to_string());
+        }
+        let hw = hwnd as isize;
+        let ok = unsafe {
+            match op {
+                "max" => ShowWindow(hw, 3) != 0,
+                "min" => ShowWindow(hw, 6) != 0,
+                "restore" => ShowWindow(hw, 9) != 0,
+                "move" => {
+                    let _ = ShowWindow(hw, 9);
+                    MoveWindow(hw, x, y, w, h, 1) != 0
+                }
+                "pin" => SetWindowPos(hw, -1, 0, 0, 0, 0, 0x0003) != 0,
+                "unpin" => SetWindowPos(hw, -2, 0, 0, 0, 0, 0x0003) != 0,
+                "close" => PostMessageW(hw, 0x0010, 0, 0) != 0,
+                "opacity" => {
+                    let ex = GetWindowLongW(hw, -20);
+                    let _ = SetWindowLongW(hw, -20, ex | 0x0008_0000);
+                    SetLayeredWindowAttributes(hw, 0, alpha, 0x0000_0002) != 0
+                }
+                _ => return Err(format!("Unsupported window op: {op}")),
+            }
+        };
+        if ok { Ok(()) } else { Err(format!("Win32 window_op({op}) failed.")) }
+    }
 }
 
 #[cfg(not(windows))]
 mod imp {
-    use super::WindowInfo;
+    use super::{MonitorInfo, WindowInfo};
 
     pub fn active_window() -> Result<WindowInfo, String> {
         Err("Windows API unavailable on this OS.".to_string())
@@ -699,11 +849,47 @@ mod imp {
     ) -> Result<(u32, u32), String> {
         Err("Win32 BitBlt capture unavailable on this OS.".to_string())
     }
+
+    pub fn process_name_for_pid(_pid: u32) -> String {
+        String::new()
+    }
+
+    pub fn focus_window(_hwnd: i64) -> Result<(), String> {
+        Err("Windows API unavailable on this OS.".to_string())
+    }
+
+    pub fn list_monitors() -> Result<Vec<MonitorInfo>, String> {
+        Err("Windows API unavailable on this OS.".to_string())
+    }
+
+    pub fn window_op(_op: &str, _hwnd: i64, _x: i32, _y: i32, _w: i32, _h: i32, _alpha: u8) -> Result<(), String> {
+        Err("Windows API unavailable on this OS.".to_string())
+    }
 }
 
 /// Returns the active foreground window's handle, title, pid, and bounding rectangle.
 pub fn active_window() -> Result<WindowInfo, String> {
     imp::active_window()
+}
+
+/// Returns the executable stem (e.g. `chrome`, `Code`) for a process ID via Win32.
+pub fn process_name_for_pid(pid: u32) -> String {
+    imp::process_name_for_pid(pid)
+}
+
+/// Brings a top-level window to the foreground (restoring if minimized).
+pub fn focus_window(hwnd: i64) -> Result<(), String> {
+    imp::focus_window(hwnd)
+}
+
+/// Lists all active display monitors with physical bounds and work areas.
+pub fn list_monitors() -> Result<Vec<MonitorInfo>, String> {
+    imp::list_monitors()
+}
+
+/// Performs a Win32 window op (`max`, `min`, `restore`, `move`, `pin`, `unpin`, `close`, `opacity`).
+pub fn window_op(op: &str, hwnd: i64, x: i32, y: i32, w: i32, h: i32, alpha: u8) -> Result<(), String> {
+    imp::window_op(op, hwnd, x, y, w, h, alpha)
 }
 
 /// Enumerates visible top-level windows, optionally including untitled ones.

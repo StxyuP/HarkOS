@@ -32,6 +32,22 @@ pub(super) fn normalize_windows(val: Option<&Value>) -> Vec<Value> {
 }
 
 pub(super) fn list_windows_value(include_empty: bool) -> Value {
+    if let Ok(native_wins) = crate::win32_native::list_windows(include_empty) {
+        let wins: Vec<Value> = native_wins
+            .into_iter()
+            .map(|w| {
+                let proc_name = crate::win32_native::process_name_for_pid(w.pid.max(0) as u32);
+                json!({
+                    "hwnd": w.hwnd,
+                    "title": w.title,
+                    "pid": w.pid,
+                    "process": proc_name,
+                    "rect": w.rect.to_vec(),
+                })
+            })
+            .collect();
+        return json!({"windows": wins, "count": wins.len()});
+    }
     let raw = ps_file(LIST_WINDOWS_PS, &json!({"include_empty": include_empty}), 15.0);
     if raw.get("windows").is_none() {
         return json!({"error": py_or_empty(raw.get("error"))});
@@ -41,6 +57,15 @@ pub(super) fn list_windows_value(include_empty: bool) -> Value {
 }
 
 pub(super) fn active_window_value() -> Result<Value, String> {
+    if let Ok(w) = crate::win32_native::active_window() {
+        let proc_name = crate::win32_native::process_name_for_pid(w.pid.max(0) as u32);
+        return Ok(json!({
+            "hwnd": w.hwnd,
+            "title": w.title,
+            "process": proc_name,
+            "rect": w.rect.to_vec(),
+        }));
+    }
     let v = ps_file_try(ACTIVE_WINDOW_PS, &json!({}), 15.0)?;
     if v.get("hwnd").is_none() {
         return Err(py_or_empty(v.get("error")));
@@ -204,9 +229,11 @@ pub(super) fn focus_action(args: &Value) -> Value {
         }),
         Some(w) => {
             let hwnd = w.get("hwnd").and_then(|v| v.as_i64()).unwrap_or(0);
-            let v = ps_file(FOCUS_PS, &json!({"hwnd": hwnd}), 15.0);
-            if v.get("ok").is_none() {
-                return json!({"error": py_or_empty(v.get("error"))});
+            if crate::win32_native::focus_window(hwnd).is_err() {
+                let v = ps_file(FOCUS_PS, &json!({"hwnd": hwnd}), 15.0);
+                if v.get("ok").is_none() {
+                    return json!({"error": py_or_empty(v.get("error"))});
+                }
             }
             json!({
                 "status": "focused",
@@ -254,6 +281,26 @@ pub(super) fn normalize_monitors(raw: Option<&Value>) -> Vec<Monitor> {
 }
 
 pub(super) fn list_monitors() -> Vec<Monitor> {
+    if let Ok(native_mons) = crate::win32_native::list_monitors() {
+        let mut out: Vec<Monitor> = native_mons
+            .into_iter()
+            .map(|m| Monitor {
+                index: 0,
+                primary: m.primary,
+                bounds: m.bounds,
+                work: m.work,
+            })
+            .collect();
+        out.sort_by(|a, b| {
+            let pa = if a.primary { 0 } else { 1 };
+            let pb = if b.primary { 0 } else { 1 };
+            (pa, a.bounds[0], a.bounds[1]).cmp(&(pb, b.bounds[0], b.bounds[1]))
+        });
+        for (i, m) in out.iter_mut().enumerate() {
+            m.index = i as i64 + 1;
+        }
+        return out;
+    }
     let raw = ps_file(MONITORS_PS, &json!({}), 15.0);
     normalize_monitors(raw.get("monitors"))
 }
@@ -625,6 +672,9 @@ where
 }
 
 pub(super) fn winop(op: &str, hwnd: i64, x: i64, y: i64, w: i64, h: i64, alpha: i64) -> Result<(), String> {
+    if crate::win32_native::window_op(op, hwnd, x as i32, y as i32, w as i32, h as i32, alpha.clamp(0, 255) as u8).is_ok() {
+        return Ok(());
+    }
     let payload = json!({"op": op, "hwnd": hwnd, "x": x, "y": y, "w": w, "h": h, "alpha": alpha});
     let v = ps_file_try(WINOP_PS, &payload, 15.0)?;
     if let Some(err) = v.get("error").and_then(|e| e.as_str()) {
