@@ -203,6 +203,7 @@ pub async fn dictate_start(
     app: tauri::AppHandle,
     model: Option<String>,
     mode: Option<String>,
+    style: Option<String>,
     target_lang: Option<String>,
     auto_type: Option<bool>,
 ) -> Result<serde_json::Value, String> {
@@ -212,14 +213,19 @@ pub async fn dictate_start(
     let mode_str = mode
         .filter(|s| !s.trim().is_empty())
         .unwrap_or(saved.dictate_mode);
+    let style_str = style
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or(saved.dictate_style);
     let lang_str = target_lang
         .filter(|s| !s.trim().is_empty())
         .unwrap_or(saved.dictate_target_lang);
-    let persisted = crate::app_settings::save_dictate_prefs(&mode_str, &lang_str);
+    let persisted = crate::app_settings::save_dictate_prefs(&mode_str, &lang_str, Some(&style_str));
     let parsed_mode = hark_core::live::dictate::DictateMode::from_str_loose(&persisted.dictate_mode);
+    let parsed_style = hark_core::live::dictate::DictateStyle::from_str_loose(&persisted.dictate_style);
     let cfg = hark_core::live::dictate::DictateConfig {
         model,
         mode: parsed_mode,
+        style: parsed_style,
         target_lang: persisted.dictate_target_lang,
         auto_type: do_type,
     };

@@ -62,13 +62,20 @@ window.createOrbModes = function createOrbModes({ callInvoke, callCore, showPill
     ]);
     const isActive = statusRes.ok && Boolean(statusRes.data?.active);
     let selectedMode = (isActive ? statusRes.data?.mode : cfgRes.data?.dictate_mode) || 'smart';
+    let selectedStyle = (isActive ? statusRes.data?.style : cfgRes.data?.dictate_style) || 'natural';
     let selectedLang = (isActive ? statusRes.data?.target_lang : cfgRes.data?.dictate_target_lang) || 'en';
     const items = histRes.ok ? (histRes.data?.items || []) : [];
     const pmap = dictRes.ok ? (dictRes.data?.phonetic_map || {}) : {};
     const entries = Object.entries(pmap);
 
+    const styleHint = {
+      natural: 'ตัดคำฟุ่มเฟือย + แก้คำกลางประโยค + จำคำใหม่ลงพจนานุกรมอัตโนมัติ',
+      formal: 'เรียบเรียงภาษาสุภาพเป็นทางการ เหมาะกับอีเมลและเอกสาร',
+      code: 'คงชื่อตัวแปร camelCase/snake_case, CLI flags และสัญลักษณ์โค้ดตรงตัว',
+      concise: 'ย่อให้สั้นกระชับ เหลือเฉพาะใจความสำคัญพร้อมส่งทันที',
+    };
     const modeHint = {
-      smart: 'ตัดคำฟุ่มเฟือย + แก้คำกลางประโยค + จำคำใหม่ลงพจนานุกรมอัตโนมัติ',
+      smart: styleHint[selectedStyle] || styleHint.natural,
       verbatim: 'พิมพ์ตรงตามที่พูด 100% ไม่ตัดคำ (เหมาะกับนิยาย/บทพูด/ชื่อเฉพาะ)',
       translate: 'พูดไทย → พิมพ์เป็นภาษาปลายทางสดๆ รอบเดียว (Single-Hop)',
     };
@@ -89,6 +96,12 @@ window.createOrbModes = function createOrbModes({ callInvoke, callCore, showPill
         }).join('')
       : '<div class="muted-note">ยังไม่มีประวัติการพิมพ์ด้วยเสียง</div>';
 
+    const styleRowHtml = selectedMode === 'smart'
+      ? `<div class="seg-group" id="dictStyleRow">
+          ${[['natural', 'Natural'], ['formal', 'Formal'], ['code', 'Code'], ['concise', 'Concise']].map(([k, lbl]) => `<button type="button" class="seg-btn ${selectedStyle === k ? 'active' : ''}" data-dict-style="${k}">${lbl}</button>`).join('')}
+        </div>`
+      : '';
+
     const langRowHtml = selectedMode === 'translate'
       ? `<div class="seg-group" id="dictLangRow">
           ${['en', 'jp', 'ko', 'cn'].map((c) => `<button type="button" class="seg-btn ${selectedLang === c ? 'active cyan' : ''}" data-dict-lang="${c}">${c.toUpperCase()}</button>`).join('')}
@@ -101,7 +114,7 @@ window.createOrbModes = function createOrbModes({ callInvoke, callCore, showPill
         <button type="button" class="seg-btn ${selectedMode === 'verbatim' ? 'active silver' : ''}" data-dict-mode="verbatim">Verbatim</button>
         <button type="button" class="seg-btn ${selectedMode === 'translate' ? 'active cyan' : ''}" data-dict-mode="translate">Translate</button>
       </div>
-      ${langRowHtml}
+      ${styleRowHtml}${langRowHtml}
       <div class="muted-note">${esc(modeHint[selectedMode] || modeHint.smart)}</div>
       <div class="btn-row">
         <button type="button" class="btn-primary" id="btnToggleLiveDictate">${isActive ? 'หยุดพิมพ์สด (Stop)' : 'เริ่มพิมพ์สด (Alt+Shift+D)'}</button>
@@ -125,7 +138,15 @@ window.createOrbModes = function createOrbModes({ callInvoke, callCore, showPill
     cardBody.querySelectorAll('[data-dict-mode]').forEach((btn) => {
       btn.addEventListener('click', async () => {
         selectedMode = btn.dataset.dictMode;
-        await callInvoke('set_dictate_prefs', { mode: selectedMode, targetLang: selectedLang });
+        await callInvoke('set_dictate_prefs', { mode: selectedMode, targetLang: selectedLang, style: selectedStyle });
+        dictate();
+      });
+    });
+
+    cardBody.querySelectorAll('[data-dict-style]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        selectedStyle = btn.dataset.dictStyle;
+        await callInvoke('set_dictate_prefs', { mode: selectedMode, targetLang: selectedLang, style: selectedStyle });
         dictate();
       });
     });
@@ -133,7 +154,7 @@ window.createOrbModes = function createOrbModes({ callInvoke, callCore, showPill
     cardBody.querySelectorAll('[data-dict-lang]').forEach((btn) => {
       btn.addEventListener('click', async () => {
         selectedLang = btn.dataset.dictLang;
-        await callInvoke('set_dictate_prefs', { mode: selectedMode, targetLang: selectedLang });
+        await callInvoke('set_dictate_prefs', { mode: selectedMode, targetLang: selectedLang, style: selectedStyle });
         dictate();
       });
     });
@@ -146,12 +167,14 @@ window.createOrbModes = function createOrbModes({ callInvoke, callCore, showPill
         const startRes = await callInvoke('dictate_start', {
           model: null,
           mode: selectedMode,
+          style: selectedStyle,
           targetLang: selectedLang,
           autoType,
         });
         if (startRes.ok) {
           const tone = selectedMode === 'translate' ? 'cyan' : (selectedMode === 'verbatim' ? 'default' : 'amber');
-          showPill(`Dictate (${selectedMode}) เริ่มแล้ว — พูดเพื่อพิมพ์สด`, tone, 2800);
+          const tag = selectedMode === 'smart' && selectedStyle !== 'natural' ? `${selectedMode} · ${selectedStyle}` : selectedMode;
+          showPill(`Dictate (${tag}) เริ่มแล้ว — พูดเพื่อพิมพ์สด`, tone, 2800);
           dictate();
         } else {
           showPill(`เริ่ม Dictate ไม่สำเร็จ: ${startRes.error}`, 'error', 3600);

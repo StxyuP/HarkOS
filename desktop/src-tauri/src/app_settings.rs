@@ -15,6 +15,7 @@ pub struct AppSettings {
     pub stealth: bool,
     pub system_instruction: String,
     pub dictate_mode: String,
+    pub dictate_style: String,
     pub dictate_target_lang: String,
 }
 
@@ -29,6 +30,7 @@ impl Default for AppSettings {
             stealth: false,
             system_instruction: "ตอบเป็นภาษาไทยธรรมชาติ กระชับ ชัดเจน และตรงประเด็น".to_string(),
             dictate_mode: "smart".to_string(),
+            dictate_style: "natural".to_string(),
             dictate_target_lang: "en".to_string(),
         }
     }
@@ -59,6 +61,9 @@ fn load_from_disk() -> AppSettings {
                 }
                 if parsed.dictate_mode.trim().is_empty() {
                     parsed.dictate_mode = def.dictate_mode;
+                }
+                if parsed.dictate_style.trim().is_empty() {
+                    parsed.dictate_style = def.dictate_style;
                 }
                 if parsed.dictate_target_lang.trim().is_empty() {
                     parsed.dictate_target_lang = def.dictate_target_lang;
@@ -144,13 +149,18 @@ pub fn save_app_settings(app: tauri::AppHandle, settings: AppSettings) -> Result
     Ok(clean)
 }
 
-pub fn save_dictate_prefs(mode: &str, target_lang: &str) -> AppSettings {
+pub fn save_dictate_prefs(mode: &str, target_lang: &str, style: Option<&str>) -> AppSettings {
     let norm_mode = hark_core::live::dictate::DictateMode::from_str_loose(mode)
         .as_str()
         .to_string();
     let (lang_code, _) = hark_core::live::dictate::resolve_target_language(target_lang);
     let mut cfg = current();
     cfg.dictate_mode = norm_mode;
+    if let Some(st) = style {
+        cfg.dictate_style = hark_core::live::dictate::DictateStyle::from_str_loose(st)
+            .as_str()
+            .to_string();
+    }
     cfg.dictate_target_lang = lang_code.to_string();
     let _ = save_to_disk(&cfg);
     let lock = SETTINGS_CACHE.get_or_init(|| Mutex::new(cfg.clone()));
@@ -161,8 +171,8 @@ pub fn save_dictate_prefs(mode: &str, target_lang: &str) -> AppSettings {
 }
 
 #[tauri::command]
-pub fn set_dictate_prefs(mode: String, target_lang: String) -> AppSettings {
-    save_dictate_prefs(&mode, &target_lang)
+pub fn set_dictate_prefs(mode: String, target_lang: String, style: Option<String>) -> AppSettings {
+    save_dictate_prefs(&mode, &target_lang, style.as_deref())
 }
 
 #[tauri::command]

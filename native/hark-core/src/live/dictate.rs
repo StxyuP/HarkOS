@@ -43,6 +43,45 @@ pub enum DictateMode {
     Translate,
 }
 
+/// Optional formatting style applied under `DictateMode::Smart`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DictateStyle {
+    #[default]
+    Natural,
+    Formal,
+    Code,
+    Concise,
+}
+
+impl DictateStyle {
+    pub fn from_str_loose(raw: &str) -> Self {
+        match raw.trim().to_lowercase().as_str() {
+            "formal" | "polite" | "email" => Self::Formal,
+            "code" | "dev" | "tech" => Self::Code,
+            "concise" | "short" | "brief" => Self::Concise,
+            _ => Self::Natural,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Natural => "natural",
+            Self::Formal => "formal",
+            Self::Code => "code",
+            Self::Concise => "concise",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Natural => "Natural",
+            Self::Formal => "Formal",
+            Self::Code => "Code",
+            Self::Concise => "Concise",
+        }
+    }
+}
+
 impl DictateMode {
     pub fn from_str_loose(raw: &str) -> Self {
         match raw.trim().to_lowercase().as_str() {
@@ -68,15 +107,22 @@ impl DictateMode {
         }
     }
 
-    pub fn badge(self, target_lang: &str) -> String {
+    pub fn badge_with_style(self, target_lang: &str, style: DictateStyle) -> String {
         match self {
-            Self::Smart => "● Smart".to_string(),
+            Self::Smart => match style {
+                DictateStyle::Natural => "● Smart".to_string(),
+                other => format!("● Smart · {}", other.label()),
+            },
             Self::Verbatim => "● Verbatim".to_string(),
             Self::Translate => {
                 let (code, _) = resolve_target_language(target_lang);
                 format!("● Translate → {}", code.to_ascii_uppercase())
             }
         }
+    }
+
+    pub fn badge(self, target_lang: &str) -> String {
+        self.badge_with_style(target_lang, DictateStyle::Natural)
     }
 }
 
@@ -199,6 +245,7 @@ pub fn clean_smart_text(text: &str) -> (String, Option<(String, String)>) {
 pub struct DictateConfig {
     pub model: Option<String>,
     pub mode: DictateMode,
+    pub style: DictateStyle,
     pub target_lang: String,
     pub auto_type: bool,
 }
@@ -208,6 +255,7 @@ impl Default for DictateConfig {
         Self {
             model: None,
             mode: DictateMode::Smart,
+            style: DictateStyle::Natural,
             target_lang: "en".to_string(),
             auto_type: true,
         }
@@ -217,10 +265,10 @@ impl Default for DictateConfig {
 /// Events emitted to the Orb HUD during a Live Dictate session.
 #[derive(Debug, Clone)]
 pub enum DictateEvent {
-    Connecting { model: String, mode: DictateMode, target_lang: String },
-    Ready { model: String, mode: DictateMode, target_lang: String },
-    Interim { text: String, mode: DictateMode, target_lang: String },
-    Confirmed { raw: String, text: String, typed: bool, mode: DictateMode, target_lang: String },
+    Connecting { model: String, mode: DictateMode, style: DictateStyle, target_lang: String },
+    Ready { model: String, mode: DictateMode, style: DictateStyle, target_lang: String },
+    Interim { text: String, mode: DictateMode, style: DictateStyle, target_lang: String },
+    Confirmed { raw: String, text: String, typed: bool, mode: DictateMode, style: DictateStyle, target_lang: String },
     Learned { spoken: String, canonical: String },
     Error { message: String },
     Stopped { full_text: String, model: String, mode: DictateMode },
@@ -229,42 +277,47 @@ pub enum DictateEvent {
 impl DictateEvent {
     pub fn to_orb_json(&self) -> Value {
         match self {
-            Self::Connecting { model, mode, target_lang } => json!({
+            Self::Connecting { model, mode, style, target_lang } => json!({
                 "kind": "dictate_status",
                 "active": true,
                 "status": "working",
                 "mode": mode.as_str(),
+                "style": style.as_str(),
                 "tone": mode.pill_tone(),
                 "model": model,
-                "detail": format!("{} · กำลังเชื่อมต่อ…", mode.badge(target_lang)),
+                "detail": format!("{} · กำลังเชื่อมต่อ…", mode.badge_with_style(target_lang, *style)),
             }),
-            Self::Ready { model, mode, target_lang } => json!({
+            Self::Ready { model, mode, style, target_lang } => json!({
                 "kind": "dictate_status",
                 "active": true,
                 "status": "listening",
                 "mode": mode.as_str(),
+                "style": style.as_str(),
                 "tone": mode.pill_tone(),
                 "model": model,
-                "detail": format!("{} · กำลังฟัง (Alt+Shift+D หยุด)", mode.badge(target_lang)),
+                "detail": format!("{} · กำลังฟัง (Alt+Shift+D หยุด)", mode.badge_with_style(target_lang, *style)),
             }),
-            Self::Interim { text, mode, target_lang } => json!({
+            Self::Interim { text, mode, style, target_lang } => json!({
                 "kind": "dictate_interim",
                 "active": true,
                 "mode": mode.as_str(),
+                "style": style.as_str(),
                 "tone": mode.pill_tone(),
                 "text": text,
-                "detail": format!("{} · {text}", mode.badge(target_lang)),
+                "detail": format!("{} · {text}", mode.badge_with_style(target_lang, *style)),
             }),
-            Self::Confirmed { raw, text, typed, mode, target_lang } => {
+            Self::Confirmed { raw, text, typed, mode, style, target_lang } => {
+                let badge = mode.badge_with_style(target_lang, *style);
                 let detail = if *typed {
-                    format!("{} · {text}", mode.badge(target_lang))
+                    format!("{badge} · {text}")
                 } else {
-                    format!("{} · คัดลอกลงคลิปบอร์ดแล้ว: {text}", mode.badge(target_lang))
+                    format!("{badge} · คัดลอกลงคลิปบอร์ดแล้ว: {text}")
                 };
                 json!({
                     "kind": "dictate_confirmed",
                     "active": true,
                     "mode": mode.as_str(),
+                    "style": style.as_str(),
                     "tone": mode.pill_tone(),
                     "raw": raw,
                     "text": text,
@@ -314,8 +367,13 @@ fn format_vocab_bias_hint() -> String {
     format!(" Preferred vocabulary spellings: {}.", sample.join(", "))
 }
 
-/// Builds the `BidiGenerateContent` setup frame tailored to `mode` and `target_lang`.
-pub fn build_dictate_setup_for_mode(model: &str, mode: DictateMode, target_lang: &str) -> Value {
+/// Builds the `BidiGenerateContent` setup frame tailored to `mode`, `target_lang`, and `style`.
+pub fn build_dictate_setup_for_config(
+    model: &str,
+    mode: DictateMode,
+    target_lang: &str,
+    style: DictateStyle,
+) -> Value {
     let trimmed = model.trim().trim_start_matches("models/");
     let mid = if trimmed.is_empty() {
         DEFAULT_DICTATE_MODELS[0]
@@ -333,18 +391,35 @@ pub fn build_dictate_setup_for_mode(model: &str, mode: DictateMode, target_lang:
             "slidingWindow": { "targetTokens": 8000 }
         }
     });
-    if mode == DictateMode::Translate {
-        let (_, lang_name) = resolve_target_language(target_lang);
-        let vocab = format_vocab_bias_hint();
-        setup["systemInstruction"] = json!({
-            "parts": [{
-                "text": format!(
-                    "You are a live speech-to-text translator. Listen to the user's speech and output ONLY the natural, clean translation in {lang_name}. Never reply conversationally, never explain, never add quotes or markdown.{vocab}"
-                )
-            }]
-        });
+    let instruction = match mode {
+        DictateMode::Translate => {
+            let (_, lang_name) = resolve_target_language(target_lang);
+            let vocab = format_vocab_bias_hint();
+            Some(format!(
+                "You are a live speech-to-text translator. Listen to the user's speech and output ONLY the natural, clean translation in {lang_name}. Never reply conversationally, never explain, never add quotes or markdown.{vocab}"
+            ))
+        }
+        DictateMode::Smart if style != DictateStyle::Natural => {
+            let vocab = format_vocab_bias_hint();
+            let base = match style {
+                DictateStyle::Formal => "You are a live speech-to-text formatter. Listen to the user's speech and output ONLY a polished, polite, professional version in the same language. Remove spoken fillers and self-corrections. Never reply conversationally, never explain, never add quotes or markdown.",
+                DictateStyle::Code => "You are a live speech-to-text formatter for software developers. Listen to the user's speech and output ONLY the exact technical text, preserving identifiers (camelCase, snake_case, kebab-case), CLI flags, file paths, and symbols verbatim without translating technical terms. Remove spoken fillers. Never reply conversationally, never explain, never wrap in markdown code fences.",
+                DictateStyle::Concise => "You are a live speech-to-text editor. Listen to the user's speech and output ONLY a short, crisp, ready-to-send version capturing the core point in the same language. Remove fillers, repetition, and fluff. Never reply conversationally, never explain, never add quotes.",
+                DictateStyle::Natural => unreachable!(),
+            };
+            Some(format!("{base}{vocab}"))
+        }
+        _ => None,
+    };
+    if let Some(text) = instruction {
+        setup["systemInstruction"] = json!({ "parts": [{ "text": text }] });
     }
     json!({ "setup": setup })
+}
+
+/// Backwards-compatible setup builder defaulting `style` to `DictateStyle::Natural`.
+pub fn build_dictate_setup_for_mode(model: &str, mode: DictateMode, target_lang: &str) -> Value {
+    build_dictate_setup_for_config(model, mode, target_lang, DictateStyle::Natural)
 }
 
 /// Backwards-compatible default setup builder.
@@ -428,6 +503,7 @@ struct RunningDictate {
     handle: Option<JoinHandle<()>>,
     model: String,
     mode: DictateMode,
+    style: DictateStyle,
     target_lang: String,
     auto_type: bool,
     last_text: Arc<Mutex<String>>,
@@ -460,6 +536,7 @@ impl DictateLiveManager {
                 "active": active,
                 "model": running.model,
                 "mode": running.mode.as_str(),
+                "style": running.style.as_str(),
                 "target_lang": running.target_lang,
                 "auto_type": running.auto_type,
                 "text": text,
@@ -469,6 +546,7 @@ impl DictateLiveManager {
             "active": false,
             "model": DEFAULT_DICTATE_MODELS[0],
             "mode": "smart",
+            "style": "natural",
             "target_lang": "en",
             "auto_type": true,
             "text": ""
@@ -493,15 +571,18 @@ impl DictateLiveManager {
         let _ = self.stop();
 
         let mode = cfg.mode;
+        let style = cfg.style;
         let (lang_code, _) = resolve_target_language(&cfg.target_lang);
         let target_lang = lang_code.to_string();
         let auto_type = cfg.auto_type;
+        let uses_model_output = mode == DictateMode::Translate
+            || (mode == DictateMode::Smart && style != DictateStyle::Natural);
 
         let mut models: Vec<String> = Vec::new();
         if let Some(m) = cfg.model.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
             models.push(m);
         }
-        let defaults = if mode == DictateMode::Translate {
+        let defaults = if uses_model_output {
             TRANSLATE_DICTATE_MODELS
         } else {
             DEFAULT_DICTATE_MODELS
@@ -549,18 +630,20 @@ impl DictateLiveManager {
                     let (interim, confirmed, model_text, turn_done) =
                         parse_dictate_server_message_ext(txt);
 
-                    if mode == DictateMode::Translate {
+                    if uses_model_output {
                         if !model_text.is_empty() {
                             translate_buf.push_str(&model_text);
                             emit(DictateEvent::Interim {
                                 text: translate_buf.trim().to_string(),
                                 mode,
+                                style,
                                 target_lang: target_lang_t.clone(),
                             });
                         } else if !interim.trim().is_empty() {
                             emit(DictateEvent::Interim {
                                 text: interim.trim().to_string(),
                                 mode,
+                                style,
                                 target_lang: target_lang_t.clone(),
                             });
                         }
@@ -580,13 +663,14 @@ impl DictateLiveManager {
                                 text: final_seg,
                                 typed,
                                 mode,
+                                style,
                                 target_lang: target_lang_t.clone(),
                             });
                         }
                         return;
                     }
 
-                    // Smart & Verbatim modes: use confirmed `inputTranscription` directly.
+                    // Smart (Natural) & Verbatim modes: use confirmed `inputTranscription` directly.
                     if !confirmed.trim().is_empty() {
                         let raw_seg = confirmed.trim().to_string();
                         let (processed, learned) = if mode == DictateMode::Smart {
@@ -612,6 +696,7 @@ impl DictateLiveManager {
                                 text: final_seg,
                                 typed,
                                 mode,
+                                style,
                                 target_lang: target_lang_t.clone(),
                             });
                         }
@@ -619,6 +704,7 @@ impl DictateLiveManager {
                         emit(DictateEvent::Interim {
                             text: interim.trim().to_string(),
                             mode,
+                            style,
                             target_lang: target_lang_t.clone(),
                         });
                     }
@@ -636,6 +722,7 @@ impl DictateLiveManager {
                         emit(DictateEvent::Connecting {
                             model: model.clone(),
                             mode,
+                            style,
                             target_lang: target_lang_t.clone(),
                         });
                         let path = format!("{LIVE_WS_PATH}?key={key}");
@@ -652,7 +739,7 @@ impl DictateLiveManager {
                                 continue;
                             }
                         };
-                        let setup = build_dictate_setup_for_mode(model, mode, &target_lang_t);
+                        let setup = build_dictate_setup_for_config(model, mode, &target_lang_t, style);
                         if let Err(e) = ws.send_text(&setup.to_string()) {
                             last_err = e;
                             continue;
@@ -685,6 +772,7 @@ impl DictateLiveManager {
                         emit(DictateEvent::Ready {
                             model: model.clone(),
                             mode,
+                            style,
                             target_lang: target_lang_t.clone(),
                         });
 
@@ -749,6 +837,7 @@ impl DictateLiveManager {
                 handle: Some(handle),
                 model: primary_model.clone(),
                 mode,
+                style,
                 target_lang: target_lang.clone(),
                 auto_type,
                 last_text,
@@ -758,6 +847,7 @@ impl DictateLiveManager {
             "active": true,
             "model": primary_model,
             "mode": mode.as_str(),
+            "style": style.as_str(),
             "target_lang": target_lang,
             "auto_type": auto_type
         }))
@@ -776,6 +866,7 @@ impl DictateLiveManager {
             DictateConfig {
                 model: requested_model,
                 mode: DictateMode::Smart,
+                style: DictateStyle::Natural,
                 target_lang: "en".to_string(),
                 auto_type,
             },
@@ -875,5 +966,30 @@ mod tests {
         assert_eq!(resolve_target_language("ko"), ("ko", "Korean"));
         assert_eq!(resolve_target_language("cn"), ("cn", "Chinese"));
         assert_eq!(resolve_target_language("en"), ("en", "English"));
+    }
+
+    #[test]
+    fn smart_style_normalization_badges_and_setup_instructions() {
+        assert_eq!(DictateStyle::from_str_loose("formal"), DictateStyle::Formal);
+        assert_eq!(DictateStyle::from_str_loose("code"), DictateStyle::Code);
+        assert_eq!(DictateStyle::from_str_loose("concise"), DictateStyle::Concise);
+        assert_eq!(DictateStyle::from_str_loose("other"), DictateStyle::Natural);
+
+        assert_eq!(DictateMode::Smart.badge_with_style("en", DictateStyle::Natural), "● Smart");
+        assert_eq!(DictateMode::Smart.badge_with_style("en", DictateStyle::Code), "● Smart · Code");
+        assert_eq!(DictateMode::Smart.badge_with_style("en", DictateStyle::Formal), "● Smart · Formal");
+
+        let natural = build_dictate_setup_for_config("gemini-transcribe-live-1", DictateMode::Smart, "en", DictateStyle::Natural);
+        assert!(natural["setup"].get("systemInstruction").is_none());
+
+        let code = build_dictate_setup_for_config("gemini-3.5-transcribe-live", DictateMode::Smart, "en", DictateStyle::Code);
+        let code_txt = code["setup"]["systemInstruction"]["parts"][0]["text"].as_str().unwrap();
+        assert!(code_txt.contains("camelCase"));
+
+        let formal = build_dictate_setup_for_config("gemini-3.5-transcribe-live", DictateMode::Smart, "en", DictateStyle::Formal);
+        assert!(formal["setup"]["systemInstruction"]["parts"][0]["text"].as_str().unwrap().contains("professional"));
+
+        let concise = build_dictate_setup_for_config("gemini-3.5-transcribe-live", DictateMode::Smart, "en", DictateStyle::Concise);
+        assert!(concise["setup"]["systemInstruction"]["parts"][0]["text"].as_str().unwrap().contains("core point"));
     }
 }
