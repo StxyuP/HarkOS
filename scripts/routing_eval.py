@@ -327,7 +327,8 @@ async def main_async(args) -> int:
                     msg = f"{type(exc).__name__}: {exc}"
                     quota = ("quota" in msg or "1011" in msg or "429" in msg)
                     dead = ("deleted or disabled" in msg or "API key not valid" in msg
-                            or "1008" in msg or "PERMISSION_DENIED" in msg)
+                            or "1008" in msg or "PERMISSION_DENIED" in msg
+                            or "401" in msg or "Unauthorized" in msg)
                     if dead:
                         ring.kill(key)
                     elif quota:

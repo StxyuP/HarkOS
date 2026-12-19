@@ -121,9 +121,14 @@ def main() -> None:
     routing_total = None
     if args.routing_json:
         rdata = json.loads(Path(args.routing_json).read_text(encoding="utf-8"))
-        routing_acc = rdata.get("accuracy_pct")
-        routing_passed = rdata.get("passed")
-        routing_total = rdata.get("total")
+        if isinstance(rdata, list):
+            routing_total = len(rdata)
+            routing_passed = sum(1 for r in rdata if r.get("ok"))
+            routing_acc = round(100.0 * routing_passed / routing_total, 1) if routing_total else 0.0
+        elif isinstance(rdata, dict):
+            routing_acc = rdata.get("accuracy_pct")
+            routing_passed = rdata.get("passed")
+            routing_total = rdata.get("total")
 
     entry = {
         "round": args.round,
