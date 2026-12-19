@@ -699,11 +699,11 @@ impl Tool for ReadAloud {
     }
 
     fn declaration(&self) -> Value {
-        serde_json::from_str(r#"{"name": "read_aloud", "description": "Speak text aloud: start (file name/path, webpage/URL, or clipboard ONLY when user asks to speak aloud: อ่าน…ให้ฟัง / อ่านออกเสียง; supports mode='verbatim'|'summary'), stop (ALWAYS call for หยุดอ่าน / ไม่ต้องอ่านต่อ), next, previous, status, list. Never use for อ่าน…ให้ดู (files/browser read) or อ่านคลิปบอร์ดให้ที (screen clipboard).", "parameters": {"type": "OBJECT", "properties": {"source": {"type": "STRING", "description": "File name/path, URL, 'page', or 'clipboard'."}, "action": {"type": "STRING", "enum": ["start", "resume", "next", "previous", "status", "list", "stop"]}, "mode": {"type": "STRING", "enum": ["verbatim", "summary"]}, "speak": {"type": "STRING", "enum": ["voice", "local"]}, "chars": {"type": "INTEGER"}}}}"#).expect("static declaration")
+        serde_json::from_str(r#"{"name": "read_aloud", "description": "Speak text aloud: start (file, URL, 'page', or 'clipboard'; mode='verbatim'|'summary'), stop, next, previous, status, list.", "parameters": {"type": "OBJECT", "properties": {"source": {"type": "STRING", "description": "File name/path, URL, 'page', or 'clipboard'."}, "action": {"type": "STRING", "enum": ["start", "resume", "next", "previous", "status", "list", "stop"]}, "mode": {"type": "STRING", "enum": ["verbatim", "summary"]}, "speak": {"type": "STRING", "enum": ["voice", "local"]}, "chars": {"type": "INTEGER"}}, "required": ["action"]}}"#).expect("static declaration")
     }
 
     fn routing_hint(&self) -> &'static str {
-        "Speak text ALOUD ONLY — อ่านไฟล์/หน้าเว็บ…ให้ฟัง, อ่านออกเสียง, read it to me (pass filename directly; never files(find/read) or browser(read) first). ALWAYS call stop for หยุดอ่าน / ไม่ต้องอ่านต่อ. Do NOT use for อ่าน…ให้ดู (files/browser read), อ่านคลิปบอร์ดให้ที (screen clipboard), or หยุดฟังชั่วคราว/วางสาย (no tool)."
+        "Speak text ALOUD (start with file/URL/clipboard, stop, next, previous, status, list)."
     }
 
     fn call(&self, args: &Value) -> Result<Value, String> {
