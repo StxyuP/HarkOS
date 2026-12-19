@@ -232,6 +232,11 @@ pub(super) fn handle(args: &Value, path: &Path, table: &mut Table) -> Result<Val
             };
             return Ok(cancelled.unwrap_or_else(|| json!({"error": "No matching timer to cancel."})));
         };
+        if let Ok(mut stops) = timer_stops().lock() {
+            if let Some(stop) = stops.remove(&target.id) {
+                stop.store(true, Ordering::Relaxed);
+            }
+        }
         table.save(path);
         return Ok(json!({"status": "cancelled", "id": target.id, "label": target.label}));
     }
@@ -353,11 +358,21 @@ impl Tool for SetTimer {
                 .to_string();
             let secs = out.get("seconds").and_then(|v| v.as_u64()).unwrap_or(0);
             if !tid.is_empty() && secs > 0 {
+                let stop = Arc::new(AtomicBool::new(false));
+                if let Ok(mut stops) = timer_stops().lock() {
+                    stops.insert(tid.clone(), Arc::clone(&stop));
+                }
                 let path_c = path.clone();
                 let _ = std::thread::Builder::new()
                     .name(format!("hark-timer-{tid}"))
                     .spawn(move || {
-                        std::thread::sleep(Duration::from_secs(secs));
+                        let cancelled = sleep_interruptible(Duration::from_secs(secs), &stop);
+                        if let Ok(mut stops) = timer_stops().lock() {
+                            stops.remove(&tid);
+                        }
+                        if cancelled {
+                            return;
+                        }
                         let still_pending = if let Ok(mut table) = timers().lock() {
                             if let Some(t) = table.timers.iter_mut().find(|t| t.id == tid && !t.fired) {
                                 t.fired = true;
@@ -383,5 +398,11 @@ impl Tool for SetTimer {
         }
         Ok(out)
     }
+}
+
+/// Stop flags for live countdown timer threads so `cancel` wakes them immediately.
+fn timer_stops() -> &'static Mutex<HashMap<String, Arc<AtomicBool>>> {
+    static STOPS: OnceLock<Mutex<HashMap<String, Arc<AtomicBool>>>> = OnceLock::new();
+    STOPS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 

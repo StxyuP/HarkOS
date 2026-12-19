@@ -409,6 +409,20 @@ pub fn type_unicode_text(_text: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Delivers dictated text via `SendInput`, falling back to clipboard copy if UIPI blocks typing.
+fn deliver_dictated_text(text: &str, auto_type: bool) -> bool {
+    if !auto_type {
+        return false;
+    }
+    match type_unicode_text(&format!("{text} ")) {
+        Ok(()) => true,
+        Err(_) => {
+            let _ = crate::tools::act::clipboard_set_raw(text);
+            false
+        }
+    }
+}
+
 struct RunningDictate {
     stop: Arc<AtomicBool>,
     handle: Option<JoinHandle<()>>,
@@ -556,17 +570,7 @@ impl DictateLiveManager {
                         if turn_done && !translate_buf.trim().is_empty() {
                             let final_seg = apply_dictionary_replacements(translate_buf.trim());
                             translate_buf.clear();
-                            let typed = if auto_type {
-                                match type_unicode_text(&format!("{final_seg} ")) {
-                                    Ok(()) => true,
-                                    Err(_) => {
-                                        let _ = crate::tools::act::clipboard_set_raw(&final_seg);
-                                        false
-                                    }
-                                }
-                            } else {
-                                false
-                            };
+                            let typed = deliver_dictated_text(&final_seg, auto_type);
                             final_parts.push(final_seg.clone());
                             if let Ok(mut lt) = last_text_c.lock() {
                                 *lt = final_parts.join(" ");
@@ -597,17 +601,7 @@ impl DictateLiveManager {
                         }
                         let final_seg = apply_dictionary_replacements(&processed);
                         if !final_seg.trim().is_empty() {
-                            let typed = if auto_type {
-                                match type_unicode_text(&format!("{final_seg} ")) {
-                                    Ok(()) => true,
-                                    Err(_) => {
-                                        let _ = crate::tools::act::clipboard_set_raw(&final_seg);
-                                        false
-                                    }
-                                }
-                            } else {
-                                false
-                            };
+                            let typed = deliver_dictated_text(&final_seg, auto_type);
                             raw_parts.push(raw_seg.clone());
                             final_parts.push(final_seg.clone());
                             if let Ok(mut lt) = last_text_c.lock() {

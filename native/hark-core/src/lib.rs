@@ -31,3 +31,20 @@ pub fn contracts_dir() -> std::path::PathBuf {
         .join("..")
         .join("contracts")
 }
+
+/// Resolves HarkOS's writable state directory (`$HARK_HOME`, `%LOCALAPPDATA%/Hark`, or temp).
+pub fn data_dir() -> std::path::PathBuf {
+    for (var, sub) in [("HARK_HOME", None), ("LOCALAPPDATA", Some("Hark"))] {
+        if let Ok(val) = std::env::var(var) {
+            let trimmed = val.trim();
+            if !trimmed.is_empty() {
+                let p = std::path::PathBuf::from(trimmed);
+                return match sub {
+                    Some(s) => p.join(s),
+                    None => p,
+                };
+            }
+        }
+    }
+    std::env::temp_dir().join("hark")
+}

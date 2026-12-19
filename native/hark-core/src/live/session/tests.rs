@@ -285,3 +285,18 @@ fn echo_gate_mutes_speaker_bleed_and_preserves_loud_barge_in() {
     assert!(manager::gate_mic_echo(soft, true).iter().all(|&b| b == 0));
     assert_eq!(manager::gate_mic_echo(loud.clone(), true), loud);
 }
+
+#[test]
+fn voice_quick_command_filter_blocks_ambiguous_english_and_allows_clear_commands() {
+    type P = LiveEventProcessor<MockSpeaker>;
+    assert!(!P::is_safe_voice_quick_command("dark"));
+    assert!(!P::is_safe_voice_quick_command("left"));
+    assert!(!P::is_safe_voice_quick_command("play"));
+    assert!(!P::is_safe_voice_quick_command("next"));
+    assert!(!P::is_safe_voice_quick_command("lock"));
+    assert!(P::is_safe_voice_quick_command("mute"));
+    assert!(P::is_safe_voice_quick_command("screenshot"));
+    assert!(P::is_safe_voice_quick_command("volume up"));
+    assert!(P::is_safe_voice_quick_command("เพิ่มเสียง"));
+    assert!(P::is_safe_voice_quick_command("ปิดเสียง"));
+}

@@ -321,6 +321,22 @@ impl<S: SpeakerSink + 'static> LiveEventProcessor<S> {
         }
     }
 
+    /// Rejects ambiguous single-word English tokens (e.g. "dark", "left", "play") that misfire mid-sentence.
+    pub(super) fn is_safe_voice_quick_command(candidate: &str) -> bool {
+        let trimmed = candidate.trim();
+        if trimmed.is_empty() {
+            return false;
+        }
+        // Non-ASCII (Thai) phrases or multi-word commands are safe; single ASCII words are allowlisted.
+        if !trimmed.is_ascii() || trimmed.contains(' ') {
+            return true;
+        }
+        matches!(
+            trimmed.to_ascii_lowercase().as_str(),
+            "mute" | "unmute" | "dnd" | "screenshot" | "battery" | "brief"
+        )
+    }
+
     /// Zero-token fast path: executes unambiguous desktop/media commands immediately from `InputTranscript`.
     fn try_intercept_quick_command(&self, chunk: &str) {
         let candidate = {
@@ -328,7 +344,6 @@ impl<S: SpeakerSink + 'static> LiveEventProcessor<S> {
                 return;
             };
             if !buf.is_empty() && !buf.ends_with(' ') && !chunk.starts_with(' ') {
-                // Join Thai chunks without extra space; keep ASCII tokens separated.
                 let last_ascii = buf.chars().last().map(|c| c.is_ascii_alphanumeric()).unwrap_or(false);
                 let next_ascii = chunk.chars().next().map(|c| c.is_ascii_alphanumeric()).unwrap_or(false);
                 if last_ascii && next_ascii {
@@ -343,7 +358,9 @@ impl<S: SpeakerSink + 'static> LiveEventProcessor<S> {
             }
             trimmed
         };
-        if candidate.is_empty() || crate::tools::quick_command::parse_quick_command(&candidate).is_none() {
+        if !Self::is_safe_voice_quick_command(&candidate)
+            || crate::tools::quick_command::parse_quick_command(&candidate).is_none()
+        {
             return;
         }
         // 2.5s dedup guard so streaming transcript updates never double-execute.

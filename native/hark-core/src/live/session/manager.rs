@@ -3,17 +3,7 @@ use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 fn resume_handle_path() -> PathBuf {
-    if let Ok(home) = std::env::var("HARK_HOME") {
-        if !home.trim().is_empty() {
-            return PathBuf::from(home.trim()).join("live_resume_handle.json");
-        }
-    }
-    if let Ok(local) = std::env::var("LOCALAPPDATA") {
-        if !local.trim().is_empty() {
-            return PathBuf::from(local.trim()).join("Hark").join("live_resume_handle.json");
-        }
-    }
-    std::env::temp_dir().join("hark").join("live_resume_handle.json")
+    crate::data_dir().join("live_resume_handle.json")
 }
 
 /// Persists the latest resumable Gemini Live handle to disk with a timestamp.
