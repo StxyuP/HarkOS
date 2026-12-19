@@ -699,11 +699,11 @@ impl Tool for ReadAloud {
     }
 
     fn declaration(&self) -> Value {
-        serde_json::from_str(r#"{"name": "read_aloud", "description": "Speak text aloud: start (file, URL, 'page', or 'clipboard'; mode='verbatim'|'summary'), stop, next, previous, status, list.", "parameters": {"type": "OBJECT", "properties": {"source": {"type": "STRING", "description": "File name/path, URL, 'page', or 'clipboard'."}, "action": {"type": "STRING", "enum": ["start", "resume", "next", "previous", "status", "list", "stop"]}, "mode": {"type": "STRING", "enum": ["verbatim", "summary"]}, "speak": {"type": "STRING", "enum": ["voice", "local"]}, "chars": {"type": "INTEGER"}}, "required": ["action"]}}"#).expect("static declaration")
+        serde_json::from_str(r#"{"name": "read_aloud", "description": "Speak text aloud (อ่าน…ให้ฟัง / อ่านออกเสียง): start (file, URL, 'page', or 'clipboard'; mode='verbatim'|'summary'), stop, next, previous, status, list.", "parameters": {"type": "OBJECT", "properties": {"source": {"type": "STRING", "description": "File name/path, URL, 'page', or 'clipboard'."}, "action": {"type": "STRING", "enum": ["start", "resume", "next", "previous", "status", "list", "stop"]}, "mode": {"type": "STRING", "enum": ["verbatim", "summary"]}, "speak": {"type": "STRING", "enum": ["voice", "local"]}, "chars": {"type": "INTEGER"}}, "required": ["action"]}}"#).expect("static declaration")
     }
 
     fn routing_hint(&self) -> &'static str {
-        "Speak text ALOUD (start with file/URL/clipboard, stop, next, previous, status, list)."
+        "Speak text ALOUD — อ่าน…ให้ฟัง / อ่านออกเสียง (start with file/URL/clipboard, stop, next, previous, status, list)."
     }
 
     fn call(&self, args: &Value) -> Result<Value, String> {
