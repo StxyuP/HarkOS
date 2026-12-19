@@ -204,7 +204,15 @@ window.createOrbEngine = function createOrbEngine(canvas, stage, shell) {
     if (!rafId && !document.hidden) rafId = requestAnimationFrame(drawFrame);
   }
 
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) ensureLoop(); });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
+      if (idleTimer) { clearTimeout(idleTimer); idleTimer = 0; }
+      lastFrame = 0;
+    } else {
+      ensureLoop();
+    }
+  });
   shell.addEventListener('pointerenter', () => { hovered = true; ensureLoop(); });
   shell.addEventListener('pointerleave', () => { hovered = false; ptrX = 0; ptrY = 0; });
   shell.addEventListener('pointermove', (e) => {

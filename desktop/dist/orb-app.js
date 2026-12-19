@@ -406,8 +406,8 @@
     const dx = Math.round((sx - lastScreenX) * dpr);
     const dy = Math.round((sy - lastScreenY) * dpr);
     if (dx !== 0 || dy !== 0) {
-      lastScreenX = sx;
-      lastScreenY = sy;
+      lastScreenX += dx / dpr;
+      lastScreenY += dy / dpr;
       pendingDx += dx;
       pendingDy += dy;
       if (!dragRaf) dragRaf = requestAnimationFrame(flushDrag);
@@ -422,7 +422,7 @@
     }
     if (dragRaf) { cancelAnimationFrame(dragRaf); flushDrag(); }
     shell.classList.remove('dragging');
-    if (e.button !== 0 || didDrag) return;
+    if (e.type === 'pointercancel' || e.button !== 0 || didDrag) return;
     if (currentCard) { closeCard(); return; }
     if (stage.classList.contains('arc-open')) { closeOrbit(); return; }
     toggleLive();

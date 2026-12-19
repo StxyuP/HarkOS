@@ -174,8 +174,10 @@ function showGhost({ x, y, label = 'Hark', mood = 'amber', click = false, fromX,
 
   const sx = typeof fromX === 'number' ? fromX : curX;
   const sy = typeof fromY === 'number' ? fromY : curY;
-  const tx = Number(x) || window.innerWidth / 2;
-  const ty = Number(y) || window.innerHeight / 2;
+  const nx = Number(x);
+  const ny = Number(y);
+  const tx = Number.isFinite(nx) ? nx : window.innerWidth / 2;
+  const ty = Number.isFinite(ny) ? ny : window.innerHeight / 2;
   const dist = Math.hypot(tx - sx, ty - sy);
 
   // Distance-adaptive flight duration (220ms–480ms) & gentle organic arc

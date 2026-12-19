@@ -546,12 +546,20 @@ mod imp {
             let dxgi_dev: IDXGIDevice = device
                 .cast()
                 .map_err(|e| format!("IDXGIDevice cast failed: {e}"))?;
-            let adapter = dxgi_dev
-                .GetAdapter()
-                .map_err(|e| format!("DXGI GetAdapter failed: {e}"))?;
-            let output = adapter
-                .EnumOutputs(0)
-                .map_err(|e| format!("DXGI EnumOutputs(0) failed: {e}"))?;
+            let adapter = match dxgi_dev.GetAdapter() {
+                Ok(a) => a,
+                Err(e) => {
+                    DXGI_DISABLED.store(true, std::sync::atomic::Ordering::Relaxed);
+                    return Err(format!("DXGI GetAdapter failed: {e}"));
+                }
+            };
+            let output = match adapter.EnumOutputs(0) {
+                Ok(o) => o,
+                Err(e) => {
+                    DXGI_DISABLED.store(true, std::sync::atomic::Ordering::Relaxed);
+                    return Err(format!("DXGI EnumOutputs(0) failed: {e}"));
+                }
+            };
             let output1: IDXGIOutput1 = output
                 .cast()
                 .map_err(|e| format!("IDXGIOutput1 cast failed: {e}"))?;
@@ -579,11 +587,16 @@ mod imp {
 
             let mut desc = D3D11_TEXTURE2D_DESC::default();
             tex.GetDesc(&mut desc);
+            // Only copy 32bpp BGRA (`DXGI_FORMAT_B8G8R8A8_UNORM = 87`); fall back to GDI on HDR/10-bit surfaces.
+            if desc.Format.0 != 87 {
+                let _ = dupl.ReleaseFrame();
+                return Err(format!("Unsupported DXGI surface format ({}) — using GDI.", desc.Format.0));
+            }
             let ux = x as u32;
             let uy = y as u32;
             let uw = w as u32;
             let uh = h as u32;
-            if ux + uw > desc.Width || uy + uh > desc.Height {
+            if ux.saturating_add(uw) > desc.Width || uy.saturating_add(uh) > desc.Height {
                 let _ = dupl.ReleaseFrame();
                 return Err("Rect extends outside DXGI primary output.".to_string());
             }
@@ -615,6 +628,11 @@ mod imp {
                 .map_err(|e| format!("Staging Map failed: {e}"))?;
 
             let row_pitch = mapped.RowPitch as usize;
+            let min_row_bytes = (ux as usize).saturating_add(uw as usize).saturating_mul(4);
+            if row_pitch < min_row_bytes {
+                context.Unmap(&staging, 0);
+                return Err("DXGI row pitch smaller than requested rect.".to_string());
+            }
             let src_ptr = mapped.pData as *const u8;
             let mut out = vec![0u8; (uw as usize) * (uh as usize) * 4];
             if !src_ptr.is_null() {
@@ -735,6 +753,7 @@ mod imp {
                 '>' => out.push_str("&gt;"),
                 '"' => out.push_str("&quot;"),
                 '\'' => out.push_str("&apos;"),
+                c if (c as u32) < 0x20 && !matches!(c, '\t' | '\n' | '\r') => {}
                 _ => out.push(ch),
             }
         }
