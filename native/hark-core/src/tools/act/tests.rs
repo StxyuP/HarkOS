@@ -410,6 +410,17 @@ fn paste_refuses_secret_text_and_copy_requires_payload() {
 }
 
 #[test]
+fn file_url_to_local_path_allows_safe_local_files_and_blocks_executables_and_unc() {
+    let ok = file_url_to_local_path("file:///C:/Users/test/my%20doc.pdf").expect("safe local pdf");
+    assert_eq!(ok.to_string_lossy(), "C:\\Users\\test\\my doc.pdf");
+    let localhost = file_url_to_local_path("file://localhost/C:/notes.txt").expect("localhost txt");
+    assert_eq!(localhost.to_string_lossy(), "C:\\notes.txt");
+    assert!(file_url_to_local_path("file://server/share/doc.txt").is_err(), "UNC must be rejected");
+    assert!(file_url_to_local_path("file:///C:/evil.exe").is_err(), "exe must be blocked");
+    assert!(file_url_to_local_path("file:///C:/script.ps1").is_err(), "ps1 must be blocked");
+}
+
+#[test]
 fn parse_bool_arg_and_media_helpers_match_python() {
     assert_eq!(parse_bool_arg(""), "toggle");
     assert_eq!(parse_bool_arg("  "), "toggle");

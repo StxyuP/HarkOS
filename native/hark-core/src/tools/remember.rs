@@ -242,10 +242,23 @@ fn append(path: &Path, text: &str, kind: &str, supersede_id: Option<&str>) -> Re
     Ok(out)
 }
 
+/// Map common LLM memory-type synonyms to the 5 canonical types while keeping unknown values rejected.
+fn normalize_memory_type(raw: &str) -> &str {
+    match raw {
+        "memory" | "info" | "general" | "profile" | "personal" | "context" => "fact",
+        "rule" | "style" | "habit" | "setting" => "preference",
+        "memo" | "reminder" | "todo" => "note",
+        "choice" | "plan" => "decision",
+        "tip" | "learning" | "insight" => "lesson",
+        other => other,
+    }
+}
+
 /// Validate + normalize one `remember` call, then append it to `path`.
 fn remember_at(args: &Value, path: &Path) -> Result<Value, String> {
     // `_remember_validate`: unknown non-empty type is rejected before anything else.
-    let kind = text_arg(args, "type").trim().to_lowercase();
+    let raw_kind = text_arg(args, "type").trim().to_lowercase();
+    let kind = normalize_memory_type(&raw_kind).to_string();
     if !kind.is_empty() && !MEMORY_TYPES.contains(&kind.as_str()) {
         return Ok(json!({
             "error": format!("type must be one of: {}.", MEMORY_TYPES.join(", ")),
@@ -408,6 +421,21 @@ mod tests {
         assert_eq!(out["tool"], "remember");
         assert!(!path.exists(), "validation failure must not create the store");
 
+        let _ = fs::remove_dir_all(path.parent().expect("parent"));
+    }
+
+    #[test]
+    fn common_llm_type_aliases_normalize_to_canonical_types() {
+        let path = scratch("type-aliases");
+        let a = remember_at(&json!({"text": "User lives in Bangkok", "type": "memory"}), &path).expect("memory");
+        assert_eq!(a["status"], "ok");
+        assert_eq!(a["type"], "fact");
+        let b = remember_at(&json!({"text": "Always reply in Thai", "type": "rule"}), &path).expect("rule");
+        assert_eq!(b["status"], "ok");
+        assert_eq!(b["type"], "preference");
+        let c = remember_at(&json!({"text": "Check build tomorrow", "type": "memo"}), &path).expect("memo");
+        assert_eq!(c["status"], "ok");
+        assert_eq!(c["type"], "note");
         let _ = fs::remove_dir_all(path.parent().expect("parent"));
     }
 

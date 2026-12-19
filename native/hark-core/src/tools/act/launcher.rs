@@ -488,6 +488,65 @@ pub(super) fn validate_http_url(raw: &str) -> Result<String, String> {
     Ok(s.to_string())
 }
 
+fn percent_decode_utf8(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let Ok(hex) = std::str::from_utf8(&bytes[i + 1..i + 3]) {
+                if let Ok(b) = u8::from_str_radix(hex, 16) {
+                    out.push(b);
+                    i += 3;
+                    continue;
+                }
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+const BLOCKED_LOCAL_FILE_EXTS: &[&str] = &[
+    "exe", "bat", "cmd", "ps1", "vbs", "vbe", "js", "jse", "msi", "msp", "scr", "com", "hta", "pif",
+];
+
+/// Convert a local `file:///` (or `file://localhost/`) URL to a safe local `PathBuf`.
+/// Rejects remote UNC shares and executable/script extensions.
+pub(super) fn file_url_to_local_path(raw: &str) -> Result<PathBuf, String> {
+    let s = raw.trim();
+    let lower = s.to_lowercase();
+    let rest = if let Some(r) = lower.strip_prefix("file:///") {
+        &s[s.len() - r.len()..]
+    } else if let Some(r) = lower.strip_prefix("file://localhost/") {
+        &s[s.len() - r.len()..]
+    } else {
+        return Err("Only local file:/// paths or http(s) URLs are allowed.".to_string());
+    };
+    let decoded = percent_decode_utf8(rest);
+    let cleaned = decoded.split(['?', '#']).next().unwrap_or("").trim();
+    if cleaned.is_empty() {
+        return Err("Local file:/// path is empty.".to_string());
+    }
+    #[cfg(windows)]
+    let normalized = cleaned.replace('/', "\\");
+    #[cfg(not(windows))]
+    let normalized = format!("/{cleaned}");
+    let path = PathBuf::from(&normalized);
+    if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
+        if BLOCKED_LOCAL_FILE_EXTS.contains(&ext.to_lowercase().as_str()) {
+            return Err(format!("Opening executable file type '.{ext}' via file:// is blocked."));
+        }
+    }
+    Ok(path)
+}
+
+pub(crate) fn open_url_in_default_browser(url: &str) -> Result<(), String> {
+    let valid = validate_http_url(url)?;
+    launch_detached(&valid)
+}
+
 /// urllib.parse.quote_plus (UTF-8 percent-encoding, space -> '+').
 pub(super) fn quote_plus(s: &str) -> String {
     let mut out = String::new();
@@ -548,15 +607,38 @@ pub(super) fn open_action(args: &Value) -> Value {
     if target.is_empty() {
         return json!({"error": "target is required (app name, song, URL, or search query)."});
     }
+    let mut target = target;
+    if target.to_lowercase().starts_with("file://") && (kind == "auto" || kind == "url") {
+        return match file_url_to_local_path(&target) {
+            Err(e) => json!({"error": e}),
+            Ok(path) if !path.exists() => {
+                json!({"error": format!("Local file not found: {}", path.display())})
+            }
+            Ok(path) => {
+                let p = path.to_string_lossy().to_string();
+                match launch_detached(&p) {
+                    Ok(()) => json!({"status": "opened", "kind": "file", "path": p}),
+                    Err(e) => json!({"error": format!("Could not open local file: {}", e)}),
+                }
+            }
+        };
+    }
     if kind == "auto" {
+        let lower = target.to_lowercase();
+        let looks_win_path = target.len() >= 3
+            && target.as_bytes()[0].is_ascii_alphabetic()
+            && target.as_bytes()[1] == b':'
+            && matches!(target.as_bytes()[2], b'\\' | b'/');
         if resolve_app_launch(&target).is_some() {
             kind = "app".to_string();
-        } else if target.starts_with("http://")
-            || target.starts_with("https://")
-            || (target.contains('.')
-                && !target.contains("://")
-                && !target.chars().any(|c| c.is_whitespace()))
+        } else if lower.starts_with("http://") || lower.starts_with("https://") {
+            kind = "url".to_string();
+        } else if !looks_win_path
+            && target.contains('.')
+            && !target.contains("://")
+            && !target.chars().any(|c| c.is_whitespace())
         {
+            target = format!("https://{target}");
             kind = "url".to_string();
         } else {
             kind = "search".to_string();

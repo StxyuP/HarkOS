@@ -38,6 +38,7 @@ mod window;
 mod tests;
 
 use input::*;
+pub(crate) use launcher::open_url_in_default_browser;
 use launcher::*;
 use ps_scripts::*;
 use system::*;

@@ -78,13 +78,31 @@ impl Tool for Browser {
         }
         match action.as_str() {
             "open" => {
-                let raw = or_empty(args, "url").trim().to_string();
+                let raw = ["url", "target", "query"]
+                    .iter()
+                    .map(|k| or_empty(args, k).trim().to_string())
+                    .find(|s| !s.is_empty())
+                    .unwrap_or_default();
                 let (url, uerr) = normalize_http_url(&raw);
                 let Some(url) = url else {
                     let msg = uerr.unwrap_or_else(|| "open needs an http(s) url.".to_string());
                     return Ok(json!({"error": format!("{msg} {}", open_instead(&raw))}));
                 };
-                Ok(run_action("open", open_impl(&url)))
+                match open_impl(&url) {
+                    Ok(v) => Ok(v),
+                    Err(e) if e.contains("No CDP browser is listening") => {
+                        match super::act::open_url_in_default_browser(&url) {
+                            Ok(()) => Ok(json!({
+                                "status": "opened",
+                                "url": url,
+                                "opened_via": "default_browser",
+                                "note": "CDP port 9222 is not running, so the URL was opened in your default browser instead. For tab/DOM control, launch Chrome/Brave/Edge with --remote-debugging-port=9222."
+                            })),
+                            Err(fe) => Ok(json!({"error": format!("browser open failed: {e} (default browser fallback also failed: {fe})")})),
+                        }
+                    }
+                    Err(e) => Ok(run_action("open", Err(e))),
+                }
             }
             "tabs" => Ok(run_action("tabs", tabs_impl())),
             "switch_tab" => {
@@ -96,7 +114,11 @@ impl Tool for Browser {
                 Ok(run_action("close_tab", close_tab_impl(&target)))
             }
             "new_tab" => {
-                let raw = or_empty(args, "url").trim().to_string();
+                let raw = ["url", "target", "query"]
+                    .iter()
+                    .map(|k| or_empty(args, k).trim().to_string())
+                    .find(|s| !s.is_empty())
+                    .unwrap_or_default();
                 let mut tab_url = String::new();
                 if !raw.is_empty() {
                     let (url, uerr) = normalize_http_url(&raw);
@@ -109,7 +131,21 @@ impl Tool for Browser {
                         }
                     }
                 }
-                Ok(run_action("new_tab", new_tab_impl(&tab_url)))
+                match new_tab_impl(&tab_url) {
+                    Ok(v) => Ok(v),
+                    Err(e) if !tab_url.is_empty() && e.contains("No CDP browser is listening") => {
+                        match super::act::open_url_in_default_browser(&tab_url) {
+                            Ok(()) => Ok(json!({
+                                "status": "opened",
+                                "url": tab_url,
+                                "opened_via": "default_browser",
+                                "note": "CDP port 9222 is not running, so the URL was opened in your default browser instead. For tab/DOM control, launch Chrome/Brave/Edge with --remote-debugging-port=9222."
+                            })),
+                            Err(fe) => Ok(json!({"error": format!("browser new_tab failed: {e} (default browser fallback also failed: {fe})")})),
+                        }
+                    }
+                    Err(e) => Ok(run_action("new_tab", Err(e))),
+                }
             }
             "read" => {
                 let lim = match optional_int(args, "limit", 4000, "limit") {

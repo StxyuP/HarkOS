@@ -98,7 +98,10 @@ impl Tool for Files {
                     raw_mode.trim().to_lowercase()
                 };
                 let old = str_arg(args, "old");
-                let new = str_arg(args, "new");
+                let new = nonempty_arg(args, "new")
+                    .or_else(|| nonempty_arg(args, "content"))
+                    .or_else(|| nonempty_arg(args, "text"))
+                    .unwrap_or_default();
                 let edits = args.get("edits").and_then(|v| v.as_array()).cloned();
                 // hark_tools.py::_files_validate — create/append without content is refused.
                 if (mode == "create" || mode == "append")

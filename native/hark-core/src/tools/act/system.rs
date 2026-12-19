@@ -560,10 +560,16 @@ pub(super) fn empty_trash_result() -> Value {
 pub(super) fn system_action(args: &Value) -> Result<Value, String> {
     let op_original = first_truthy_str(args, &["op", "kind", "media_action"]);
     let raw = op_original.trim().to_lowercase();
-    if matches!(raw.as_str(), "volume_down" | "volume_up") && args.get("value").map(|v| v.is_null()).unwrap_or(true) {
+    if matches!(raw.as_str(), "volume_down" | "volume_up" | "vol_down" | "vol_up") {
         let mut m = json!({ "media_action": raw });
-        if let Some(steps) = args.get("steps").or_else(|| args.get("amount")) {
-            m["steps"] = steps.clone();
+        if let Some(steps) = args
+            .get("steps")
+            .or_else(|| args.get("amount"))
+            .or_else(|| args.get("value"))
+            .and_then(py_int)
+            .filter(|&n| n > 0)
+        {
+            m["steps"] = json!(steps);
         }
         return Ok(media_action(&m));
     }

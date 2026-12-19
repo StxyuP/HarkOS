@@ -10,9 +10,11 @@ use std::collections::BTreeMap;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 pub const METRICS_ENV: &str = "HARK_METRICS_PATH";
 const MAX_LINES_SOFT: usize = 2000;
+static APPEND_LOCK: Mutex<()> = Mutex::new(());
 
 thread_local! {
     static THREAD_METRICS: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
@@ -115,9 +117,11 @@ fn append_at(path: &Path, entry: &ToolMetric) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
-    let line = serde_json::to_string(entry).map_err(std::io::Error::other)?;
+    let mut buf = serde_json::to_string(entry).map_err(std::io::Error::other)?;
+    buf.push('\n');
+    let _guard = APPEND_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut f = OpenOptions::new().create(true).append(true).open(path)?;
-    writeln!(f, "{line}")?;
+    f.write_all(buf.as_bytes())?;
     Ok(())
 }
 
@@ -257,5 +261,41 @@ mod tests {
         let out = json!({"error": "auth failed for AIzaSyDummySecretKey12345678901234567"});
         let kind = extract_error_kind(&out).expect("error kind");
         assert!(!kind.contains("AIzaSyDummySecretKey"), "must redact key: {kind}");
+    }
+
+    #[test]
+    fn concurrent_appends_never_corrupt_jsonl_lines() {
+        let path = scratch_path("concurrent");
+        let _ = fs::remove_file(&path);
+        let mut handles = Vec::new();
+        for t in 0..8 {
+            let p = path.clone();
+            handles.push(std::thread::spawn(move || {
+                for i in 0..20 {
+                    let entry = ToolMetric {
+                        ts: crate::now_iso_utc(),
+                        tool: format!("tool_{t}"),
+                        action: format!("act_{i}"),
+                        source: "rpc".to_string(),
+                        duration_ms: i as u64,
+                        ok: true,
+                        error_kind: None,
+                        output_chars: 42,
+                    };
+                    append_at(&p, &entry).expect("append ok");
+                }
+            }));
+        }
+        for h in handles {
+            h.join().expect("thread ok");
+        }
+        let raw = fs::read_to_string(&path).expect("read metrics");
+        let lines: Vec<&str> = raw.lines().collect();
+        assert_eq!(lines.len(), 160, "expected 160 intact JSONL lines");
+        for (idx, line) in lines.iter().enumerate() {
+            serde_json::from_str::<ToolMetric>(line)
+                .unwrap_or_else(|e| panic!("corrupt JSONL line {idx}: {e} :: {line}"));
+        }
+        let _ = fs::remove_file(&path);
     }
 }

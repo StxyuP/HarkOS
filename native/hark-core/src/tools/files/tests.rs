@@ -271,6 +271,16 @@ use std::time::{SystemTime, UNIX_EPOCH};
         let created = super::super::dispatch("files", &json!({"action": "write", "path": target, "mode": "create", "new": "one\n"}))
             .expect("write ok");
         assert_eq!(created["status"], "applied", "{created}");
+        // content/text fallback aliases for new on create/append
+        let via_content = root.join("call_content_alias.txt").to_string_lossy().to_string();
+        let created_alias = super::super::dispatch("files", &json!({"action": "write", "path": via_content, "mode": "create", "content": "alias body\n"}))
+            .expect("content alias ok");
+        assert_eq!(created_alias["status"], "applied", "{created_alias}");
+        assert_eq!(fs::read_to_string(&via_content).unwrap(), "alias body\n");
+        let appended_alias = super::super::dispatch("files", &json!({"action": "write", "path": via_content, "mode": "append", "text": "more\n"}))
+            .expect("text alias ok");
+        assert_eq!(appended_alias["status"], "applied", "{appended_alias}");
+        assert_eq!(fs::read_to_string(&via_content).unwrap(), "alias body\nmore\n");
         let edited = super::super::dispatch("files", &json!({"action": "edit", "path": target, "old": "one", "new": "two"}))
             .expect("edit alias ok");
         assert_eq!(edited["status"], "applied", "{edited}");
