@@ -21,6 +21,7 @@ pub mod receipt;
 #[cfg(feature = "json-support")]
 pub mod tools;
 pub mod win32_native;
+pub mod win_com;
 
 /// Resolves the `native/contracts` directory that holds the executed-truth fixtures.
 pub fn contracts_dir() -> std::path::PathBuf {

@@ -577,6 +577,9 @@ pub(super) fn quote_path(s: &str) -> String {
 }
 
 pub(super) fn launch_detached(target: &str) -> Result<(), String> {
+    if crate::win_com::shell_execute_open(target).is_ok() {
+        return Ok(());
+    }
     let v = ps_file_try(LAUNCH_PS, &json!({"target": target}), 20.0)?;
     if let Some(err) = v.get("error").and_then(|e| e.as_str()) {
         return Err(err.to_string());

@@ -423,6 +423,15 @@ pub(super) fn ui_result(limit: Option<i64>) -> Value {
     } else {
         title
     };
+    if let Ok(native_items) = crate::win_com::ui_tree_active(limit) {
+        let rows: Vec<Value> = native_items
+            .into_iter()
+            .map(|el| json!({"role": el.role, "name": el.name, "id": el.id}))
+            .collect();
+        let clean = clean_tree(&Value::Array(rows), limit);
+        let count = clean.len();
+        return json!({"status": "ok", "window": window, "elements": clean, "count": count});
+    }
     let raw = ps_file(UI_TREE_PS, &json!({"limit": limit}), 15.0);
     if let Some(err) = raw.get("error") {
         return json!({"status": "ok", "window": window, "elements": [], "error": err});

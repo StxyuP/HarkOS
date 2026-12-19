@@ -1217,6 +1217,7 @@ dependencies = [
  "serde_json",
  "tokio",
  "ureq",
+ "windows",
 ]
 
 [[package]]

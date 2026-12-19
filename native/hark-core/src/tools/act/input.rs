@@ -282,6 +282,25 @@ pub(super) fn click_action(action: &str, args: &Value) -> Value {
         Some(v) if truthy(Some(v)) => py_int(v).unwrap_or(0),
         _ => 0,
     };
+    #[cfg(windows)]
+    if index == 0 {
+        if let Ok(hit) = crate::win_com::ui_find_control(&name, &role, &element_id) {
+            let btn = if action == "right_click" { "right" } else { "left" };
+            let clicks = if action == "double_click" { 2 } else { 1 };
+            if win32_input::click_point(hit.cx, hit.cy, btn, clicks).is_ok() {
+                return json!({
+                    "status": "clicked",
+                    "name": hit.name,
+                    "role": hit.role,
+                    "x": hit.cx,
+                    "y": hit.cy,
+                    "button": btn,
+                    "clicks": clicks,
+                    "via": "com_uia",
+                });
+            }
+        }
+    }
     let payload = json!({"name": name, "role": role, "index": index, "id": element_id});
     let uia_res = ps_file(CLICK_PS, &payload, 15.0);
     if uia_res.get("error").is_none() {

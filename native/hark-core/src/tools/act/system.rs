@@ -100,6 +100,15 @@ pub(super) fn registry_toggle_result(op: &str, subkey: &str, names: &[&str], val
     if want == "invalid" {
         return json!({"error": format!("{} failed: Value must be on, off, or toggle.", op)});
     }
+    if let Ok(next_on) = crate::win_com::registry_toggle(subkey, names, want, true) {
+        let mut out = json!({"status": "ok", "op": op});
+        if op == "dark_mode" {
+            out["dark_mode"] = json!(next_on);
+        } else {
+            out["dnd"] = json!(next_on);
+        }
+        return out;
+    }
     let payload = json!({"subkey": subkey, "names": names, "want": want, "active_is_zero": true});
     let v = ps_file(REGISTRY_TOGGLE_PS, &payload, 15.0);
     if v.get("ok") == Some(&json!(true)) {
@@ -144,6 +153,28 @@ pub(super) fn audio_result(op: &str, value: &Value, target: &str) -> Value {
     let app = target.trim().to_string();
     if !app.is_empty() && !valid_audio_app_name(&app) {
         return json!({"error": "Invalid app name for audio control."});
+    }
+    if !app.is_empty() {
+        if let Ok((matched, level, muted)) = crate::win_com::audio_app_op(&app, pct, mute_mode) {
+            if matched == 0 {
+                return json!({"error": format!("No active audio session matched '{}'.", app)});
+            }
+            return json!({
+                "status": "ok",
+                "op": op,
+                "target": app,
+                "sessions": matched,
+                "volume": level,
+                "muted": muted,
+            });
+        }
+    } else if let Ok((level, muted)) = crate::win_com::audio_master_op(pct, mute_mode) {
+        return json!({
+            "status": "ok",
+            "op": op,
+            "volume": level,
+            "muted": muted,
+        });
     }
     let payload = json!({"app": app, "pct": pct, "mute_mode": mute_mode});
     let v = ps_file(AUDIO_PS, &payload, 25.0);
