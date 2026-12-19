@@ -256,13 +256,55 @@ pub(super) struct Page {
     pub(super) text: String,
 }
 
-pub(super) fn fetch_page(url: &str) -> Result<Page, String> {
-    let dir = make_scratch_dir()?;
-    let res = fetch_page_in(&dir, url);
-    let _ = fs::remove_dir_all(&dir);
-    res
+/// Pure-Rust in-process HTTP fetch via `ureq` (replaces PowerShell `Invoke-WebRequest`).
+/// Returns `(final_url, content_type, body_bytes)` capped at `max_bytes`.
+pub(super) fn http_fetch_native(
+    method: &str,
+    url: &str,
+    user_agent: &str,
+    timeout_secs: i64,
+    max_bytes: usize,
+) -> Result<(String, String, Vec<u8>), String> {
+    let agent = ureq::AgentBuilder::new()
+        .timeout(Duration::from_secs(timeout_secs.max(1) as u64))
+        .build();
+    let req = agent.request(method, url).set("User-Agent", user_agent);
+    let resp = req.call().map_err(|e| match e {
+        ureq::Error::Status(code, r) => {
+            format!("HTTP {code} {}", r.status_text()).trim().to_string()
+        }
+        ureq::Error::Transport(t) => t.to_string(),
+    })?;
+    let final_url = resp.get_url().to_string();
+    let content_type = resp
+        .header("content-type")
+        .unwrap_or("")
+        .to_string();
+    let mut buf = Vec::new();
+    resp.into_reader()
+        .take(max_bytes as u64)
+        .read_to_end(&mut buf)
+        .map_err(|e| format!("response body read failed: {e}"))?;
+    Ok((final_url, content_type, buf))
 }
 
+pub(super) fn fetch_page(url: &str) -> Result<Page, String> {
+    let (final_url, content_type, body) = http_fetch_native(
+        "GET",
+        url,
+        FETCH_USER_AGENT,
+        FETCH_TIMEOUT_SECS,
+        READER_MAX_BYTES,
+    )?;
+    let text = String::from_utf8_lossy(&body).into_owned();
+    let (title, clean) = extract_page(&final_url, &content_type, &text);
+    Ok(Page {
+        title,
+        text: clean,
+    })
+}
+
+#[allow(dead_code)]
 pub(super) fn fetch_page_in(dir: &Path, url: &str) -> Result<Page, String> {
     let body_file = dir.join("body.bin");
     let payload = json!({

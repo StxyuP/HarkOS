@@ -123,6 +123,7 @@ pub(super) fn ask_search_in(dir: &Path, query: &str) -> Result<Value, String> {
     Ok(shape_search_result(&parse_search_html(&body, SEARCH_LIMIT)))
 }
 
+#[allow(dead_code)]
 pub(super) fn search_payload(dir: &Path, url: &str) -> Value {
     json!({
         "url": url,
@@ -133,24 +134,15 @@ pub(super) fn search_payload(dir: &Path, url: &str) -> Value {
     })
 }
 
-/// GET/POST for search runs through `FETCH_PS` + `ps_file_in`, exactly like the
-/// URL reader: the URL never appears in the script, only in `args.json`.
-pub(super) fn fetch_search_body_in(dir: &Path, url: &str) -> Result<String, String> {
-    let body_file = dir.join("search-body.bin");
-    let out = ps_file_in(dir, FETCH_PS, &search_payload(dir, url), PS_TIMEOUT_SECS)?;
-    if !out.get("ok").and_then(Value::as_bool).unwrap_or(false) {
-        let err = out
-            .get("error")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .trim();
-        return Err(if err.is_empty() {
-            "request failed".to_string()
-        } else {
-            err.to_string()
-        });
-    }
-    let body = read_capped(&body_file, READER_MAX_BYTES)?;
+/// Pure-Rust in-process search HTTP POST via `ureq` (no PowerShell spawn).
+pub(super) fn fetch_search_body_in(_dir: &Path, url: &str) -> Result<String, String> {
+    let (_final_url, _ct, body) = http_fetch_native(
+        "POST",
+        url,
+        SEARCH_USER_AGENT,
+        SEARCH_TIMEOUT_SECS,
+        READER_MAX_BYTES,
+    )?;
     Ok(String::from_utf8_lossy(&body).into_owned())
 }
 

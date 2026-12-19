@@ -1,36 +1,6 @@
 use super::*;
 
-pub(super) const PS_UTF8_PREAMBLE: &str = "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)\n$OutputEncoding = [System.Text.UTF8Encoding]::new($false)\n";
-
-pub(super) fn with_utf8_preamble(script_body: &str) -> String {
-    let stripped = script_body.trim_start();
-    if stripped.starts_with("param") {
-        let lead_len = script_body.len() - stripped.len();
-        let lead = &script_body[..lead_len];
-        match stripped.find('\n') {
-            Some(i) => format!(
-                "{}{}\n{}{}",
-                lead,
-                &stripped[..i],
-                PS_UTF8_PREAMBLE,
-                &stripped[i + 1..]
-            ),
-            None => format!("{}{}\n{}", lead, stripped, PS_UTF8_PREAMBLE),
-        }
-    } else {
-        format!("{}{}", PS_UTF8_PREAMBLE, script_body)
-    }
-}
-
-pub(super) fn parse_last_json_line(raw: &str) -> Result<Value, String> {
-    let raw = raw.trim();
-    let last = raw.lines().last().unwrap_or("").trim();
-    match serde_json::from_str::<Value>(last) {
-        Ok(v) => Ok(v),
-        Err(_) => Err(cap_chars(raw, 400)),
-    }
-}
-
+#[cfg(test)]
 pub(super) fn unique_scratch_name() -> String {
     static N: AtomicU64 = AtomicU64::new(0);
     let n = N.fetch_add(1, Ordering::Relaxed);
@@ -41,179 +11,17 @@ pub(super) fn unique_scratch_name() -> String {
     format!("hark-browser-ps-{}-{}-{}", std::process::id(), n, nanos)
 }
 
-/// Bases tried in order: `HARK_PS_TMP`, the crate's `target/tmp`, then the OS temp dir
-/// (this host's system temp dir can refuse writes from the cargo test binary).
-pub(super) fn scratch_candidates() -> Vec<PathBuf> {
-    let mut bases: Vec<PathBuf> = Vec::new();
-    if let Some(v) = std::env::var_os("HARK_PS_TMP") {
-        if !v.is_empty() {
-            bases.push(PathBuf::from(v));
-        }
-    }
-    bases.push(
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("target")
-            .join("tmp"),
-    );
-    bases.push(std::env::temp_dir());
-    bases
-}
-
-pub(super) fn make_scratch_dir() -> Result<PathBuf, String> {
-    let name = unique_scratch_name();
-    let mut last_err = String::new();
-    for base in scratch_candidates() {
-        let dir = base.join(&name);
-        match std::fs::create_dir_all(&dir) {
-            Ok(()) => return Ok(dir),
-            Err(e) => last_err = e.to_string(),
-        }
-    }
-    Err(format!(
-        "PowerShell launch failed: could not create scratch dir: {last_err}"
-    ))
-}
-
-pub(super) struct PsRun {
-    pub(super) stdout: String,
-    pub(super) stderr: String,
-}
-
-pub(super) fn run_ps_process(argv: &[String], timeout_s: f64, temp_dir: Option<&Path>) -> Result<PsRun, String> {
-    let mut cmd = Command::new(&argv[0]);
-    cmd.args(&argv[1..])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    if let Some(dir) = temp_dir {
-        // The child's %TEMP% points at our own writable scratch dir.
-        cmd.env("TEMP", dir).env("TMP", dir);
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| format!("PowerShell launch failed: {e}"))?;
-    let stdout_pipe = child.stdout.take();
-    let stderr_pipe = child.stderr.take();
-    let out_handle = std::thread::spawn(move || {
-        let mut buf = Vec::new();
-        if let Some(mut pipe) = stdout_pipe {
-            let _ = pipe.read_to_end(&mut buf);
-        }
-        buf
-    });
-    let err_handle = std::thread::spawn(move || {
-        let mut buf = Vec::new();
-        if let Some(mut pipe) = stderr_pipe {
-            let _ = pipe.read_to_end(&mut buf);
-        }
-        buf
-    });
-    let deadline = Instant::now() + Duration::from_secs_f64(timeout_s.max(0.0));
-    loop {
-        match child.try_wait() {
-            Ok(Some(_)) => break,
-            Ok(None) => {
-                if Instant::now() >= deadline {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return Err(format!("PowerShell timed out after {:.0}s", timeout_s));
-                }
-                std::thread::sleep(Duration::from_millis(10));
-            }
-            Err(e) => return Err(format!("PowerShell launch failed: {e}")),
-        }
-    }
-    let out = out_handle.join().unwrap_or_default();
-    let err = err_handle.join().unwrap_or_default();
-    Ok(PsRun {
-        stdout: String::from_utf8_lossy(&out).into_owned(),
-        stderr: String::from_utf8_lossy(&err).into_owned(),
-    })
-}
-
-pub(super) fn ps_json(script_body: &str, payload: &Value, timeout_s: f64) -> Result<Value, String> {
-    let dir = make_scratch_dir()?;
-    let res = ps_json_in(&dir, script_body, payload, timeout_s);
-    let _ = std::fs::remove_dir_all(&dir);
-    res
-}
-
-pub(super) fn ps_json_in(dir: &Path, script_body: &str, payload: &Value, timeout_s: f64) -> Result<Value, String> {
-    let ps1 = dir.join("run.ps1");
-    let argf = dir.join("args.json");
-    let text = with_utf8_preamble(script_body);
-    let mut bytes = Vec::with_capacity(text.len() + 3);
-    bytes.extend_from_slice(&[0xEF, 0xBB, 0xBF]);
-    bytes.extend_from_slice(text.as_bytes());
-    std::fs::write(&ps1, bytes).map_err(|e| format!("PowerShell launch failed: {e}"))?;
-    let args_json =
-        serde_json::to_string(payload).map_err(|e| format!("PowerShell launch failed: {e}"))?;
-    std::fs::write(&argf, args_json.as_bytes())
-        .map_err(|e| format!("PowerShell launch failed: {e}"))?;
-    let argv = vec![
-        "powershell".to_string(),
-        "-NoProfile".to_string(),
-        "-NonInteractive".to_string(),
-        "-ExecutionPolicy".to_string(),
-        "Bypass".to_string(),
-        "-File".to_string(),
-        ps1.to_string_lossy().to_string(),
-        argf.to_string_lossy().to_string(),
-    ];
-    let run = run_ps_process(&argv, timeout_s, Some(dir))?;
-    let raw = run.stdout.trim();
-    if raw.is_empty() {
-        let err = run.stderr.trim();
-        return Err(if err.is_empty() {
-            "PowerShell returned nothing".to_string()
-        } else {
-            cap_chars(err, 400)
-        });
-    }
-    parse_last_json_line(raw)
-}
-
-/// One HTTP call to the CDP `/json` endpoints (GET /json/list, GET /json/close/<id>,
-/// GET /json/activate/<id>, PUT /json/new?<url>).
-pub(super) const HTTP_PS: &str = r#"
-param([string]$ArgFile)
-$cfg = Get-Content -Raw -Encoding UTF8 $ArgFile | ConvertFrom-Json
-$method = [string]$cfg.method
-$url = [string]$cfg.url
-$timeout = 10
-if ($null -ne $cfg.timeout) { $timeout = [int]$cfg.timeout }
-try {
-  $resp = Invoke-WebRequest -UseBasicParsing -Uri $url -Method $method -TimeoutSec $timeout
-  $body = $resp.Content
-  if ($body -is [byte[]]) { $body = [System.Text.Encoding]::UTF8.GetString($body) }
-  @{ ok = $true; status = [int]$resp.StatusCode; body = [string]$body } | ConvertTo-Json -Compress
-} catch {
-  @{ ok = $false; error = [string]$_.Exception.Message } | ConvertTo-Json -Compress
-}
-"#;
-
+/// Pure-Rust in-process HTTP call to Chrome CDP `/json` endpoints (no PowerShell spawn).
 pub(super) fn http_request(method: &str, url: &str) -> Result<String, String> {
-    let payload = json!({"method": method, "url": url, "timeout": 10});
-    let out = ps_json(HTTP_PS, &payload, 20.0)?;
-    if out.get("ok").and_then(|v| v.as_bool()) == Some(true) {
-        Ok(out
-            .get("body")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_string())
-    } else {
-        let err = out
-            .get("error")
-            .and_then(|v| v.as_str())
-            .unwrap_or("request failed");
-        Err(cap_chars(err.trim(), 300))
-    }
+    let agent = ureq::AgentBuilder::new()
+        .timeout(std::time::Duration::from_secs(10))
+        .build();
+    let resp = agent
+        .request(method, url)
+        .call()
+        .map_err(|e| cap_chars(&e.to_string(), 300))?;
+    resp.into_string()
+        .map_err(|e| cap_chars(&format!("response body read failed: {e}"), 300))
 }
 
 // ---------------------------------------------------------------------------
