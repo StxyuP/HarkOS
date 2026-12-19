@@ -230,6 +230,19 @@ pub fn run() {
                 boot_cfg.live_model, boot_cfg.vision_model, boot_cfg.voice, boot_cfg.stealth
             ));
             orb_window::show_orb_bottom_right(app.handle());
+            let ev_app = app.handle().clone();
+            let ev_rx = hark_core::events::subscribe();
+            let _ = std::thread::Builder::new()
+                .name("hark-events-ui-bridge".to_string())
+                .spawn(move || {
+                    while let Ok(ev) = ev_rx.recv() {
+                        append_runtime_log(&format!(
+                            "[event] kind={} source={} title={}",
+                            ev.kind, ev.source, ev.title
+                        ));
+                        core_bridge::emit_core_event(&ev_app, &ev.to_orb_json());
+                    }
+                });
             Ok(())
         })
         .on_window_event(|window, event| match event {

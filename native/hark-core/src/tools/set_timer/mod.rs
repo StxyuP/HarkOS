@@ -338,10 +338,50 @@ impl Tool for SetTimer {
 
     fn call(&self, args: &Value) -> Result<Value, String> {
         let path = default_timer_path();
-        let mut table = timers()
-            .lock()
-            .map_err(|_| "set_timer: timer table lock poisoned".to_string())?;
-        handle(args, &path, &mut table)
+        let out = {
+            let mut table = timers()
+                .lock()
+                .map_err(|_| "set_timer: timer table lock poisoned".to_string())?;
+            handle(args, &path, &mut table)?
+        };
+        if out.get("status").and_then(|v| v.as_str()) == Some("set") {
+            let tid = out.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let label = out
+                .get("label")
+                .and_then(|v| v.as_str())
+                .unwrap_or("Reminder")
+                .to_string();
+            let secs = out.get("seconds").and_then(|v| v.as_u64()).unwrap_or(0);
+            if !tid.is_empty() && secs > 0 {
+                let path_c = path.clone();
+                let _ = std::thread::Builder::new()
+                    .name(format!("hark-timer-{tid}"))
+                    .spawn(move || {
+                        std::thread::sleep(Duration::from_secs(secs));
+                        let still_pending = if let Ok(mut table) = timers().lock() {
+                            if let Some(t) = table.timers.iter_mut().find(|t| t.id == tid && !t.fired) {
+                                t.fired = true;
+                                table.save(&path_c);
+                                true
+                            } else {
+                                false
+                            }
+                        } else {
+                            false
+                        };
+                        if still_pending {
+                            crate::events::publish_event(
+                                "timer_fired",
+                                "set_timer",
+                                &label,
+                                &format!("{secs}s"),
+                                "toast_now",
+                            );
+                        }
+                    });
+            }
+        }
+        Ok(out)
     }
 }
 

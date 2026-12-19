@@ -6,9 +6,9 @@ use crate::audio_io::{
 };
 use crate::live::protocol::{
     build_ambient_context_message, build_audio_chunk_message, build_image_frame_message_with_mime,
-    build_setup_message, build_tool_response_message, default_scheduling, is_non_blocking_tool,
-    live_ws_path, parse_server_message, IncomingToolCall, LiveConfig, ServerEvent, ToolCallResult,
-    GEMINI_LIVE_HOST, GEMINI_LIVE_PORT,
+    build_setup_message, build_silent_context_message, build_tool_response_message,
+    default_scheduling, is_non_blocking_tool, live_ws_path, parse_server_message, IncomingToolCall,
+    LiveConfig, ServerEvent, ToolCallResult, GEMINI_LIVE_HOST, GEMINI_LIVE_PORT,
 };
 use crate::live::ws::{connect_tls, WsMessage, WsTransport};
 use crate::{receipt, tools, win32_native};
@@ -261,6 +261,11 @@ pub fn extract_ghost_target(name: &str, args: &Value, output: &Value) -> Option<
     None
 }
 
+/// Returns true for tiny leading all-zero PCM glitch frames (<=4 bytes) that cause clicks/TTFA skew.
+pub(super) fn is_zero_pcm_glitch(pcm: &[u8]) -> bool {
+    pcm.len() <= 4 && pcm.iter().all(|&b| b == 0)
+}
+
 /// Event-driven core that processes parsed `ServerEvent`s, dispatches tools, handles barge-in & cancellation.
 pub struct LiveEventProcessor<S: SpeakerSink + 'static> {
     speaker: Arc<S>,
@@ -270,6 +275,8 @@ pub struct LiveEventProcessor<S: SpeakerSink + 'static> {
     resume_handle: Arc<Mutex<Option<String>>>,
     collector: Arc<super::continuity::CallTranscriptCollector>,
     loop_guard: Arc<super::loop_guard::LoopGuard>,
+    quick_cmd_buf: Mutex<String>,
+    last_quick_cmd: Mutex<Option<(String, Instant)>>,
     non_blocking_enabled: bool,
 }
 
@@ -288,6 +295,8 @@ impl<S: SpeakerSink + 'static> LiveEventProcessor<S> {
             resume_handle: Arc::new(Mutex::new(None)),
             collector: Arc::new(super::continuity::CallTranscriptCollector::new("native-live")),
             loop_guard: Arc::new(super::loop_guard::LoopGuard::default()),
+            quick_cmd_buf: Mutex::new(String::new()),
+            last_quick_cmd: Mutex::new(None),
             non_blocking_enabled,
         }
     }
@@ -306,6 +315,73 @@ impl<S: SpeakerSink + 'static> LiveEventProcessor<S> {
         }
     }
 
+    fn clear_quick_cmd_buf(&self) {
+        if let Ok(mut buf) = self.quick_cmd_buf.lock() {
+            buf.clear();
+        }
+    }
+
+    /// Zero-token fast path: executes unambiguous desktop/media commands immediately from `InputTranscript`.
+    fn try_intercept_quick_command(&self, chunk: &str) {
+        let candidate = {
+            let Ok(mut buf) = self.quick_cmd_buf.lock() else {
+                return;
+            };
+            if !buf.is_empty() && !buf.ends_with(' ') && !chunk.starts_with(' ') {
+                // Join Thai chunks without extra space; keep ASCII tokens separated.
+                let last_ascii = buf.chars().last().map(|c| c.is_ascii_alphanumeric()).unwrap_or(false);
+                let next_ascii = chunk.chars().next().map(|c| c.is_ascii_alphanumeric()).unwrap_or(false);
+                if last_ascii && next_ascii {
+                    buf.push(' ');
+                }
+            }
+            buf.push_str(chunk);
+            let trimmed = buf.trim().to_string();
+            if trimmed.chars().count() > 220 {
+                buf.clear();
+                return;
+            }
+            trimmed
+        };
+        if candidate.is_empty() || crate::tools::quick_command::parse_quick_command(&candidate).is_none() {
+            return;
+        }
+        // 2.5s dedup guard so streaming transcript updates never double-execute.
+        if let Ok(mut last) = self.last_quick_cmd.lock() {
+            if let Some((prev, at)) = last.as_ref() {
+                if prev.eq_ignore_ascii_case(&candidate) && at.elapsed() < Duration::from_millis(2500) {
+                    return;
+                }
+            }
+            *last = Some((candidate.clone(), Instant::now()));
+        }
+        self.clear_quick_cmd_buf();
+
+        let out_tx = self.out_tx.clone();
+        let event_tx = self.event_tx.clone();
+        let cmd_text = candidate.clone();
+        let _ = thread::Builder::new()
+            .name("hark-quick-cmd".to_string())
+            .spawn(move || {
+                if let Some(res) = crate::tools::quick_command::try_execute_quick_command(&cmd_text) {
+                    let ok = res.get("error").is_none();
+                    let notice = build_silent_context_message(&format!(
+                        "[Quick command already executed locally (<1ms): '{cmd_text}' -> ok={ok}; do not call tools again for this command.]"
+                    ));
+                    let _ = out_tx.send(notice.to_string());
+                    if let Some(tx) = event_tx {
+                        let _ = tx.send(LiveEvent::ToolFinished {
+                            id: "quick-local".to_string(),
+                            name: "act".to_string(),
+                            ok,
+                            receipt: res.get("_receipt").cloned(),
+                            ghost_target: None,
+                        });
+                    }
+                }
+            });
+    }
+
     /// Processes one parsed `ServerEvent`. Returns `true` if `GoAway` requested a graceful reconnect.
     pub fn handle_event(&self, event: ServerEvent) -> bool {
         match event {
@@ -315,18 +391,22 @@ impl<S: SpeakerSink + 'static> LiveEventProcessor<S> {
                 false
             }
             ServerEvent::AudioChunk { pcm16_le, .. } => {
-                self.speaker.push_audio(pcm16_le);
+                if !is_zero_pcm_glitch(&pcm16_le) {
+                    self.speaker.push_audio(pcm16_le);
+                }
                 false
             }
             ServerEvent::Interrupted => {
                 self.speaker.clear_barge_in();
                 self.loop_guard.reset_turn();
+                self.clear_quick_cmd_buf();
                 self.emit(LiveEvent::Interrupted);
                 false
             }
             ServerEvent::InputTranscript(t) => {
                 self.loop_guard.reset_if_active();
                 self.collector.push_user_text(&t);
+                self.try_intercept_quick_command(&t);
                 self.emit(LiveEvent::InputTranscript(t));
                 false
             }
@@ -343,6 +423,7 @@ impl<S: SpeakerSink + 'static> LiveEventProcessor<S> {
             ServerEvent::TurnComplete => {
                 self.collector.complete_turn();
                 self.loop_guard.reset_turn();
+                self.clear_quick_cmd_buf();
                 self.emit(LiveEvent::TurnComplete);
                 false
             }
@@ -360,6 +441,7 @@ impl<S: SpeakerSink + 'static> LiveEventProcessor<S> {
                     if let Ok(mut slot) = self.resume_handle.lock() {
                         *slot = Some(handle.clone());
                     }
+                    manager::save_persisted_resume_handle(&handle);
                     self.emit(LiveEvent::ResumptionHandle(handle));
                 }
                 false

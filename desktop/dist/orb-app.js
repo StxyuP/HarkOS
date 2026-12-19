@@ -281,7 +281,8 @@
     const line = d.detail || d.step || '';
     if (line) {
       const tone = d.tone || (d.status === 'error' ? 'error' : (d.status === 'listening' ? 'amber' : 'default'));
-      showPill(line, tone, d.status === 'idle' ? 2200 : 4200);
+      const dur = d.kind === 'proactive_event' ? 6000 : (d.status === 'idle' ? 2200 : 4200);
+      showPill(line, tone, dur);
     }
     if (currentCard === 'feed' && (d.kind === 'receipt' || d.kind === 'tool_done')) modes.feed();
     if (currentCard === 'dictate' && (d.kind === 'dictate_interim' || d.kind === 'dictate_confirmed' || d.kind === 'dictate_learned' || d.kind === 'dictate_status' || d.kind === 'dictate_stopped')) {

@@ -186,7 +186,10 @@ pub fn build_setup_message(cfg: &LiveConfig) -> Value {
             "tools": tool_list,
             "inputAudioTranscription": {},
             "outputAudioTranscription": {},
-            "contextWindowCompression": {"slidingWindow": {}},
+            "contextWindowCompression": {
+                "triggerTokens": 25000,
+                "slidingWindow": {"targetTokens": 8000}
+            },
             "sessionResumption": resumption,
             "realtimeInputConfig": {
                 "automaticActivityDetection": {
@@ -233,17 +236,22 @@ pub fn build_image_frame_message(jpeg_bytes: &[u8]) -> Value {
     build_image_frame_message_with_mime(jpeg_bytes, "image/jpeg")
 }
 
-/// Builds a silent `clientContent` context update (`turnComplete: false`) for active-window tracking.
-pub fn build_ambient_context_message(window_title: &str) -> Value {
+/// Builds a generic silent `clientContent` context update (`turnComplete: false`).
+pub fn build_silent_context_message(text: &str) -> Value {
     json!({
         "clientContent": {
             "turns": [{
                 "role": "user",
-                "parts": [{"text": format!("[Active window changed: {}]", window_title.trim())}]
+                "parts": [{"text": text.trim()}]
             }],
             "turnComplete": false
         }
     })
+}
+
+/// Builds a silent `clientContent` context update (`turnComplete: false`) for active-window tracking.
+pub fn build_ambient_context_message(window_title: &str) -> Value {
+    build_silent_context_message(&format!("[Active window changed: {}]", window_title.trim()))
 }
 
 /// Shapes a tool result for voice delivery: strips binary blobs, redacts secrets, caps long text.

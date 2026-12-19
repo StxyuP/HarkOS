@@ -12,6 +12,7 @@ use crate::live::protocol::build_audio_chunk_message;
 use crate::live::ws::{connect_tls, WsMessage};
 use crate::tools::dictate::{
     append_history_entry_with_mode, apply_dictionary_replacements, learn_dictionary_pair,
+    load_dictionary_pairs,
 };
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -254,16 +255,23 @@ impl DictateEvent {
                 "text": text,
                 "detail": format!("{} · {text}", mode.badge(target_lang)),
             }),
-            Self::Confirmed { raw, text, typed, mode, target_lang } => json!({
-                "kind": "dictate_confirmed",
-                "active": true,
-                "mode": mode.as_str(),
-                "tone": mode.pill_tone(),
-                "raw": raw,
-                "text": text,
-                "typed": typed,
-                "detail": format!("{} · {text}", mode.badge(target_lang)),
-            }),
+            Self::Confirmed { raw, text, typed, mode, target_lang } => {
+                let detail = if *typed {
+                    format!("{} · {text}", mode.badge(target_lang))
+                } else {
+                    format!("{} · คัดลอกลงคลิปบอร์ดแล้ว: {text}", mode.badge(target_lang))
+                };
+                json!({
+                    "kind": "dictate_confirmed",
+                    "active": true,
+                    "mode": mode.as_str(),
+                    "tone": mode.pill_tone(),
+                    "raw": raw,
+                    "text": text,
+                    "typed": typed,
+                    "detail": detail,
+                })
+            }
             Self::Learned { spoken, canonical } => json!({
                 "kind": "dictate_learned",
                 "active": true,
@@ -292,6 +300,20 @@ impl DictateEvent {
     }
 }
 
+/// Formats top-30 user vocabulary pairs from `dictionary.json` as a compact prompt bias string.
+fn format_vocab_bias_hint() -> String {
+    let pairs = load_dictionary_pairs();
+    if pairs.is_empty() {
+        return String::new();
+    }
+    let sample: Vec<String> = pairs
+        .into_iter()
+        .take(30)
+        .map(|(spoken, canon)| format!("{spoken}->{canon}"))
+        .collect();
+    format!(" Preferred vocabulary spellings: {}.", sample.join(", "))
+}
+
 /// Builds the `BidiGenerateContent` setup frame tailored to `mode` and `target_lang`.
 pub fn build_dictate_setup_for_mode(model: &str, mode: DictateMode, target_lang: &str) -> Value {
     let trimmed = model.trim().trim_start_matches("models/");
@@ -305,14 +327,19 @@ pub fn build_dictate_setup_for_mode(model: &str, mode: DictateMode, target_lang:
         "generationConfig": {
             "responseModalities": ["TEXT"]
         },
-        "inputAudioTranscription": {}
+        "inputAudioTranscription": {},
+        "contextWindowCompression": {
+            "triggerTokens": 25000,
+            "slidingWindow": { "targetTokens": 8000 }
+        }
     });
     if mode == DictateMode::Translate {
         let (_, lang_name) = resolve_target_language(target_lang);
+        let vocab = format_vocab_bias_hint();
         setup["systemInstruction"] = json!({
             "parts": [{
                 "text": format!(
-                    "You are a live speech-to-text translator. Listen to the user's speech and output ONLY the natural, clean translation in {lang_name}. Never reply conversationally, never explain, never add quotes or markdown."
+                    "You are a live speech-to-text translator. Listen to the user's speech and output ONLY the natural, clean translation in {lang_name}. Never reply conversationally, never explain, never add quotes or markdown.{vocab}"
                 )
             }]
         });
@@ -530,7 +557,13 @@ impl DictateLiveManager {
                             let final_seg = apply_dictionary_replacements(translate_buf.trim());
                             translate_buf.clear();
                             let typed = if auto_type {
-                                type_unicode_text(&format!("{final_seg} ")).is_ok()
+                                match type_unicode_text(&format!("{final_seg} ")) {
+                                    Ok(()) => true,
+                                    Err(_) => {
+                                        let _ = crate::tools::act::clipboard_set_raw(&final_seg);
+                                        false
+                                    }
+                                }
                             } else {
                                 false
                             };
@@ -565,7 +598,13 @@ impl DictateLiveManager {
                         let final_seg = apply_dictionary_replacements(&processed);
                         if !final_seg.trim().is_empty() {
                             let typed = if auto_type {
-                                type_unicode_text(&format!("{final_seg} ")).is_ok()
+                                match type_unicode_text(&format!("{final_seg} ")) {
+                                    Ok(()) => true,
+                                    Err(_) => {
+                                        let _ = crate::tools::act::clipboard_set_raw(&final_seg);
+                                        false
+                                    }
+                                }
                             } else {
                                 false
                             };

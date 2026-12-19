@@ -458,6 +458,19 @@ pub(super) fn spawn_watcher_thread<P>(
             }
             if fired {
                 mark_watcher_fired(&watch_path, &thread_id);
+                let title = load_watchers(&watch_path)
+                    .into_iter()
+                    .find(|w| w.id == thread_id)
+                    .map(|w| w.label)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| format!("Watcher {thread_id} finished"));
+                crate::events::publish_event(
+                    "watcher_fired",
+                    "watcher",
+                    &title,
+                    kind.as_str(),
+                    "toast_now",
+                );
             }
             // The watcher is over; forget its stop flag so cancel cannot leak one.
             if let Ok(mut stops) = watch_stops().lock() {

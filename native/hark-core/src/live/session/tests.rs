@@ -252,3 +252,26 @@ fn session_processor_dedups_repeated_call_and_aborts_dependent_batch_on_stateful
     assert_eq!(r2["toolResponse"]["functionResponses"][0]["id"], "batch-2");
     assert_eq!(r2["toolResponse"]["functionResponses"][0]["response"]["skipped"], true);
 }
+
+#[test]
+fn zero_pcm_glitch_filter_drops_tiny_silence_and_keeps_real_audio() {
+    assert!(is_zero_pcm_glitch(&[]));
+    assert!(is_zero_pcm_glitch(&[0, 0]));
+    assert!(is_zero_pcm_glitch(&[0, 0, 0, 0]));
+    assert!(!is_zero_pcm_glitch(&[0, 1]));
+    assert!(!is_zero_pcm_glitch(&[0, 0, 0, 0, 0, 0]));
+
+    let speaker = Arc::new(MockSpeaker::new());
+    let (out_tx, _out_rx) = mpsc::channel::<String>();
+    let proc = LiveEventProcessor::new(Arc::clone(&speaker), out_tx, None, false);
+    proc.handle_event(ServerEvent::AudioChunk {
+        pcm16_le: vec![0, 0, 0, 0],
+        mime_type: "audio/pcm;rate=24000".to_string(),
+    });
+    proc.handle_event(ServerEvent::AudioChunk {
+        pcm16_le: vec![10, 20, 30, 40],
+        mime_type: "audio/pcm;rate=24000".to_string(),
+    });
+    assert_eq!(speaker.chunks.lock().unwrap().len(), 1);
+    assert_eq!(speaker.chunks.lock().unwrap()[0], vec![10, 20, 30, 40]);
+}

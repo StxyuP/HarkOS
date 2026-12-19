@@ -41,6 +41,7 @@ use input::*;
 use launcher::*;
 use ps_scripts::*;
 use system::*;
+pub(crate) use system_capture::clipboard_set_raw;
 use system_capture::*;
 use vision::*;
 use window::*;

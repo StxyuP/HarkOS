@@ -157,7 +157,7 @@ pub(super) fn infer_app_tone(active_app: &str) -> &'static str {
     ""
 }
 
-pub(super) fn clipboard_set_raw(text: &str) -> Result<(), String> {
+pub(crate) fn clipboard_set_raw(text: &str) -> Result<(), String> {
     let v = ps_file(COPY_PS, &json!({"text": text}), 15.0);
     if truthy(v.get("ok")) {
         Ok(())

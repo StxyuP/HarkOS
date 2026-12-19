@@ -1,4 +1,58 @@
 use super::*;
+use std::path::PathBuf;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+fn resume_handle_path() -> PathBuf {
+    if let Ok(home) = std::env::var("HARK_HOME") {
+        if !home.trim().is_empty() {
+            return PathBuf::from(home.trim()).join("live_resume_handle.json");
+        }
+    }
+    if let Ok(local) = std::env::var("LOCALAPPDATA") {
+        if !local.trim().is_empty() {
+            return PathBuf::from(local.trim()).join("Hark").join("live_resume_handle.json");
+        }
+    }
+    std::env::temp_dir().join("hark").join("live_resume_handle.json")
+}
+
+/// Persists the latest resumable Gemini Live handle to disk with a timestamp.
+pub(super) fn save_persisted_resume_handle(handle: &str) {
+    let h = handle.trim();
+    if h.is_empty() {
+        return;
+    }
+    let path = resume_handle_path();
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let body = json!({ "handle": h, "saved_at": now }).to_string();
+    let _ = std::fs::write(path, body);
+}
+
+/// Loads a persisted Gemini Live resume handle if it is fresher than `max_age_secs`.
+pub(super) fn load_persisted_resume_handle(max_age_secs: u64) -> Option<String> {
+    let raw = std::fs::read_to_string(resume_handle_path()).ok()?;
+    let val: Value = serde_json::from_str(&raw).ok()?;
+    let handle = val.get("handle")?.as_str()?.trim();
+    let saved_at = val.get("saved_at")?.as_u64()?;
+    if handle.is_empty() {
+        return None;
+    }
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    if now.saturating_sub(saved_at) <= max_age_secs {
+        Some(handle.to_string())
+    } else {
+        None
+    }
+}
 
 /// Handle to a running background native Gemini Live session.
 pub struct LiveSessionHandle {
@@ -77,6 +131,11 @@ pub fn start_live_session_with_keys(
     let model = cfg.model.clone();
     let voice = cfg.voice.clone();
 
+    if cfg.resume_handle.is_none() {
+        // Reuse persisted session handle if fresher than 50 min (below Gemini Live's 1h idle eviction).
+        cfg.resume_handle = load_persisted_resume_handle(3000);
+    }
+
     if cfg.active_window.is_none() {
         if let Ok(win) = win32_native::active_window() {
             if !win.title.is_empty() && !win.title.to_lowercase().contains("harkos") {
@@ -112,10 +171,11 @@ pub fn start_live_session_with_keys(
         collector_mic.note_window(w);
     }
 
-    // Forward mic chunks + periodic ambient active-window changes into `out_tx`.
+    // Forward mic chunks, ambient active-window changes, and fired proactive events into `out_tx`.
     let stop_mic = Arc::clone(&stop);
     let out_tx_mic = out_tx.clone();
     let initial_win = cfg.active_window.clone().unwrap_or_default();
+    let proactive_rx = crate::events::subscribe();
     let _ = thread::Builder::new()
         .name("hark-live-mic-pump".to_string())
         .spawn(move || {
@@ -132,6 +192,14 @@ pub fn start_live_session_with_keys(
                     }
                     Err(mpsc::RecvTimeoutError::Timeout) => {}
                     Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                }
+                while let Ok(ev) = proactive_rx.try_recv() {
+                    let text = if ev.detail.is_empty() {
+                        format!("[Background event ({}): {}]", ev.kind, ev.title)
+                    } else {
+                        format!("[Background event ({}): {} — {}]", ev.kind, ev.title, ev.detail)
+                    };
+                    let _ = out_tx_mic.send(build_silent_context_message(&text).to_string());
                 }
                 if last_win_check.elapsed() >= Duration::from_millis(1500) {
                     last_win_check = Instant::now();

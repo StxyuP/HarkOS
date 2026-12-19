@@ -8,6 +8,8 @@ pub mod contracts;
 #[cfg(feature = "json-support")]
 pub mod decisions;
 #[cfg(feature = "json-support")]
+pub mod events;
+#[cfg(feature = "json-support")]
 pub mod live;
 #[cfg(all(windows, feature = "pipe"))]
 pub mod pipe;

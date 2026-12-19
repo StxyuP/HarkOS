@@ -155,6 +155,30 @@ pub fn dispatch(req: &Request) -> Response {
                 }),
             )
         }
+        "events.list" => {
+            let limit = req
+                .params
+                .get("limit")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(20) as usize;
+            let unread_only = req
+                .params
+                .get("unread_only")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            Response::ok(
+                req.id,
+                serde_json::json!({
+                    "inbox": crate::events::inbox_path().display().to_string(),
+                    "events": crate::events::recent_events(limit, unread_only),
+                }),
+            )
+        }
+        "events.ack" => {
+            let id = req.params.get("id").and_then(|v| v.as_str());
+            let acked = crate::events::ack_event(id);
+            Response::ok(req.id, serde_json::json!({ "acked": acked }))
+        }
         "audio.devices" => {
             let inputs: Vec<serde_json::Value> = crate::audio_io::list_input_devices()
                 .into_iter()
