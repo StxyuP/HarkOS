@@ -89,12 +89,57 @@ fn clear_dwm_frame(win: &tauri::WebviewWindow) {
 #[cfg(not(windows))]
 fn clear_dwm_frame(_win: &tauri::WebviewWindow) {}
 
+#[cfg(windows)]
+fn set_orb_no_activate(win: &tauri::WebviewWindow, no_activate: bool) {
+    #[link(name = "user32")]
+    extern "system" {
+        fn GetWindowLongPtrW(hwnd: isize, n_index: i32) -> isize;
+        fn SetWindowLongPtrW(hwnd: isize, n_index: i32, dw_new_long: isize) -> isize;
+        fn SetWindowPos(hwnd: isize, after: isize, x: i32, y: i32, cx: i32, cy: i32, flags: u32) -> i32;
+    }
+    const GWL_EXSTYLE: i32 = -20;
+    const WS_EX_NOACTIVATE: isize = 0x0800_0000;
+    const SWP_NOSIZE: u32 = 0x0001;
+    const SWP_NOMOVE: u32 = 0x0002;
+    const SWP_NOZORDER: u32 = 0x0004;
+    const SWP_NOACTIVATE: u32 = 0x0010;
+    const SWP_FRAMECHANGED: u32 = 0x0020;
+
+    if let Ok(hwnd) = win.hwnd() {
+        let h = hwnd.0 as isize;
+        unsafe {
+            let ex = GetWindowLongPtrW(h, GWL_EXSTYLE);
+            let next = if no_activate {
+                ex | WS_EX_NOACTIVATE
+            } else {
+                ex & !WS_EX_NOACTIVATE
+            };
+            if next != ex {
+                let _ = SetWindowLongPtrW(h, GWL_EXSTYLE, next);
+                let _ = SetWindowPos(
+                    h,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+                );
+            }
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn set_orb_no_activate(_win: &tauri::WebviewWindow, _no_activate: bool) {}
+
 /// Positions and configures the Orb window while still hidden so WebView2 never flashes a white box on startup.
 pub fn prepare_orb_bottom_right(app: &tauri::AppHandle) {
     if let Some(win) = app.get_webview_window("orb") {
         ORB_MODE.store(MODE_COMPACT, Ordering::SeqCst);
         let _ = win.set_shadow(false);
         clear_dwm_frame(&win);
+        set_orb_no_activate(&win, true);
         let _ = win.set_size(LogicalSize::new(ORB_COMPACT_W, ORB_COMPACT_H));
         if let Ok(Some(mon)) = win.primary_monitor() {
             let pos = mon.position();
@@ -118,6 +163,7 @@ pub fn orb_ready_show(app: tauri::AppHandle) -> Result<(), String> {
     if let Some(win) = app.get_webview_window("orb") {
         let _ = win.set_shadow(false);
         clear_dwm_frame(&win);
+        set_orb_no_activate(&win, true);
         let _ = win.set_content_protected(is_stealth());
         let _ = win.unminimize();
         let _ = win.show();
@@ -198,6 +244,9 @@ pub fn set_orb_bounds(
         let _ = win.set_size(LogicalSize::new(new_w, new_h));
         let _ = win.set_position(LogicalPosition::new(new_x, new_y));
     }
+    // Keep WS_EX_NOACTIVATE enabled in compact & 360° orbit modes so clicking the Orb or
+    // radial buttons never steals focus from the user's active typing app; allow focus only in card mode.
+    set_orb_no_activate(&win, next_mode != MODE_CARD);
     Ok(mode_name.to_string())
 }
 

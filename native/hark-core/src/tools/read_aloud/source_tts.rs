@@ -269,28 +269,15 @@ pub(super) fn fetch_url_text(url: &str) -> Result<(String, String), String> {
     ))
 }
 
-/// Read the Windows clipboard as text via PowerShell.
+/// Read the Windows clipboard as text via in-process Win32 FFI (no PowerShell spawn).
 pub(super) fn read_clipboard_text() -> Result<String, String> {
-    let out = std::process::Command::new("powershell")
-        .args([
-            "-NoProfile",
-            "-Command",
-            "[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-Clipboard -Raw",
-        ])
-        .stdin(Stdio::null())
-        .output()
+    let text = crate::win32_native::clipboard_read_text()
         .map_err(|e| format!("Could not read the clipboard: {e}"))?;
-    if !out.status.success() {
-        return Err(format!(
-            "Could not read the clipboard: {}",
-            String::from_utf8_lossy(&out.stderr).trim()
-        ));
-    }
-    let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    if text.is_empty() {
+    let trimmed = text.trim().to_string();
+    if trimmed.is_empty() {
         return Err("Clipboard is empty.".to_string());
     }
-    Ok(text)
+    Ok(trimmed)
 }
 
 /// Load `(title, text)` from a local file or http(s) URL.

@@ -230,6 +230,17 @@ pub(super) fn brightness_result(value: &Value) -> Value {
 }
 
 pub(super) fn battery_result() -> Value {
+    if let Ok((ac, flag, pct_raw)) = crate::win32_native::system_power_status() {
+        let percent = if pct_raw == 255 { Value::Null } else { json!(pct_raw) };
+        return json!({
+            "status": "ok",
+            "op": "battery",
+            "percent": percent,
+            "plugged_in": ac == 1,
+            "charging": (flag & 8) != 0,
+            "no_battery": (flag & 128) != 0,
+        });
+    }
     let v = ps_file(BATTERY_PS, &json!({}), 15.0);
     if v.get("pct").is_none() {
         return json!({"error": py_or_empty(v.get("error"))});
@@ -385,8 +396,12 @@ pub(super) fn copy_result(value: &Value, target: &str) -> Value {
     if payload.is_empty() {
         return json!({"error": "copy needs text in value or target."});
     }
-    let v = ps_file(COPY_PS, &json!({"text": payload}), 15.0);
-    let ok = truthy(v.get("ok"));
+    let ok = if crate::win32_native::clipboard_write_text(&payload).is_ok() {
+        true
+    } else {
+        let v = ps_file(COPY_PS, &json!({"text": payload}), 15.0);
+        truthy(v.get("ok"))
+    };
     if !ok {
         return json!({"error": "Could not set Windows clipboard."});
     }
@@ -462,6 +477,14 @@ pub(super) fn notify_result(value: &Value, target: &str) -> Value {
 }
 
 pub(super) fn lock_sleep_result(op: &str) -> Value {
+    let native_res = match op {
+        "lock" => crate::win32_native::lock_workstation(),
+        "sleep" => crate::win32_native::suspend_system(),
+        _ => Err("unsupported op".to_string()),
+    };
+    if native_res.is_ok() {
+        return json!({"status": "ok", "op": op});
+    }
     let v = ps_file(LOCK_SLEEP_PS, &json!({"op": op}), 15.0);
     if v.get("ok").is_none() {
         return json!({"error": format!("{} failed: {}", op, py_or_empty(v.get("error")))});
@@ -547,9 +570,14 @@ pub(super) fn network_result() -> Value {
 }
 
 pub(super) fn empty_trash_result() -> Value {
-    let v = ps_file(EMPTY_TRASH_PS, &json!({}), 20.0);
-    let Some(rc) = v.get("rc").and_then(py_int) else {
-        return json!({"error": format!("SHEmptyRecycleBinW failed ({})", py_or_empty(v.get("error")))});
+    let rc = if let Ok(native_rc) = crate::win32_native::empty_recycle_bin() {
+        native_rc as i64
+    } else {
+        let v = ps_file(EMPTY_TRASH_PS, &json!({}), 20.0);
+        let Some(ps_rc) = v.get("rc").and_then(py_int) else {
+            return json!({"error": format!("SHEmptyRecycleBinW failed ({})", py_or_empty(v.get("error")))});
+        };
+        ps_rc
     };
     if rc == 0 || rc == -2_147_418_113 || (rc as u32) == 0x8000_FFFF {
         return json!({"status": "ok", "op": "empty_trash", "already_empty": rc != 0});

@@ -91,9 +91,12 @@ mod imp {
         fn EnumWindows(lp_enum_func: EnumWindowsProc, lparam: isize) -> i32;
         fn IsWindowVisible(hwnd: isize) -> i32;
         fn OpenClipboard(hwnd_new_owner: isize) -> i32;
+        fn EmptyClipboard() -> i32;
         fn CloseClipboard() -> i32;
         fn IsClipboardFormatAvailable(format: u32) -> i32;
         fn GetClipboardData(u_format: u32) -> *mut c_void;
+        fn SetClipboardData(u_format: u32, h_mem: *mut c_void) -> *mut c_void;
+        fn LockWorkStation() -> i32;
         fn GetDC(hwnd: isize) -> isize;
         fn ReleaseDC(hwnd: isize, hdc: isize) -> i32;
     }
@@ -154,11 +157,35 @@ mod imp {
         fn GdipDisposeImage(image: *mut c_void) -> i32;
     }
 
+    #[repr(C)]
+    #[derive(Default)]
+    struct SystemPowerStatus {
+        ac_line_status: u8,
+        battery_flag: u8,
+        battery_life_percent: u8,
+        system_status_flag: u8,
+        battery_life_time: u32,
+        battery_full_life_time: u32,
+    }
+
     #[link(name = "kernel32")]
     unsafe extern "system" {
-        fn GlobalLock(h_mem: *mut c_void) -> *const c_void;
+        fn GlobalAlloc(u_flags: u32, dw_bytes: usize) -> *mut c_void;
+        fn GlobalFree(h_mem: *mut c_void) -> *mut c_void;
+        fn GlobalLock(h_mem: *mut c_void) -> *mut c_void;
         fn GlobalUnlock(h_mem: *mut c_void) -> i32;
         fn GlobalSize(h_mem: *mut c_void) -> usize;
+        fn GetSystemPowerStatus(lp_system_power_status: *mut SystemPowerStatus) -> i32;
+    }
+
+    #[link(name = "shell32")]
+    unsafe extern "system" {
+        fn SHEmptyRecycleBinW(hwnd: isize, psz_root_path: *const u16, dw_flags: u32) -> i32;
+    }
+
+    #[link(name = "powrprof")]
+    unsafe extern "system" {
+        fn SetSuspendState(b_hibernate: u8, b_force: u8, b_wakeup_events_disabled: u8) -> u8;
     }
 
     struct ClipboardGuard;
@@ -321,6 +348,78 @@ mod imp {
             let slice = std::slice::from_raw_parts(ptr, max_u16);
             Ok(decode_utf16_z(slice))
         }
+    }
+
+    pub fn clipboard_write_text(text: &str) -> Result<(), String> {
+        const GMEM_MOVEABLE: u32 = 0x0002;
+        let mut units: Vec<u16> = text.encode_utf16().collect();
+        units.push(0);
+        let byte_len = units.len() * std::mem::size_of::<u16>();
+
+        let mut opened = false;
+        for attempt in 0..4 {
+            if unsafe { OpenClipboard(0) } != 0 {
+                opened = true;
+                break;
+            }
+            if attempt < 3 {
+                thread::sleep(Duration::from_millis(20));
+            }
+        }
+        if !opened {
+            return Err("Clipboard is busy.".to_string());
+        }
+        let _clip_guard = ClipboardGuard;
+
+        unsafe {
+            if EmptyClipboard() == 0 {
+                return Err("EmptyClipboard failed.".to_string());
+            }
+            let hmem = GlobalAlloc(GMEM_MOVEABLE, byte_len);
+            if hmem.is_null() {
+                return Err("GlobalAlloc failed.".to_string());
+            }
+            let dst = GlobalLock(hmem) as *mut u16;
+            if dst.is_null() {
+                let _ = GlobalFree(hmem);
+                return Err("GlobalLock failed.".to_string());
+            }
+            std::ptr::copy_nonoverlapping(units.as_ptr(), dst, units.len());
+            GlobalUnlock(hmem);
+            if SetClipboardData(CF_UNICODETEXT, hmem).is_null() {
+                let _ = GlobalFree(hmem);
+                return Err("SetClipboardData failed.".to_string());
+            }
+        }
+        Ok(())
+    }
+
+    pub fn system_power_status() -> Result<(u8, u8, u8), String> {
+        let mut st = SystemPowerStatus::default();
+        if unsafe { GetSystemPowerStatus(&mut st) } == 0 {
+            return Err("GetSystemPowerStatus failed.".to_string());
+        }
+        Ok((st.ac_line_status, st.battery_flag, st.battery_life_percent))
+    }
+
+    pub fn lock_workstation() -> Result<(), String> {
+        if unsafe { LockWorkStation() } == 0 {
+            return Err("LockWorkStation failed.".to_string());
+        }
+        Ok(())
+    }
+
+    pub fn suspend_system() -> Result<(), String> {
+        if unsafe { SetSuspendState(0, 0, 0) } == 0 {
+            return Err("SetSuspendState failed.".to_string());
+        }
+        Ok(())
+    }
+
+    pub fn empty_recycle_bin() -> Result<i32, String> {
+        // SHERB_NOCONFIRMATION (1) | SHERB_NOPROGRESSUI (2) | SHERB_NOSOUND (4) = 7
+        let rc = unsafe { SHEmptyRecycleBinW(0, std::ptr::null(), 7) };
+        Ok(rc)
     }
 
     pub fn ensure_per_monitor_dpi() {
@@ -564,6 +663,26 @@ mod imp {
         Err("Windows API unavailable on this OS.".to_string())
     }
 
+    pub fn clipboard_write_text(_text: &str) -> Result<(), String> {
+        Err("Windows API unavailable on this OS.".to_string())
+    }
+
+    pub fn system_power_status() -> Result<(u8, u8, u8), String> {
+        Err("Windows API unavailable on this OS.".to_string())
+    }
+
+    pub fn lock_workstation() -> Result<(), String> {
+        Err("Windows API unavailable on this OS.".to_string())
+    }
+
+    pub fn suspend_system() -> Result<(), String> {
+        Err("Windows API unavailable on this OS.".to_string())
+    }
+
+    pub fn empty_recycle_bin() -> Result<i32, String> {
+        Err("Windows API unavailable on this OS.".to_string())
+    }
+
     pub fn ensure_per_monitor_dpi() {}
 
     pub fn screen_geometry() -> (String, [i64; 4], (i64, i64), [i64; 4]) {
@@ -595,6 +714,31 @@ pub fn list_windows(include_empty: bool) -> Result<Vec<WindowInfo>, String> {
 /// Reads plain Unicode text from the Windows clipboard without spawning PowerShell.
 pub fn clipboard_read_text() -> Result<String, String> {
     imp::clipboard_read_text()
+}
+
+/// Writes plain Unicode text to the Windows clipboard without spawning PowerShell.
+pub fn clipboard_write_text(text: &str) -> Result<(), String> {
+    imp::clipboard_write_text(text)
+}
+
+/// Queries `(ac_line_status, battery_flag, battery_life_percent)` via Win32 `GetSystemPowerStatus`.
+pub fn system_power_status() -> Result<(u8, u8, u8), String> {
+    imp::system_power_status()
+}
+
+/// Locks the Windows workstation via Win32 `LockWorkStation`.
+pub fn lock_workstation() -> Result<(), String> {
+    imp::lock_workstation()
+}
+
+/// Suspends (sleeps) the Windows system via `powrprof::SetSuspendState`.
+pub fn suspend_system() -> Result<(), String> {
+    imp::suspend_system()
+}
+
+/// Empties the Windows Recycle Bin silently via `shell32::SHEmptyRecycleBinW`.
+pub fn empty_recycle_bin() -> Result<i32, String> {
+    imp::empty_recycle_bin()
 }
 
 /// Enables Per-Monitor DPI v2 awareness once per process.
