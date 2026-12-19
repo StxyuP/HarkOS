@@ -35,9 +35,13 @@ html, body {
   --card-h: 340px;
 }
 
-/* ── Signature Solar Eclipse 3D Particle Orb (bottom-right anchor) ── */
+/* ── Signature Solar Eclipse 3D Particle Orb ──
+ * Centered in compact (176×176) and 360° orbit (420×420) modes;
+ * docked bottom-right in card mode (488×440) so its screen center never jumps. */
 .orb-shell {
-  position: absolute; right: 16px; bottom: 16px;
+  position: absolute;
+  left: 50%; top: 50%;
+  margin-left: -66px; margin-top: -66px;
   width: 132px; height: 132px;
   display: grid; place-items: center;
   cursor: grab; pointer-events: auto;
@@ -45,6 +49,11 @@ html, body {
   transform: scale(0.86);
   transition: opacity 0.3s var(--ease-spring), transform 0.28s var(--ease-spring);
   will-change: transform, opacity;
+}
+.stage.layout-card .orb-shell {
+  left: auto; top: auto;
+  right: 16px; bottom: 16px;
+  margin-left: 0; margin-top: 0;
 }
 .stage.orb-ready .orb-shell { opacity: 1; transform: scale(1); }
 .stage.orb-ready .orb-shell:hover { transform: scale(1.03); }
@@ -84,12 +93,35 @@ html, body {
 .pill-bar.rose { border-color: rgba(241, 106, 106, 0.58); color: #FFD1D1; }
 .pill-bar.cyan { border-color: rgba(92, 225, 230, 0.6); color: #C2F8FA; }
 
-/* ── 5-Mode Radial Arc Pills (balanced spacing + staggered spring fan-out) ── */
+/* ── 360° The Sims Nested Radial Orbit Guide & Pills ── */
+.orbit-ring {
+  position: absolute;
+  left: 50%; top: 50%;
+  width: 228px; height: 228px;
+  margin-left: -114px; margin-top: -114px;
+  border-radius: 50%;
+  border: 1px dashed rgba(242, 237, 226, 0.14);
+  box-shadow: inset 0 0 28px rgba(242, 159, 61, 0.03);
+  pointer-events: none;
+  opacity: 0;
+  transform: scale(0.76) rotate(-18deg);
+  transition: opacity 0.26s ease, transform 0.34s var(--ease-spring), border-color 0.22s ease;
+}
+.stage.arc-open .orbit-ring {
+  opacity: 1;
+  transform: scale(1) rotate(0deg);
+}
+.stage.arc-open.sub-ring .orbit-ring {
+  border-color: rgba(242, 159, 61, 0.34);
+  transform: scale(0.95) rotate(12deg);
+}
+
 .arc-menu { position: absolute; inset: 0; pointer-events: none; }
 
 .arc-btn {
-  position: absolute; right: 82px; bottom: 67px;
-  height: 30px; padding: 0 13px;
+  position: absolute;
+  left: 50%; top: 50%;
+  height: 31px; padding: 0 13px;
   border-radius: 999px;
   border: 1px solid var(--border);
   background: var(--glass);
@@ -97,71 +129,75 @@ html, body {
   font-size: 11.5px; font-weight: 500; letter-spacing: 0.01em;
   display: inline-flex; align-items: center; gap: 7px;
   white-space: nowrap;
-  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.52), inset 0 1px 0 rgba(255, 255, 255, 0.07);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.56), inset 0 1px 0 rgba(255, 255, 255, 0.08);
   cursor: pointer; pointer-events: none;
   opacity: 0;
-  transform: translate3d(0, 0, 0) scale(0.72);
+  transform: translate(-50%, -50%) translate3d(0, 0, 0) scale(0.68);
   will-change: transform, opacity;
   transition:
     transform 0.2s cubic-bezier(0.4, 0, 0.2, 1),
-    opacity 0.16s ease,
+    opacity 0.14s ease,
     border-color 0.15s ease,
     background-color 0.15s ease,
     color 0.15s ease;
 }
-.arc-btn .dot {
-  width: 6px; height: 6px; border-radius: 999px;
-  background: var(--muted); opacity: 0.72;
-  transition: background-color 0.16s ease, box-shadow 0.16s ease, opacity 0.16s ease;
-}
-.arc-btn:hover {
-  border-color: var(--border-amber);
-  background: rgba(18, 22, 36, 0.96);
-  color: var(--amber);
-}
-.arc-btn:active { filter: brightness(0.92); }
-.arc-btn.active { border-color: var(--amber); color: var(--ink); }
-.arc-btn.active .dot { background: var(--amber); opacity: 1; box-shadow: 0 0 8px var(--amber); }
-
-.stage.arc-open .arc-btn {
+.arc-btn.in {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translate(-50%, -50%) translate3d(var(--tx, 0px), var(--ty, 0px), 0) scale(1);
   transition:
-    transform 0.28s var(--ease-pop),
+    transform 0.3s var(--ease-pop),
     opacity 0.2s ease,
     border-color 0.15s ease,
     background-color 0.15s ease,
     color 0.15s ease;
+  transition-delay: var(--delay, 0ms), var(--delay, 0ms), 0ms, 0ms, 0ms;
 }
-.stage.arc-open .pos-1 { opacity: 1; pointer-events: auto; transform: translate3d(-26px, -118px, 0) scale(1); transition-delay: 0ms; }
-.stage.arc-open .pos-2 { opacity: 1; pointer-events: auto; transform: translate3d(-66px, -78px, 0) scale(1);  transition-delay: 22ms; }
-.stage.arc-open .pos-3 { opacity: 1; pointer-events: auto; transform: translate3d(-86px, -32px, 0) scale(1);  transition-delay: 44ms; }
-.stage.arc-open .pos-4 { opacity: 1; pointer-events: auto; transform: translate3d(-84px, 16px, 0) scale(1);   transition-delay: 66ms; }
-.stage.arc-open .pos-5 { opacity: 1; pointer-events: auto; transform: translate3d(-52px, 52px, 0) scale(1);   transition-delay: 88ms; }
-
-/* Secondary actions anchored cleanly above the Orb (zero overlap & never clipped) */
-.arc-btn.arc-more,
-.arc-btn.arc-extra {
-  right: 16px; bottom: 158px;
-  opacity: 0; pointer-events: none;
-  transform: translate3d(0, 26px, 0) scale(0.76);
-}
-.dot.dot-rose { background: var(--rose); opacity: 0.92; }
-
-.stage.arc-open:not(.edge-right) .arc-btn.arc-extra.rpos-1 {
-  opacity: 1; pointer-events: auto;
-  transform: translate3d(0, -38px, 0) scale(1);
-  transition-delay: 75ms;
-}
-.stage.arc-open:not(.edge-right) .arc-btn.arc-extra.rpos-2 {
-  opacity: 1; pointer-events: auto;
-  transform: translate3d(0, 0, 0) scale(1);
-  transition-delay: 100ms;
-}
-.stage.arc-open.edge-right .arc-btn.arc-more {
-  opacity: 1; pointer-events: auto;
-  transform: translate3d(0, 0, 0) scale(1);
-  transition-delay: 95ms;
+.arc-btn.in:hover {
   border-color: var(--border-amber);
+  background: rgba(18, 22, 38, 0.97);
   color: var(--amber);
+  transform: translate(-50%, -50%) translate3d(var(--tx, 0px), var(--ty, 0px), 0) scale(1.06);
+  transition-delay: 0ms;
+}
+.arc-btn.in:active {
+  transform: translate(-50%, -50%) translate3d(var(--tx, 0px), var(--ty, 0px), 0) scale(0.96);
+  transition-delay: 0ms;
+}
+.arc-btn .dot {
+  width: 6px; height: 6px; border-radius: 999px;
+  background: var(--muted); opacity: 0.78;
+  transition: background-color 0.16s ease, box-shadow 0.16s ease, opacity 0.16s ease;
+}
+.arc-btn .dot-amber { background: var(--amber); opacity: 0.92; }
+.arc-btn .dot-sky { background: var(--sky); opacity: 0.92; }
+.arc-btn .dot-cyan { background: var(--cyan); opacity: 0.92; }
+.arc-btn .dot-emerald { background: var(--emerald); opacity: 0.92; }
+.arc-btn .dot-rose { background: var(--rose); opacity: 0.94; }
+
+.arc-btn .chev {
+  font-size: 13px; line-height: 1; opacity: 0.55; margin-left: -1px;
+  transition: transform 0.15s ease, opacity 0.15s ease;
+}
+.arc-btn:hover .chev { opacity: 0.95; transform: translateX(2px); }
+
+.arc-btn.active { border-color: var(--amber); color: var(--ink); }
+.arc-btn.active .dot { background: var(--amber); opacity: 1; box-shadow: 0 0 8px var(--amber); }
+
+.arc-btn.is-back {
+  border-color: var(--border-amber);
+  background: rgba(20, 18, 16, 0.94);
+  color: var(--amber);
+  font-weight: 600;
+}
+.arc-btn.is-back:hover {
+  background: rgba(242, 159, 61, 0.16);
+  color: #FFD7A1;
+}
+
+.arc-btn.is-danger:hover {
+  border-color: rgba(241, 106, 106, 0.68);
+  color: #FFD1D1;
 }
 
 /* ── Single Compact Mode Card (obsidian glass + clean 8px/12px spacing grid) ── */

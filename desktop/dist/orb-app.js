@@ -1,9 +1,10 @@
-// HarkOS Orb Commander — App controller, IPC bridge, smooth bounds, drag/click & Live bus
+// HarkOS Orb Commander — 360° The Sims Nested Radial Orbit, Borderless Drag, Smooth Bounds & Live Bus
 (() => {
   const stage = document.getElementById('stage');
   const shell = document.getElementById('orbShell');
   const canvas = document.getElementById('orbCanvas');
   const pillBar = document.getElementById('pillBar');
+  const arcMenu = document.getElementById('arcMenu');
   const modeCard = document.getElementById('modeCard');
   const cardTitle = document.getElementById('cardTitle');
   const cardBody = document.getElementById('cardBody');
@@ -30,31 +31,37 @@
       .replace(/"/g, '&quot;');
   }
 
-  // Smooth bounds sync: expand immediately so nothing clips; delay shrink 250ms so exit transitions finish cleanly.
-  let lastExpanded = false;
+  // 3-mode smooth bounds: 'compact' (176x176) | 'orbit' (420x420, 360° centered) | 'card' (488x440)
+  // Expand immediately; delay shrink 250ms so exit transitions finish cleanly without snapping.
+  let lastMode = 'compact';
   let shrinkTimer = 0;
+  function desiredWindowMode() {
+    if (stage.classList.contains('card-open') || pillBar.classList.contains('visible')) return 'card';
+    if (stage.classList.contains('arc-open')) return 'orbit';
+    return 'compact';
+  }
+  function applyLayoutClass(mode) {
+    stage.classList.toggle('layout-card', mode === 'card');
+    stage.classList.toggle('layout-orbit', mode === 'orbit');
+  }
   function syncBounds() {
-    const expanded =
-      stage.classList.contains('arc-open') ||
-      stage.classList.contains('card-open') ||
-      pillBar.classList.contains('visible');
-    if (expanded) {
+    const next = desiredWindowMode();
+    if (next !== 'compact') {
       clearTimeout(shrinkTimer);
       shrinkTimer = 0;
-      if (!lastExpanded) {
-        lastExpanded = true;
-        callInvoke('set_orb_bounds', { expanded: true });
+      applyLayoutClass(next);
+      if (next !== lastMode) {
+        lastMode = next;
+        callInvoke('set_orb_bounds', { mode: next });
       }
-    } else if (lastExpanded && !shrinkTimer) {
+    } else if (lastMode !== 'compact' && !shrinkTimer) {
       shrinkTimer = setTimeout(() => {
         shrinkTimer = 0;
-        const stillNeeded =
-          stage.classList.contains('arc-open') ||
-          stage.classList.contains('card-open') ||
-          pillBar.classList.contains('visible');
-        if (!stillNeeded && lastExpanded) {
-          lastExpanded = false;
-          callInvoke('set_orb_bounds', { expanded: false });
+        const still = desiredWindowMode();
+        if (still === 'compact' && lastMode !== 'compact') {
+          lastMode = 'compact';
+          applyLayoutClass('compact');
+          callInvoke('set_orb_bounds', { mode: 'compact' });
         }
       }, 250);
     }
@@ -94,6 +101,8 @@
 
   const engine = window.createOrbEngine(canvas, stage, shell);
   let liveActive = false, liveBusy = false, currentCard = null;
+  let orbitPath = []; // [] = Level-1 root ring, ['dictate'] = Level-2 Dictate sub-ring, etc.
+  let orbitSwapTimer = 0;
 
   async function restartLive() {
     if (!liveActive || liveBusy) return;
@@ -105,13 +114,11 @@
       const res = await callInvoke('live_start', { params: {} });
       if (res.ok) {
         liveActive = true;
-        updateActiveBtn('live');
         const model = res.data?.model || 'gemini-4-live';
         showPill(`กำลังเชื่อมต่อ ${model}...`, 'amber', 0);
       } else {
         liveActive = false;
         engine.setMood('error');
-        updateActiveBtn(currentCard);
         showPill(`เชื่อม Live ใหม่ไม่สำเร็จ: ${res.error}`, 'error', 4800);
       }
     } finally {
@@ -130,35 +137,205 @@
     restartLive,
   });
 
-  function updateActiveBtn(mode) {
-    document.querySelectorAll('.arc-btn').forEach((btn) => {
-      const isLive = btn.dataset.mode === 'live' && liveActive;
-      btn.classList.toggle('active', btn.dataset.mode === mode || isLive);
+  // ── The Sims Nested 360° Radial Orbit Menu Tree ──
+  function getOrbitNodes(path) {
+    const key = path[path.length - 1] || 'root';
+    if (key === 'dictate') {
+      return [
+        { id: 'dictate_toggle', label: 'เริ่ม / หยุด', dot: 'amber', run: () => toggleDictate() },
+        { id: 'dictate_smart', label: 'Smart', dot: 'amber', run: () => quickDictateMode('smart') },
+        { id: 'dictate_verbatim', label: 'Verbatim', dot: 'sky', run: () => quickDictateMode('verbatim') },
+        { id: 'dictate_translate', label: 'Translate', dot: 'cyan', run: () => quickDictateMode('translate') },
+        { id: 'dictate_panel', label: 'แผง Dictate', dot: 'emerald', run: () => openCard('dictate') },
+        { id: 'back', label: '‹ กลับ', back: true, run: () => stepOrbitBack() },
+      ];
+    }
+    if (key === 'read') {
+      return [
+        { id: 'read_clip', label: '▶ คลิปบอร์ด', dot: 'amber', run: () => quickRead({ action: 'start', source: 'clipboard', speak: 'local' }, 'กำลังอ่านจากคลิปบอร์ด...') },
+        { id: 'read_next', label: 'ถัดไป →', dot: 'sky', run: () => quickRead({ action: 'next', speak: 'local' }, 'อ่านย่อหน้าถัดไป') },
+        { id: 'read_stop', label: '■ หยุดอ่าน', dot: 'rose', run: () => quickRead({ action: 'stop' }, 'หยุดอ่านแล้ว') },
+        { id: 'read_prev', label: '← ก่อนหน้า', dot: 'sky', run: () => quickRead({ action: 'previous', speak: 'local' }, 'ย้อนกลับย่อหน้าก่อนหน้า') },
+        { id: 'read_panel', label: 'แผง Read', dot: 'emerald', run: () => openCard('read') },
+        { id: 'back', label: '‹ กลับ', back: true, run: () => stepOrbitBack() },
+      ];
+    }
+    if (key === 'system') {
+      return [
+        { id: 'sys_stealth', label: 'Stealth', dot: 'sky', run: () => quickStealth() },
+        { id: 'sys_ghost', label: 'ทดสอบ Ghost', dot: 'amber', run: () => quickTestGhost() },
+        { id: 'sys_safety', label: 'ทดสอบ Safety', dot: 'emerald', run: () => quickTestSafety() },
+        { id: 'sys_quit', label: 'Quit', dot: 'rose', danger: true, run: () => callInvoke('quit_app') },
+        { id: 'back', label: '‹ กลับ', back: true, run: () => stepOrbitBack() },
+      ];
+    }
+    // Root 360° Ring (6 evenly spaced nodes around the Orb)
+    return [
+      { id: 'live', label: liveActive ? 'Live · ON' : 'Live', dot: 'amber', active: liveActive, run: () => { closeOrbit(); toggleLive(); } },
+      { id: 'dictate', label: 'Dictate', dot: 'cyan', children: true, run: () => enterSubRing('dictate') },
+      { id: 'system', label: 'System', dot: 'sky', children: true, run: () => enterSubRing('system') },
+      { id: 'feed', label: 'Feed', dot: 'emerald', run: () => openCard('feed') },
+      { id: 'read', label: 'Read Aloud', dot: 'amber', children: true, run: () => enterSubRing('read') },
+      { id: 'settings', label: 'Settings', dot: 'default', run: () => openCard('settings') },
+    ];
+  }
+
+  function renderOrbitRing() {
+    clearTimeout(orbitSwapTimer);
+    const nodes = getOrbitNodes(orbitPath);
+    const count = nodes.length;
+    const radius = count >= 6 ? 114 : 108;
+    const startDeg = -90; // 12 o'clock top
+    stage.classList.toggle('sub-ring', orbitPath.length > 0);
+
+    arcMenu.innerHTML = '';
+    nodes.forEach((item, idx) => {
+      const deg = startDeg + (360 / count) * idx;
+      const rad = (deg * Math.PI) / 180;
+      const tx = Math.cos(rad) * radius;
+      const ty = Math.sin(rad) * radius;
+
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'arc-btn';
+      if (item.active) btn.classList.add('active');
+      if (item.back) btn.classList.add('is-back');
+      if (item.danger) btn.classList.add('is-danger');
+      btn.style.setProperty('--tx', `${tx.toFixed(1)}px`);
+      btn.style.setProperty('--ty', `${ty.toFixed(1)}px`);
+      btn.style.setProperty('--delay', `${idx * 24}ms`);
+
+      const dotHtml = item.back
+        ? ''
+        : `<span class="dot ${item.dot && item.dot !== 'default' ? `dot-${item.dot}` : ''}"></span>`;
+      const chevHtml = item.children ? '<span class="chev">›</span>' : '';
+      btn.innerHTML = `${dotHtml}<span>${esc(item.label)}</span>${chevHtml}`;
+
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        item.run();
+      });
+      arcMenu.appendChild(btn);
     });
+
+    // Trigger staggered spring fan-out on next paint frame
+    requestAnimationFrame(() => {
+      arcMenu.querySelectorAll('.arc-btn').forEach((b) => b.classList.add('in'));
+    });
+  }
+
+  function enterSubRing(subKey) {
+    engine.triggerShock();
+    arcMenu.querySelectorAll('.arc-btn').forEach((b) => b.classList.remove('in'));
+    orbitPath = [...orbitPath, subKey];
+    clearTimeout(orbitSwapTimer);
+    orbitSwapTimer = setTimeout(() => renderOrbitRing(), 120);
+  }
+
+  function stepOrbitBack() {
+    if (!orbitPath.length) {
+      closeOrbit();
+      return;
+    }
+    engine.triggerShock();
+    arcMenu.querySelectorAll('.arc-btn').forEach((b) => b.classList.remove('in'));
+    orbitPath = orbitPath.slice(0, -1);
+    clearTimeout(orbitSwapTimer);
+    orbitSwapTimer = setTimeout(() => renderOrbitRing(), 120);
+  }
+
+  function openOrbit() {
+    if (currentCard) {
+      currentCard = null;
+      stage.classList.remove('card-open');
+    }
+    pillBar.classList.remove('visible');
+    orbitPath = [];
+    stage.classList.add('arc-open');
+    syncBounds();
+    renderOrbitRing();
+  }
+
+  function closeOrbit() {
+    clearTimeout(orbitSwapTimer);
+    orbitPath = [];
+    stage.classList.remove('arc-open', 'sub-ring');
+    arcMenu.querySelectorAll('.arc-btn').forEach((b) => b.classList.remove('in'));
+    syncBounds();
+  }
+
+  function toggleOrbit() {
+    if (stage.classList.contains('arc-open')) {
+      if (orbitPath.length > 0) stepOrbitBack();
+      else closeOrbit();
+    } else {
+      openOrbit();
+    }
   }
 
   function closeCard() {
     currentCard = null;
     stage.classList.remove('card-open');
-    updateActiveBtn(null);
     syncBounds();
   }
 
-  async function toggleArc(force) {
-    const next = typeof force === 'boolean' ? force : !stage.classList.contains('arc-open');
-    if (next) {
-      // Expand window first so the radial arc fans out without clipping
-      stage.classList.remove('card-open');
-      currentCard = null;
-      const sp = await callInvoke('get_orb_space');
-      const rightSpace = sp.ok ? Number(sp.data?.space_right ?? 0) : 0;
-      stage.classList.toggle('edge-right', rightSpace < 110);
-      stage.classList.add('arc-open');
-      syncBounds();
-      return;
+  async function openCard(mode) {
+    const handler = modes[mode];
+    if (!handler) return;
+    closeOrbit();
+    currentCard = mode;
+    stage.classList.add('card-open');
+    syncBounds();
+    const out = await handler();
+    syncPillOffset();
+    return out;
+  }
+
+  // Quick actions invoked directly from Level-2 Sims Sub-Rings
+  async function quickDictateMode(mode) {
+    closeOrbit();
+    const res = await callInvoke('set_dictate_prefs', { mode, targetLang: 'en', style: 'natural' });
+    if (res.ok) {
+      const tone = mode === 'translate' ? 'cyan' : (mode === 'verbatim' ? 'default' : 'amber');
+      showPill(`ตั้งค่า Dictate เป็นโหมด ${mode.toUpperCase()} แล้ว`, tone, 2600);
     }
-    stage.classList.remove('arc-open');
-    closeCard();
+  }
+  async function quickRead(args, okLabel) {
+    closeOrbit();
+    const r = await callCore('tool.call', { name: 'read_aloud', args });
+    if (r.ok && !r.data?.error) showPill(okLabel || r.data?.title || 'Read Aloud OK', 'amber', 2600);
+    else showPill(r.data?.error || r.error || 'อ่านไม่สำเร็จ', 'error', 3400);
+  }
+  async function quickStealth() {
+    closeOrbit();
+    const r = await callInvoke('set_stealth_mode', {});
+    if (r.ok) showPill(r.data ? 'Stealth เปิดแล้ว (ซ่อนจากการแชร์จอ)' : 'Stealth ปิดแล้ว', 'amber', 2400);
+  }
+  async function quickTestGhost() {
+    closeOrbit();
+    const res = await callInvoke('ghost_cursor_move', {
+      x: Math.round(window.screen.width * 0.45),
+      y: Math.round(window.screen.height * 0.45),
+      label: 'Ready',
+      mood: liveActive ? 'sky' : 'amber',
+      click: true,
+      physical: false,
+    });
+    if (!res.ok) showPill(`Ghost Cursor ผิดพลาด: ${res.error}`, 'error', 3200);
+  }
+  async function quickTestSafety() {
+    closeOrbit();
+    showPill('กำลังทดสอบ Decisions API...', 'sky', 2000);
+    const res = await callInvoke('test_safety_reviewer', { command: 'git status' });
+    const d = res.ok ? res.data : null;
+    if (d?.ok) {
+      const score = typeof d.p_readonly === 'number'
+        ? `P(safe)=${(d.p_readonly * 100).toFixed(0)}%`
+        : (d.safe ? 'SAFE' : 'BLOCK');
+      showPill(`${d.model} OK · ${score} · ${d.latency_ms}ms`, 'amber', 3800);
+    } else {
+      showPill(`Safety Gate ผิดพลาด: ${d?.error || res.error || 'unknown'}`, 'error', 4200);
+    }
   }
 
   async function toggleLive() {
@@ -172,7 +349,6 @@
         const res = await callInvoke('live_start', { params: {} });
         if (res.ok) {
           liveActive = true;
-          updateActiveBtn('live');
           const model = res.data?.model || 'gemini-4-live';
           showPill(`กำลังเชื่อมต่อ ${model}... รอสัญญาณพร้อมฟัง`, 'amber', 0);
         } else {
@@ -184,41 +360,12 @@
         showPill('กำลังวางสาย...', 'default', 0);
         const res = await callInvoke('live_stop');
         liveActive = false;
-        updateActiveBtn(currentCard);
         engine.setMood('idle');
         showPill(res.ok ? 'วางสายแล้ว' : `หยุด Live ผิดพลาด: ${res.error}`, res.ok ? 'default' : 'error', 2200);
       }
     } finally {
       liveBusy = false;
     }
-  }
-
-  async function openMode(mode) {
-    if (mode === 'live') {
-      toggleArc(false);
-      return toggleLive();
-    }
-    if (mode === 'stealth') {
-      toggleArc(false);
-      const r = await callInvoke('set_stealth_mode', {});
-      if (r.ok) showPill(r.data ? 'Stealth เปิดแล้ว (ซ่อนจากการแชร์จอ)' : 'Stealth ปิดแล้ว', 'amber', 2200);
-      return;
-    }
-    if (mode === 'quit') {
-      toggleArc(false);
-      await callInvoke('quit_app');
-      return;
-    }
-    const handler = modes[mode];
-    if (!handler) return;
-    currentCard = mode;
-    stage.classList.add('card-open');
-    stage.classList.remove('arc-open');
-    updateActiveBtn(mode);
-    syncBounds();
-    const out = await handler();
-    syncPillOffset();
-    return out;
   }
 
   // Borderless Win32 SetWindowPos drag (>4px -> move_orb_by, ZERO rectangular DWM drag box!) vs click -> toggleLive
@@ -250,7 +397,7 @@
       if (Math.hypot(sx - downScreenX, sy - downScreenY) <= 4) return;
       didDrag = true;
       shell.classList.add('dragging');
-      if (stage.classList.contains('arc-open')) toggleArc(false);
+      if (stage.classList.contains('arc-open')) closeOrbit();
     }
     const dpr = window.devicePixelRatio || 1;
     const dx = Math.round((sx - lastScreenX) * dpr);
@@ -274,30 +421,28 @@
     shell.classList.remove('dragging');
     if (e.button !== 0 || didDrag) return;
     if (currentCard) { closeCard(); return; }
-    if (stage.classList.contains('arc-open')) { toggleArc(false); return; }
+    if (stage.classList.contains('arc-open')) { closeOrbit(); return; }
     toggleLive();
   }
   shell.addEventListener('pointerup', finishPointer);
   shell.addEventListener('pointercancel', finishPointer);
 
-  shell.addEventListener('contextmenu', (e) => { e.preventDefault(); toggleArc(); });
+  shell.addEventListener('contextmenu', (e) => { e.preventDefault(); toggleOrbit(); });
   cardClose.addEventListener('click', closeCard);
 
-  document.querySelectorAll('.arc-btn').forEach((btn) => {
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      openMode(btn.dataset.mode);
-    });
-  });
-
   window.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') { closeCard(); toggleArc(false); }
+    if (e.key === 'Escape') {
+      if (currentCard) closeCard();
+      else if (orbitPath.length > 0) stepOrbitBack();
+      else closeOrbit();
+    }
   });
 
   let dictateBusy = false;
   async function toggleDictate() {
     if (dictateBusy) return;
     dictateBusy = true;
+    closeOrbit();
     engine.triggerShock();
     try {
       const st = await callInvoke('dictate_status');
@@ -350,7 +495,6 @@
     if (d.status) engine.setMood(d.status);
     if (d.kind === 'live_stopped' || d.kind === 'disconnected') {
       liveActive = false;
-      updateActiveBtn(currentCard);
     }
     const line = d.detail || d.step || '';
     if (line) {
@@ -366,7 +510,7 @@
     }
   });
 
-  // Capture any uncaught JS error to %LOCALAPPDATA%\HarkOS\runtime.log
+  // Capture any uncaught JS error to runtime log
   window.addEventListener('error', (e) => {
     callInvoke('report_client_diag', { event: 'js_error', detail: `${e.message} @ ${e.filename}:${e.lineno}` });
   });
@@ -404,9 +548,8 @@
     if (st.ok && st.data?.active) {
       liveActive = true;
       engine.setMood('listening');
-      updateActiveBtn('live');
     } else {
-      showPill('HarkOS พร้อมใช้งาน · คลิกซ้าย Live · คลิกขวา เมนู', 'amber', 3200);
+      showPill('HarkOS พร้อมใช้งาน · คลิกซ้าย Live · คลิกขวา วงโคจรเมนู', 'amber', 3200);
     }
   })();
 })();

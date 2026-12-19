@@ -1,15 +1,30 @@
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use tauri::{LogicalPosition, LogicalSize, Manager};
 
 use crate::core_bridge::emit_core_event;
 
 static STEALTH_MODE: AtomicBool = AtomicBool::new(false);
-static ORB_EXPANDED: AtomicBool = AtomicBool::new(false);
+// 0 = compact (176x176, orb center 88,88), 1 = orbit (420x420, orb center 210,210), 2 = card (488x440, orb center 406,358)
+static ORB_MODE: AtomicU8 = AtomicU8::new(0);
+
+const MODE_COMPACT: u8 = 0;
+const MODE_ORBIT: u8 = 1;
+const MODE_CARD: u8 = 2;
 
 const ORB_COMPACT_W: f64 = 176.0;
 const ORB_COMPACT_H: f64 = 176.0;
-const ORB_EXPANDED_W: f64 = 488.0;
-const ORB_EXPANDED_H: f64 = 440.0;
+const ORB_ORBIT_W: f64 = 420.0;
+const ORB_ORBIT_H: f64 = 420.0;
+const ORB_CARD_W: f64 = 488.0;
+const ORB_CARD_H: f64 = 440.0;
+
+fn mode_geometry(mode: u8) -> (f64, f64, f64, f64) {
+    match mode {
+        MODE_ORBIT => (ORB_ORBIT_W, ORB_ORBIT_H, ORB_ORBIT_W / 2.0, ORB_ORBIT_H / 2.0),
+        MODE_CARD => (ORB_CARD_W, ORB_CARD_H, ORB_CARD_W - 16.0 - 66.0, ORB_CARD_H - 16.0 - 66.0),
+        _ => (ORB_COMPACT_W, ORB_COMPACT_H, ORB_COMPACT_W / 2.0, ORB_COMPACT_H / 2.0),
+    }
+}
 
 pub fn is_stealth() -> bool {
     STEALTH_MODE.load(Ordering::SeqCst)
@@ -77,7 +92,7 @@ fn clear_dwm_frame(_win: &tauri::WebviewWindow) {}
 /// Positions and configures the Orb window while still hidden so WebView2 never flashes a white box on startup.
 pub fn prepare_orb_bottom_right(app: &tauri::AppHandle) {
     if let Some(win) = app.get_webview_window("orb") {
-        ORB_EXPANDED.store(false, Ordering::SeqCst);
+        ORB_MODE.store(MODE_COMPACT, Ordering::SeqCst);
         let _ = win.set_shadow(false);
         clear_dwm_frame(&win);
         let _ = win.set_size(LogicalSize::new(ORB_COMPACT_W, ORB_COMPACT_H));
@@ -128,12 +143,28 @@ pub fn apply_stealth(app: &tauri::AppHandle, enabled: bool) -> bool {
     enabled
 }
 
-/// Resizes the Orb window between compact (176x176) and expanded (460x388) while keeping bottom-right pinned.
+/// Resizes the Orb window between compact (176x176), 360° orbit (420x420), and card (488x440)
+/// while keeping the Orb's screen center anchored in place.
 #[tauri::command]
-pub fn set_orb_bounds(app: tauri::AppHandle, expanded: bool) -> Result<bool, String> {
-    let prev = ORB_EXPANDED.swap(expanded, Ordering::SeqCst);
-    if prev == expanded {
-        return Ok(expanded);
+pub fn set_orb_bounds(
+    app: tauri::AppHandle,
+    expanded: Option<bool>,
+    mode: Option<String>,
+) -> Result<String, String> {
+    let next_mode = match mode.as_deref() {
+        Some("orbit") => MODE_ORBIT,
+        Some("card") => MODE_CARD,
+        Some("compact") => MODE_COMPACT,
+        _ => if expanded.unwrap_or(false) { MODE_CARD } else { MODE_COMPACT },
+    };
+    let mode_name = match next_mode {
+        MODE_ORBIT => "orbit",
+        MODE_CARD => "card",
+        _ => "compact",
+    };
+    let prev_mode = ORB_MODE.swap(next_mode, Ordering::SeqCst);
+    if prev_mode == next_mode {
+        return Ok(mode_name.to_string());
     }
     let win = app
         .get_webview_window("orb")
@@ -143,18 +174,10 @@ pub fn set_orb_bounds(app: tauri::AppHandle, expanded: bool) -> Result<bool, Str
         .outer_position()
         .map(|p| (p.x as f64 / scale, p.y as f64 / scale))
         .unwrap_or((0.0, 0.0));
-    let (old_w, old_h) = if prev {
-        (ORB_EXPANDED_W, ORB_EXPANDED_H)
-    } else {
-        (ORB_COMPACT_W, ORB_COMPACT_H)
-    };
-    let (new_w, new_h) = if expanded {
-        (ORB_EXPANDED_W, ORB_EXPANDED_H)
-    } else {
-        (ORB_COMPACT_W, ORB_COMPACT_H)
-    };
-    let mut new_x = (old_pos.0 + old_w - new_w).max(8.0);
-    let mut new_y = (old_pos.1 + old_h - new_h).max(8.0);
+    let (old_w, old_h, old_cx, old_cy) = mode_geometry(prev_mode);
+    let (new_w, new_h, new_cx, new_cy) = mode_geometry(next_mode);
+    let mut new_x = old_pos.0 + old_cx - new_cx;
+    let mut new_y = old_pos.1 + old_cy - new_cy;
 
     if let Ok(Some(mon)) = win.current_monitor().or_else(|_| win.primary_monitor()) {
         let m_pos = mon.position();
@@ -167,14 +190,15 @@ pub fn set_orb_bounds(app: tauri::AppHandle, expanded: bool) -> Result<bool, Str
         new_y = new_y.clamp(min_y, max_y.max(min_y));
     }
 
-    if expanded {
+    let growing = (new_w * new_h) >= (old_w * old_h);
+    if growing {
         let _ = win.set_position(LogicalPosition::new(new_x, new_y));
         let _ = win.set_size(LogicalSize::new(new_w, new_h));
     } else {
         let _ = win.set_size(LogicalSize::new(new_w, new_h));
         let _ = win.set_position(LogicalPosition::new(new_x, new_y));
     }
-    Ok(expanded)
+    Ok(mode_name.to_string())
 }
 
 #[tauri::command]
