@@ -31,6 +31,7 @@ pub(crate) mod input;
 mod launcher;
 mod ps_scripts;
 mod system;
+mod system_capture;
 mod vision;
 mod window;
 #[cfg(test)]
@@ -40,6 +41,7 @@ use input::*;
 use launcher::*;
 use ps_scripts::*;
 use system::*;
+use system_capture::*;
 use vision::*;
 use window::*;
 

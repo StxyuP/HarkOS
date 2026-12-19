@@ -35,12 +35,14 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 mod cdp;
 mod interact;
+mod interact_input;
 mod page;
 #[cfg(test)]
 mod tests;
 
 use cdp::*;
 use interact::*;
+use interact_input::*;
 use page::*;
 
 pub struct Browser;

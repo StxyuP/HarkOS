@@ -1,0 +1,254 @@
+use super::*;
+use crate::audio::base64_from_bytes;
+use std::io::Cursor;
+
+struct MockSpeaker {
+    chunks: Mutex<Vec<Vec<u8>>>,
+    clears: Mutex<usize>,
+}
+
+impl MockSpeaker {
+    fn new() -> Self {
+        Self {
+            chunks: Mutex::new(Vec::new()),
+            clears: Mutex::new(0),
+        }
+    }
+}
+
+impl SpeakerSink for MockSpeaker {
+    fn push_audio(&self, pcm16_le: Vec<u8>) {
+        self.chunks.lock().unwrap().push(pcm16_le);
+    }
+    fn clear_barge_in(&self) {
+        *self.clears.lock().unwrap() += 1;
+    }
+}
+
+struct DuplexMem {
+    rx: Cursor<Vec<u8>>,
+    tx: Vec<u8>,
+}
+
+impl Read for DuplexMem {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        self.rx.read(buf)
+    }
+}
+
+impl Write for DuplexMem {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.tx.extend_from_slice(buf);
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+fn server_text_frame(text: &str) -> Vec<u8> {
+    let payload = text.as_bytes();
+    let mut f = vec![0x81];
+    if payload.len() < 126 {
+        f.push(payload.len() as u8);
+    } else {
+        f.push(126);
+        f.extend_from_slice(&(payload.len() as u16).to_be_bytes());
+    }
+    f.extend_from_slice(payload);
+    f
+}
+
+#[test]
+fn session_processor_handles_barge_in_blocking_tool_and_cancellation() {
+    let speaker = Arc::new(MockSpeaker::new());
+    let (out_tx, out_rx) = mpsc::channel();
+    let (ev_tx, ev_rx) = mpsc::channel();
+    let proc = LiveEventProcessor::new(Arc::clone(&speaker), out_tx, Some(ev_tx), true);
+
+    // 1. Audio arrives -> speaker plays; Interrupted -> speaker clears immediately.
+    proc.handle_event(ServerEvent::AudioChunk {
+        pcm16_le: vec![10, 20, 30, 40],
+        mime_type: "audio/pcm;rate=24000".to_string(),
+    });
+    assert_eq!(speaker.chunks.lock().unwrap().len(), 1);
+    proc.handle_event(ServerEvent::Interrupted);
+    assert_eq!(*speaker.clears.lock().unwrap(), 1);
+
+    // 2. Fast blocking tool (`screen` action=time) executes inline and sends toolResponse.
+    proc.handle_event(ServerEvent::ToolCall(vec![IncomingToolCall {
+        id: "call-time-1".to_string(),
+        name: "screen".to_string(),
+        args: json!({"action": "time"}),
+    }]));
+    let sent = out_rx.try_recv().expect("toolResponse frame");
+    let parsed: Value = serde_json::from_str(&sent).expect("valid json");
+    assert_eq!(parsed["toolResponse"]["functionResponses"][0]["id"], "call-time-1");
+    assert_eq!(
+        parsed["toolResponse"]["functionResponses"][0]["response"]["status"],
+        "ok"
+    );
+
+    // 3. Cancelled tool id is dropped before execution.
+    proc.handle_event(ServerEvent::ToolCallCancellation(vec![
+        "call-cancelled".to_string(),
+    ]));
+    proc.handle_event(ServerEvent::ToolCall(vec![IncomingToolCall {
+        id: "call-cancelled".to_string(),
+        name: "screen".to_string(),
+        args: json!({"action": "time"}),
+    }]));
+    assert!(out_rx.try_recv().is_err(), "cancelled call must not emit toolResponse");
+
+    // 4. Resumption handle + GoAway triggers reconnect signal (`true`).
+    proc.handle_event(ServerEvent::SessionResumptionUpdate {
+        handle: "resume-xyz".to_string(),
+        resumable: true,
+    });
+    assert_eq!(proc.latest_resume_handle().as_deref(), Some("resume-xyz"));
+    assert!(proc.handle_event(ServerEvent::GoAway {
+        time_left: Some("10s".to_string()),
+    }));
+
+    let events: Vec<LiveEvent> = ev_rx.try_iter().collect();
+    assert!(events.contains(&LiveEvent::Interrupted));
+    assert!(events.contains(&LiveEvent::ResumptionHandle("resume-xyz".to_string())));
+}
+
+#[test]
+fn drive_transport_sends_setup_plays_audio_and_requests_reconnect_on_go_away() {
+    let audio_b64 = base64_from_bytes(&[1, 0, 2, 0]);
+    let mut wire = Vec::new();
+    wire.extend(server_text_frame(&json!({"setupComplete": {}}).to_string()));
+    wire.extend(server_text_frame(
+        &json!({
+            "serverContent": {
+                "modelTurn": {
+                    "parts": [{"inlineData": {"mimeType": "audio/pcm;rate=24000", "data": audio_b64}}]
+                }
+            }
+        })
+        .to_string(),
+    ));
+    wire.extend(server_text_frame(
+        &json!({"goAway": {"timeLeft": "5s"}}).to_string(),
+    ));
+
+    let mut ws = WsTransport::new(DuplexMem {
+        rx: Cursor::new(wire),
+        tx: Vec::new(),
+    });
+    let speaker = Arc::new(MockSpeaker::new());
+    let (out_tx, out_rx) = mpsc::channel();
+    let proc = LiveEventProcessor::new(Arc::clone(&speaker), out_tx, None, true);
+    let stop = AtomicBool::new(false);
+
+    let reconnect =
+        drive_transport(&mut ws, &LiveConfig::default(), &proc, &out_rx, &stop).expect("drive");
+    assert!(reconnect, "GoAway must request graceful reconnect");
+    assert_eq!(speaker.chunks.lock().unwrap().as_slice(), &[vec![1, 0, 2, 0]]);
+}
+
+fn server_binary_frame(payload: &[u8]) -> Vec<u8> {
+    let mut frame = vec![0x82];
+    if payload.len() < 126 {
+        frame.push(payload.len() as u8);
+    } else {
+        frame.push(126);
+        frame.extend_from_slice(&(payload.len() as u16).to_be_bytes());
+    }
+    frame.extend_from_slice(payload);
+    frame
+}
+
+#[test]
+fn drive_transport_decodes_binary_json_setup_and_audio_frames() {
+    let audio_b64 = base64_from_bytes(&[9, 0, 8, 0]);
+    let mut wire = Vec::new();
+    wire.extend(server_binary_frame(json!({"setupComplete": {}}).to_string().as_bytes()));
+    wire.extend(server_binary_frame(
+        json!({
+            "serverContent": {
+                "outputTranscription": { "text": "สวัสดีครับ" },
+                "modelTurn": {
+                    "parts": [{"inlineData": {"mimeType": "audio/pcm;rate=24000", "data": audio_b64}}]
+                }
+            }
+        })
+        .to_string()
+        .as_bytes(),
+    ));
+    wire.extend(server_binary_frame(
+        json!({"goAway": {"timeLeft": "3s"}}).to_string().as_bytes(),
+    ));
+
+    let mut ws = WsTransport::new(DuplexMem {
+        rx: Cursor::new(wire),
+        tx: Vec::new(),
+    });
+    let speaker = Arc::new(MockSpeaker::new());
+    let (out_tx, out_rx) = mpsc::channel();
+    let (ev_tx, ev_rx) = mpsc::channel();
+    let proc = LiveEventProcessor::new(Arc::clone(&speaker), out_tx, Some(ev_tx), true);
+    let stop = AtomicBool::new(false);
+
+    let reconnect =
+        drive_transport(&mut ws, &LiveConfig::default(), &proc, &out_rx, &stop).expect("drive");
+    assert!(reconnect, "Binary GoAway frame must request reconnect");
+    assert_eq!(speaker.chunks.lock().unwrap().as_slice(), &[vec![9, 0, 8, 0]]);
+    let events: Vec<LiveEvent> = ev_rx.try_iter().collect();
+    assert!(events.contains(&LiveEvent::Connected { resumed: false }));
+    assert!(events.contains(&LiveEvent::OutputTranscript("สวัสดีครับ".to_string())));
+}
+
+#[test]
+fn session_processor_dedups_repeated_call_and_aborts_dependent_batch_on_stateful_error() {
+    let speaker = Arc::new(MockSpeaker::new());
+    let (out_tx, out_rx) = mpsc::channel();
+    let proc = LiveEventProcessor::new(Arc::clone(&speaker), out_tx, None, false);
+
+    // 1. Exact duplicate call in the same turn is short-circuited by LoopGuard.
+    proc.handle_event(ServerEvent::ToolCall(vec![IncomingToolCall {
+        id: "dup-1".to_string(),
+        name: "screen".to_string(),
+        args: json!({"action": "time"}),
+    }]));
+    let first: Value = serde_json::from_str(&out_rx.try_recv().unwrap()).unwrap();
+    assert_eq!(first["toolResponse"]["functionResponses"][0]["response"]["status"], "ok");
+
+    proc.handle_event(ServerEvent::ToolCall(vec![IncomingToolCall {
+        id: "dup-2".to_string(),
+        name: "screen".to_string(),
+        args: json!({"action": "time"}),
+    }]));
+    let second: Value = serde_json::from_str(&out_rx.try_recv().unwrap()).unwrap();
+    assert_eq!(
+        second["toolResponse"]["functionResponses"][0]["response"]["duplicate_call"],
+        true
+    );
+    assert_eq!(
+        second["toolResponse"]["functionResponses"][0]["response"]["stop_loop"],
+        true
+    );
+
+    // 2. TurnComplete resets LoopGuard; a failing stateful batch aborts step 2 cleanly.
+    proc.handle_event(ServerEvent::TurnComplete);
+    proc.handle_event(ServerEvent::ToolCall(vec![
+        IncomingToolCall {
+            id: "batch-1".to_string(),
+            name: "act".to_string(),
+            args: json!({"action": "type"}), // invalid_arg: missing text
+        },
+        IncomingToolCall {
+            id: "batch-2".to_string(),
+            name: "act".to_string(),
+            args: json!({"action": "hotkey", "keys": "ctrl+s"}),
+        },
+    ]));
+    let r1: Value = serde_json::from_str(&out_rx.try_recv().unwrap()).unwrap();
+    let r2: Value = serde_json::from_str(&out_rx.try_recv().unwrap()).unwrap();
+    assert_eq!(r1["toolResponse"]["functionResponses"][0]["id"], "batch-1");
+    assert!(r1["toolResponse"]["functionResponses"][0]["response"]["recovery_hint"].is_string());
+    assert_eq!(r2["toolResponse"]["functionResponses"][0]["id"], "batch-2");
+    assert_eq!(r2["toolResponse"]["functionResponses"][0]["response"]["skipped"], true);
+}

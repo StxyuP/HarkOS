@@ -1,0 +1,314 @@
+use super::*;
+
+/// Handle to a running background native Gemini Live session.
+pub struct LiveSessionHandle {
+    stop: Arc<AtomicBool>,
+    model: String,
+    voice: String,
+    resume_handle: Arc<Mutex<Option<String>>>,
+    worker: Option<thread::JoinHandle<()>>,
+}
+
+impl LiveSessionHandle {
+    pub fn is_running(&self) -> bool {
+        !self.stop.load(Ordering::Relaxed)
+    }
+
+    pub fn model(&self) -> &str {
+        &self.model
+    }
+
+    pub fn voice(&self) -> &str {
+        &self.voice
+    }
+
+    pub fn has_resume_handle(&self) -> bool {
+        self.resume_handle
+            .lock()
+            .map(|g| g.is_some())
+            .unwrap_or(false)
+    }
+
+    pub fn stop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(h) = self.worker.take() {
+            let _ = h.join();
+        }
+    }
+}
+
+impl Drop for LiveSessionHandle {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+/// Starts a full native Gemini Live voice session with a single API key.
+pub fn start_live_session(
+    api_key: String,
+    cfg: LiveConfig,
+    event_tx: Option<mpsc::Sender<LiveEvent>>,
+) -> Result<LiveSessionHandle, String> {
+    let keys = if api_key.trim().is_empty() {
+        Vec::new()
+    } else {
+        vec![api_key]
+    };
+    start_live_session_with_keys(keys, cfg, event_tx)
+}
+
+/// Starts a full native Gemini Live voice session with automatic key-pool rotation on connect/upgrade failure.
+pub fn start_live_session_with_keys(
+    api_keys: Vec<String>,
+    mut cfg: LiveConfig,
+    event_tx: Option<mpsc::Sender<LiveEvent>>,
+) -> Result<LiveSessionHandle, String> {
+    let api_keys: Vec<String> = api_keys
+        .into_iter()
+        .map(|k| k.trim().to_string())
+        .filter(|k| !k.is_empty())
+        .collect();
+    if api_keys.is_empty() {
+        return Err("GEMINI_API_KEY is required to start a live session.".to_string());
+    }
+    let speaker = Arc::new(AudioOutputStream::open(GEMINI_OUTPUT_RATE)?);
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop_c = Arc::clone(&stop);
+    let model = cfg.model.clone();
+    let voice = cfg.voice.clone();
+
+    if cfg.active_window.is_none() {
+        if let Ok(win) = win32_native::active_window() {
+            if !win.title.is_empty() && !win.title.to_lowercase().contains("harkos") {
+                cfg.active_window = Some(win.title);
+            }
+        }
+    }
+
+    // Inject compact Call Continuity from the last 3 calls into system_instruction.
+    let continuity_ctx = crate::live::continuity::build_default_call_context(3, "native-live");
+    if !continuity_ctx.is_empty() {
+        if cfg.system_instruction.trim().is_empty() {
+            cfg.system_instruction = continuity_ctx;
+        } else {
+            cfg.system_instruction = format!("{}\n\n{}", cfg.system_instruction.trim(), continuity_ctx);
+        }
+    }
+
+    let (out_tx, out_rx) = mpsc::channel::<String>();
+    let (mic_tx, mic_rx) = mpsc::channel::<Vec<u8>>();
+    let _mic = AudioInputStream::start(GEMINI_INPUT_RATE, DEFAULT_CHUNK_MS, mic_tx)?;
+
+    let processor = LiveEventProcessor::new(
+        Arc::clone(&speaker),
+        out_tx.clone(),
+        event_tx.clone(),
+        cfg.enable_non_blocking,
+    );
+    let resume_slot = Arc::clone(&processor.resume_handle);
+    let collector_mic = processor.collector();
+    let collector_ws = processor.collector();
+    if let Some(ref w) = cfg.active_window {
+        collector_mic.note_window(w);
+    }
+
+    // Forward mic chunks + periodic ambient active-window changes into `out_tx`.
+    let stop_mic = Arc::clone(&stop);
+    let out_tx_mic = out_tx.clone();
+    let initial_win = cfg.active_window.clone().unwrap_or_default();
+    let _ = thread::Builder::new()
+        .name("hark-live-mic-pump".to_string())
+        .spawn(move || {
+            let _keep_mic_alive = _mic;
+            let mut last_win = initial_win;
+            let mut last_win_check = Instant::now();
+            while !stop_mic.load(Ordering::Relaxed) {
+                match mic_rx.recv_timeout(Duration::from_millis(50)) {
+                    Ok(pcm) => {
+                        let msg = build_audio_chunk_message(&pcm, GEMINI_INPUT_RATE);
+                        if out_tx_mic.send(msg.to_string()).is_err() {
+                            break;
+                        }
+                    }
+                    Err(mpsc::RecvTimeoutError::Timeout) => {}
+                    Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                }
+                if last_win_check.elapsed() >= Duration::from_millis(1500) {
+                    last_win_check = Instant::now();
+                    if let Ok(win) = win32_native::active_window() {
+                        if !win.title.is_empty()
+                            && !win.title.to_lowercase().contains("harkos")
+                            && win.title != last_win
+                        {
+                            last_win = win.title.clone();
+                            collector_mic.note_window(&last_win);
+                            let ctx = build_ambient_context_message(&last_win);
+                            let _ = out_tx_mic.send(ctx.to_string());
+                        }
+                    }
+                }
+            }
+        });
+
+    let worker = thread::Builder::new()
+        .name("hark-live-ws".to_string())
+        .spawn(move || {
+            let mut key_idx: usize = 0;
+            let mut consecutive_failures: usize = 0;
+            while !stop_c.load(Ordering::Relaxed) {
+                if let Some(h) = processor.latest_resume_handle() {
+                    cfg.resume_handle = Some(h);
+                }
+                let path = live_ws_path(&api_keys[key_idx]);
+                let mut ws = match connect_tls(
+                    GEMINI_LIVE_HOST,
+                    GEMINI_LIVE_PORT,
+                    &path,
+                    &[],
+                    Duration::from_secs(15),
+                ) {
+                    Ok(c) => {
+                        consecutive_failures = 0;
+                        c
+                    }
+                    Err(err) => {
+                        consecutive_failures += 1;
+                        if consecutive_failures < api_keys.len() && !stop_c.load(Ordering::Relaxed) {
+                            key_idx = (key_idx + 1) % api_keys.len();
+                            continue;
+                        }
+                        if let Some(tx) = &event_tx {
+                            let _ = tx.send(LiveEvent::Disconnected { reason: err });
+                        }
+                        break;
+                    }
+                };
+                match drive_transport(&mut ws, &cfg, &processor, &out_rx, &stop_c) {
+                    Ok(true) => continue, // GoAway -> auto-reconnect with resume_handle
+                    Ok(false) => {
+                        if !stop_c.load(Ordering::Relaxed) {
+                            if let Some(tx) = &event_tx {
+                                let _ = tx.send(LiveEvent::Disconnected {
+                                    reason: "เซิร์ฟเวอร์ Gemini Live ปิดการเชื่อมต่อ".to_string(),
+                                });
+                            }
+                        }
+                        break;
+                    }
+                    Err(err) => {
+                        consecutive_failures += 1;
+                        if consecutive_failures < api_keys.len() && !stop_c.load(Ordering::Relaxed) {
+                            key_idx = (key_idx + 1) % api_keys.len();
+                            continue;
+                        }
+                        if let Some(tx) = &event_tx {
+                            let _ = tx.send(LiveEvent::Disconnected { reason: err });
+                        }
+                        break;
+                    }
+                }
+            }
+            let _ = collector_ws.finish_and_record();
+            stop_c.store(true, Ordering::Relaxed);
+        })
+        .map_err(|e| format!("spawn live-ws thread: {e}"))?;
+
+    Ok(LiveSessionHandle {
+        stop,
+        model,
+        voice,
+        resume_handle: resume_slot,
+        worker: Some(worker),
+    })
+}
+
+/// Process-wide manager holding at most one active native Gemini Live voice session.
+pub struct LiveSessionManager {
+    active: Mutex<Option<LiveSessionHandle>>,
+}
+
+impl LiveSessionManager {
+    fn new() -> Self {
+        Self {
+            active: Mutex::new(None),
+        }
+    }
+
+    pub fn status(&self) -> Value {
+        let guard = self.active.lock().ok();
+        let active_ref = guard.as_ref().and_then(|g| g.as_ref());
+        match active_ref {
+            Some(h) if h.is_running() => json!({
+                "active": true,
+                "model": h.model(),
+                "voice": h.voice(),
+                "resume_handle_present": h.has_resume_handle(),
+                "input_rate": GEMINI_INPUT_RATE,
+                "output_rate": GEMINI_OUTPUT_RATE,
+            }),
+            _ => json!({
+                "active": false,
+                "input_rate": GEMINI_INPUT_RATE,
+                "output_rate": GEMINI_OUTPUT_RATE,
+            }),
+        }
+    }
+
+    pub fn start(&self, api_key: String, cfg: LiveConfig) -> Result<Value, String> {
+        self.start_with_events(api_key, cfg, None)
+    }
+
+    pub fn start_with_events(
+        &self,
+        api_key: String,
+        cfg: LiveConfig,
+        event_tx: Option<mpsc::Sender<LiveEvent>>,
+    ) -> Result<Value, String> {
+        let keys = if api_key.trim().is_empty() {
+            Vec::new()
+        } else {
+            vec![api_key]
+        };
+        self.start_with_keys_and_events(keys, cfg, event_tx)
+    }
+
+    pub fn start_with_keys_and_events(
+        &self,
+        api_keys: Vec<String>,
+        cfg: LiveConfig,
+        event_tx: Option<mpsc::Sender<LiveEvent>>,
+    ) -> Result<Value, String> {
+        let mut guard = self
+            .active
+            .lock()
+            .map_err(|_| "live session manager lock poisoned".to_string())?;
+        if let Some(mut old) = guard.take() {
+            old.stop();
+        }
+        let handle = start_live_session_with_keys(api_keys, cfg, event_tx)?;
+        let out = json!({
+            "started": true,
+            "model": handle.model(),
+            "voice": handle.voice(),
+        });
+        *guard = Some(handle);
+        Ok(out)
+    }
+
+    pub fn stop(&self) -> Value {
+        if let Ok(mut guard) = self.active.lock() {
+            if let Some(mut h) = guard.take() {
+                h.stop();
+                return json!({"stopped": true});
+            }
+        }
+        json!({"stopped": false})
+    }
+}
+
+/// Returns the process-wide `LiveSessionManager` used by `pipe.rs` and Tauri in-process calls.
+pub fn global_manager() -> &'static LiveSessionManager {
+    static MGR: OnceLock<LiveSessionManager> = OnceLock::new();
+    MGR.get_or_init(LiveSessionManager::new)
+}
+
