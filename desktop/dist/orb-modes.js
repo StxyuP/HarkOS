@@ -109,27 +109,30 @@ window.createOrbModes = function createOrbModes({ callInvoke, callCore, showPill
       : '';
 
     cardBody.innerHTML = `
-      <div class="seg-group" id="dictModeRow">
-        <button type="button" class="seg-btn ${selectedMode === 'smart' ? 'active' : ''}" data-dict-mode="smart">Smart</button>
-        <button type="button" class="seg-btn ${selectedMode === 'verbatim' ? 'active silver' : ''}" data-dict-mode="verbatim">Verbatim</button>
-        <button type="button" class="seg-btn ${selectedMode === 'translate' ? 'active cyan' : ''}" data-dict-mode="translate">Translate</button>
-      </div>
-      ${styleRowHtml}${langRowHtml}
-      <div class="muted-note">${esc(modeHint[selectedMode] || modeHint.smart)}</div>
-      <div class="btn-row">
+      <div class="card-section">
+        <div class="seg-group" id="dictModeRow">
+          <button type="button" class="seg-btn ${selectedMode === 'smart' ? 'active' : ''}" data-dict-mode="smart">Smart</button>
+          <button type="button" class="seg-btn ${selectedMode === 'verbatim' ? 'active silver' : ''}" data-dict-mode="verbatim">Verbatim</button>
+          <button type="button" class="seg-btn ${selectedMode === 'translate' ? 'active cyan' : ''}" data-dict-mode="translate">Translate</button>
+        </div>
+        ${styleRowHtml}${langRowHtml}
+        <div class="muted-note">${esc(modeHint[selectedMode] || modeHint.smart)}</div>
         <button type="button" class="btn-primary" id="btnToggleLiveDictate">${isActive ? 'หยุดพิมพ์สด (Stop)' : 'เริ่มพิมพ์สด (Alt+Shift+D)'}</button>
+        <label class="toggle-row">
+          <span>พิมพ์ลงเคอร์เซอร์อัตโนมัติ</span>
+          <input type="checkbox" class="toggle-input" id="chkAutoType" checked />
+          <span class="toggle-track"></span>
+        </label>
+        <div class="live-box" id="dictateLiveBox">${esc(statusRes.data?.text || (isActive ? 'กำลังฟัง… พูดได้เลยครับ' : 'วางเคอร์เซอร์ไว้ในช่องพิมพ์ แล้วกด Alt+Shift+D'))}</div>
       </div>
-      <label class="set-row" style="cursor:pointer;">
-        <span>พิมพ์ลงเคอร์เซอร์อัตโนมัติ</span>
-        <input type="checkbox" id="chkAutoType" checked />
-      </label>
-      <div class="muted-note" id="dictateLiveBox" style="padding:6px 8px;border-radius:8px;border:1px solid rgba(241,236,223,0.1);min-height:22px;">${esc(statusRes.data?.text || (isActive ? 'กำลังฟัง… พูดได้เลยครับ' : 'วางเคอร์เซอร์ไว้ในช่องพิมพ์ แล้วกด Alt+Shift+D'))}</div>
-      <div class="sec-label">สอนคำศัพท์ใหม่ (Spoken → Canonical)</div>
-      <div class="input-row">
-        <input class="field" id="dictSpoken" placeholder="คำที่พูด เช่น ฮาร์ค" />
-        <input class="field" id="dictCanon" placeholder="คำที่ถูก เช่น HarkOS" />
+      <div class="card-section">
+        <div class="sec-label">สอนคำศัพท์ใหม่ (Spoken → Canonical)</div>
+        <div class="input-row">
+          <input class="field" id="dictSpoken" placeholder="คำที่พูด เช่น ฮาร์ค" />
+          <input class="field" id="dictCanon" placeholder="คำที่ถูก เช่น HarkOS" />
+        </div>
+        <button type="button" class="btn-mini" id="btnAddTerm">เพิ่มคำศัพท์</button>
       </div>
-      <button type="button" class="btn-mini" id="btnAddTerm">เพิ่มคำศัพท์</button>
       <div class="sec-label">คำศัพท์ที่สอนไว้ (${entries.length})</div>
       ${dictHtml}
       <div class="sec-label">ประวัติล่าสุด (${items.length})</div>
@@ -331,51 +334,59 @@ window.createOrbModes = function createOrbModes({ callInvoke, callCore, showPill
     let curStealth = Boolean(cfg.stealth);
 
     cardBody.innerHTML = `
-      <div class="sec-label">โมเดลและเสียง (Free-Tier Optimized)</div>
-      <div class="set-row">
-        <span>Live Model</span>
-        <select class="field select-field" id="setLiveModel">${opt(liveModels, cfg.live_model)}</select>
+      <div class="card-section">
+        <div class="sec-label">โมเดลและเสียง</div>
+        <div class="set-row">
+          <span>Live Model</span>
+          <select class="field select-field" id="setLiveModel">${opt(liveModels, cfg.live_model)}</select>
+        </div>
+        <div class="set-row">
+          <span>Vision / Work</span>
+          <select class="field select-field" id="setVisionModel">${opt(visionModels, cfg.vision_model)}</select>
+        </div>
+        <div class="set-row">
+          <span>Safety Gate</span>
+          <select class="field select-field" id="setSafetyModel">${opt(safetyModels, cfg.safety_reviewer_model || 'gemini-decision-2')}</select>
+        </div>
+        <div class="set-row">
+          <span>Voice</span>
+          <select class="field select-field" id="setVoice">${opt(voices, cfg.voice)}</select>
+        </div>
       </div>
-      <div class="set-row">
-        <span>Vision / Work</span>
-        <select class="field select-field" id="setVisionModel">${opt(visionModels, cfg.vision_model)}</select>
+      <div class="card-section">
+        <div class="sec-label">บุคลิก / คำสั่งเริ่มต้น</div>
+        <input class="field" id="setInstruction" value="${esc(cfg.system_instruction || '')}" placeholder="เช่น ตอบภาษาไทยกระชับ เป็นกันเอง" />
+        <div class="btn-row">
+          <button type="button" class="btn-mini ${curSearch ? 'on' : ''}" id="btnSetSearch">Search: ${curSearch ? 'ON' : 'OFF'}</button>
+          <button type="button" class="btn-mini ${curStealth ? 'on' : ''}" id="btnSetStealth">Stealth: ${curStealth ? 'ON' : 'OFF'}</button>
+        </div>
+        <button type="button" class="btn-primary" id="btnSaveSettings">บันทึกการตั้งค่า</button>
       </div>
-      <div class="set-row">
-        <span>Safety Gate</span>
-        <select class="field select-field" id="setSafetyModel">${opt(safetyModels, cfg.safety_reviewer_model || 'gemini-decision-2')}</select>
+      <div class="card-section">
+        <div class="sec-label">สถานะฮาร์ดแวร์และระบบ</div>
+        <div class="kv"><span>Core</span><strong>${esc(st?.core || 'hark-core')} · ${esc(st?.tools || 13)} tools</strong></div>
+        <div class="kv"><span>Gemini Keys</span><strong>${esc(keyLabel)}</strong></div>
+        <div class="kv"><span>Live</span><strong>${live?.active ? `Active (${esc(live.model || cfg.live_model)})` : 'Idle'}</strong></div>
+        <div class="kv"><span>Mic</span><strong>${esc(mic)}</strong></div>
+        <div class="kv"><span>Speaker</span><strong>${esc(spk)}</strong></div>
+        <div class="btn-row">
+          <button type="button" class="btn-mini" id="btnTestSafety">ทดสอบ Safety</button>
+          <button type="button" class="btn-mini" id="btnTestGhost">ทดสอบ Ghost</button>
+        </div>
       </div>
-      <div class="set-row">
-        <span>Voice</span>
-        <select class="field select-field" id="setVoice">${opt(voices, cfg.voice)}</select>
-      </div>
-      <div class="sec-label">บุคลิก / คำสั่งเริ่มต้น</div>
-      <input class="field" id="setInstruction" value="${esc(cfg.system_instruction || '')}" placeholder="เช่น ตอบภาษาไทยกระชับ เป็นกันเอง" />
-      <div class="btn-row">
-        <button type="button" class="btn-mini" id="btnSetSearch">Search: ${curSearch ? 'ON' : 'OFF'}</button>
-        <button type="button" class="btn-mini" id="btnSetStealth">Stealth: ${curStealth ? 'ON' : 'OFF'}</button>
-      </div>
-      <button type="button" class="btn-primary" id="btnSaveSettings">บันทึกการตั้งค่า</button>
-      <div class="sec-label">สถานะฮาร์ดแวร์และระบบ</div>
-      <div class="kv"><span>Core</span><strong>${esc(st?.core || 'hark-core')} · ${esc(st?.tools || 13)} tools</strong></div>
-      <div class="kv"><span>Gemini Keys</span><strong>${esc(keyLabel)}</strong></div>
-      <div class="kv"><span>Live</span><strong>${live?.active ? `Active (${esc(live.model || cfg.live_model)})` : 'Idle'}</strong></div>
-      <div class="kv"><span>Mic</span><strong>${esc(mic)}</strong></div>
-      <div class="kv"><span>Speaker</span><strong>${esc(spk)}</strong></div>
-      <div class="btn-row">
-        <button type="button" class="btn-mini" id="btnTestSafety">ทดสอบ Safety Gate</button>
-        <button type="button" class="btn-mini" id="btnTestGhost">ทดสอบ Ghost Cursor</button>
-      </div>
-      <button type="button" class="btn-mini" id="btnQuitApp" style="border-color:rgba(241,106,106,0.45);color:#FFD1D1;">ออกจากโปรแกรม (Quit HarkOS)</button>`;
+      <button type="button" class="btn-danger" id="btnQuitApp">ออกจากโปรแกรม (Quit HarkOS)</button>`;
 
     const btnSearch = document.getElementById('btnSetSearch');
     const btnStealth = document.getElementById('btnSetStealth');
     btnSearch.onclick = () => {
       curSearch = !curSearch;
       btnSearch.textContent = `Search: ${curSearch ? 'ON' : 'OFF'}`;
+      btnSearch.classList.toggle('on', curSearch);
     };
     btnStealth.onclick = () => {
       curStealth = !curStealth;
       btnStealth.textContent = `Stealth: ${curStealth ? 'ON' : 'OFF'}`;
+      btnStealth.classList.toggle('on', curStealth);
     };
 
     document.getElementById('btnSaveSettings').onclick = async () => {
@@ -445,11 +456,11 @@ window.createOrbModes = function createOrbModes({ callInvoke, callCore, showPill
     const stRes = await callInvoke('get_stealth_mode');
     let stealthOn = stRes.ok && Boolean(stRes.data);
     cardBody.innerHTML = `
-      <div class="muted-note">เมนูลัดฝั่งขวาจะขยายออกอัตโนมัติเมื่อลาก Orb ออกจากขอบจอ</div>
-      <div class="btn-row">
-        <button type="button" class="btn-mini" id="btnMoreStealth">Stealth: ${stealthOn ? 'ON' : 'OFF'}</button>
+      <div class="card-section">
+        <div class="muted-note">เมนูลัดด้านบนจะขยายอัตโนมัติเมื่อมีพื้นที่รอบ Orb</div>
+        <button type="button" class="btn-mini ${stealthOn ? 'on' : ''}" id="btnMoreStealth">Stealth: ${stealthOn ? 'ON' : 'OFF'}</button>
       </div>
-      <button type="button" class="btn-mini" id="btnMoreQuit" style="border-color:rgba(241,106,106,0.45);color:#FFD1D1;">ออกจากโปรแกรม (Quit HarkOS)</button>`;
+      <button type="button" class="btn-danger" id="btnMoreQuit">ออกจากโปรแกรม (Quit HarkOS)</button>`;
     document.getElementById('btnMoreStealth').onclick = async () => {
       const r = await callInvoke('set_stealth_mode', { enabled: !stealthOn });
       if (r.ok) {

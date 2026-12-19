@@ -1,4 +1,4 @@
-// Zero-GC 3D Fibonacci Particle Solar Eclipse Orb renderer
+// Zero-GC 3D Fibonacci Particle Solar Eclipse Orb renderer (smooth RGB & motion lerping)
 window.createOrbEngine = function createOrbEngine(canvas, stage, shell) {
   const ctx = canvas.getContext('2d', { alpha: true });
   const SIZE = 132;
@@ -7,7 +7,7 @@ window.createOrbEngine = function createOrbEngine(canvas, stage, shell) {
   canvas.height = SIZE * DPR;
   ctx.scale(DPR, DPR);
   const CX = SIZE / 2, CY = SIZE / 2;
-  const N = 156;
+  const N = 160;
   const px = new Float32Array(N), py = new Float32Array(N), pz = new Float32Array(N), pph = new Float32Array(N);
   const GOLDEN = Math.PI * (3 - Math.sqrt(5));
   for (let i = 0; i < N; i++) {
@@ -21,95 +21,159 @@ window.createOrbEngine = function createOrbEngine(canvas, stage, shell) {
   }
 
   const PALETTES = {
-    idle:      { main: [242, 159, 61],  hi: [255, 218, 150], rim: [255, 118, 52]  },
-    listening: { main: [255, 184, 77],  hi: [255, 236, 185], rim: [242, 130, 50]  },
-    speaking:  { main: [242, 159, 61],  hi: [255, 240, 200], rim: [255, 145, 65]  },
-    working:   { main: [77, 166, 255],  hi: [255, 214, 140], rim: [58, 130, 246]  },
+    idle:      { main: [242, 159, 61],  hi: [255, 222, 160], rim: [255, 118, 52]  },
+    listening: { main: [255, 184, 77],  hi: [255, 238, 190], rim: [242, 130, 50]  },
+    speaking:  { main: [245, 165, 68],  hi: [255, 242, 206], rim: [255, 148, 70]  },
+    working:   { main: [77, 166, 255],  hi: [195, 230, 255], rim: [58, 130, 246]  },
     done:      { main: [61, 214, 140],  hi: [185, 255, 220], rim: [32, 185, 115]  },
-    error:     { main: [241, 106, 106], hi: [255, 190, 190], rim: [215, 65, 65]   },
+    error:     { main: [241, 106, 106], hi: [255, 195, 195], rim: [215, 65, 65]   },
   };
+
+  // Smoothly interpolated color & motion state
+  const curMain = Float32Array.from(PALETTES.idle.main);
+  const curHi   = Float32Array.from(PALETTES.idle.hi);
+  const curRim  = Float32Array.from(PALETTES.idle.rim);
 
   let mood = 'idle', hovered = false;
   let ptrX = 0, ptrY = 0, curX = 0, curY = 0;
+  let curSpeed = 0.55, curBreatheAmp = 0.024, curAuraAlpha = 0.22, curHoverBoost = 0;
   let shock = 0, lastFrame = 0, t = 0, rafId = 0, idleTimer = 0;
 
-  function isActiveAnim() {
-    return mood !== 'idle' || hovered || shock > 0.01 ||
-      Math.abs(ptrX - curX) > 0.01 || Math.abs(ptrY - curY) > 0.01;
+  function lerpArr(cur, target, k) {
+    let diff = 0;
+    for (let i = 0; i < 3; i++) {
+      const d = target[i] - cur[i];
+      cur[i] += d * k;
+      diff += Math.abs(d);
+    }
+    return diff;
   }
 
-  function scheduleNextFrame() {
+  function targetMotion() {
+    if (mood === 'working')   return { speed: 2.05, amp: 0.042, aura: 0.30 };
+    if (mood === 'listening') return { speed: 1.50, amp: 0.058, aura: 0.36 };
+    if (mood === 'speaking')  return { speed: 1.65, amp: 0.062, aura: 0.34 };
+    if (mood === 'done')      return { speed: 1.15, amp: 0.036, aura: 0.30 };
+    if (mood === 'error')     return { speed: 1.35, amp: 0.045, aura: 0.32 };
+    return { speed: hovered ? 0.92 : 0.55, amp: hovered ? 0.034 : 0.024, aura: hovered ? 0.29 : 0.22 };
+  }
+
+  function isActiveAnim(colorDiff) {
+    return mood !== 'idle' || hovered || shock > 0.005 || colorDiff > 0.5 ||
+      curHoverBoost > 0.01 ||
+      Math.abs(ptrX - curX) > 0.008 || Math.abs(ptrY - curY) > 0.008;
+  }
+
+  function scheduleNextFrame(colorDiff) {
     if (document.hidden) return;
-    if (isActiveAnim()) {
+    if (isActiveAnim(colorDiff)) {
       rafId = requestAnimationFrame(drawFrame);
     } else {
+      // Smooth 30fps idle cadence (zero choppiness, minimal CPU)
       idleTimer = setTimeout(() => {
         idleTimer = 0;
         if (!document.hidden) rafId = requestAnimationFrame(drawFrame);
-      }, 72);
+      }, 33);
     }
   }
 
   function drawFrame(now) {
     rafId = 0;
     if (document.hidden) return;
-    const dt = lastFrame ? Math.min(0.15, (now - lastFrame) / 1000) : 0.016;
+    const dt = lastFrame ? Math.min(0.08, (now - lastFrame) / 1000) : 0.016;
     lastFrame = now;
-    const speed = mood === 'working' ? 2.1 : (mood === 'listening' || mood === 'speaking' ? 1.55 : 0.55);
-    t += dt * speed;
-    curX += (ptrX - curX) * 0.14;
-    curY += (ptrY - curY) * 0.14;
-    if (shock > 0) shock = Math.max(0, shock - dt * 2.0);
+
+    // Frame-rate independent exponential smoothing
+    const kColor = 1 - Math.exp(-dt * 7.5);
+    const kMotion = 1 - Math.exp(-dt * 8.5);
+    const kPtr = 1 - Math.exp(-dt * 11.0);
 
     const pal = PALETTES[mood];
+    const colorDiff =
+      lerpArr(curMain, pal.main, kColor) +
+      lerpArr(curHi, pal.hi, kColor) +
+      lerpArr(curRim, pal.rim, kColor);
+
+    const tm = targetMotion();
+    curSpeed += (tm.speed - curSpeed) * kMotion;
+    curBreatheAmp += (tm.amp - curBreatheAmp) * kMotion;
+    curAuraAlpha += (tm.aura - curAuraAlpha) * kMotion;
+    curHoverBoost += ((hovered ? 1 : 0) - curHoverBoost) * kMotion;
+
+    t += dt * curSpeed;
+    curX += (ptrX - curX) * kPtr;
+    curY += (ptrY - curY) * kPtr;
+    if (shock > 0) shock = Math.max(0, shock - dt * 1.85);
+
+    const mR = Math.round(curMain[0]), mG = Math.round(curMain[1]), mB = Math.round(curMain[2]);
+    const hR = Math.round(curHi[0]),   hG = Math.round(curHi[1]),   hB = Math.round(curHi[2]);
+    const rR = Math.round(curRim[0]),  rG = Math.round(curRim[1]),  rB = Math.round(curRim[2]);
+
     ctx.clearRect(0, 0, SIZE, SIZE);
 
-    const breathe = 1 + Math.sin(t * 1.9) * (mood === 'listening' || mood === 'speaking' ? 0.055 : 0.025);
-    const R = 36 * breathe;
-    const ox = CX + curX * 4, oy = CY + curY * 4;
+    const breathe = 1 + Math.sin(t * 1.9) * curBreatheAmp;
+    const R = (35.5 + curHoverBoost * 1.4) * breathe;
+    const ox = CX + curX * 4.5, oy = CY + curY * 4.5;
 
-    const aura = ctx.createRadialGradient(ox, oy, R * 0.65, ox, oy, R * 1.72);
-    aura.addColorStop(0, `rgba(${pal.main[0]}, ${pal.main[1]}, ${pal.main[2]}, ${mood === 'listening' ? 0.34 : 0.22})`);
-    aura.addColorStop(0.55, `rgba(${pal.rim[0]}, ${pal.rim[1]}, ${pal.rim[2]}, 0.09)`);
+    // Soft outer solar corona
+    const aura = ctx.createRadialGradient(ox, oy, R * 0.62, ox, oy, R * 1.76);
+    aura.addColorStop(0, `rgba(${mR}, ${mG}, ${mB}, ${curAuraAlpha.toFixed(3)})`);
+    aura.addColorStop(0.52, `rgba(${rR}, ${rG}, ${rB}, ${(curAuraAlpha * 0.38).toFixed(3)})`);
     aura.addColorStop(1, 'rgba(6, 8, 16, 0)');
     ctx.fillStyle = aura;
-    ctx.beginPath(); ctx.arc(ox, oy, R * 1.72, 0, 6.283); ctx.fill();
+    ctx.beginPath(); ctx.arc(ox, oy, R * 1.76, 0, 6.283); ctx.fill();
 
-    const coreGrad = ctx.createRadialGradient(ox - 8, oy - 10, 4, ox, oy, R);
-    coreGrad.addColorStop(0, '#121728');
-    coreGrad.addColorStop(0.84, '#060810');
-    coreGrad.addColorStop(1, `rgba(${pal.main[0]}, ${pal.main[1]}, ${pal.main[2]}, 0.62)`);
+    // Obsidian eclipse core with subtle directional rim
+    const coreGrad = ctx.createRadialGradient(ox - 8, oy - 10, 3, ox, oy, R);
+    coreGrad.addColorStop(0, '#141A2E');
+    coreGrad.addColorStop(0.82, '#060810');
+    coreGrad.addColorStop(1, `rgba(${mR}, ${mG}, ${mB}, ${(0.58 + curHoverBoost * 0.16).toFixed(2)})`);
     ctx.fillStyle = coreGrad;
     ctx.beginPath(); ctx.arc(ox, oy, R, 0, 6.283); ctx.fill();
 
-    const ry = t * 0.55, rx = Math.sin(t * 0.32) * 0.35;
+    // 3D Fibonacci particle shell
+    const ry = t * 0.55, rx = Math.sin(t * 0.32) * 0.34 + curY * 0.22;
     const cry = Math.cos(ry), sry = Math.sin(ry);
     const crx = Math.cos(rx), srx = Math.sin(rx);
+    const pulseAmp = 0.065 + (curSpeed - 0.55) * 0.045;
+
     for (let i = 0; i < N; i++) {
       const x0 = px[i], y0 = py[i], z0 = pz[i];
       const x1 = x0 * cry + z0 * sry;
       const z1 = -x0 * sry + z0 * cry;
       const y2 = y0 * crx - z1 * srx;
       const z2 = y0 * srx + z1 * crx;
-      const pulse = 1 + Math.sin(t * 2.4 + pph[i]) * (mood === 'working' ? 0.14 : 0.07);
+      const pulse = 1 + Math.sin(t * 2.35 + pph[i]) * pulseAmp;
       const rad = R * 1.18 * pulse;
       const depth = (z2 + 1) * 0.5;
-      const sz = 0.75 + depth * 1.35;
-      const alpha = 0.16 + depth * 0.72;
-      const c = depth > 0.7 ? pal.hi : pal.main;
-      ctx.fillStyle = `rgba(${c[0]}, ${c[1]}, ${c[2]}, ${alpha.toFixed(2)})`;
+      const sz = 0.72 + depth * 1.38;
+      const alpha = 0.15 + depth * 0.75;
+      ctx.fillStyle = depth > 0.72
+        ? `rgba(${hR}, ${hG}, ${hB}, ${alpha.toFixed(2)})`
+        : `rgba(${mR}, ${mG}, ${mB}, ${alpha.toFixed(2)})`;
       ctx.beginPath();
       ctx.arc(ox + x1 * rad, oy + y2 * rad, sz, 0, 6.283);
       ctx.fill();
     }
 
-    if (shock > 0.01) {
-      const sr = R + (1 - shock) * 28;
-      ctx.strokeStyle = `rgba(${pal.hi[0]}, ${pal.hi[1]}, ${pal.hi[2]}, ${(shock * 0.65).toFixed(2)})`;
-      ctx.lineWidth = 1.6;
-      ctx.beginPath(); ctx.arc(ox, oy, sr, 0, 6.283); ctx.stroke();
+    // Dual-wave tactile shockwave on click / trigger
+    if (shock > 0.005) {
+      const p1 = 1 - shock;
+      const e1 = 1 - Math.pow(1 - p1, 3);
+      const sr1 = R + e1 * 28;
+      ctx.strokeStyle = `rgba(${hR}, ${hG}, ${hB}, ${(shock * 0.68).toFixed(3)})`;
+      ctx.lineWidth = 1.6 * shock + 0.5;
+      ctx.beginPath(); ctx.arc(ox, oy, sr1, 0, 6.283); ctx.stroke();
+
+      if (p1 > 0.12) {
+        const s2 = Math.max(0, 1 - (p1 - 0.12) / 0.88);
+        const sr2 = R + (1 - s2 * s2) * 20;
+        ctx.strokeStyle = `rgba(${mR}, ${mG}, ${mB}, ${(s2 * 0.42).toFixed(3)})`;
+        ctx.lineWidth = 1.1;
+        ctx.beginPath(); ctx.arc(ox, oy, sr2, 0, 6.283); ctx.stroke();
+      }
     }
-    scheduleNextFrame();
+    scheduleNextFrame(colorDiff);
   }
 
   function ensureLoop() {

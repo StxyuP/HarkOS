@@ -1,9 +1,10 @@
-// HarkOS Orb Commander — App controller, IPC bridge, dynamic bounds, drag/click & Live bus
+// HarkOS Orb Commander — App controller, IPC bridge, smooth bounds, drag/click & Live bus
 (() => {
   const stage = document.getElementById('stage');
   const shell = document.getElementById('orbShell');
   const canvas = document.getElementById('orbCanvas');
   const pillBar = document.getElementById('pillBar');
+  const modeCard = document.getElementById('modeCard');
   const cardTitle = document.getElementById('cardTitle');
   const cardBody = document.getElementById('cardBody');
   const cardClose = document.getElementById('cardClose');
@@ -29,16 +30,46 @@
       .replace(/"/g, '&quot;');
   }
 
+  // Smooth bounds sync: expand immediately so nothing clips; delay shrink 250ms so exit transitions finish cleanly.
   let lastExpanded = false;
+  let shrinkTimer = 0;
   function syncBounds() {
     const expanded =
       stage.classList.contains('arc-open') ||
       stage.classList.contains('card-open') ||
       pillBar.classList.contains('visible');
-    if (expanded !== lastExpanded) {
-      lastExpanded = expanded;
-      callInvoke('set_orb_bounds', { expanded });
+    if (expanded) {
+      clearTimeout(shrinkTimer);
+      shrinkTimer = 0;
+      if (!lastExpanded) {
+        lastExpanded = true;
+        callInvoke('set_orb_bounds', { expanded: true });
+      }
+    } else if (lastExpanded && !shrinkTimer) {
+      shrinkTimer = setTimeout(() => {
+        shrinkTimer = 0;
+        const stillNeeded =
+          stage.classList.contains('arc-open') ||
+          stage.classList.contains('card-open') ||
+          pillBar.classList.contains('visible');
+        if (!stillNeeded && lastExpanded) {
+          lastExpanded = false;
+          callInvoke('set_orb_bounds', { expanded: false });
+        }
+      }, 250);
     }
+  }
+
+  // Keep pillBar docked cleanly 10px above the actual rendered height of modeCard.
+  function syncPillOffset() {
+    if (!stage.classList.contains('card-open')) return;
+    requestAnimationFrame(() => {
+      const h = modeCard.offsetHeight;
+      if (h > 40) stage.style.setProperty('--card-h', `${h}px`);
+    });
+  }
+  if (typeof ResizeObserver === 'function') {
+    new ResizeObserver(() => syncPillOffset()).observe(modeCard);
   }
 
   let pillTimer = 0;
@@ -46,8 +77,10 @@
     if (!text) return;
     pillBar.textContent = text;
     pillBar.classList.toggle('amber', tone === 'amber');
+    pillBar.classList.toggle('sky', tone === 'sky');
     pillBar.classList.toggle('rose', tone === 'error');
     pillBar.classList.toggle('cyan', tone === 'cyan');
+    syncPillOffset();
     pillBar.classList.add('visible');
     syncBounds();
     clearTimeout(pillTimer);
@@ -107,19 +140,25 @@
   function closeCard() {
     currentCard = null;
     stage.classList.remove('card-open');
+    updateActiveBtn(null);
     syncBounds();
   }
 
   async function toggleArc(force) {
     const next = typeof force === 'boolean' ? force : !stage.classList.contains('arc-open');
     if (next) {
+      // Expand window first so the radial arc fans out without clipping
+      stage.classList.remove('card-open');
+      currentCard = null;
       const sp = await callInvoke('get_orb_space');
       const rightSpace = sp.ok ? Number(sp.data?.space_right ?? 0) : 0;
       stage.classList.toggle('edge-right', rightSpace < 110);
+      stage.classList.add('arc-open');
+      syncBounds();
+      return;
     }
-    stage.classList.toggle('arc-open', next);
-    if (!next) closeCard();
-    syncBounds();
+    stage.classList.remove('arc-open');
+    closeCard();
   }
 
   async function toggleLive() {
@@ -177,7 +216,9 @@
     stage.classList.remove('arc-open');
     updateActiveBtn(mode);
     syncBounds();
-    return handler();
+    const out = await handler();
+    syncPillOffset();
+    return out;
   }
 
   // Clean drag (>6px -> native start_orb_drag) vs click (<6px -> toggleLive)
@@ -249,7 +290,7 @@
         if (!liveActive) engine.setMood('idle');
         showPill('ปิด Live Dictate แล้ว', 'default', 2200);
       }
-      if (currentCard === 'dictate') modes.dictate();
+      if (currentCard === 'dictate') { await modes.dictate(); syncPillOffset(); }
     } finally {
       dictateBusy = false;
     }

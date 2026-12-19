@@ -8,8 +8,8 @@ static ORB_EXPANDED: AtomicBool = AtomicBool::new(false);
 
 const ORB_COMPACT_W: f64 = 176.0;
 const ORB_COMPACT_H: f64 = 176.0;
-const ORB_EXPANDED_W: f64 = 460.0;
-const ORB_EXPANDED_H: f64 = 388.0;
+const ORB_EXPANDED_W: f64 = 488.0;
+const ORB_EXPANDED_H: f64 = 440.0;
 
 pub fn is_stealth() -> bool {
     STEALTH_MODE.load(Ordering::SeqCst)
