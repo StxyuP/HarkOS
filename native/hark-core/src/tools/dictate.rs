@@ -110,12 +110,6 @@ pub fn append_history_entry_with_mode(
     }
 }
 
-/// Backwards-compatible wrapper for appending a smart-mode dictate history entry.
-#[allow(dead_code)]
-pub fn append_history_entry(raw_text: &str, final_text: &str, model: &str) {
-    append_history_entry_with_mode(raw_text, final_text, model, "smart", "");
-}
-
 // -- storage -----------------------------------------------------------------
 
 /// Mirror of `DictateDictionary.load`: defaults merged with the file, with the

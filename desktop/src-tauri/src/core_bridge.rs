@@ -69,11 +69,13 @@ fn start_native_live_with_ui(
 ) -> Result<serde_json::Value, String> {
     let api_keys = resolve_live_api_keys(params);
     let saved = crate::app_settings::current();
-    let mut cfg = hark_core::live::protocol::LiveConfig::default();
-    cfg.model = saved.live_model;
-    cfg.voice = saved.voice;
-    cfg.google_search = saved.google_search;
-    cfg.system_instruction = saved.system_instruction;
+    let mut cfg = hark_core::live::protocol::LiveConfig {
+        model: saved.live_model,
+        voice: saved.voice,
+        google_search: saved.google_search,
+        system_instruction: saved.system_instruction,
+        ..Default::default()
+    };
     if let Some(p) = params {
         if let Some(m) = p.get("model").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
             cfg.model = m.to_string();

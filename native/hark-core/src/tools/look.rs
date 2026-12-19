@@ -157,7 +157,7 @@ struct Geometry {
     screen: [i64; 4],
 }
 
-#[allow(dead_code)]
+#[cfg(any(not(windows), test))]
 fn json_i64(val: &Value, default: i64) -> i64 {
     match val {
         Value::Number(n) => n
@@ -169,7 +169,7 @@ fn json_i64(val: &Value, default: i64) -> i64 {
     }
 }
 
-#[allow(dead_code)]
+#[cfg(any(not(windows), test))]
 fn int_array4(val: Option<&Value>, default: [i64; 4]) -> [i64; 4] {
     let mut out = default;
     if let Some(Value::Array(items)) = val {
@@ -182,7 +182,7 @@ fn int_array4(val: Option<&Value>, default: [i64; 4]) -> [i64; 4] {
 
 /// Parse the geometry JSON printed by `GEOMETRY_PS` with Python-shaped fallbacks
 /// (no foreground window => title "", window rect = screen rect; no cursor => 0,0).
-#[allow(dead_code)]
+#[cfg(any(not(windows), test))]
 fn geometry_from_json(v: &Value) -> Geometry {
     let default_screen = [0, 0, 1920, 1080];
     let screen = int_array4(v.get("screen"), default_screen);
@@ -311,7 +311,7 @@ fn ps_file_in(
 // ---------------------------------------------------------------------------
 
 /// Active window rect/title, cursor position, and primary screen rect in one probe (non-Windows fallback).
-#[allow(dead_code)]
+#[cfg(any(not(windows), test))]
 const GEOMETRY_PS: &str = r#"
 param([string]$ArgFile)
 Add-Type @"

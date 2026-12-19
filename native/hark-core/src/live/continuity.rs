@@ -391,10 +391,8 @@ impl CallTranscriptCollector {
         if let Ok(mut st) = self.inner.lock() {
             let u = std::mem::take(&mut st.user_buf).trim().to_string();
             let m = std::mem::take(&mut st.model_buf).trim().to_string();
-            if !u.is_empty() || !m.is_empty() {
-                if st.turns.len() < 24 {
-                    st.turns.push((cap_chars(&u, 120), cap_chars(&m, 140)));
-                }
+            if (!u.is_empty() || !m.is_empty()) && st.turns.len() < 24 {
+                st.turns.push((cap_chars(&u, 120), cap_chars(&m, 140)));
             }
         }
     }

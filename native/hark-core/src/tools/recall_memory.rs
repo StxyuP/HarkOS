@@ -379,7 +379,7 @@ fn recall_at_with_aliases(
 }
 
 /// Search the JSONL store at `path` for one `recall_memory` call.
-#[allow(dead_code)]
+#[cfg(test)]
 fn recall_at(path: &Path, args: &Value) -> Result<Value, String> {
     recall_at_with_aliases(path, args, &[])
 }

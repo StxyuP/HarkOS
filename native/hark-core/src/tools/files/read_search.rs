@@ -74,7 +74,7 @@ pub(super) fn fs_read(path: &str, offset: i64, limit: i64) -> Value {
         for (idx, raw_line) in lines.iter().enumerate() {
             let idx = idx as i64 + 1;
             total = idx;
-            if start <= idx && idx <= start + lim - 1 {
+            if start <= idx && idx < start + lim {
                 win.push(format!("{:>5}  {}", idx, raw_line));
             }
         }

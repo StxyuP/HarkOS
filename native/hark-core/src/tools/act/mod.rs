@@ -375,12 +375,6 @@ fn ps_file_try(script_body: &str, payload: &Value, timeout: f64) -> Result<Value
     ps_bridge::run_ps(script_body, payload, Duration::from_secs_f64(timeout))
 }
 
-// ---------------------------------------------------------------------------
-// PowerShell scripts
-// ---------------------------------------------------------------------------
-
-/// Pointer click at a screen point: SetCursorPos + mouse_event (desktop.desktop_click_point).
-
 fn is_secret_clip(text: &str) -> bool {
     crate::policy::contains_secret_value(text)
 }

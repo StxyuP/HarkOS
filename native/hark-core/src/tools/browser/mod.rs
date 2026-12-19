@@ -470,7 +470,6 @@ fn new_tab_endpoint(base: &str, url: &str) -> String {
 // session state (active tab + last snapshot, mirrors BrowserSession fields)
 // ---------------------------------------------------------------------------
 
-#[allow(dead_code)]
 #[derive(Default)]
 struct SessionState {
     active_tab: Option<String>,

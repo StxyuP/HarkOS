@@ -328,10 +328,10 @@ pub(super) fn drag_action(args: &Value) -> Value {
     }
     #[cfg(windows)]
     {
-        return match win32_input::drag(nums[0] as i32, nums[1] as i32, nums[2] as i32, nums[3] as i32) {
+        match win32_input::drag(nums[0] as i32, nums[1] as i32, nums[2] as i32, nums[3] as i32) {
             Ok(()) => json!({"status": "dragged", "from": [nums[0], nums[1]], "to": [nums[2], nums[3]]}),
             Err(e) => json!({"error": e}),
-        };
+        }
     }
     #[cfg(not(windows))]
     {
@@ -377,10 +377,10 @@ pub(super) fn scroll_action(args: &Value) -> Value {
     };
     #[cfg(windows)]
     {
-        return match win32_input::scroll(&direction, clicks, opt_pos) {
+        match win32_input::scroll(&direction, clicks, opt_pos) {
             Ok(()) => json!({"status": "scrolled", "direction": direction, "amount": clicks}),
             Err(e) => json!({"error": e}),
-        };
+        }
     }
     #[cfg(not(windows))]
     {
