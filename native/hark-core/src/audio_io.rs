@@ -399,6 +399,7 @@ mod imp {
     /// Streaming 24 kHz mono PCM16 speaker queue with instant `waveOutReset` barge-in clear.
     pub struct AudioOutputStream {
         tx: std::sync::mpsc::Sender<SpeakerCmd>,
+        playing: std::sync::Arc<std::sync::atomic::AtomicBool>,
         worker: Option<thread::JoinHandle<()>>,
     }
 
@@ -407,6 +408,8 @@ mod imp {
             let sr = sample_rate.clamp(8_000, 48_000);
             let (tx, rx) = std::sync::mpsc::channel::<SpeakerCmd>();
             let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Result<(), String>>();
+            let playing = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let playing_c = std::sync::Arc::clone(&playing);
 
             let worker = thread::Builder::new()
                 .name("hark-audio-out".to_string())
@@ -440,6 +443,7 @@ mod imp {
                             }
                         }
                     };
+                    let mut last_played: Option<Instant> = None;
 
                     loop {
                         match rx.recv_timeout(Duration::from_millis(10)) {
@@ -466,6 +470,8 @@ mod imp {
                                     continue;
                                 }
                                 inflight.push_back((hdr, boxed));
+                                last_played = Some(Instant::now());
+                                playing_c.store(true, std::sync::atomic::Ordering::Relaxed);
                             }
                             Ok(SpeakerCmd::Clear) => {
                                 unsafe {
@@ -476,6 +482,8 @@ mod imp {
                                         waveOutUnprepareHeader(hwo, &mut *hdr, hdr_size);
                                     }
                                 }
+                                last_played = None;
+                                playing_c.store(false, std::sync::atomic::Ordering::Relaxed);
                             }
                             Ok(SpeakerCmd::Shutdown)
                             | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
@@ -487,10 +495,20 @@ mod imp {
                                         waveOutUnprepareHeader(hwo, &mut *hdr, hdr_size);
                                     }
                                 }
+                                playing_c.store(false, std::sync::atomic::Ordering::Relaxed);
                                 break;
                             }
                             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
                                 reap(&mut inflight);
+                                if !inflight.is_empty() {
+                                    last_played = Some(Instant::now());
+                                    playing_c.store(true, std::sync::atomic::Ordering::Relaxed);
+                                } else if last_played
+                                    .map(|t| t.elapsed() >= Duration::from_millis(180))
+                                    .unwrap_or(true)
+                                {
+                                    playing_c.store(false, std::sync::atomic::Ordering::Relaxed);
+                                }
                             }
                         }
                     }
@@ -500,6 +518,7 @@ mod imp {
             match ready_rx.recv() {
                 Ok(Ok(())) => Ok(Self {
                     tx,
+                    playing,
                     worker: Some(worker),
                 }),
                 Ok(Err(e)) => {
@@ -521,6 +540,11 @@ mod imp {
         /// Immediately flushes queued speaker audio via `waveOutReset()` (<5 ms barge-in).
         pub fn clear(&self) {
             let _ = self.tx.send(SpeakerCmd::Clear);
+        }
+
+        /// Returns true while audio buffers are playing or within the 180 ms echo tail.
+        pub fn is_playing(&self) -> bool {
+            self.playing.load(std::sync::atomic::Ordering::Relaxed)
         }
     }
 
@@ -710,6 +734,7 @@ mod imp {
         }
         pub fn push_pcm16_le(&self, _bytes: Vec<u8>) {}
         pub fn clear(&self) {}
+        pub fn is_playing(&self) -> bool { false }
     }
 
     pub struct AudioInputStream;

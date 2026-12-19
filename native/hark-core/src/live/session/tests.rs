@@ -275,3 +275,13 @@ fn zero_pcm_glitch_filter_drops_tiny_silence_and_keeps_real_audio() {
     assert_eq!(speaker.chunks.lock().unwrap().len(), 1);
     assert_eq!(speaker.chunks.lock().unwrap()[0], vec![10, 20, 30, 40]);
 }
+
+#[test]
+fn echo_gate_mutes_speaker_bleed_and_preserves_loud_barge_in() {
+    let soft: Vec<u8> = [800i16; 16].iter().flat_map(|s| s.to_le_bytes()).collect();
+    let loud: Vec<u8> = [6000i16; 16].iter().flat_map(|s| s.to_le_bytes()).collect();
+
+    assert_eq!(manager::gate_mic_echo(soft.clone(), false), soft);
+    assert!(manager::gate_mic_echo(soft, true).iter().all(|&b| b == 0));
+    assert_eq!(manager::gate_mic_echo(loud.clone(), true), loud);
+}

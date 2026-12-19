@@ -54,6 +54,34 @@ pub(super) fn load_persisted_resume_handle(max_age_secs: u64) -> Option<String> 
     }
 }
 
+/// RMS threshold above which user speech breaks through active speaker playback (barge-in).
+const ECHO_BARGE_IN_RMS: u16 = 2800;
+
+/// Computes root-mean-square amplitude of a mono little-endian PCM16 chunk.
+pub(super) fn pcm16_rms(pcm: &[u8]) -> u16 {
+    let samples = pcm.len() / 2;
+    if samples == 0 {
+        return 0;
+    }
+    let sum_sq: u64 = pcm
+        .chunks_exact(2)
+        .map(|b| {
+            let s = i32::from(i16::from_le_bytes([b[0], b[1]]));
+            (s * s) as u64
+        })
+        .sum();
+    ((sum_sq / samples as u64) as f64).sqrt().min(32767.0) as u16
+}
+
+/// Suppresses low-energy speaker bleed while keeping loud near-mic barge-in intact.
+pub(super) fn gate_mic_echo(pcm: Vec<u8>, speaker_playing: bool) -> Vec<u8> {
+    if speaker_playing && pcm16_rms(&pcm) < ECHO_BARGE_IN_RMS {
+        vec![0u8; pcm.len()]
+    } else {
+        pcm
+    }
+}
+
 /// Handle to a running background native Gemini Live session.
 pub struct LiveSessionHandle {
     stop: Arc<AtomicBool>,
@@ -174,6 +202,7 @@ pub fn start_live_session_with_keys(
     // Forward mic chunks, ambient active-window changes, and fired proactive events into `out_tx`.
     let stop_mic = Arc::clone(&stop);
     let out_tx_mic = out_tx.clone();
+    let speaker_mic = Arc::clone(&speaker);
     let initial_win = cfg.active_window.clone().unwrap_or_default();
     let proactive_rx = crate::events::subscribe();
     let _ = thread::Builder::new()
@@ -185,6 +214,7 @@ pub fn start_live_session_with_keys(
             while !stop_mic.load(Ordering::Relaxed) {
                 match mic_rx.recv_timeout(Duration::from_millis(50)) {
                     Ok(pcm) => {
+                        let pcm = gate_mic_echo(pcm, speaker_mic.is_playing());
                         let msg = build_audio_chunk_message(&pcm, GEMINI_INPUT_RATE);
                         if out_tx_mic.send(msg.to_string()).is_err() {
                             break;
