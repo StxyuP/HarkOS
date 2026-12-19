@@ -20,7 +20,7 @@ pub mod set_timer;
 pub mod shell;
 pub mod vision_grounding;
 
-use serde_json::{json, Value};
+use serde_json::Value;
 
 /// A tool the model can call: its declaration plus (later) its handler.
 pub trait Tool: Send + Sync {
@@ -107,14 +107,4 @@ pub fn policy_text() -> String {
         lines.push(format!("- {}: {}", tool.name(), tool.routing_hint()));
     }
     lines.join("\n")
-}
-
-/// Helper for the `parameters` object every declaration carries.
-#[allow(dead_code)]
-pub fn parameters(properties: Value, required: &[&str]) -> Value {
-    json!({
-        "type": "OBJECT",
-        "properties": properties,
-        "required": required,
-    })
 }

@@ -3,28 +3,19 @@
 
 pub mod audio;
 pub mod audio_io;
-pub mod callstate;
 #[cfg(feature = "json-support")]
 pub mod contracts;
 #[cfg(feature = "json-support")]
 pub mod decisions;
 #[cfg(feature = "json-support")]
 pub mod live;
-#[cfg(feature = "json-support")]
-pub mod tools;
-pub mod registry;
-pub mod orb;
-#[cfg(feature = "json-support")]
-pub mod receipt;
 #[cfg(all(windows, feature = "pipe"))]
 pub mod pipe;
 pub mod policy;
-pub mod secrets;
 #[cfg(feature = "json-support")]
-pub mod settings;
-pub mod speech;
-pub mod text;
-pub mod theme;
+pub mod receipt;
+#[cfg(feature = "json-support")]
+pub mod tools;
 pub mod win32_native;
 
 /// Resolves the `native/contracts` directory that holds the executed-truth fixtures.
