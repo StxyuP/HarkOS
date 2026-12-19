@@ -1,9 +1,12 @@
 // Pluggable Mode Registry for HarkOS Orb Commander — add new modes as single entries here.
 window.createOrbModes = function createOrbModes({ callInvoke, callCore, showPill, esc, cardTitle, cardBody, isLiveActive, restartLive }) {
+  let renderSeq = 0;
   async function feed() {
+    const seq = ++renderSeq;
     cardTitle.textContent = 'Feed · Receipts';
     cardBody.innerHTML = '<div class="muted-note">กำลังโหลดประวัติคำสั่ง...</div>';
     const res = await callCore('receipt.recent', { limit: 8 });
+    if (seq !== renderSeq) return;
     if (!res.ok) {
       cardBody.innerHTML = `<div class="err-note">โหลดไม่สำเร็จ: ${esc(res.error)}</div>`;
       return;
@@ -52,6 +55,7 @@ window.createOrbModes = function createOrbModes({ callInvoke, callCore, showPill
   }
 
   async function dictate() {
+    const seq = ++renderSeq;
     cardTitle.textContent = 'Dictate · 3 Modes';
     cardBody.innerHTML = '<div class="muted-note">กำลังโหลดข้อมูล Dictate...</div>';
     const [statusRes, cfgRes, histRes, dictRes] = await Promise.all([
@@ -60,6 +64,7 @@ window.createOrbModes = function createOrbModes({ callInvoke, callCore, showPill
       callCore('tool.call', { name: 'dictate', args: { action: 'history', limit: 4 } }),
       callCore('tool.call', { name: 'dictate', args: { action: 'dictionary_list' } }),
     ]);
+    if (seq !== renderSeq) return;
     const isActive = statusRes.ok && Boolean(statusRes.data?.active);
     let selectedMode = (isActive ? statusRes.data?.mode : cfgRes.data?.dictate_mode) || 'smart';
     const rawStyle = (isActive ? statusRes.data?.style : cfgRes.data?.dictate_style) || 'smart';

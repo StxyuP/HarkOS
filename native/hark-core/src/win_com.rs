@@ -512,14 +512,21 @@ mod imp {
     //    so callers transparently fall back to Win32 GDI BitBlt.
     // -----------------------------------------------------------------------
 
+    /// Session-wide circuit-breaker: if DXGI hardware duplication is unsupported on this host
+    /// (e.g. CPU-only / iGPU / RDP), skip immediately in 0ns on subsequent captures.
+    static DXGI_DISABLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
     pub fn capture_rect_dxgi_bgra(x: i32, y: i32, w: i32, h: i32) -> Result<Vec<u8>, String> {
+        if DXGI_DISABLED.load(std::sync::atomic::Ordering::Relaxed) {
+            return Err("DXGI disabled on this host (using GDI fast-path).".to_string());
+        }
         if w <= 0 || h <= 0 || x < 0 || y < 0 {
             return Err("DXGI fast-path applies to primary monitor non-negative rects.".to_string());
         }
         unsafe {
             let mut device: Option<ID3D11Device> = None;
             let mut context: Option<ID3D11DeviceContext> = None;
-            D3D11CreateDevice(
+            if let Err(e) = D3D11CreateDevice(
                 None,
                 D3D_DRIVER_TYPE_HARDWARE,
                 windows::Win32::Foundation::HMODULE::default(),
@@ -529,8 +536,10 @@ mod imp {
                 Some(&mut device),
                 None,
                 Some(&mut context),
-            )
-            .map_err(|e| format!("D3D11CreateDevice unavailable: {e}"))?;
+            ) {
+                DXGI_DISABLED.store(true, std::sync::atomic::Ordering::Relaxed);
+                return Err(format!("D3D11CreateDevice unavailable: {e}"));
+            }
             let device = device.ok_or_else(|| "D3D11 device missing".to_string())?;
             let context = context.ok_or_else(|| "D3D11 context missing".to_string())?;
 
@@ -546,14 +555,18 @@ mod imp {
             let output1: IDXGIOutput1 = output
                 .cast()
                 .map_err(|e| format!("IDXGIOutput1 cast failed: {e}"))?;
-            let dupl = output1
-                .DuplicateOutput(&device)
-                .map_err(|e| format!("DuplicateOutput unavailable: {e}"))?;
+            let dupl = match output1.DuplicateOutput(&device) {
+                Ok(d) => d,
+                Err(e) => {
+                    DXGI_DISABLED.store(true, std::sync::atomic::Ordering::Relaxed);
+                    return Err(format!("DuplicateOutput unavailable: {e}"));
+                }
+            };
 
             let mut frame_info = DXGI_OUTDUPL_FRAME_INFO::default();
             let mut resource = None;
-            // Short timeout so CPU-only / idle desktops fall back to GDI immediately without lag.
-            dupl.AcquireNextFrame(60, &mut frame_info, &mut resource)
+            // 16ms (~1 frame at 60Hz) so idle desktops fall back to GDI without noticeable delay.
+            dupl.AcquireNextFrame(16, &mut frame_info, &mut resource)
                 .map_err(|e| format!("AcquireNextFrame skipped: {e}"))?;
             let res = resource.ok_or_else(|| {
                 let _ = dupl.ReleaseFrame();
@@ -629,13 +642,13 @@ mod imp {
             return Vec::new();
         };
         let scale = scale.clamp(0.05, 0.95);
-        let mut saved: Vec<(u32, f32)> = Vec::new();
+        let mut by_pid: std::collections::HashMap<u32, f32> = std::collections::HashMap::new();
         unsafe {
             let Ok(mgr) = dev.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None) else {
-                return saved;
+                return Vec::new();
             };
             let Ok(en) = mgr.GetSessionEnumerator() else {
-                return saved;
+                return Vec::new();
             };
             let count = en.GetCount().unwrap_or(0);
             let ctx = GUID::zeroed();
@@ -664,11 +677,15 @@ mod imp {
                 }
                 let target = (orig * scale).clamp(0.05, orig);
                 if sav.SetMasterVolume(target, &ctx).is_ok() {
-                    saved.push((pid, orig));
+                    // Preserve the highest pre-duck volume if a browser owns multiple sessions under one PID.
+                    by_pid
+                        .entry(pid)
+                        .and_modify(|v| { if orig > *v { *v = orig; } })
+                        .or_insert(orig);
                 }
             }
         }
-        saved
+        by_pid.into_iter().collect()
     }
 
     pub fn restore_ducked_sessions(saved: &[(u32, f32)]) {

@@ -131,11 +131,24 @@ window.createOrbEngine = function createOrbEngine(canvas, stage, shell) {
     ctx.fillStyle = coreGrad;
     ctx.beginPath(); ctx.arc(ox, oy, R, 0, 6.283); ctx.fill();
 
-    // 3D Fibonacci particle shell
+    // 3D Fibonacci particle shell — batched into 5 depth/alpha buckets (5 draw calls vs 160, zero per-particle string alloc)
     const ry = t * 0.55, rx = Math.sin(t * 0.32) * 0.34 + curY * 0.22;
     const cry = Math.cos(ry), sry = Math.sin(ry);
     const crx = Math.cos(rx), srx = Math.sin(rx);
     const pulseAmp = 0.065 + (curSpeed - 0.55) * 0.045;
+    const mainColor = `rgb(${mR}, ${mG}, ${mB})`;
+    const hiColor = `rgb(${hR}, ${hG}, ${hB})`;
+    const BUCKETS = 5;
+    const BUCKET_ALPHA = [0.22, 0.38, 0.55, 0.72, 0.88];
+
+    // Pre-project once into scratch typed arrays (allocated lazily on first call)
+    if (!drawFrame.bx) {
+      drawFrame.bx = new Float32Array(N);
+      drawFrame.by = new Float32Array(N);
+      drawFrame.bs = new Float32Array(N);
+      drawFrame.bb = new Uint8Array(N);
+    }
+    const bx = drawFrame.bx, by = drawFrame.by, bs = drawFrame.bs, bb = drawFrame.bb;
 
     for (let i = 0; i < N; i++) {
       const x0 = px[i], y0 = py[i], z0 = pz[i];
@@ -146,15 +159,25 @@ window.createOrbEngine = function createOrbEngine(canvas, stage, shell) {
       const pulse = 1 + Math.sin(t * 2.35 + pph[i]) * pulseAmp;
       const rad = R * 1.18 * pulse;
       const depth = (z2 + 1) * 0.5;
-      const sz = 0.72 + depth * 1.38;
-      const alpha = 0.15 + depth * 0.75;
-      ctx.fillStyle = depth > 0.72
-        ? `rgba(${hR}, ${hG}, ${hB}, ${alpha.toFixed(2)})`
-        : `rgba(${mR}, ${mG}, ${mB}, ${alpha.toFixed(2)})`;
+      bx[i] = ox + x1 * rad;
+      by[i] = oy + y2 * rad;
+      bs[i] = 0.72 + depth * 1.38;
+      bb[i] = Math.min(BUCKETS - 1, (depth * BUCKETS) | 0);
+    }
+
+    for (let b = 0; b < BUCKETS; b++) {
+      ctx.globalAlpha = BUCKET_ALPHA[b];
+      ctx.fillStyle = b >= 4 ? hiColor : mainColor;
       ctx.beginPath();
-      ctx.arc(ox + x1 * rad, oy + y2 * rad, sz, 0, 6.283);
+      for (let i = 0; i < N; i++) {
+        if (bb[i] !== b) continue;
+        const x = bx[i], y = by[i], s = bs[i];
+        ctx.moveTo(x + s, y);
+        ctx.arc(x, y, s, 0, 6.283);
+      }
       ctx.fill();
     }
+    ctx.globalAlpha = 1;
 
     // Dual-wave tactile shockwave on click / trigger
     if (shock > 0.005) {

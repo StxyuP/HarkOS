@@ -455,9 +455,11 @@
         if (res.ok) {
           engine.setMood('listening');
           const m = res.data?.mode || 'smart';
+          const st = res.data?.style || 'smart';
           const lang = String(res.data?.target_lang || 'en').toUpperCase();
           const tone = m === 'translate' ? 'cyan' : (m === 'verbatim' ? 'default' : 'amber');
-          const badge = m === 'translate' ? `● Translate → ${lang}` : (m === 'verbatim' ? '● Verbatim' : '● Smart');
+          const styleTag = st === 'natural' ? ' · Natural' : (st === 'formal' ? ' · Formal' : '');
+          const badge = m === 'translate' ? `● Translate → ${lang}` : (m === 'verbatim' ? '● Verbatim' : `● Smart${styleTag}`);
           showPill(`${badge} · พูดได้เลย (Alt+Shift+D หยุด)`, tone, 3200);
         } else {
           engine.setMood('error');
@@ -494,7 +496,9 @@
   window.addEventListener('hark:core-event', (e) => {
     const d = e.detail || {};
     if (d.status) engine.setMood(d.status);
-    if (d.kind === 'live_stopped' || d.kind === 'disconnected') {
+    if (d.kind === 'connected') {
+      liveActive = true;
+    } else if (d.kind === 'live_stopped' || d.kind === 'disconnected') {
       liveActive = false;
     }
     const line = d.detail || d.step || '';
@@ -526,18 +530,9 @@
       requestAnimationFrame(() => stage.classList.add('orb-ready'));
     });
     try {
-      const ctx = canvas.getContext('2d');
-      const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
-      let nonZero = 0, amber = 0;
-      for (let i = 0; i < data.length; i += 4) {
-        if (data[i + 3] > 20) {
-          nonZero++;
-          if (data[i] > 180 && data[i + 1] > 100 && data[i + 2] < 120) amber++;
-        }
-      }
       callInvoke('report_client_diag', {
         event: 'orb_ready',
-        detail: `canvas=${canvas.width}x${canvas.height} painted=${nonZero} amber=${amber} tauri=${Boolean(window.__TAURI_INTERNALS__?.invoke)}`,
+        detail: `canvas=${canvas.width}x${canvas.height} tauri=${Boolean(window.__TAURI_INTERNALS__?.invoke)}`,
       });
     } catch (err) {
       callInvoke('report_client_diag', { event: 'orb_probe_err', detail: String(err) });
