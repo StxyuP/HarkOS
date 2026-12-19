@@ -500,6 +500,9 @@ pub(super) fn notify_result(value: &Value, target: &str) -> Value {
     if msg.is_empty() {
         return json!({"error": "notify requires message text in value."});
     }
+    if crate::win_com::show_toast_notification(&title, &msg).is_ok() {
+        return json!({"status": "ok", "op": "notify", "title": title, "message": msg});
+    }
     let v = ps_file(NOTIFY_PS, &json!({"title": title, "message": msg}), 15.0);
     if v.get("ok").is_none() {
         return json!({"error": format!("Could not show notification: {}", py_or_empty(v.get("error")))});

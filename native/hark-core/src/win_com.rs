@@ -618,6 +618,139 @@ mod imp {
             Ok(out)
         }
     }
+
+    // -----------------------------------------------------------------------
+    // 6. COM Core Audio Auto-Ducking (ducks other apps while HarkOS speaks)
+    // -----------------------------------------------------------------------
+
+    pub fn duck_sessions_collect(exclude_pid: u32, scale: f32) -> Vec<(u32, f32)> {
+        let _com = ComGuard::init();
+        let Ok(dev) = default_render_device() else {
+            return Vec::new();
+        };
+        let scale = scale.clamp(0.05, 0.95);
+        let mut saved: Vec<(u32, f32)> = Vec::new();
+        unsafe {
+            let Ok(mgr) = dev.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None) else {
+                return saved;
+            };
+            let Ok(en) = mgr.GetSessionEnumerator() else {
+                return saved;
+            };
+            let count = en.GetCount().unwrap_or(0);
+            let ctx = GUID::zeroed();
+            for i in 0..count {
+                let Ok(ctl) = en.GetSession(i) else { continue };
+                let Ok(ctl2) = ctl.cast::<IAudioSessionControl2>() else {
+                    continue;
+                };
+                let Ok(pid) = ctl2.GetProcessId() else {
+                    continue;
+                };
+                if pid == 0 || pid == exclude_pid {
+                    continue;
+                }
+                let Ok(sav) = ctl.cast::<ISimpleAudioVolume>() else {
+                    continue;
+                };
+                if sav.GetMute().map(|b| b.as_bool()).unwrap_or(false) {
+                    continue;
+                }
+                let Ok(orig) = sav.GetMasterVolume() else {
+                    continue;
+                };
+                if orig <= 0.05 {
+                    continue;
+                }
+                let target = (orig * scale).clamp(0.05, orig);
+                if sav.SetMasterVolume(target, &ctx).is_ok() {
+                    saved.push((pid, orig));
+                }
+            }
+        }
+        saved
+    }
+
+    pub fn restore_ducked_sessions(saved: &[(u32, f32)]) {
+        if saved.is_empty() {
+            return;
+        }
+        let _com = ComGuard::init();
+        let Ok(dev) = default_render_device() else {
+            return;
+        };
+        unsafe {
+            let Ok(mgr) = dev.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None) else {
+                return;
+            };
+            let Ok(en) = mgr.GetSessionEnumerator() else {
+                return;
+            };
+            let count = en.GetCount().unwrap_or(0);
+            let ctx = GUID::zeroed();
+            for i in 0..count {
+                let Ok(ctl) = en.GetSession(i) else { continue };
+                let Ok(ctl2) = ctl.cast::<IAudioSessionControl2>() else {
+                    continue;
+                };
+                let Ok(pid) = ctl2.GetProcessId() else {
+                    continue;
+                };
+                if let Some(&(_, orig)) = saved.iter().find(|&&(p, _)| p == pid) {
+                    if let Ok(sav) = ctl.cast::<ISimpleAudioVolume>() {
+                        let _ = sav.SetMasterVolume(orig.clamp(0.0, 1.0), &ctx);
+                    }
+                }
+            }
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // 7. WinRT Toast Notifications (`ToastNotificationManager`)
+    // -----------------------------------------------------------------------
+
+    fn escape_xml(s: &str) -> String {
+        let mut out = String::with_capacity(s.len());
+        for ch in s.chars() {
+            match ch {
+                '&' => out.push_str("&amp;"),
+                '<' => out.push_str("&lt;"),
+                '>' => out.push_str("&gt;"),
+                '"' => out.push_str("&quot;"),
+                '\'' => out.push_str("&apos;"),
+                _ => out.push(ch),
+            }
+        }
+        out
+    }
+
+    pub fn show_toast_notification(title: &str, message: &str) -> Result<(), String> {
+        use windows::Data::Xml::Dom::XmlDocument;
+        use windows::UI::Notifications::{ToastNotification, ToastNotificationManager};
+
+        let _com = ComGuard::init();
+        let xml = format!(
+            "<toast><visual><binding template=\"ToastGeneric\"><text>{}</text><text>{}</text></binding></visual></toast>",
+            escape_xml(title),
+            escape_xml(message),
+        );
+        let doc = XmlDocument::new().map_err(|e| format!("XmlDocument::new failed: {e}"))?;
+        doc.LoadXml(&HSTRING::from(xml))
+            .map_err(|e| format!("XmlDocument::LoadXml failed: {e}"))?;
+        let toast = ToastNotification::CreateToastNotification(&doc)
+            .map_err(|e| format!("CreateToastNotification failed: {e}"))?;
+        // Built-in Windows PowerShell AUMID is pre-registered on every Windows 10/11 host
+        // without requiring MSIX packaging, matching the legacy NOTIFY_PS behavior.
+        let aumid = HSTRING::from(
+            r"{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe",
+        );
+        let notifier = ToastNotificationManager::CreateToastNotifierWithId(&aumid)
+            .map_err(|e| format!("CreateToastNotifierWithId failed: {e}"))?;
+        notifier
+            .Show(&toast)
+            .map_err(|e| format!("ToastNotifier::Show failed: {e}"))?;
+        Ok(())
+    }
 }
 
 #[cfg(not(windows))]
@@ -650,6 +783,62 @@ mod imp {
     pub fn capture_rect_dxgi_bgra(_x: i32, _y: i32, _w: i32, _h: i32) -> Result<Vec<u8>, String> {
         Err("DXGI unavailable".to_string())
     }
+    pub fn duck_sessions_collect(_exclude_pid: u32, _scale: f32) -> Vec<(u32, f32)> {
+        Vec::new()
+    }
+    pub fn restore_ducked_sessions(_saved: &[(u32, f32)]) {}
+    pub fn show_toast_notification(_title: &str, _message: &str) -> Result<(), String> {
+        Err("WinRT Toast unavailable".to_string())
+    }
+}
+
+/// RAII guard that smoothly ducks other Windows audio sessions while HarkOS speaks
+/// and guarantees restoring their original volume on `restore()` or `Drop`.
+pub struct AudioDuckGuard {
+    ducked: bool,
+    saved: Vec<(u32, f32)>,
+}
+
+impl AudioDuckGuard {
+    pub fn new() -> Self {
+        Self {
+            ducked: false,
+            saved: Vec::new(),
+        }
+    }
+
+    pub fn duck_other_apps(&mut self, scale: f32) {
+        if self.ducked {
+            return;
+        }
+        self.saved = imp::duck_sessions_collect(std::process::id(), scale);
+        self.ducked = true;
+    }
+
+    pub fn restore(&mut self) {
+        if !self.ducked {
+            return;
+        }
+        imp::restore_ducked_sessions(&self.saved);
+        self.saved.clear();
+        self.ducked = false;
+    }
+}
+
+impl Default for AudioDuckGuard {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Drop for AudioDuckGuard {
+    fn drop(&mut self) {
+        self.restore();
+    }
+}
+
+pub fn show_toast_notification(title: &str, message: &str) -> Result<(), String> {
+    imp::show_toast_notification(title, message)
 }
 
 pub fn audio_master_op(pct: i64, mute_mode: i64) -> Result<(i64, bool), String> {

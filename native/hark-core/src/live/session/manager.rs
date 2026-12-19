@@ -206,10 +206,22 @@ pub fn start_live_session_with_keys(
             let _keep_mic_alive = _mic;
             let mut last_win = initial_win;
             let mut last_win_check = Instant::now();
+            let mut duck = crate::win_com::AudioDuckGuard::new();
+            let mut last_spoke_at: Option<Instant> = None;
             while !stop_mic.load(Ordering::Relaxed) {
+                let playing = speaker_mic.is_playing();
+                if playing {
+                    duck.duck_other_apps(0.25);
+                    last_spoke_at = Some(Instant::now());
+                } else if let Some(ts) = last_spoke_at {
+                    if ts.elapsed() >= Duration::from_millis(450) {
+                        duck.restore();
+                        last_spoke_at = None;
+                    }
+                }
                 match mic_rx.recv_timeout(Duration::from_millis(50)) {
                     Ok(pcm) => {
-                        let pcm = gate_mic_echo(pcm, speaker_mic.is_playing());
+                        let pcm = gate_mic_echo(pcm, playing);
                         let msg = build_audio_chunk_message(&pcm, GEMINI_INPUT_RATE);
                         if out_tx_mic.send(msg.to_string()).is_err() {
                             break;

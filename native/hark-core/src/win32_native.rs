@@ -180,6 +180,14 @@ mod imp {
             hpal: isize,
             bitmap: *mut *mut c_void,
         ) -> i32;
+        fn GdipCreateBitmapFromScan0(
+            width: i32,
+            height: i32,
+            stride: i32,
+            format: i32,
+            scan0: *mut u8,
+            bitmap: *mut *mut c_void,
+        ) -> i32;
         fn GdipSaveImageToFile(
             image: *mut c_void,
             filename: *const u16,
@@ -582,6 +590,57 @@ mod imp {
         } else {
             (src_w, src_h)
         };
+
+        // Optional GPU-accelerated DXGI Desktop Duplication fast-path for 1:1 primary-monitor
+        // captures. Automatically and silently falls back to Win32 GDI BitBlt on CPU-only,
+        // iGPU, RDP, or idle-frame hosts.
+        if dst_w == src_w && dst_h == src_h {
+            if let Ok(mut bgra) = crate::win_com::capture_rect_dxgi_bgra(left, top, src_w, src_h) {
+                unsafe {
+                    const PIXEL_FORMAT_32BPP_ARGB: i32 = 0x0026_200A;
+                    let mut gp_bmp: *mut c_void = std::ptr::null_mut();
+                    let st = GdipCreateBitmapFromScan0(
+                        src_w,
+                        src_h,
+                        src_w * 4,
+                        PIXEL_FORMAT_32BPP_ARGB,
+                        bgra.as_mut_ptr(),
+                        &mut gp_bmp,
+                    );
+                    if st == 0 && !gp_bmp.is_null() {
+                        let _gp_bmp = GpImageGuard(gp_bmp);
+                        const JPEG_CLSID: Guid = Guid {
+                            data1: 0x557C_F401,
+                            data2: 0x1A04,
+                            data3: 0x11D3,
+                            data4: [0x9A, 0x73, 0x00, 0x00, 0xF8, 0x1E, 0xF3, 0x2E],
+                        };
+                        const ENCODER_QUALITY: Guid = Guid {
+                            data1: 0x1D5B_E4B5,
+                            data2: 0xFA4A,
+                            data3: 0x452D,
+                            data4: [0x9C, 0xDD, 0x5D, 0xB3, 0x51, 0x05, 0xE7, 0xEB],
+                        };
+                        let quality: u32 = 82;
+                        let params = EncoderParameters {
+                            count: 1,
+                            parameter: [EncoderParameter {
+                                guid: ENCODER_QUALITY,
+                                number_of_values: 1,
+                                value_type: 4,
+                                value: (&quality as *const u32).cast::<c_void>(),
+                            }],
+                        };
+                        let mut path_w: Vec<u16> =
+                            out_path.to_string_lossy().encode_utf16().collect();
+                        path_w.push(0);
+                        if GdipSaveImageToFile(gp_bmp, path_w.as_ptr(), &JPEG_CLSID, &params) == 0 {
+                            return Ok((dst_w as u32, dst_h as u32));
+                        }
+                    }
+                }
+            }
+        }
 
         // SAFETY: All GDI/GDI+ handles are owned by RAII Drop guards and checked for 0/null.
         unsafe {
