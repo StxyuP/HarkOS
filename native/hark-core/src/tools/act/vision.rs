@@ -189,6 +189,8 @@ pub(super) fn chain_action(args: &Value) -> Result<Value, String> {
     let mut results: Vec<Value> = Vec::new();
     let mut completed = 0usize;
     let mut saw_open = false;
+    let mut pre_open_snap: Option<WindowSnap> = None;
+    let mut aborted_reason: Option<&'static str> = None;
     for (idx, step) in raw_steps.iter().enumerate() {
         if !step.is_object() {
             results.push(json!({"step": idx, "error": "each chain step must be a dict"}));
@@ -214,6 +216,21 @@ pub(super) fn chain_action(args: &Value) -> Result<Value, String> {
                 }
             }
         }
+        // If a previous `open` launched an app, wait briefly for foreground switch before typing/hotkeys.
+        if saw_open && matches!(sub_action.as_str(), "type" | "hotkey") {
+            if let Some(ref prev) = pre_open_snap {
+                for _ in 0..6 {
+                    if capture_window_snap().map(|cur| cur.hwnd != prev.hwnd).unwrap_or(true) {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(150));
+                }
+            }
+            pre_open_snap = None;
+        }
+        if sub_action == "open" {
+            pre_open_snap = capture_window_snap();
+        }
         let mut sub_res = run_step(&sub_action, step);
         // Auto-wait retry when a window/focus/tab step follows an open step.
         if saw_open
@@ -237,8 +254,18 @@ pub(super) fn chain_action(args: &Value) -> Result<Value, String> {
         if sub_action == "open" {
             saw_open = true;
         }
+        let verify_failed = sub_res
+            .get("verify")
+            .and_then(|v| v.get("verified"))
+            .and_then(|v| v.as_bool())
+            == Some(false);
         results.push(json!({"step": idx, "action": sub_action, "result": sub_res}));
         if sub_res.get("error").is_some() {
+            if !continue_on_error {
+                break;
+            }
+        } else if verify_failed {
+            aborted_reason = Some("post_verify_failed");
             if !continue_on_error {
                 break;
             }
@@ -251,7 +278,13 @@ pub(super) fn chain_action(args: &Value) -> Result<Value, String> {
     } else {
         "partial"
     };
-    Ok(json!({"status": status, "completed": completed, "total": raw_steps.len(), "results": results}))
+    let mut out = json!({"status": status, "completed": completed, "total": raw_steps.len(), "results": results});
+    if let Some(reason) = aborted_reason {
+        if let Some(obj) = out.as_object_mut() {
+            obj.insert("aborted_reason".to_string(), json!(reason));
+        }
+    }
+    Ok(out)
 }
 
 pub(super) fn run_step(sub_action: &str, step: &Value) -> Value {

@@ -1157,3 +1157,29 @@ foreach ($f in @($cfg.files)) {
     assert_eq!(out["count"], 22);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn post_verify_detects_focus_failure_and_tracks_window_transitions() {
+    let before = WindowSnap { hwnd: 100, title: "VS Code - HarkOS".to_string(), pid: 10 };
+    let same = before.clone();
+    let switched = WindowSnap { hwnd: 200, title: "Untitled - Notepad".to_string(), pid: 20 };
+
+    // Focus requested Notepad but foreground stayed on VS Code -> verified: false.
+    let failed = evaluate_post_verify("focus", &json!({"target": "Notepad"}), Some(&before), Some(&same));
+    assert_eq!(failed["verified"], false);
+    assert_eq!(failed["window_changed"], false);
+    assert!(failed.get("warning").is_some());
+
+    // Focus switched to Notepad -> verified: true.
+    let ok = evaluate_post_verify("focus", &json!({"target": "Notepad"}), Some(&before), Some(&switched));
+    assert_eq!(ok["verified"], true);
+    assert_eq!(ok["window_changed"], true);
+    assert_eq!(ok["title_changed"], true);
+    assert_eq!(ok["active_title"], "Untitled - Notepad");
+
+    // In-app click doesn't change foreground window -> verified remains true with truthful telemetry.
+    let click = evaluate_post_verify("click", &json!({"name": "Save"}), Some(&before), Some(&same));
+    assert_eq!(click["verified"], true);
+    assert_eq!(click["window_changed"], false);
+    assert_eq!(click["observed"], true);
+}

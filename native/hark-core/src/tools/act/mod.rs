@@ -389,31 +389,103 @@ fn is_secret_clip(text: &str) -> bool {
 // dispatch (v3_act)
 // ---------------------------------------------------------------------------
 
+/// Lightweight foreground-window snapshot for sub-millisecond post-action verification.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct WindowSnap {
+    pub hwnd: i64,
+    pub title: String,
+    pub pid: i64,
+}
+
+pub(super) fn capture_window_snap() -> Option<WindowSnap> {
+    crate::win32_native::active_window().ok().map(|w| WindowSnap {
+        hwnd: w.hwnd,
+        title: w.title,
+        pid: w.pid,
+    })
+}
+
+/// Evaluates foreground-window transition before/after an action without requiring a live desktop.
+pub(super) fn evaluate_post_verify(
+    action: &str,
+    args: &Value,
+    before: Option<&WindowSnap>,
+    after: Option<&WindowSnap>,
+) -> Value {
+    let Some(aft) = after else {
+        return json!({"verified": true, "observed": false});
+    };
+    let window_changed = before.map(|b| b.hwnd != aft.hwnd).unwrap_or(false);
+    let title_changed = before.map(|b| b.title != aft.title).unwrap_or(false);
+    let mut verified = true;
+    let mut warning: Option<&'static str> = None;
+    if action == "focus" {
+        let target = first_truthy_str(args, &["target", "name"]).trim().to_lowercase();
+        let title_matches = !target.is_empty() && aft.title.to_lowercase().contains(&target);
+        if !target.is_empty() && !title_matches && !window_changed {
+            verified = false;
+            warning = Some("Foreground window did not switch to requested target.");
+        }
+    }
+    let mut out = json!({
+        "verified": verified,
+        "observed": true,
+        "window_changed": window_changed,
+        "title_changed": title_changed,
+        "active_title": cap_chars(&aft.title, 120),
+    });
+    if let Some(w) = warning {
+        if let Some(obj) = out.as_object_mut() {
+            obj.insert("warning".to_string(), json!(w));
+        }
+    }
+    out
+}
+
+fn should_post_verify(action: &str) -> bool {
+    matches!(
+        action,
+        "focus" | "open" | "click" | "double_click" | "right_click" | "visual_click" | "hotkey" | "window"
+    )
+}
+
 fn dispatch_action(action: &str, args: &Value) -> Result<Value, String> {
-    match action {
-        "open" => Ok(open_action(args)),
-        "media" => Ok(media_action(args)),
-        "apps" => Ok(apps_action(args)),
-        "focus" => Ok(focus_action(args)),
-        "click" | "double_click" | "right_click" => Ok(click_action(action, args)),
-        "drag" => Ok(drag_action(args)),
-        "scroll" => Ok(scroll_action(args)),
-        "type" => Ok(type_action(args)),
-        "hotkey" => Ok(hotkey_action(args)),
+    let verify_on = should_post_verify(action);
+    let before = if verify_on { capture_window_snap() } else { None };
+    let mut res = match action {
+        "open" => open_action(args),
+        "media" => media_action(args),
+        "apps" => apps_action(args),
+        "focus" => focus_action(args),
+        "click" | "double_click" | "right_click" => click_action(action, args),
+        "drag" => drag_action(args),
+        "scroll" => scroll_action(args),
+        "type" => type_action(args),
+        "hotkey" => hotkey_action(args),
         "windows" => {
             let lw = list_windows_value(false);
             if lw.get("windows").is_none() {
-                return Ok(lw);
+                lw
+            } else {
+                json!({"status": "ok", "windows": lw["windows"], "count": lw["count"]})
             }
-            Ok(json!({"status": "ok", "windows": lw["windows"], "count": lw["count"]}))
         }
-        "window" => window_action(args),
-        "system" => system_action(args),
-        "visual_click" => visual_click_action(args),
-        "visual_point" => visual_point_action(args),
-        "chain" => chain_action(args),
-        _ => Ok(json!({"error": "act action must be open, apps, focus, click, double_click, right_click, drag, scroll, type, hotkey, media, windows, window, tab, system, visual_click, visual_point, or chain."})),
+        "window" => window_action(args)?,
+        "system" => system_action(args)?,
+        "visual_click" => visual_click_action(args)?,
+        "visual_point" => visual_point_action(args)?,
+        "chain" => chain_action(args)?,
+        _ => json!({"error": "act action must be open, apps, focus, click, double_click, right_click, drag, scroll, type, hotkey, media, windows, window, tab, system, visual_click, visual_point, or chain."}),
+    };
+    if verify_on && res.get("error").is_none() {
+        std::thread::sleep(Duration::from_millis(35));
+        let after = capture_window_snap();
+        let verify = evaluate_post_verify(action, args, before.as_ref(), after.as_ref());
+        if let Some(obj) = res.as_object_mut() {
+            obj.insert("verify".to_string(), verify);
+        }
     }
+    Ok(res)
 }
 
 // ---------------------------------------------------------------------------
