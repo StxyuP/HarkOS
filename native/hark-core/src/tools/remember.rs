@@ -38,17 +38,12 @@ const MAX_INPUT_CHARS: usize = 8000;
 const MAX_STORED_CHARS: usize = 2000;
 
 /// `$HARK_HOME/memories.jsonl`, else `<temp>/hark/memories.jsonl`.
-fn memories_path() -> PathBuf {
-    let base = std::env::var("HARK_HOME")
-        .ok()
-        .filter(|v| !v.trim().is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| std::env::temp_dir().join("hark"));
-    base.join("memories.jsonl")
+pub(super) fn memories_path() -> PathBuf {
+    crate::state_dir().join("memories.jsonl")
 }
 
 /// Python's `str(args.get(key) or "")` for the scalar types the schema allows.
-fn text_arg(args: &Value, key: &str) -> String {
+pub(super) fn text_arg(args: &Value, key: &str) -> String {
     match args.get(key) {
         Some(Value::String(s)) => s.clone(),
         Some(Value::Number(n)) => n.to_string(),
@@ -86,46 +81,8 @@ fn new_id() -> String {
     format!("mem-{:010x}", h.finish() & 0x00ff_ffff_ffff)
 }
 
-/// Current UTC time as `YYYY-MM-DDTHH:MM:SSZ` (Python's `now_iso()` shape,
-/// second precision; the store only needs a lexicographically sortable stamp).
-fn now_iso() -> String {
-    let secs = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0);
-    iso_from_unix(secs)
-}
-
-/// Unix seconds -> `YYYY-MM-DDTHH:MM:SSZ`.
-fn iso_from_unix(secs: i64) -> String {
-    let days = secs.div_euclid(86_400);
-    let rem = secs.rem_euclid(86_400);
-    let (y, mo, d) = civil_from_days(days);
-    format!(
-        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z",
-        y,
-        mo,
-        d,
-        rem / 3600,
-        (rem % 3600) / 60,
-        rem % 60
-    )
-}
-
-/// Days since 1970-01-01 -> (year, month, day). Howard Hinnant's `civil_from_days`.
-fn civil_from_days(days: i64) -> (i64, u32, u32) {
-    let z = days + 719_468;
-    let era = (if z >= 0 { z } else { z - 146_096 }) / 146_097;
-    let doe = (z - era * 146_097) as u64; // [0, 146096]
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365; // [0, 399]
-    let y = yoe as i64 + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100); // [0, 365]
-    let mp = (5 * doy + 2) / 153; // [0, 11]
-    let d = doy - (153 * mp + 2) / 5 + 1; // [1, 31]
-    let m = if mp < 10 { mp + 3 } else { mp - 9 }; // [1, 12]
-    let y = if m <= 2 { y + 1 } else { y };
-    (y, m as u32, d as u32)
-}
+#[cfg(test)]
+use crate::iso_from_unix;
 
 /// Extracts lowercase word tokens for English/spaced text or char 3-grams for Thai/spaceless text.
 fn similarity_features(text: &str) -> (Vec<String>, bool) {
@@ -247,7 +204,7 @@ fn append(path: &Path, text: &str, kind: &str, supersede_id: Option<&str>) -> Re
         }
     };
     let id = new_id();
-    let ts = now_iso();
+    let ts = crate::now_iso_utc();
     let mut record = json!({
         "id": id,
         "text": text,

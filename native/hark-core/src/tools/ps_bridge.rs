@@ -46,9 +46,7 @@ pub fn with_utf8_preamble(script_body: &str) -> String {
     }
 }
 
-pub fn cap_chars(s: &str, max: usize) -> String {
-    s.chars().take(max).collect()
-}
+pub use crate::cap_chars;
 
 /// Parse the last stdout line as JSON (PowerShell emits one JSON line after any noise).
 pub fn parse_last_json_line(raw: &str) -> Result<Value, String> {

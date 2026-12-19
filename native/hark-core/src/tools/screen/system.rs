@@ -87,12 +87,7 @@ const CLIP_TEXT_MAX_CHARS: usize = 1500;
 /// `<temp>/hark/screen_clip_history.json`. Resolved only in `call()`; every helper
 /// takes the path so tests point at a scratch directory.
 pub(crate) fn default_clip_history_path() -> PathBuf {
-    match std::env::var_os("HARK_HOME") {
-        Some(home) if !home.is_empty() => PathBuf::from(home).join("screen_clip_history.json"),
-        _ => std::env::temp_dir()
-            .join("hark")
-            .join("screen_clip_history.json"),
-    }
+    crate::state_dir().join("screen_clip_history.json")
 }
 
 pub(super) fn unix_now_secs() -> f64 {

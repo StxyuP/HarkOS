@@ -107,10 +107,7 @@ pub(super) fn timers() -> &'static Mutex<Table> {
 
 /// `HARK_HOME/timers.json` when HARK_HOME is set, else `<temp>/hark/timers.json`.
 pub(super) fn default_timer_path() -> PathBuf {
-    match std::env::var_os("HARK_HOME") {
-        Some(home) if !home.is_empty() => PathBuf::from(home).join("timers.json"),
-        _ => std::env::temp_dir().join("hark").join("timers.json"),
-    }
+    crate::state_dir().join("timers.json")
 }
 
 pub(super) fn now_secs() -> f64 {
@@ -120,9 +117,7 @@ pub(super) fn now_secs() -> f64 {
         .unwrap_or(0.0)
 }
 
-pub(super) fn truncate_chars(s: &str, max: usize) -> String {
-    s.chars().take(max).collect()
-}
+pub(super) use crate::cap_chars as truncate_chars;
 
 /// Short random-ish id, same shape as Python's `t-{os.urandom(3).hex()}`.
 pub(super) fn new_id() -> String {

@@ -77,12 +77,7 @@ static STATE_LOCK: Mutex<()> = Mutex::new(());
 /// `HARK_HOME/read_aloud_state.json` when HARK_HOME is set, else
 /// `<temp_dir>/hark/read_aloud_state.json`.
 pub(super) fn default_state_path() -> PathBuf {
-    match std::env::var_os("HARK_HOME") {
-        Some(home) if !home.is_empty() => PathBuf::from(home).join("read_aloud_state.json"),
-        _ => std::env::temp_dir()
-            .join("hark")
-            .join("read_aloud_state.json"),
-    }
+    crate::state_dir().join("read_aloud_state.json")
 }
 
 pub(super) fn now_secs() -> u64 {

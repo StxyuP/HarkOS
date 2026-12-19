@@ -25,12 +25,7 @@ pub struct SelfInspect;
 
 /// `config.json` next to the rest of hark's state: $HARK_HOME, else the temp dir.
 fn settings_path() -> PathBuf {
-    let home = std::env::var("HARK_HOME")
-        .ok()
-        .filter(|v| !v.trim().is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| std::env::temp_dir().join("hark"));
-    home.join("config.json")
+    crate::state_dir().join("config.json")
 }
 
 /// Apply one allowlisted setting to the JSON settings file, keeping every other key.

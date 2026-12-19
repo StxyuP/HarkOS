@@ -413,10 +413,7 @@ pub(super) fn win_op_alias(op: &str) -> Option<&'static str> {
 // ---------------------------------------------------------------------------
 
 pub(super) fn default_workspace_path() -> PathBuf {
-    match std::env::var_os("HARK_HOME") {
-        Some(home) if !home.is_empty() => PathBuf::from(home).join("workspaces.json"),
-        _ => std::env::temp_dir().join("hark").join("workspaces.json"),
-    }
+    crate::state_dir().join("workspaces.json")
 }
 
 pub(super) fn load_workspace_store(path: &Path) -> serde_json::Map<String, Value> {
@@ -432,23 +429,10 @@ pub(super) fn now_stamp_utc() -> String {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0);
-    let days = secs.div_euclid(86_400);
+    let (y, m, d) = crate::civil_from_days(secs.div_euclid(86_400));
     let rem = secs.rem_euclid(86_400);
-    let z = days + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = mp + if mp < 10 { 3 } else { -9 };
-    let y = y + if m <= 2 { 1 } else { 0 };
     format!(
-        "{:04}-{:02}-{:02} {:02}:{:02}:{:02}",
-        y,
-        m,
-        d,
+        "{y:04}-{m:02}-{d:02} {:02}:{:02}:{:02}",
         rem / 3600,
         (rem % 3600) / 60,
         rem % 60

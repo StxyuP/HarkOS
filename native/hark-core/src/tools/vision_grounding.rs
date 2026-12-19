@@ -60,9 +60,7 @@ fn py_round_i64(f: f64) -> i64 {
     f.round_ties_even() as i64
 }
 
-fn cap_chars(s: &str, max: usize) -> String {
-    s.chars().take(max).collect()
-}
+use crate::cap_chars;
 
 /// Extract `{found, box_2d, label, reason}` from a Gemini JSON/markdown response.
 pub fn parse_bbox_response(text: &str) -> Option<Value> {

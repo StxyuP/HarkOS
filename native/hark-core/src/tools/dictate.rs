@@ -19,13 +19,8 @@ use std::path::{Path, PathBuf};
 
 pub struct Dictate;
 
-/// Directory holding hark's state: `$HARK_HOME`, else `<temp>/hark`.
 fn base_dir() -> PathBuf {
-    std::env::var("HARK_HOME")
-        .ok()
-        .filter(|v| !v.trim().is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| std::env::temp_dir().join("hark"))
+    crate::state_dir()
 }
 
 fn dictionary_path() -> PathBuf {
@@ -275,57 +270,7 @@ fn remove_term(path: &Path, spoken: &str) -> Result<Value, String> {
 
 // -- history search ----------------------------------------------------------
 
-/// Approximates `normalize_unicode` (Python NFC + casefold + strip). Rust std
-/// has no NFC normalizer; lowercasing + trimming covers Thai and English input.
-fn normalize_unicode(text: &str) -> String {
-    text.to_lowercase().trim().to_string()
-}
-
-/// Same punctuation set as `continuity._SPLIT_RE` (whitespace is handled by the
-/// split predicate too).
-const SPLIT_CHARS: &str = ",.;:!?()[]{}'\"/\\|<>+=*&^%$#@~`-";
-
-fn tokenize_unicode(text: &str) -> Vec<String> {
-    let norm = normalize_unicode(text);
-    if norm.is_empty() {
-        return Vec::new();
-    }
-    let mut tokens: Vec<String> = Vec::new();
-    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
-    for part in norm.split(|c: char| c.is_whitespace() || SPLIT_CHARS.contains(c)) {
-        let part = part.trim();
-        if part.chars().count() >= 2 && seen.insert(part.to_string()) {
-            tokens.push(part.to_string());
-        }
-    }
-    if tokens.is_empty() {
-        tokens.push(norm);
-    }
-    tokens
-}
-
-/// Mirror of `continuity.score_unicode_match`: 0 = no match, else 3 for a full
-/// substring hit plus 1 per matched query token.
-fn score_unicode_match(haystack: &str, query: &str) -> i64 {
-    let q_norm = normalize_unicode(query);
-    if q_norm.is_empty() {
-        return 0;
-    }
-    let h_norm = normalize_unicode(haystack);
-    if h_norm.is_empty() {
-        return 0;
-    }
-    let mut score: i64 = 0;
-    if h_norm.contains(&q_norm) {
-        score += 3;
-    }
-    let matched = tokenize_unicode(&q_norm)
-        .iter()
-        .filter(|tok| h_norm.contains(tok.as_str()))
-        .count() as i64;
-    score += matched;
-    score
-}
+use crate::live::continuity::score_unicode_match;
 
 /// Python f-string rendering of a row field: missing/null -> "", string as-is,
 /// anything else via its JSON text.
@@ -364,7 +309,7 @@ fn search_history(path: &Path, query: &str, mode: Option<&str>, limit: usize) ->
         let start = rows.len().saturating_sub(limit);
         rows[start..].iter().rev().cloned().collect()
     } else {
-        let mut scored: Vec<(i64, usize, Value)> = Vec::new();
+        let mut scored: Vec<(usize, usize, Value)> = Vec::new();
         for (idx, row) in rows.iter().enumerate() {
             let hay = format!(
                 "{} {} {}",

@@ -20,7 +20,7 @@
 use super::Tool;
 use serde_json::{json, Map, Value};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 pub struct RecallMemory;
 
@@ -28,31 +28,7 @@ const DEFAULT_LIMIT: i64 = 5;
 const MAX_LIMIT: i64 = 20;
 const MAX_QUERY_CHARS: usize = 500;
 
-/// `$HARK_HOME/memories.jsonl`, else `<temp>/hark/memories.jsonl`.
-fn memories_path() -> PathBuf {
-    let base = std::env::var("HARK_HOME")
-        .ok()
-        .filter(|v| !v.trim().is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| std::env::temp_dir().join("hark"));
-    base.join("memories.jsonl")
-}
-
-/// Python's `str(args.get(key) or "")` for the scalar types the schema allows.
-fn text_arg(args: &Value, key: &str) -> String {
-    match args.get(key) {
-        Some(Value::String(s)) => s.clone(),
-        Some(Value::Number(n)) => n.to_string(),
-        Some(Value::Bool(b)) => {
-            if *b {
-                "True".to_string()
-            } else {
-                String::new()
-            }
-        }
-        _ => String::new(),
-    }
-}
+use super::remember::{memories_path, text_arg};
 
 /// `limit` argument: default when missing/unusable, else clamped to 1..=20.
 fn limit_arg(args: &Value) -> i64 {
@@ -406,6 +382,7 @@ impl Tool for RecallMemory {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
     use std::sync::atomic::{AtomicU64, Ordering};
 
     /// Unique scratch dir per test so parallel tests never share memories.jsonl.
