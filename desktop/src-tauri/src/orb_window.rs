@@ -42,7 +42,7 @@ pub fn set_window_visible(
 }
 
 #[cfg(windows)]
-fn clear_dwm_border(win: &tauri::WebviewWindow) {
+fn clear_dwm_frame(win: &tauri::WebviewWindow) {
     #[link(name = "dwmapi")]
     extern "system" {
         fn DwmSetWindowAttribute(
@@ -52,29 +52,34 @@ fn clear_dwm_border(win: &tauri::WebviewWindow) {
             cb_attribute: u32,
         ) -> i32;
     }
+    const DWMWA_NCRENDERING_POLICY: u32 = 2;
+    const DWMNCRP_DISABLED: u32 = 1;
+    const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
+    const DWMWCP_DONOTROUND: u32 = 1;
     const DWMWA_BORDER_COLOR: u32 = 34;
     const DWMWA_COLOR_NONE: u32 = 0xFFFFFFFE;
     if let Ok(hwnd) = win.hwnd() {
+        let h = hwnd.0 as isize;
+        let ncrp = DWMNCRP_DISABLED;
+        let corner = DWMWCP_DONOTROUND;
         let color = DWMWA_COLOR_NONE;
         unsafe {
-            let _ = DwmSetWindowAttribute(
-                hwnd.0 as isize,
-                DWMWA_BORDER_COLOR,
-                (&color as *const u32).cast(),
-                std::mem::size_of::<u32>() as u32,
-            );
+            let _ = DwmSetWindowAttribute(h, DWMWA_NCRENDERING_POLICY, (&ncrp as *const u32).cast(), 4);
+            let _ = DwmSetWindowAttribute(h, DWMWA_WINDOW_CORNER_PREFERENCE, (&corner as *const u32).cast(), 4);
+            let _ = DwmSetWindowAttribute(h, DWMWA_BORDER_COLOR, (&color as *const u32).cast(), 4);
         }
     }
 }
 
 #[cfg(not(windows))]
-fn clear_dwm_border(_win: &tauri::WebviewWindow) {}
+fn clear_dwm_frame(_win: &tauri::WebviewWindow) {}
 
-pub fn show_orb_bottom_right(app: &tauri::AppHandle) {
+/// Positions and configures the Orb window while still hidden so WebView2 never flashes a white box on startup.
+pub fn prepare_orb_bottom_right(app: &tauri::AppHandle) {
     if let Some(win) = app.get_webview_window("orb") {
         ORB_EXPANDED.store(false, Ordering::SeqCst);
         let _ = win.set_shadow(false);
-        clear_dwm_border(&win);
+        clear_dwm_frame(&win);
         let _ = win.set_size(LogicalSize::new(ORB_COMPACT_W, ORB_COMPACT_H));
         if let Ok(Some(mon)) = win.primary_monitor() {
             let pos = mon.position();
@@ -89,10 +94,20 @@ pub fn show_orb_bottom_right(app: &tauri::AppHandle) {
             let _ = win.set_position(LogicalPosition::new(target_x, target_y));
         }
         let _ = win.set_content_protected(is_stealth());
+    }
+}
+
+/// Reveals the Orb window cleanly right after frame 1 has painted on the transparent canvas.
+#[tauri::command]
+pub fn orb_ready_show(app: tauri::AppHandle) -> Result<(), String> {
+    if let Some(win) = app.get_webview_window("orb") {
+        let _ = win.set_shadow(false);
+        clear_dwm_frame(&win);
+        let _ = win.set_content_protected(is_stealth());
         let _ = win.unminimize();
         let _ = win.show();
-        let _ = win.set_focus();
     }
+    Ok(())
 }
 
 pub fn apply_stealth(app: &tauri::AppHandle, enabled: bool) -> bool {
@@ -166,6 +181,54 @@ pub fn set_orb_bounds(app: tauri::AppHandle, expanded: bool) -> Result<bool, Str
 pub fn start_orb_drag(app: tauri::AppHandle) -> Result<(), String> {
     if let Some(win) = app.get_webview_window("orb") {
         win.start_dragging().map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+/// Moves the Orb window directly via Win32 SetWindowPos (physical pixel delta) without triggering
+/// Windows DWM's native modal move loop or rectangular drag/Snap-Assist frame outline.
+#[tauri::command]
+pub fn move_orb_by(app: tauri::AppHandle, dx: i32, dy: i32) -> Result<(), String> {
+    if dx == 0 && dy == 0 {
+        return Ok(());
+    }
+    let Some(win) = app.get_webview_window("orb") else {
+        return Ok(());
+    };
+    #[cfg(windows)]
+    {
+        #[repr(C)]
+        struct Rect { left: i32, top: i32, right: i32, bottom: i32 }
+        #[link(name = "user32")]
+        extern "system" {
+            fn GetWindowRect(hwnd: isize, rect: *mut Rect) -> i32;
+            fn SetWindowPos(hwnd: isize, after: isize, x: i32, y: i32, cx: i32, cy: i32, flags: u32) -> i32;
+        }
+        const SWP_NOSIZE: u32 = 0x0001;
+        const SWP_NOZORDER: u32 = 0x0004;
+        const SWP_NOACTIVATE: u32 = 0x0010;
+        if let Ok(hwnd) = win.hwnd() {
+            let mut rect = Rect { left: 0, top: 0, right: 0, bottom: 0 };
+            unsafe {
+                if GetWindowRect(hwnd.0 as isize, &mut rect) != 0 {
+                    let _ = SetWindowPos(
+                        hwnd.0 as isize,
+                        0,
+                        rect.left + dx,
+                        rect.top + dy,
+                        0,
+                        0,
+                        SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+                    );
+                }
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        if let Ok(pos) = win.outer_position() {
+            let _ = win.set_position(tauri::PhysicalPosition::new(pos.x + dx, pos.y + dy));
+        }
     }
     Ok(())
 }

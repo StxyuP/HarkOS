@@ -41,11 +41,15 @@ html, body {
   width: 132px; height: 132px;
   display: grid; place-items: center;
   cursor: grab; pointer-events: auto;
-  transition: transform 0.22s var(--ease-spring);
-  will-change: transform;
+  opacity: 0;
+  transform: scale(0.86);
+  transition: opacity 0.3s var(--ease-spring), transform 0.28s var(--ease-spring);
+  will-change: transform, opacity;
 }
-.orb-shell:hover { transform: scale(1.03); }
-.orb-shell:active { cursor: grabbing; transform: scale(0.95); }
+.stage.orb-ready .orb-shell { opacity: 1; transform: scale(1); }
+.stage.orb-ready .orb-shell:hover { transform: scale(1.03); }
+.stage.orb-ready .orb-shell:active { cursor: grabbing; transform: scale(0.95); }
+.stage.orb-ready .orb-shell.dragging { cursor: grabbing; transform: scale(0.97); transition: transform 0.1s ease; }
 #orbCanvas { width: 132px; height: 132px; display: block; pointer-events: none; }
 
 /* ── Caption / Transcript Pill (smoothly docked above Orb or active Card) ── */

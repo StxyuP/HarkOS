@@ -24,6 +24,11 @@ pub(super) fn save_persisted_resume_handle(handle: &str) {
     let _ = std::fs::write(path, body);
 }
 
+/// Deletes any stale persisted Gemini Live resume handle from disk.
+pub(super) fn clear_persisted_resume_handle() {
+    let _ = std::fs::remove_file(resume_handle_path());
+}
+
 /// Loads a persisted Gemini Live resume handle if it is fresher than `max_age_secs`.
 pub(super) fn load_persisted_resume_handle(max_age_secs: u64) -> Option<String> {
     let raw = std::fs::read_to_string(resume_handle_path()).ok()?;
@@ -253,7 +258,7 @@ pub fn start_live_session_with_keys(
                     GEMINI_LIVE_PORT,
                     &path,
                     &[],
-                    Duration::from_secs(15),
+                    Duration::from_secs(8),
                 ) {
                     Ok(c) => {
                         consecutive_failures = 0;
@@ -274,6 +279,12 @@ pub fn start_live_session_with_keys(
                 match drive_transport(&mut ws, &cfg, &processor, &out_rx, &stop_c) {
                     Ok(true) => continue, // GoAway -> auto-reconnect with resume_handle
                     Ok(false) => {
+                        if !stop_c.load(Ordering::Relaxed) && cfg.resume_handle.is_some() {
+                            // Stale/expired resume handle rejected on setup — clear it and retry fresh immediately.
+                            cfg.resume_handle = None;
+                            clear_persisted_resume_handle();
+                            continue;
+                        }
                         if !stop_c.load(Ordering::Relaxed) {
                             if let Some(tx) = &event_tx {
                                 let _ = tx.send(LiveEvent::Disconnected {
@@ -284,6 +295,11 @@ pub fn start_live_session_with_keys(
                         break;
                     }
                     Err(err) => {
+                        if !stop_c.load(Ordering::Relaxed) && cfg.resume_handle.is_some() {
+                            cfg.resume_handle = None;
+                            clear_persisted_resume_handle();
+                            continue;
+                        }
                         consecutive_failures += 1;
                         if consecutive_failures < api_keys.len() && !stop_c.load(Ordering::Relaxed) {
                             key_idx = (key_idx + 1) % api_keys.len();

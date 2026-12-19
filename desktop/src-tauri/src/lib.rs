@@ -103,6 +103,8 @@ pub fn run() {
             orb_window::toggle_native_orb,
             orb_window::set_orb_bounds,
             orb_window::start_orb_drag,
+            orb_window::move_orb_by,
+            orb_window::orb_ready_show,
             orb_window::set_stealth_mode,
             orb_window::get_stealth_mode,
             ghost_cursor::ghost_cursor_move,
@@ -229,7 +231,18 @@ pub fn run() {
                 "[setup] settings live_model={} vision_model={} voice={} stealth={}",
                 boot_cfg.live_model, boot_cfg.vision_model, boot_cfg.voice, boot_cfg.stealth
             ));
-            orb_window::show_orb_bottom_right(app.handle());
+            orb_window::prepare_orb_bottom_right(app.handle());
+            let fallback_app = app.handle().clone();
+            let _ = std::thread::Builder::new()
+                .name("hark-orb-reveal-fallback".to_string())
+                .spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_millis(1200));
+                    if let Some(win) = fallback_app.get_webview_window("orb") {
+                        if !win.is_visible().unwrap_or(false) {
+                            let _ = orb_window::orb_ready_show(fallback_app.clone());
+                        }
+                    }
+                });
             let ev_app = app.handle().clone();
             let ev_rx = hark_core::events::subscribe();
             let _ = std::thread::Builder::new()

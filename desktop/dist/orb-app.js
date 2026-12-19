@@ -221,31 +221,64 @@
     return out;
   }
 
-  // Clean drag (>6px -> native start_orb_drag) vs click (<6px -> toggleLive)
-  let downX = 0, downY = 0, pointerDown = false, didDrag = false;
+  // Borderless Win32 SetWindowPos drag (>4px -> move_orb_by, ZERO rectangular DWM drag box!) vs click -> toggleLive
+  let downScreenX = 0, downScreenY = 0, lastScreenX = 0, lastScreenY = 0;
+  let pointerDown = false, didDrag = false, activePointerId = -1;
+  let pendingDx = 0, pendingDy = 0, dragRaf = 0;
+
+  function flushDrag() {
+    dragRaf = 0;
+    if (pendingDx === 0 && pendingDy === 0) return;
+    const dx = pendingDx, dy = pendingDy;
+    pendingDx = 0; pendingDy = 0;
+    callInvoke('move_orb_by', { dx, dy });
+  }
+
   shell.addEventListener('pointerdown', (e) => {
     if (e.button !== 0) return;
     pointerDown = true;
     didDrag = false;
-    downX = e.clientX;
-    downY = e.clientY;
+    activePointerId = e.pointerId;
+    downScreenX = lastScreenX = e.screenX;
+    downScreenY = lastScreenY = e.screenY;
+    try { shell.setPointerCapture(e.pointerId); } catch (_) {}
   });
   shell.addEventListener('pointermove', (e) => {
-    if (!pointerDown || didDrag) return;
-    if (Math.hypot(e.clientX - downX, e.clientY - downY) > 6) {
+    if (!pointerDown) return;
+    const sx = e.screenX, sy = e.screenY;
+    if (!didDrag) {
+      if (Math.hypot(sx - downScreenX, sy - downScreenY) <= 4) return;
       didDrag = true;
-      pointerDown = false;
-      callInvoke('start_orb_drag');
+      shell.classList.add('dragging');
+      if (stage.classList.contains('arc-open')) toggleArc(false);
+    }
+    const dpr = window.devicePixelRatio || 1;
+    const dx = Math.round((sx - lastScreenX) * dpr);
+    const dy = Math.round((sy - lastScreenY) * dpr);
+    if (dx !== 0 || dy !== 0) {
+      lastScreenX = sx;
+      lastScreenY = sy;
+      pendingDx += dx;
+      pendingDy += dy;
+      if (!dragRaf) dragRaf = requestAnimationFrame(flushDrag);
     }
   });
-  window.addEventListener('pointerup', (e) => {
+  function finishPointer(e) {
     if (!pointerDown) return;
     pointerDown = false;
+    if (activePointerId >= 0) {
+      try { shell.releasePointerCapture(activePointerId); } catch (_) {}
+      activePointerId = -1;
+    }
+    if (dragRaf) { cancelAnimationFrame(dragRaf); flushDrag(); }
+    shell.classList.remove('dragging');
     if (e.button !== 0 || didDrag) return;
     if (currentCard) { closeCard(); return; }
     if (stage.classList.contains('arc-open')) { toggleArc(false); return; }
     toggleLive();
-  });
+  }
+  shell.addEventListener('pointerup', finishPointer);
+  shell.addEventListener('pointercancel', finishPointer);
 
   shell.addEventListener('contextmenu', (e) => { e.preventDefault(); toggleArc(); });
   cardClose.addEventListener('click', closeCard);
@@ -341,9 +374,12 @@
     callInvoke('report_client_diag', { event: 'promise_rejection', detail: String(e.reason || 'unknown') });
   });
 
-  // Render immediately on frame 1; verify canvas pixels + sync Live state asynchronously.
+  // Render frame 1 while hidden, then reveal the transparent window + fade Orb in (zero startup white flash).
   engine.start();
   requestAnimationFrame(() => {
+    callInvoke('orb_ready_show').finally(() => {
+      requestAnimationFrame(() => stage.classList.add('orb-ready'));
+    });
     try {
       const ctx = canvas.getContext('2d');
       const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data;

@@ -98,8 +98,15 @@ fn start_native_live_with_ui(
         api_keys.len()
     ));
     let (ev_tx, ev_rx) = std::sync::mpsc::channel::<hark_core::live::session::LiveEvent>();
-    let out = hark_core::live::session::global_manager()
-        .start_with_keys_and_events(api_keys, cfg, Some(ev_tx))?;
+    let out = match hark_core::live::session::global_manager()
+        .start_with_keys_and_events(api_keys, cfg, Some(ev_tx))
+    {
+        Ok(v) => v,
+        Err(e) => {
+            crate::append_runtime_log(&format!("[live] start_error={e}"));
+            return Err(e);
+        }
+    };
     let app_clone = app.clone();
     let _ = std::thread::Builder::new()
         .name("hark-live-ui-bridge".to_string())
