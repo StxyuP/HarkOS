@@ -36,8 +36,9 @@ fn history_path() -> PathBuf {
     base_dir().join("dictate_history.jsonl")
 }
 
-/// Applies `dictionary.json` (`phonetic_map` + `aliases`) replacements longest-key-first.
-pub fn apply_dictionary_replacements(text: &str) -> String {
+/// Returns all `(spoken, canonical)` pairs from `dictionary.json` (`phonetic_map` + `aliases`),
+/// sorted longest-spoken-key first.
+pub fn load_dictionary_pairs() -> Vec<(String, String)> {
     let doc = load_dictionary(&dictionary_path());
     let mut pairs: Vec<(String, String)> = Vec::new();
     for bucket in ["phonetic_map", "aliases"] {
@@ -52,6 +53,12 @@ pub fn apply_dictionary_replacements(text: &str) -> String {
         }
     }
     pairs.sort_by(|a, b| b.0.chars().count().cmp(&a.0.chars().count()));
+    pairs
+}
+
+/// Applies `dictionary.json` (`phonetic_map` + `aliases`) replacements longest-key-first.
+pub fn apply_dictionary_replacements(text: &str) -> String {
+    let pairs = load_dictionary_pairs();
     let mut out = text.to_string();
     for (spoken, canon) in pairs {
         if out.contains(&spoken) {

@@ -127,20 +127,71 @@ fn civil_from_days(days: i64) -> (i64, u32, u32) {
     (y, m as u32, d as u32)
 }
 
+/// Scans `memories.jsonl` for an existing active (non-superseded) record with identical text.
+fn find_active_duplicate(path: &Path, text: &str) -> Option<(String, String, String, String)> {
+    let raw = std::fs::read_to_string(path).ok()?;
+    let mut records: Vec<(String, String, String, String)> = Vec::new();
+    let mut superseded: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for line in raw.lines() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let Ok(Value::Object(obj)) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        if let Some(sup) = obj.get("supersedes").and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty()) {
+            superseded.insert(sup.trim().to_string());
+        }
+        let id = obj.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        let rec_text = obj.get("text").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        let kind = obj.get("type").and_then(|v| v.as_str()).unwrap_or("fact").to_string();
+        let ts = obj.get("ts").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        if !id.is_empty() && !rec_text.is_empty() {
+            records.push((id, rec_text, kind, ts));
+        }
+    }
+    let target = text.to_lowercase();
+    for (id, rec_text, kind, ts) in records.into_iter().rev() {
+        if !superseded.contains(&id) && rec_text.to_lowercase() == target {
+            return Some((id, rec_text, kind, ts));
+        }
+    }
+    None
+}
+
 /// Append one memory to the JSONL store at `path` and return the success shape.
-fn append(path: &Path, text: &str, kind: &str) -> Result<Value, String> {
+fn append(path: &Path, text: &str, kind: &str, supersede_id: Option<&str>) -> Result<Value, String> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)
             .map_err(|e| format!("remember: cannot create {}: {e}", parent.display()))?;
     }
+    let sup = supersede_id.map(str::trim).filter(|s| !s.is_empty());
+    if sup.is_none() {
+        if let Some((dup_id, dup_text, dup_kind, dup_ts)) = find_active_duplicate(path, text) {
+            return Ok(json!({
+                "status": "ok",
+                "duplicate": true,
+                "id": dup_id,
+                "type": dup_kind,
+                "text": dup_text,
+                "ts": dup_ts,
+            }));
+        }
+    }
     let id = new_id();
     let ts = now_iso();
-    let record = json!({
+    let mut record = json!({
         "id": id,
         "text": text,
         "type": kind,
         "ts": ts,
     });
+    if let Some(old_id) = sup {
+        if let Some(obj) = record.as_object_mut() {
+            obj.insert("supersedes".to_string(), json!(old_id));
+        }
+    }
     let line = serde_json::to_string(&record).map_err(|e| format!("remember: {e}"))?;
     let mut file = OpenOptions::new()
         .create(true)
@@ -149,13 +200,19 @@ fn append(path: &Path, text: &str, kind: &str) -> Result<Value, String> {
         .map_err(|e| format!("remember: cannot open {}: {e}", path.display()))?;
     file.write_all(format!("{line}\n").as_bytes())
         .map_err(|e| format!("remember: cannot write {}: {e}", path.display()))?;
-    Ok(json!({
+    let mut out = json!({
         "status": "ok",
         "id": id,
         "type": kind,
         "text": text,
         "ts": ts,
-    }))
+    });
+    if let Some(old_id) = sup {
+        if let Some(obj) = out.as_object_mut() {
+            obj.insert("superseded_id".to_string(), json!(old_id));
+        }
+    }
+    Ok(out)
 }
 
 /// Validate + normalize one `remember` call, then append it to `path`.
@@ -186,12 +243,22 @@ fn remember_at(args: &Value, path: &Path) -> Result<Value, String> {
     if text.is_empty() {
         return Ok(json!({"error": "text is required"}));
     }
+    // Secret guard: refuse storing credentials/API keys/tokens into long-term memory.
+    if crate::policy::redact_secrets(&text) != text {
+        return Ok(json!({
+            "refused": true,
+            "layer": "secrets",
+            "error": "Memory looks like a secret/credential; refused to save.",
+        }));
+    }
     let kind = if kind.is_empty() {
         "fact".to_string()
     } else {
         kind
     };
-    append(path, &text, &kind)
+    let sup = text_arg(args, "supersede_id");
+    let sup_opt = if sup.trim().is_empty() { None } else { Some(sup.as_str()) };
+    append(path, &text, &kind, sup_opt)
 }
 
 impl Tool for Remember {
@@ -355,5 +422,48 @@ mod tests {
         assert_eq!(iso_from_unix(0), "1970-01-01T00:00:00Z");
         assert_eq!(iso_from_unix(1_700_000_000), "2023-11-14T22:13:20Z");
         assert_eq!(iso_from_unix(1_767_225_600), "2026-01-01T00:00:00Z");
+    }
+
+    #[test]
+    fn secret_guard_refuses_api_keys_and_writes_nothing() {
+        let path = scratch("secret-guard");
+        let out = remember_at(
+            &json!({"text": "My Gemini key is AIzaSyAbcdefghijklmno123456789012345"}),
+            &path,
+        )
+        .expect("secret");
+        assert_eq!(out["refused"], true);
+        assert_eq!(out["layer"], "secrets");
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn deduplicates_active_fact_and_supports_supersede_id() {
+        let path = scratch("dedup-supersede");
+        let first = remember_at(&json!({"text": "User prefers dark mode", "type": "preference"}), &path)
+            .expect("first");
+        let first_id = first["id"].as_str().unwrap().to_string();
+
+        let dup = remember_at(&json!({"text": "user prefers dark mode", "type": "preference"}), &path)
+            .expect("dup");
+        assert_eq!(dup["duplicate"], true);
+        assert_eq!(dup["id"], first_id);
+        assert_eq!(read_lines(&path).len(), 1);
+
+        let updated = remember_at(
+            &json!({
+                "text": "User prefers obsidian solar eclipse mode",
+                "type": "preference",
+                "supersede_id": first_id
+            }),
+            &path,
+        )
+        .expect("updated");
+        assert_eq!(updated["superseded_id"], first_id);
+        let lines = read_lines(&path);
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[1]["supersedes"], first_id);
+
+        let _ = fs::remove_dir_all(path.parent().expect("parent"));
     }
 }

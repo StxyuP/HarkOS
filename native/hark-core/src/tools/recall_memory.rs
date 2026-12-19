@@ -85,11 +85,13 @@ fn string_field(obj: &Map<String, Value>, key: &str) -> String {
 }
 
 /// Read `memories.jsonl`, skipping blank lines, bad JSON, and lines without text.
-fn read_records(path: &Path) -> Vec<Record> {
+/// Unless `include_superseded` is true, records superseded by a newer `"supersedes"` entry are filtered out.
+fn read_records(path: &Path, include_superseded: bool) -> Vec<Record> {
     let Ok(raw) = fs::read_to_string(path) else {
         return Vec::new();
     };
     let mut records = Vec::new();
+    let mut superseded_ids = std::collections::HashSet::new();
     for line in raw.lines() {
         let line = line.trim();
         if line.is_empty() {
@@ -98,6 +100,14 @@ fn read_records(path: &Path) -> Vec<Record> {
         let Ok(Value::Object(obj)) = serde_json::from_str::<Value>(line) else {
             continue;
         };
+        if let Some(sup) = obj
+            .get("supersedes")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            superseded_ids.insert(sup.to_string());
+        }
         let Some(Value::String(text)) = obj.get("text") else {
             continue;
         };
@@ -110,7 +120,43 @@ fn read_records(path: &Path) -> Vec<Record> {
             order,
         });
     }
-    records
+    if include_superseded || superseded_ids.is_empty() {
+        records
+    } else {
+        records
+            .into_iter()
+            .filter(|r| r.id.is_empty() || !superseded_ids.contains(&r.id))
+            .collect()
+    }
+}
+
+/// Bidirectionally expands Thai/English phonetic aliases (`spoken <-> canonical`) before search.
+pub fn expand_phonetic_query(query: &str, pairs: &[(String, String)]) -> String {
+    let base = query.trim();
+    if base.is_empty() || pairs.is_empty() {
+        return base.to_string();
+    }
+    let low = base.to_lowercase();
+    let mut extras: Vec<String> = Vec::new();
+    for (spoken, canonical) in pairs {
+        let s = spoken.trim();
+        let c = canonical.trim();
+        if s.is_empty() || c.is_empty() {
+            continue;
+        }
+        let s_low = s.to_lowercase();
+        let c_low = c.to_lowercase();
+        if low.contains(&s_low) && !low.contains(&c_low) && !extras.iter().any(|e| e.eq_ignore_ascii_case(c)) {
+            extras.push(c.to_string());
+        } else if low.contains(&c_low) && !low.contains(&s_low) && !extras.iter().any(|e| e.eq_ignore_ascii_case(s)) {
+            extras.push(s.to_string());
+        }
+    }
+    if extras.is_empty() {
+        base.to_string()
+    } else {
+        format!("{base} {}", extras.join(" "))
+    }
 }
 
 /// Characters that separate tokens: whitespace, ASCII punctuation, and common
@@ -148,17 +194,26 @@ fn score(text_lower: &str, text_tokens: &[String], query_tokens: &[String]) -> u
     total
 }
 
-/// Search the JSONL store at `path` for one `recall_memory` call.
-fn recall_at(path: &Path, args: &Value) -> Result<Value, String> {
-    let query: String = text_arg(args, "query")
+/// Search the JSONL store at `path` for one `recall_memory` call with optional phonetic alias pairs.
+fn recall_at_with_aliases(
+    path: &Path,
+    args: &Value,
+    aliases: &[(String, String)],
+) -> Result<Value, String> {
+    let raw_query: String = text_arg(args, "query")
         .trim()
         .chars()
         .take(MAX_QUERY_CHARS)
         .collect();
-    if query.is_empty() {
+    if raw_query.is_empty() {
         return Ok(json!({"error": "query is required"}));
     }
+    let query = expand_phonetic_query(&raw_query, aliases);
     let limit = limit_arg(args) as usize;
+    let include_superseded = args
+        .get("include_superseded")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
 
     // Unique query tokens, first occurrence order.
     let mut query_tokens: Vec<String> = Vec::new();
@@ -169,7 +224,7 @@ fn recall_at(path: &Path, args: &Value) -> Result<Value, String> {
     }
 
     let mut hits: Vec<(usize, Record)> = Vec::new();
-    for record in read_records(path) {
+    for record in read_records(path, include_superseded) {
         let lower = record.text.to_lowercase();
         let tokens = tokenize(&record.text);
         let points = score(&lower, &tokens, &query_tokens);
@@ -205,6 +260,12 @@ fn recall_at(path: &Path, args: &Value) -> Result<Value, String> {
     }))
 }
 
+/// Search the JSONL store at `path` for one `recall_memory` call.
+#[allow(dead_code)]
+fn recall_at(path: &Path, args: &Value) -> Result<Value, String> {
+    recall_at_with_aliases(path, args, &[])
+}
+
 impl Tool for RecallMemory {
     fn name(&self) -> &'static str {
         "recall_memory"
@@ -219,7 +280,8 @@ impl Tool for RecallMemory {
     }
 
     fn call(&self, args: &Value) -> Result<Value, String> {
-        recall_at(&memories_path(), args)
+        let aliases = super::dictate::load_dictionary_pairs();
+        recall_at_with_aliases(&memories_path(), args, &aliases)
     }
 }
 
@@ -400,6 +462,53 @@ mod tests {
         let out = recall_at(&path, &json!({"query": "!!!"})).expect("punct");
         assert_eq!(out["status"], "ok");
         assert_eq!(out["count"], 0);
+
+        let _ = fs::remove_dir_all(path.parent().expect("parent"));
+    }
+
+    #[test]
+    fn superseded_memories_are_hidden_by_default_and_shown_when_requested() {
+        let path = scratch("supersede");
+        write_store(
+            &path,
+            &[
+                r#"{"id":"mem-old","text":"Favorite theme is light mode","type":"preference","ts":"2026-01-01T00:00:00Z"}"#,
+                r#"{"id":"mem-new","text":"Favorite theme is obsidian dark mode","type":"preference","ts":"2026-02-01T00:00:00Z","supersedes":"mem-old"}"#,
+            ],
+        );
+
+        let active = recall_at(&path, &json!({"query": "favorite theme"})).expect("active");
+        assert_eq!(ids(&active), vec!["mem-new"]);
+
+        let all = recall_at(&path, &json!({"query": "favorite theme", "include_superseded": true}))
+            .expect("all");
+        assert_eq!(ids(&all), vec!["mem-new", "mem-old"]);
+
+        let _ = fs::remove_dir_all(path.parent().expect("parent"));
+    }
+
+    #[test]
+    fn phonetic_query_expansion_matches_both_thai_and_english_directions() {
+        let path = scratch("phonetic");
+        write_store(
+            &path,
+            &[
+                r#"{"id":"mem-en","text":"HarkOS is written in Rust and Tauri","type":"fact","ts":"2026-02-01T00:00:00Z"}"#,
+                r#"{"id":"mem-th","text":"พี่โชคชอบใช้พายธอนทำสคริปต์ไวๆ","type":"preference","ts":"2026-02-02T00:00:00Z"}"#,
+            ],
+        );
+        let aliases = vec![
+            ("ฮาร์กโอเอส".to_string(), "HarkOS".to_string()),
+            ("พายธอน".to_string(), "Python".to_string()),
+        ];
+
+        let th_to_en = recall_at_with_aliases(&path, &json!({"query": "ฮาร์กโอเอส"}), &aliases)
+            .expect("th_to_en");
+        assert_eq!(ids(&th_to_en), vec!["mem-en"]);
+
+        let en_to_th = recall_at_with_aliases(&path, &json!({"query": "Python"}), &aliases)
+            .expect("en_to_th");
+        assert_eq!(ids(&en_to_th), vec!["mem-th"]);
 
         let _ = fs::remove_dir_all(path.parent().expect("parent"));
     }
