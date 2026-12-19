@@ -118,8 +118,20 @@ pub fn dispatch(req: &Request) -> Response {
                 return Response::err(req.id, "tool.call params.name must not be empty".to_string());
             }
             let args = req.params.get("args").cloned().unwrap_or_else(|| serde_json::json!({}));
+            let started = std::time::Instant::now();
             match crate::tools::dispatch(name.trim(), &args) {
                 Ok(mut result) => {
+                    let is_err = result.get("error").is_some()
+                        || result.get("ok").and_then(|v| v.as_bool()) == Some(false)
+                        || result.get("refused").and_then(|v| v.as_bool()) == Some(true);
+                    crate::metrics::record(
+                        name.trim(),
+                        &args,
+                        "rpc",
+                        started.elapsed().as_millis() as u64,
+                        !is_err,
+                        &result,
+                    );
                     if let Some(entry) = crate::receipt::record(name.trim(), &args, &result) {
                         if let Some(obj) = result.as_object_mut() {
                             obj.insert("_receipt".to_string(), entry);
@@ -127,7 +139,18 @@ pub fn dispatch(req: &Request) -> Response {
                     }
                     Response::ok(req.id, result)
                 }
-                Err(e) => Response::err(req.id, e),
+                Err(e) => {
+                    let err_val = serde_json::json!({"error": e});
+                    crate::metrics::record(
+                        name.trim(),
+                        &args,
+                        "rpc",
+                        started.elapsed().as_millis() as u64,
+                        false,
+                        &err_val,
+                    );
+                    Response::err(req.id, e)
+                }
             }
         }
         "quick.command" => {
@@ -154,6 +177,14 @@ pub fn dispatch(req: &Request) -> Response {
                     "receipts": crate::receipt::recent(limit),
                 }),
             )
+        }
+        "metrics.summary" => {
+            let limit = req
+                .params
+                .get("limit")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(200) as usize;
+            Response::ok(req.id, crate::metrics::summarize(limit))
         }
         "events.list" => {
             let limit = req

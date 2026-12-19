@@ -11,6 +11,8 @@ pub mod decisions;
 pub mod events;
 #[cfg(feature = "json-support")]
 pub mod live;
+#[cfg(feature = "json-support")]
+pub mod metrics;
 #[cfg(all(windows, feature = "pipe"))]
 pub mod pipe;
 pub mod policy;

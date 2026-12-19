@@ -155,7 +155,8 @@ impl SpeakerSink for AudioOutputStream {
 
 /// Runs one tool call through `hark-core`'s dispatch + receipt journal, returning `(output, ok, receipt)`.
 pub fn execute_tool_with_receipt(name: &str, args: &Value) -> (Value, bool, Option<Value>) {
-    match tools::dispatch(name, args) {
+    let started = std::time::Instant::now();
+    let (output, ok, rec) = match tools::dispatch(name, args) {
         Ok(mut result) => {
             let is_err = result.get("error").is_some()
                 || result.get("ok").and_then(|v| v.as_bool()) == Some(false)
@@ -169,7 +170,16 @@ pub fn execute_tool_with_receipt(name: &str, args: &Value) -> (Value, bool, Opti
             (result, !is_err, rec)
         }
         Err(err) => (json!({"error": err}), false, None),
-    }
+    };
+    crate::metrics::record(
+        name,
+        args,
+        "live",
+        started.elapsed().as_millis() as u64,
+        ok,
+        &output,
+    );
+    (output, ok, rec)
 }
 
 /// Extracts raw image bytes and MIME type from a `look` tool output if present, for native multimodal injection.
