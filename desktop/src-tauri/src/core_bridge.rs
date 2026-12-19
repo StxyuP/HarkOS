@@ -63,10 +63,45 @@ fn resolve_live_api_keys(params: Option<&serde_json::Value>) -> Vec<String> {
     keys
 }
 
+fn is_live_active_now() -> bool {
+    hark_core::live::session::global_manager()
+        .status()
+        .get("active")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false)
+}
+
+fn is_dictate_active_now() -> bool {
+    hark_core::live::dictate::global_dictate_manager()
+        .status()
+        .get("active")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false)
+}
+
+fn stop_native_dictate_with_ui(app: &tauri::AppHandle, reason: &str) -> serde_json::Value {
+    let out = hark_core::live::dictate::global_dictate_manager().stop();
+    emit_core_event(
+        app,
+        &serde_json::json!({
+            "kind": "dictate_stopped",
+            "status": "idle",
+            "detail": reason,
+        }),
+    );
+    out
+}
+
 fn start_native_live_with_ui(
     app: &tauri::AppHandle,
     params: Option<&serde_json::Value>,
 ) -> Result<serde_json::Value, String> {
+    // Mutual exclusion: Live and Dictate cannot run simultaneously (both capture the mic).
+    if is_dictate_active_now() {
+        crate::append_runtime_log("[live] auto-stopping active Dictate before starting Live");
+        let _ = stop_native_dictate_with_ui(app, "ปิด Dictate อัตโนมัติเพื่อสลับเป็น Live");
+        std::thread::sleep(std::time::Duration::from_millis(120));
+    }
     let api_keys = resolve_live_api_keys(params);
     let saved = crate::app_settings::current();
     let mut cfg = hark_core::live::protocol::LiveConfig {
@@ -239,6 +274,12 @@ pub async fn dictate_start(
         auto_type: do_type,
     };
     tauri::async_runtime::spawn_blocking(move || {
+        // Mutual exclusion: Dictate and Live cannot run simultaneously (both capture the mic).
+        if is_live_active_now() {
+            crate::append_runtime_log("[dictate] auto-stopping active Live before starting Dictate");
+            let _ = stop_native_live_with_ui(&app);
+            std::thread::sleep(std::time::Duration::from_millis(120));
+        }
         let (ev_tx, ev_rx) =
             std::sync::mpsc::channel::<hark_core::live::dictate::DictateEvent>();
         let out = hark_core::live::dictate::global_dictate_manager()
