@@ -127,8 +127,58 @@ fn civil_from_days(days: i64) -> (i64, u32, u32) {
     (y, m as u32, d as u32)
 }
 
-/// Scans `memories.jsonl` for an existing active (non-superseded) record with identical text.
-fn find_active_duplicate(path: &Path, text: &str) -> Option<(String, String, String, String)> {
+/// Extracts lowercase word tokens for English/spaced text or char 3-grams for Thai/spaceless text.
+fn similarity_features(text: &str) -> (Vec<String>, bool) {
+    let has_thai = text.chars().any(|c| ('\u{0E00}'..='\u{0E7F}').contains(&c));
+    if !has_thai {
+        let words: Vec<String> = text
+            .to_lowercase()
+            .split(|c: char| c.is_whitespace() || c.is_ascii_punctuation())
+            .filter(|t| !t.is_empty())
+            .map(String::from)
+            .collect();
+        if words.len() >= 3 {
+            return (words, false);
+        }
+    }
+    let chars: Vec<char> = text.to_lowercase().chars().filter(|c| !c.is_whitespace()).collect();
+    if chars.len() < 3 {
+        return (vec![chars.into_iter().collect()], true);
+    }
+    let grams = chars.windows(3).map(|w| w.iter().collect::<String>()).collect();
+    (grams, true)
+}
+
+/// Returns true when two same-type memories share enough subject structure to auto-supersede.
+fn is_high_confidence_update(old_text: &str, new_text: &str) -> bool {
+    let (a, a_gram) = similarity_features(old_text);
+    let (b, b_gram) = similarity_features(new_text);
+    if a.is_empty() || b.is_empty() || a_gram != b_gram {
+        return false;
+    }
+    let set_a: std::collections::HashSet<&str> = a.iter().map(String::as_str).collect();
+    let set_b: std::collections::HashSet<&str> = b.iter().map(String::as_str).collect();
+    let inter = set_a.intersection(&set_b).count();
+    let union = set_a.union(&set_b).count();
+    if union == 0 {
+        return false;
+    }
+    let jaccard = (inter as f64) / (union as f64);
+    if a_gram {
+        inter >= 6 && jaccard >= 0.45
+    } else {
+        let shared_prefix = a.iter().zip(b.iter()).take_while(|(x, y)| x == y).count();
+        (inter >= 3 && jaccard >= 0.55) || (shared_prefix >= 3 && jaccard >= 0.45)
+    }
+}
+
+enum ActiveMatch {
+    Duplicate(String, String, String, String),
+    AutoSupersede(String),
+}
+
+/// Scans active (non-superseded) records for an exact duplicate or a same-type update target.
+fn find_active_match(path: &Path, text: &str, kind: &str) -> Option<ActiveMatch> {
     let raw = std::fs::read_to_string(path).ok()?;
     let mut records: Vec<(String, String, String, String)> = Vec::new();
     let mut superseded: std::collections::HashSet<String> = std::collections::HashSet::new();
@@ -145,19 +195,26 @@ fn find_active_duplicate(path: &Path, text: &str) -> Option<(String, String, Str
         }
         let id = obj.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
         let rec_text = obj.get("text").and_then(|v| v.as_str()).unwrap_or("").to_string();
-        let kind = obj.get("type").and_then(|v| v.as_str()).unwrap_or("fact").to_string();
+        let rec_kind = obj.get("type").and_then(|v| v.as_str()).unwrap_or("fact").to_string();
         let ts = obj.get("ts").and_then(|v| v.as_str()).unwrap_or("").to_string();
         if !id.is_empty() && !rec_text.is_empty() {
-            records.push((id, rec_text, kind, ts));
+            records.push((id, rec_text, rec_kind, ts));
         }
     }
     let target = text.to_lowercase();
-    for (id, rec_text, kind, ts) in records.into_iter().rev() {
-        if !superseded.contains(&id) && rec_text.to_lowercase() == target {
-            return Some((id, rec_text, kind, ts));
+    let mut auto_candidate: Option<String> = None;
+    for (id, rec_text, rec_kind, ts) in records.into_iter().rev() {
+        if superseded.contains(&id) {
+            continue;
+        }
+        if rec_text.to_lowercase() == target {
+            return Some(ActiveMatch::Duplicate(id, rec_text, rec_kind, ts));
+        }
+        if auto_candidate.is_none() && rec_kind == kind && is_high_confidence_update(&rec_text, text) {
+            auto_candidate = Some(id);
         }
     }
-    None
+    auto_candidate.map(ActiveMatch::AutoSupersede)
 }
 
 /// Append one memory to the JSONL store at `path` and return the success shape.
@@ -166,19 +223,29 @@ fn append(path: &Path, text: &str, kind: &str, supersede_id: Option<&str>) -> Re
         std::fs::create_dir_all(parent)
             .map_err(|e| format!("remember: cannot create {}: {e}", parent.display()))?;
     }
-    let sup = supersede_id.map(str::trim).filter(|s| !s.is_empty());
-    if sup.is_none() {
-        if let Some((dup_id, dup_text, dup_kind, dup_ts)) = find_active_duplicate(path, text) {
-            return Ok(json!({
-                "status": "ok",
-                "duplicate": true,
-                "id": dup_id,
-                "type": dup_kind,
-                "text": dup_text,
-                "ts": dup_ts,
-            }));
+    let explicit_sup = supersede_id.map(str::trim).filter(|s| !s.is_empty()).map(String::from);
+    let mut auto_superseded = false;
+    let sup = if explicit_sup.is_some() {
+        explicit_sup
+    } else {
+        match find_active_match(path, text, kind) {
+            Some(ActiveMatch::Duplicate(dup_id, dup_text, dup_kind, dup_ts)) => {
+                return Ok(json!({
+                    "status": "ok",
+                    "duplicate": true,
+                    "id": dup_id,
+                    "type": dup_kind,
+                    "text": dup_text,
+                    "ts": dup_ts,
+                }));
+            }
+            Some(ActiveMatch::AutoSupersede(old_id)) => {
+                auto_superseded = true;
+                Some(old_id)
+            }
+            None => None,
         }
-    }
+    };
     let id = new_id();
     let ts = now_iso();
     let mut record = json!({
@@ -187,7 +254,7 @@ fn append(path: &Path, text: &str, kind: &str, supersede_id: Option<&str>) -> Re
         "type": kind,
         "ts": ts,
     });
-    if let Some(old_id) = sup {
+    if let Some(ref old_id) = sup {
         if let Some(obj) = record.as_object_mut() {
             obj.insert("supersedes".to_string(), json!(old_id));
         }
@@ -210,6 +277,9 @@ fn append(path: &Path, text: &str, kind: &str, supersede_id: Option<&str>) -> Re
     if let Some(old_id) = sup {
         if let Some(obj) = out.as_object_mut() {
             obj.insert("superseded_id".to_string(), json!(old_id));
+            if auto_superseded {
+                obj.insert("auto_superseded".to_string(), json!(true));
+            }
         }
     }
     Ok(out)
@@ -463,6 +533,48 @@ mod tests {
         let lines = read_lines(&path);
         assert_eq!(lines.len(), 2);
         assert_eq!(lines[1]["supersedes"], first_id);
+
+        let _ = fs::remove_dir_all(path.parent().expect("parent"));
+    }
+
+    #[test]
+    fn auto_supersedes_same_type_updates_in_english_and_thai_without_touching_unrelated_facts() {
+        let path = scratch("auto-supersede");
+        let m1 = remember_at(
+            &json!({"text": "User primary live model is gemini-2.5-flash", "type": "preference"}),
+            &path,
+        )
+        .expect("m1");
+        let m1_id = m1["id"].as_str().unwrap().to_string();
+
+        let m2 = remember_at(
+            &json!({"text": "User primary live model is gemini-4-live", "type": "preference"}),
+            &path,
+        )
+        .expect("m2");
+        assert_eq!(m2["superseded_id"], m1_id);
+        assert_eq!(m2["auto_superseded"], true);
+
+        let th1 = remember_at(
+            &json!({"text": "ใช้โมเดลหลักคือ gemini-2.5-flash", "type": "decision"}),
+            &path,
+        )
+        .expect("th1");
+        let th1_id = th1["id"].as_str().unwrap().to_string();
+        let th2 = remember_at(
+            &json!({"text": "ใช้โมเดลหลักคือ gemini-4-live", "type": "decision"}),
+            &path,
+        )
+        .expect("th2");
+        assert_eq!(th2["superseded_id"], th1_id);
+        assert_eq!(th2["auto_superseded"], true);
+
+        let unrelated = remember_at(
+            &json!({"text": "Favorite coffee is iced americano", "type": "preference"}),
+            &path,
+        )
+        .expect("unrelated");
+        assert!(unrelated.get("superseded_id").is_none());
 
         let _ = fs::remove_dir_all(path.parent().expect("parent"));
     }

@@ -72,6 +72,7 @@ struct Record {
     text: String,
     kind: String,
     ts: String,
+    superseded: bool,
     /// Position in the file; later lines are newer (tiebreak for equal `ts`).
     order: usize,
 }
@@ -117,16 +118,21 @@ fn read_records(path: &Path, include_superseded: bool) -> Vec<Record> {
             text: text.clone(),
             kind: string_field(&obj, "type"),
             ts: string_field(&obj, "ts"),
+            superseded: false,
             order,
         });
     }
-    if include_superseded || superseded_ids.is_empty() {
+    if !superseded_ids.is_empty() {
+        for r in &mut records {
+            if !r.id.is_empty() && superseded_ids.contains(&r.id) {
+                r.superseded = true;
+            }
+        }
+    }
+    if include_superseded {
         records
     } else {
-        records
-            .into_iter()
-            .filter(|r| r.id.is_empty() || !superseded_ids.contains(&r.id))
-            .collect()
+        records.into_iter().filter(|r| !r.superseded).collect()
     }
 }
 
@@ -182,7 +188,7 @@ fn tokenize(text: &str) -> Vec<String> {
 }
 
 /// Overlap score: exact token hit = 2, substring hit = 1, per unique query token.
-fn score(text_lower: &str, text_tokens: &[String], query_tokens: &[String]) -> usize {
+fn overlap_score(text_lower: &str, text_tokens: &[String], query_tokens: &[String]) -> usize {
     let mut total = 0;
     for q in query_tokens {
         if text_tokens.iter().any(|t| t == q) {
@@ -192,6 +198,55 @@ fn score(text_lower: &str, text_tokens: &[String], query_tokens: &[String]) -> u
         }
     }
     total
+}
+
+/// Parses `YYYY-MM-DDTHH:MM:SSZ` into Unix seconds (returns `None` on malformed timestamps).
+fn parse_iso_utc_secs(ts: &str) -> Option<i64> {
+    let b = ts.as_bytes();
+    if b.len() < 19 || b[4] != b'-' || b[7] != b'-' || (b[10] != b'T' && b[10] != b' ') {
+        return None;
+    }
+    let y: i64 = ts.get(0..4)?.parse().ok()?;
+    let m: i64 = ts.get(5..7)?.parse().ok()?;
+    let d: i64 = ts.get(8..10)?.parse().ok()?;
+    let hh: i64 = ts.get(11..13)?.parse().ok()?;
+    let mm: i64 = ts.get(14..16)?.parse().ok()?;
+    let ss: i64 = ts.get(17..19)?.parse().ok()?;
+    // Howard Hinnant's `days_from_civil`.
+    let y_adj = y - if m <= 2 { 1 } else { 0 };
+    let era = if y_adj >= 0 { y_adj } else { y_adj - 399 } / 400;
+    let yoe = y_adj - era * 400;
+    let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    Some(days * 86_400 + hh * 3600 + mm * 60 + ss)
+}
+
+/// Smooth 90-day half-life recency multiplier in `[0.55, 1.00]`.
+fn recency_weight(ts: &str, ref_now_secs: i64) -> f64 {
+    let Some(rec_secs) = parse_iso_utc_secs(ts) else {
+        return 0.75;
+    };
+    let age_days = ((ref_now_secs - rec_secs).max(0) as f64) / 86_400.0;
+    0.55 + 0.45 * 0.5_f64.powf(age_days / 90.0)
+}
+
+/// Mild priority boost for standing preferences/decisions over transient notes.
+fn type_weight(kind: &str) -> f64 {
+    match kind {
+        "preference" => 1.04,
+        "decision" => 1.03,
+        "lesson" => 1.02,
+        "note" => 0.96,
+        _ => 1.0,
+    }
+}
+
+/// Effective word length that prevents spaceless Thai/CJK strings from looking like 1-word docs.
+fn effective_doc_len(text: &str, tokens: &[String]) -> f64 {
+    let by_tokens = tokens.len().max(1) as f64;
+    let by_chars = (text.chars().count() as f64) / 6.0;
+    by_tokens.max(by_chars).max(1.0)
 }
 
 /// Search the JSONL store at `path` for one `recall_memory` call with optional phonetic alias pairs.
@@ -223,32 +278,95 @@ fn recall_at_with_aliases(
         }
     }
 
-    let mut hits: Vec<(usize, Record)> = Vec::new();
-    for record in read_records(path, include_superseded) {
-        let lower = record.text.to_lowercase();
-        let tokens = tokenize(&record.text);
-        let points = score(&lower, &tokens, &query_tokens);
-        if points > 0 {
-            hits.push((points, record));
+    let records = read_records(path, include_superseded);
+    let prepared: Vec<(Record, String, Vec<String>)> = records
+        .into_iter()
+        .map(|r| {
+            let lower = r.text.to_lowercase();
+            let tokens = tokenize(&r.text);
+            (r, lower, tokens)
+        })
+        .collect();
+
+    let n_docs = prepared.len() as f64;
+    let avgdl = if prepared.is_empty() {
+        1.0
+    } else {
+        prepared
+            .iter()
+            .map(|(r, _, t)| effective_doc_len(&r.text, t))
+            .sum::<f64>()
+            / n_docs
+    };
+    let df: Vec<f64> = query_tokens
+        .iter()
+        .map(|q| {
+            prepared
+                .iter()
+                .filter(|(_, lower, tokens)| {
+                    tokens.iter().any(|t| t == q) || lower.contains(q.as_str())
+                })
+                .count() as f64
+        })
+        .collect();
+
+    let now_utc = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let ref_now_secs = prepared
+        .iter()
+        .filter_map(|(r, _, _)| parse_iso_utc_secs(&r.ts))
+        .max()
+        .map(|latest| latest.max(now_utc))
+        .unwrap_or(now_utc);
+
+    const K1: f64 = 1.2;
+    const B: f64 = 0.45;
+    let mut hits: Vec<(f64, usize, Record)> = Vec::new();
+    for (record, lower, tokens) in prepared {
+        let points = overlap_score(&lower, &tokens, &query_tokens);
+        if points == 0 {
+            continue;
         }
+        let dl = effective_doc_len(&record.text, &tokens);
+        let mut bm25 = 0.0;
+        for (idx, q) in query_tokens.iter().enumerate() {
+            let exact_tf = tokens.iter().filter(|t| *t == q).count() as f64;
+            let tf = if exact_tf > 0.0 {
+                exact_tf
+            } else if lower.contains(q.as_str()) {
+                0.5
+            } else {
+                0.0
+            };
+            if tf > 0.0 {
+                let idf = (((n_docs - df[idx] + 0.5) / (df[idx] + 0.5)) + 1.0).ln();
+                let norm = tf * (K1 + 1.0) / (tf + K1 * (1.0 - B + B * (dl / avgdl)));
+                bm25 += idf * norm;
+            }
+        }
+        let active_mult = if record.superseded { 0.75 } else { 1.0 };
+        let rank = bm25 * recency_weight(&record.ts, ref_now_secs) * type_weight(&record.kind) * active_mult;
+        hits.push((rank, points, record));
     }
-    // Best score first; ties newest-first (ISO ts, then later line).
     hits.sort_by(|a, b| {
-        b.0.cmp(&a.0)
-            .then_with(|| b.1.ts.cmp(&a.1.ts))
-            .then_with(|| b.1.order.cmp(&a.1.order))
+        b.0.total_cmp(&a.0)
+            .then_with(|| b.2.ts.cmp(&a.2.ts))
+            .then_with(|| b.2.order.cmp(&a.2.order))
     });
 
     let memories: Vec<Value> = hits
         .into_iter()
         .take(limit)
-        .map(|(points, r)| {
+        .map(|(rank, points, r)| {
             json!({
                 "id": r.id,
                 "text": r.text,
                 "type": r.kind,
                 "ts": r.ts,
                 "score": points,
+                "rank": (rank * 10_000.0).round() / 10_000.0,
             })
         })
         .collect();
@@ -510,6 +628,42 @@ mod tests {
             .expect("en_to_th");
         assert_eq!(ids(&en_to_th), vec!["mem-th"]);
 
+        let _ = fs::remove_dir_all(path.parent().expect("parent"));
+    }
+
+    #[test]
+    fn bm25_idf_ranks_rare_specific_term_above_common_filler_words() {
+        let path = scratch("bm25-idf");
+        write_store(
+            &path,
+            &[
+                r#"{"id":"mem-common-1","text":"user project setup notes for weekly check","type":"note","ts":"2026-12-01T00:00:00Z"}"#,
+                r#"{"id":"mem-common-2","text":"user project setup checklist for daily review","type":"note","ts":"2026-12-01T00:00:00Z"}"#,
+                r#"{"id":"mem-common-3","text":"user project setup guide for team onboarding","type":"note","ts":"2026-12-01T00:00:00Z"}"#,
+                r#"{"id":"mem-common-4","text":"user project setup summary for archive","type":"note","ts":"2026-12-01T00:00:00Z"}"#,
+                r#"{"id":"mem-rare","text":"HarkOS audio uses WASAPI","type":"fact","ts":"2026-12-01T00:00:00Z"}"#,
+            ],
+        );
+        // "user project" appears in 4/5 docs (low IDF); "WASAPI" appears in 1/5 (high IDF).
+        let out = recall_at(&path, &json!({"query": "user project WASAPI"})).expect("bm25");
+        assert_eq!(out["memories"][0]["id"], "mem-rare");
+        assert!(out["memories"][0]["rank"].as_f64().unwrap() > out["memories"][1]["rank"].as_f64().unwrap());
+        let _ = fs::remove_dir_all(path.parent().expect("parent"));
+    }
+
+    #[test]
+    fn recency_decay_and_type_weight_prioritize_fresh_preferences() {
+        let path = scratch("recency");
+        write_store(
+            &path,
+            &[
+                r#"{"id":"mem-old","text":"Default theme is light blue","type":"note","ts":"2024-01-01T00:00:00Z"}"#,
+                r#"{"id":"mem-fresh","text":"Default theme is obsidian dark","type":"preference","ts":"2026-12-18T00:00:00Z"}"#,
+            ],
+        );
+        let out = recall_at(&path, &json!({"query": "default theme"})).expect("recency");
+        assert_eq!(ids(&out), vec!["mem-fresh", "mem-old"]);
+        assert!(out["memories"][0]["rank"].as_f64().unwrap() > out["memories"][1]["rank"].as_f64().unwrap());
         let _ = fs::remove_dir_all(path.parent().expect("parent"));
     }
 }
