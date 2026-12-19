@@ -369,7 +369,13 @@ use std::time::{SystemTime, UNIX_EPOCH};
         let empty = fs_write(&p, "edit", "", "x", None, None);
         assert_eq!(empty["error"], "Edit hunk #1 requires non-empty 'old' text.", "{empty}");
         let bad_mode = fs_write(&p, "replace", "a", "b", None, None);
-        assert_eq!(bad_mode["error"], "Unsupported mode 'replace'. Use edit, create, or append.", "{bad_mode}");
+        assert_eq!(bad_mode["error"], "Unsupported mode 'replace'. Use edit, create, overwrite, or append.", "{bad_mode}");
+        let ow = fs_write(&p, "overwrite", "", "TEMP_OVERWRITE\n", None, None);
+        assert_eq!(ow["status"], "applied", "{ow}");
+        assert_eq!(fs::read_to_string(&p).unwrap(), "TEMP_OVERWRITE\n");
+        let undone = fs_undo(&p);
+        assert_eq!(undone["status"], "restored", "{undone}");
+        assert_eq!(fs::read_to_string(&p).unwrap(), "A ONE\nb TWO\nc TWO\nd three\n");
 
         // TOCTOU guard: a stale expected_digest refuses the write and leaves the file alone.
         let stale = fs_write(&p, "edit", "d three", "d FOUR", None, Some("deadbeef"));

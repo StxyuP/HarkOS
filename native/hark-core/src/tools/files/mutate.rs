@@ -115,7 +115,7 @@ pub(super) fn apply_hunks(
     new: &str,
     edits: Option<&[Value]>,
 ) -> Result<String, String> {
-    if op == "create" {
+    if op == "create" || op == "overwrite" {
         return Ok(new.to_string());
     }
     if op == "append" {
@@ -460,8 +460,8 @@ pub(super) fn fs_write(
     edits: Option<&[Value]>,
     expected_digest: Option<&str>,
 ) -> Value {
-    if !matches!(op, "edit" | "create" | "append") {
-        return json!({"error": format!("Unsupported mode '{op}'. Use edit, create, or append.")});
+    if !matches!(op, "edit" | "create" | "overwrite" | "append") {
+        return json!({"error": format!("Unsupported mode '{op}'. Use edit, create, overwrite, or append.")});
     }
     let target = match resolve_scoped_path(path) {
         Ok(p) => p,
@@ -474,7 +474,7 @@ pub(super) fn fs_write(
     if op == "create" && existed {
         return json!({
             "error": format!(
-                "File already exists: {path}. Use mode='edit' or 'append' to change it, or 'move' it aside first."
+                "File already exists: {path}. Use mode='overwrite' (backed up for undo), 'edit', or 'append' to change it."
             )
         });
     }
