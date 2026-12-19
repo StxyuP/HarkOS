@@ -130,6 +130,17 @@ pub fn dispatch(req: &Request) -> Response {
                 Err(e) => Response::err(req.id, e),
             }
         }
+        "quick.command" => {
+            let text = req
+                .params
+                .get("text")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            match crate::tools::quick_command::try_execute_quick_command(text) {
+                Some(res) => Response::ok(req.id, res),
+                None => Response::ok(req.id, serde_json::json!({ "matched": false })),
+            }
+        }
         "receipt.recent" => {
             let limit = req
                 .params

@@ -523,19 +523,37 @@ pub(crate) fn screen_capture_result(mode: &str, max_width: i64) -> Value {
     let width = (rect[2] - rect[0]).max(1);
     let height = (rect[3] - rect[1]).max(1);
     let out_path = dir.join("shot.jpg");
-    let payload = json!({
-        "out": out_path.to_string_lossy(),
-        "left": rect[0],
-        "top": rect[1],
-        "width": width,
-        "height": height,
-        "max_width": max_width,
-    });
-    let raw = match ps_file_in(&dir, CAPTURE_PS, &payload, 20.0) {
-        Ok(v) => v,
-        Err(e) => {
-            let _ = std::fs::remove_dir_all(&dir);
-            return json!({"error": format!("Could not capture the screen: {e}")});
+
+    #[cfg(windows)]
+    let native_capture = crate::win32_native::capture_rect_jpeg(
+        rect[0] as i32,
+        rect[1] as i32,
+        width as i32,
+        height as i32,
+        max_width as i32,
+        &out_path,
+    );
+    #[cfg(not(windows))]
+    let native_capture: Result<(u32, u32), String> = Err("non-windows".to_string());
+
+    let raw = match native_capture {
+        Ok((nw, nh)) => json!({ "ok": true, "width": nw, "height": nh, "mime": "image/jpeg", "engine": "win32_bitblt" }),
+        Err(_) => {
+            let payload = json!({
+                "out": out_path.to_string_lossy(),
+                "left": rect[0],
+                "top": rect[1],
+                "width": width,
+                "height": height,
+                "max_width": max_width,
+            });
+            match ps_file_in(&dir, CAPTURE_PS, &payload, 20.0) {
+                Ok(v) => v,
+                Err(e) => {
+                    let _ = std::fs::remove_dir_all(&dir);
+                    return json!({"error": format!("Could not capture the screen: {e}")});
+                }
+            }
         }
     };
     if let Some(err) = raw.get("error") {

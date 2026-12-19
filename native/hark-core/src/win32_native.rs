@@ -44,6 +44,40 @@ mod imp {
 
     type EnumWindowsProc = unsafe extern "system" fn(hwnd: isize, lparam: isize) -> i32;
 
+    const SRCCOPY: u32 = 0x00CC0020;
+    const CAPTUREBLT: u32 = 0x40000000;
+    const HALFTONE: i32 = 4;
+
+    #[repr(C)]
+    struct Guid {
+        data1: u32,
+        data2: u16,
+        data3: u16,
+        data4: [u8; 8],
+    }
+
+    #[repr(C)]
+    struct GdiplusStartupInput {
+        gdiplus_version: u32,
+        debug_event_callback: usize,
+        suppress_background_thread: i32,
+        suppress_external_codecs: i32,
+    }
+
+    #[repr(C)]
+    struct EncoderParameter {
+        guid: Guid,
+        number_of_values: u32,
+        value_type: u32,
+        value: *const c_void,
+    }
+
+    #[repr(C)]
+    struct EncoderParameters {
+        count: u32,
+        parameter: [EncoderParameter; 1],
+    }
+
     #[link(name = "user32")]
     unsafe extern "system" {
         fn GetForegroundWindow() -> isize;
@@ -60,6 +94,64 @@ mod imp {
         fn CloseClipboard() -> i32;
         fn IsClipboardFormatAvailable(format: u32) -> i32;
         fn GetClipboardData(u_format: u32) -> *mut c_void;
+        fn GetDC(hwnd: isize) -> isize;
+        fn ReleaseDC(hwnd: isize, hdc: isize) -> i32;
+    }
+
+    #[link(name = "gdi32")]
+    unsafe extern "system" {
+        fn CreateCompatibleDC(hdc: isize) -> isize;
+        fn DeleteDC(hdc: isize) -> i32;
+        fn CreateCompatibleBitmap(hdc: isize, cx: i32, cy: i32) -> isize;
+        fn SelectObject(hdc: isize, h: isize) -> isize;
+        fn DeleteObject(ho: isize) -> i32;
+        fn BitBlt(
+            hdc: isize,
+            x: i32,
+            y: i32,
+            cx: i32,
+            cy: i32,
+            hdc_src: isize,
+            x1: i32,
+            y1: i32,
+            rop: u32,
+        ) -> i32;
+        fn SetStretchBltMode(hdc: isize, mode: i32) -> i32;
+        fn SetBrushOrgEx(hdc: isize, x: i32, y: i32, lppt: *mut Point) -> i32;
+        fn StretchBlt(
+            hdc_dest: isize,
+            x_dest: i32,
+            y_dest: i32,
+            w_dest: i32,
+            h_dest: i32,
+            hdc_src: isize,
+            x_src: i32,
+            y_src: i32,
+            w_src: i32,
+            h_src: i32,
+            rop: u32,
+        ) -> i32;
+    }
+
+    #[link(name = "gdiplus")]
+    unsafe extern "system" {
+        fn GdiplusStartup(
+            token: *mut usize,
+            input: *const GdiplusStartupInput,
+            output: *mut c_void,
+        ) -> i32;
+        fn GdipCreateBitmapFromHBITMAP(
+            hbm: isize,
+            hpal: isize,
+            bitmap: *mut *mut c_void,
+        ) -> i32;
+        fn GdipSaveImageToFile(
+            image: *mut c_void,
+            filename: *const u16,
+            clsid_encoder: *const Guid,
+            encoder_params: *const EncoderParameters,
+        ) -> i32;
+        fn GdipDisposeImage(image: *mut c_void) -> i32;
     }
 
     #[link(name = "kernel32")]
@@ -263,6 +355,197 @@ mod imp {
             (title, window_rect, cursor, screen)
         }
     }
+
+    fn ensure_gdiplus() -> Result<(), String> {
+        static GDIPLUS: std::sync::OnceLock<Result<usize, String>> = std::sync::OnceLock::new();
+        GDIPLUS
+            .get_or_init(|| {
+                let mut token: usize = 0;
+                let input = GdiplusStartupInput {
+                    gdiplus_version: 1,
+                    debug_event_callback: 0,
+                    suppress_background_thread: 0,
+                    suppress_external_codecs: 0,
+                };
+                // SAFETY: Valid GdiplusStartupInput pointer and output token slot.
+                let status = unsafe { GdiplusStartup(&mut token, &input, std::ptr::null_mut()) };
+                if status == 0 {
+                    Ok(token)
+                } else {
+                    Err(format!("GdiplusStartup failed (status {status})"))
+                }
+            })
+            .as_ref()
+            .map(|_| ())
+            .map_err(|e| e.clone())
+    }
+
+    struct ScreenDcGuard(isize);
+    impl Drop for ScreenDcGuard {
+        fn drop(&mut self) {
+            if self.0 != 0 {
+                unsafe {
+                    ReleaseDC(0, self.0);
+                }
+            }
+        }
+    }
+
+    struct MemDcGuard(isize);
+    impl Drop for MemDcGuard {
+        fn drop(&mut self) {
+            if self.0 != 0 {
+                unsafe {
+                    DeleteDC(self.0);
+                }
+            }
+        }
+    }
+
+    struct GdiObjGuard(isize);
+    impl Drop for GdiObjGuard {
+        fn drop(&mut self) {
+            if self.0 != 0 {
+                unsafe {
+                    DeleteObject(self.0);
+                }
+            }
+        }
+    }
+
+    struct GpImageGuard(*mut c_void);
+    impl Drop for GpImageGuard {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                unsafe {
+                    GdipDisposeImage(self.0);
+                }
+            }
+        }
+    }
+
+    /// Captures a screen rectangle via pure Win32 `BitBlt`/`StretchBlt` and encodes JPEG (quality 82)
+    /// directly via in-process `gdiplus.dll` (zero subprocess spawns).
+    pub fn capture_rect_jpeg(
+        left: i32,
+        top: i32,
+        width: i32,
+        height: i32,
+        max_width: i32,
+        out_path: &std::path::Path,
+    ) -> Result<(u32, u32), String> {
+        ensure_per_monitor_dpi();
+        ensure_gdiplus()?;
+
+        let src_w = width.max(1);
+        let src_h = height.max(1);
+        let (dst_w, dst_h) = if max_width > 0 && src_w > max_width {
+            let scaled_h = ((src_h as f64) * (max_width as f64 / src_w as f64))
+                .floor()
+                .max(1.0) as i32;
+            (max_width, scaled_h)
+        } else {
+            (src_w, src_h)
+        };
+
+        // SAFETY: All GDI/GDI+ handles are owned by RAII Drop guards and checked for 0/null.
+        unsafe {
+            let screen_dc = GetDC(0);
+            if screen_dc == 0 {
+                return Err("GetDC(0) returned null".to_string());
+            }
+            let _screen_dc = ScreenDcGuard(screen_dc);
+
+            let mem_dc = CreateCompatibleDC(screen_dc);
+            if mem_dc == 0 {
+                return Err("CreateCompatibleDC failed".to_string());
+            }
+            let _mem_dc = MemDcGuard(mem_dc);
+
+            let hbm = CreateCompatibleBitmap(screen_dc, dst_w, dst_h);
+            if hbm == 0 {
+                return Err("CreateCompatibleBitmap failed".to_string());
+            }
+            let _hbm = GdiObjGuard(hbm);
+
+            let old_obj = SelectObject(mem_dc, hbm);
+            let blt_ok = if dst_w == src_w && dst_h == src_h {
+                BitBlt(
+                    mem_dc,
+                    0,
+                    0,
+                    dst_w,
+                    dst_h,
+                    screen_dc,
+                    left,
+                    top,
+                    SRCCOPY | CAPTUREBLT,
+                )
+            } else {
+                SetStretchBltMode(mem_dc, HALFTONE);
+                SetBrushOrgEx(mem_dc, 0, 0, std::ptr::null_mut());
+                StretchBlt(
+                    mem_dc,
+                    0,
+                    0,
+                    dst_w,
+                    dst_h,
+                    screen_dc,
+                    left,
+                    top,
+                    src_w,
+                    src_h,
+                    SRCCOPY | CAPTUREBLT,
+                )
+            };
+            // Always unselect bitmap from DC before GDI+ reads it.
+            SelectObject(mem_dc, old_obj);
+
+            if blt_ok == 0 {
+                return Err("BitBlt/StretchBlt failed".to_string());
+            }
+
+            let mut gp_bmp: *mut c_void = std::ptr::null_mut();
+            let create_status = GdipCreateBitmapFromHBITMAP(hbm, 0, &mut gp_bmp);
+            if create_status != 0 || gp_bmp.is_null() {
+                return Err(format!(
+                    "GdipCreateBitmapFromHBITMAP failed (status {create_status})"
+                ));
+            }
+            let _gp_bmp = GpImageGuard(gp_bmp);
+
+            const JPEG_CLSID: Guid = Guid {
+                data1: 0x557C_F401,
+                data2: 0x1A04,
+                data3: 0x11D3,
+                data4: [0x9A, 0x73, 0x00, 0x00, 0xF8, 0x1E, 0xF3, 0x2E],
+            };
+            const ENCODER_QUALITY: Guid = Guid {
+                data1: 0x1D5B_E4B5,
+                data2: 0xFA4A,
+                data3: 0x452D,
+                data4: [0x9C, 0xDD, 0x5D, 0xB3, 0x51, 0x05, 0xE7, 0xEB],
+            };
+            let quality: u32 = 82;
+            let params = EncoderParameters {
+                count: 1,
+                parameter: [EncoderParameter {
+                    guid: ENCODER_QUALITY,
+                    number_of_values: 1,
+                    value_type: 4, // EncoderParameterValueTypeLong
+                    value: (&quality as *const u32).cast::<c_void>(),
+                }],
+            };
+
+            let mut path_w: Vec<u16> = out_path.to_string_lossy().encode_utf16().collect();
+            path_w.push(0);
+            let save_status = GdipSaveImageToFile(gp_bmp, path_w.as_ptr(), &JPEG_CLSID, &params);
+            if save_status != 0 {
+                return Err(format!("GdipSaveImageToFile failed (status {save_status})"));
+            }
+            Ok((dst_w as u32, dst_h as u32))
+        }
+    }
 }
 
 #[cfg(not(windows))]
@@ -285,6 +568,17 @@ mod imp {
 
     pub fn screen_geometry() -> (String, [i64; 4], (i64, i64), [i64; 4]) {
         (String::new(), [0, 0, 1920, 1080], (0, 0), [0, 0, 1920, 1080])
+    }
+
+    pub fn capture_rect_jpeg(
+        _left: i32,
+        _top: i32,
+        _width: i32,
+        _height: i32,
+        _max_width: i32,
+        _out_path: &std::path::Path,
+    ) -> Result<(u32, u32), String> {
+        Err("Win32 BitBlt capture unavailable on this OS.".to_string())
     }
 }
 
@@ -311,6 +605,18 @@ pub fn ensure_per_monitor_dpi() {
 /// Returns `(foreground_title, window_rect, cursor_xy, screen_rect)` in-process.
 pub fn screen_geometry() -> (String, [i64; 4], (i64, i64), [i64; 4]) {
     imp::screen_geometry()
+}
+
+/// Captures a screen rectangle via pure Win32 `BitBlt`/`StretchBlt` + `gdiplus` JPEG (quality 82).
+pub fn capture_rect_jpeg(
+    left: i32,
+    top: i32,
+    width: i32,
+    height: i32,
+    max_width: i32,
+    out_path: &std::path::Path,
+) -> Result<(u32, u32), String> {
+    imp::capture_rect_jpeg(left, top, width, height, max_width, out_path)
 }
 
 #[cfg(test)]
@@ -356,5 +662,25 @@ mod tests {
             Ok(_) => assert!(elapsed < std::time::Duration::from_millis(250), "{elapsed:?}"),
             Err(msg) => assert_eq!(msg, "Clipboard is busy."),
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn bitblt_jpeg_capture_produces_valid_jpeg_fast() {
+        let out = std::env::temp_dir().join(format!(
+            "hark_bitblt_test_{}.jpg",
+            std::process::id()
+        ));
+        let start = std::time::Instant::now();
+        let (w, h) = capture_rect_jpeg(0, 0, 640, 360, 320, &out).expect("capture_rect_jpeg");
+        let elapsed = start.elapsed();
+        let bytes = std::fs::read(&out).expect("read jpeg");
+        let _ = std::fs::remove_file(&out);
+        assert_eq!((w, h), (320, 180));
+        assert!(bytes.len() > 200 && bytes[0] == 0xFF && bytes[1] == 0xD8, "invalid JPEG header");
+        assert!(
+            elapsed < std::time::Duration::from_millis(500),
+            "BitBlt capture took too long: {elapsed:?}"
+        );
     }
 }

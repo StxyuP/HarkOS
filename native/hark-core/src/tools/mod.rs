@@ -10,6 +10,7 @@ pub mod dictate;
 pub mod files;
 pub mod look;
 pub mod ps_bridge;
+pub mod quick_command;
 pub mod read_aloud;
 pub mod recall_memory;
 pub mod remember;
