@@ -180,11 +180,36 @@ pub(super) fn strip_html(raw: &str) -> (String, String) {
     (title, lines.join("\n"))
 }
 
+/// Reject loopback, unspecified, and link-local metadata hosts before fetching a URL.
+pub(super) fn validate_public_url(url: &str) -> Result<(), String> {
+    let rest = url
+        .strip_prefix("https://")
+        .or_else(|| url.strip_prefix("http://"))
+        .ok_or_else(|| "Only http:// and https:// web URLs are allowed (invalid url).".to_string())?;
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let host_port = authority.rsplit('@').next().unwrap_or(authority);
+    let host = if let Some(h) = host_port.strip_prefix('[') {
+        h.split(']').next().unwrap_or("").to_ascii_lowercase()
+    } else {
+        host_port.split(':').next().unwrap_or("").to_ascii_lowercase()
+    };
+    if host.is_empty()
+        || host == "localhost"
+        || host.ends_with(".localhost")
+        || host == "0.0.0.0"
+        || host == "::1"
+        || host == "::"
+        || host.starts_with("127.")
+        || host.starts_with("169.254.")
+    {
+        return Err("Blocked non-public or loopback URL host.".to_string());
+    }
+    Ok(())
+}
+
 /// Fetch a public http(s) URL through PowerShell (no HTTP crate in this core).
 pub(super) fn fetch_url_text(url: &str) -> Result<(String, String), String> {
-    if !(url.starts_with("http://") || url.starts_with("https://")) {
-        return Err("Only http:// and https:// web URLs are allowed (invalid url).".to_string());
-    }
+    validate_public_url(url)?;
     let script = "$ProgressPreference='SilentlyContinue'; [Console]::OutputEncoding=[Text.Encoding]::UTF8; $r = Invoke-WebRequest -UseBasicParsing -Uri $env:HARK_READ_ALOUD_URL -TimeoutSec 15; Write-Output ('X-CONTENT-TYPE: ' + [string]$r.Headers['Content-Type']); Write-Output ([string]$r.Content)";
     let out = std::process::Command::new("powershell")
         .args(["-NoProfile", "-Command", script])

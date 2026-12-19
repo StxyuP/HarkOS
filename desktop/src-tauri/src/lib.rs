@@ -57,7 +57,8 @@ pub(crate) fn append_runtime_log(line: &str) {
     if let Some(path) = runtime_log_path() {
         if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
             use std::io::Write;
-            let _ = writeln!(f, "{line}");
+            let safe = hark_core::policy::redact_secrets(line);
+            let _ = writeln!(f, "{safe}");
         }
     }
 }

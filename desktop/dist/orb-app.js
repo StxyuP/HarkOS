@@ -28,7 +28,8 @@
       .replace(/&/g, '&amp;')
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;');
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
   }
 
   // 3-mode smooth bounds: 'compact' (176x176) | 'orbit' (420x420, 360° centered) | 'card' (488x440)
