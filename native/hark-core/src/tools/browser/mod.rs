@@ -152,7 +152,7 @@ impl Tool for Browser {
                 if ref_raw.is_none() {
                     return Ok(missing_ref_error(&action));
                 }
-                let Some(ref_index) = int_arg(ref_raw) else {
+                let Some(ref_index) = ref_arg(ref_raw) else {
                     return Ok(int_arg_error("ref"));
                 };
                 let res = match action.as_str() {
@@ -180,10 +180,10 @@ impl Tool for Browser {
                 if target_raw.map(|v| v.is_null()).unwrap_or(true) {
                     return Ok(json!({"error": "target_ref is required: the drop-target ref number from the last snapshot."}));
                 }
-                let Some(ref_index) = int_arg(ref_raw) else {
+                let Some(ref_index) = ref_arg(ref_raw) else {
                     return Ok(int_arg_error("ref"));
                 };
-                let Some(target_index) = int_arg(target_raw) else {
+                let Some(target_index) = ref_arg(target_raw) else {
                     return Ok(json!({"error": "target_ref must be the integer ref number from the latest snapshot.", "code": "invalid_arg"}));
                 };
                 Ok(run_action("drag", drag_impl(ref_index, target_index)))
@@ -196,7 +196,7 @@ impl Tool for Browser {
                 {
                     return Ok(missing_ref_error("press"));
                 }
-                let Some(ref_index) = int_arg(ref_raw) else {
+                let Some(ref_index) = ref_arg(ref_raw) else {
                     return Ok(int_arg_error("ref"));
                 };
                 let key = or_empty(args, "key").trim().to_string();
@@ -272,6 +272,23 @@ fn int_arg(val: Option<&Value>) -> Option<i64> {
         }
         _ => None,
     }
+}
+
+/// Parses a snapshot ref as an integer or compact `@eN` / `eN` identifier.
+pub(super) fn ref_arg(val: Option<&Value>) -> Option<i64> {
+    if let Some(n) = int_arg(val) {
+        return Some(n);
+    }
+    let s = val?.as_str()?.trim();
+    let rest = s
+        .strip_prefix("@e")
+        .or_else(|| s.strip_prefix("@E"))
+        .or_else(|| s.strip_prefix('e'))
+        .or_else(|| s.strip_prefix('E'))?;
+    if rest.is_empty() || !rest.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    rest.parse::<i64>().ok()
 }
 
 fn missing_ref_error(action: &str) -> Value {
@@ -461,6 +478,8 @@ struct SessionState {
     snapshot_labels: Vec<String>,
     /// One flag per snapshot ref: false once an action consumed that ref (Python `_drop_ref`).
     snapshot_live: Vec<bool>,
+    /// Optional CDP `backendDOMNodeId` for AXTree refs (pierces Shadow DOM).
+    snapshot_backend_nodes: Vec<Option<i64>>,
 }
 
 fn state() -> &'static Mutex<SessionState> {
@@ -485,13 +504,32 @@ fn clear_snapshot() {
     st.snapshot_url = None;
     st.snapshot_labels.clear();
     st.snapshot_live.clear();
+    st.snapshot_backend_nodes.clear();
 }
 
+#[cfg(test)]
 fn set_snapshot(url: String, labels: Vec<String>) {
+    let nodes = vec![None; labels.len()];
+    set_snapshot_with_nodes(url, labels, nodes);
+}
+
+fn set_snapshot_with_nodes(url: String, labels: Vec<String>, backend_nodes: Vec<Option<i64>>) {
     let mut st = lock_state();
     st.snapshot_url = Some(url);
     st.snapshot_live = vec![true; labels.len()];
     st.snapshot_labels = labels;
+    st.snapshot_backend_nodes = backend_nodes;
+}
+
+fn backend_node_for_ref(index: i64) -> Option<i64> {
+    if index < 0 {
+        return None;
+    }
+    lock_state()
+        .snapshot_backend_nodes
+        .get(index as usize)
+        .copied()
+        .flatten()
 }
 
 /// Python `_drop_ref`: remove one ref before dispatch so an ambiguous outcome cannot replay it.
@@ -505,6 +543,9 @@ fn drop_ref(index: i64) {
     }
     if let Some(slot) = st.snapshot_labels.get_mut(index as usize) {
         slot.clear();
+    }
+    if let Some(slot) = st.snapshot_backend_nodes.get_mut(index as usize) {
+        *slot = None;
     }
 }
 

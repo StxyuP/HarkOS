@@ -270,9 +270,51 @@ pub(super) fn ref_element_from_probe(v: &Value) -> Option<RefElement> {
     })
 }
 
+/// Probes a Shadow-DOM or AXTree element via CDP `DOM.resolveNode` + `Runtime.callFunctionOn`.
+fn probe_backend_node(cdp: &mut Cdp, backend_node_id: i64) -> Result<Value, String> {
+    let resolved = cdp.call("DOM.resolveNode", json!({"backendNodeId": backend_node_id}))?;
+    let Some(obj_id) = resolved
+        .get("object")
+        .and_then(|o| o.get("objectId"))
+        .and_then(|v| v.as_str())
+    else {
+        return Ok(json!({"found": false}));
+    };
+    let res = cdp.call(
+        "Runtime.callFunctionOn",
+        json!({
+            "objectId": obj_id,
+            "returnByValue": true,
+            "functionDeclaration": "function() { const el = this; if (!el || !el.getBoundingClientRect) return {found: false}; const r = el.getBoundingClientRect(); const a = el.getAttribute ? el.getAttribute('aria-checked') : null; const checked = (typeof el.checked === 'boolean') ? !!el.checked : (a === 'true' ? true : (a === 'false' ? false : null)); return {found: true, connected: !!el.isConnected, tag: (el.tagName || '').toLowerCase(), type: String(el.type || ''), role: String((el.getAttribute && el.getAttribute('role')) || ''), readOnly: !!el.readOnly, disabled: !!el.disabled, contentEditable: !!el.isContentEditable, x: r.x + r.width / 2, y: r.y + r.height / 2, width: r.width, height: r.height, visible: !!(r.width > 0 && r.height > 0), checked: checked}; }"
+        }),
+    )?;
+    Ok(res.get("result").and_then(|r| r.get("value")).cloned().unwrap_or_else(|| json!({"found": false})))
+}
+
+/// Focuses a Shadow-DOM or AXTree element via CDP `DOM.resolveNode` + `Runtime.callFunctionOn`.
+fn focus_backend_node(cdp: &mut Cdp, backend_node_id: i64) -> Result<bool, String> {
+    let resolved = cdp.call("DOM.resolveNode", json!({"backendNodeId": backend_node_id}))?;
+    let Some(obj_id) = resolved
+        .get("object")
+        .and_then(|o| o.get("objectId"))
+        .and_then(|v| v.as_str())
+    else {
+        return Ok(false);
+    };
+    let res = cdp.call(
+        "Runtime.callFunctionOn",
+        json!({
+            "objectId": obj_id,
+            "returnByValue": true,
+            "functionDeclaration": "function() { if (!this || typeof this.focus !== 'function') return false; this.focus(); return true; }"
+        }),
+    )?;
+    Ok(res.get("result").and_then(|r| r.get("value")).and_then(|v| v.as_bool()).unwrap_or(false))
+}
+
 /// Python `_handle_for_ref`: snapshot must be current, the ref live, the element connected.
 pub(super) fn lookup_ref(cdp: &mut Cdp, page_url: &str, ref_index: i64) -> Result<RefElement, String> {
-    let (snap_url, live) = {
+    let (snap_url, live, backend_id) = {
         let st = lock_state();
         (
             st.snapshot_url.clone(),
@@ -284,6 +326,14 @@ pub(super) fn lookup_ref(cdp: &mut Cdp, page_url: &str, ref_index: i64) -> Resul
             } else {
                 false
             },
+            if ref_index >= 0 {
+                st.snapshot_backend_nodes
+                    .get(ref_index as usize)
+                    .copied()
+                    .flatten()
+            } else {
+                None
+            },
         )
     };
     if snap_url.is_none() || snap_url.as_deref() != Some(page_url) {
@@ -293,7 +343,10 @@ pub(super) fn lookup_ref(cdp: &mut Cdp, page_url: &str, ref_index: i64) -> Resul
     if !live {
         return Err("Unknown or stale ref; take a new snapshot and use one of its refs.".to_string());
     }
-    let v = cdp.eval(&elem_probe_expr(ref_index))?;
+    let v = match backend_id {
+        Some(bid) => probe_backend_node(cdp, bid)?,
+        None => cdp.eval(&elem_probe_expr(ref_index))?,
+    };
     match ref_element_from_probe(&v) {
         Some(e) => Ok(e),
         None => {
@@ -323,7 +376,11 @@ pub(super) fn invalidate_if_navigated(cdp: &mut Cdp) -> bool {
 }
 
 pub(super) fn probe_visible(cdp: &mut Cdp, ref_index: i64) -> bool {
-    match cdp.eval(&elem_probe_expr(ref_index)) {
+    let res = match backend_node_for_ref(ref_index) {
+        Some(bid) => probe_backend_node(cdp, bid),
+        None => cdp.eval(&elem_probe_expr(ref_index)),
+    };
+    match res {
         Ok(v) => ref_element_from_probe(&v)
             .map(|e| e.visible)
             .unwrap_or(false),
@@ -332,6 +389,13 @@ pub(super) fn probe_visible(cdp: &mut Cdp, ref_index: i64) -> bool {
 }
 
 pub(super) fn focus_ref(cdp: &mut Cdp, ref_index: i64) -> Result<(), String> {
+    if let Some(bid) = backend_node_for_ref(ref_index) {
+        return if focus_backend_node(cdp, bid)? {
+            Ok(())
+        } else {
+            Err("element is no longer in the page".to_string())
+        };
+    }
     match cdp.eval(&focus_expr(ref_index))? {
         Value::Bool(true) => Ok(()),
         _ => Err("element is no longer in the page".to_string()),

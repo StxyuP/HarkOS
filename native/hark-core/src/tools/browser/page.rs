@@ -167,6 +167,7 @@ pub(super) fn shape_snapshot_rows(val: &Value, max_rows: usize) -> Vec<Value> {
         let label: String = name.chars().take(120).collect();
         let mut row = serde_json::Map::new();
         row.insert("ref".to_string(), json!(actual_ref));
+        row.insert("eid".to_string(), json!(format!("@e{actual_ref}")));
         row.insert(
             "tag".to_string(),
             json!(obj.get("tag").and_then(|v| v.as_str()).unwrap_or("")),
@@ -195,6 +196,71 @@ pub(super) fn shape_snapshot_rows(val: &Value, max_rows: usize) -> Vec<Value> {
         rows.push(Value::Object(row));
     }
     rows
+}
+
+const INTERACTIVE_AX_ROLES: [&str; 14] = [
+    "button", "link", "textbox", "searchbox", "combobox", "checkbox", "radio",
+    "switch", "tab", "menuitem", "option", "slider", "spinbutton", "listbox",
+];
+
+/// Extracts interactive Shadow-DOM/ARIA nodes from CDP `Accessibility.getFullAXTree`.
+pub(super) fn parse_ax_tree_rows(
+    ax_result: &Value,
+    start_ref: usize,
+    max_rows: usize,
+    existing_names: &std::collections::HashSet<String>,
+) -> Vec<(Value, i64)> {
+    let mut out: Vec<(Value, i64)> = Vec::new();
+    let Some(nodes) = ax_result.get("nodes").and_then(|v| v.as_array()) else {
+        return out;
+    };
+    let mut seen_names = existing_names.clone();
+    for node in nodes {
+        if start_ref + out.len() >= max_rows {
+            break;
+        }
+        if node.get("ignored").and_then(|v| v.as_bool()).unwrap_or(false) {
+            continue;
+        }
+        let role = node
+            .get("role")
+            .and_then(|v| v.get("value"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_lowercase();
+        if !INTERACTIVE_AX_ROLES.contains(&role.as_str()) {
+            continue;
+        }
+        let Some(backend_id) = node.get("backendDOMNodeId").and_then(|v| v.as_i64()) else {
+            continue;
+        };
+        let name_raw = node
+            .get("name")
+            .and_then(|v| v.get("value"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim();
+        if name_raw.is_empty() {
+            continue;
+        }
+        let key = name_raw.to_lowercase();
+        if !seen_names.insert(key) {
+            continue;
+        }
+        let actual_ref = start_ref + out.len();
+        let label: String = name_raw.chars().take(120).collect();
+        out.push((
+            json!({
+                "ref": actual_ref,
+                "eid": format!("@e{actual_ref}"),
+                "tag": role,
+                "name": label,
+                "source": "ax",
+            }),
+            backend_id,
+        ));
+    }
+    out
 }
 
 pub(super) fn truthy(v: &Value) -> bool {
@@ -291,12 +357,28 @@ pub(super) fn snapshot_impl(limit: i64) -> Result<Value, String> {
     }
     let max_rows = limit.clamp(1, MAX_ELEMENTS);
     let rows_val = cdp.eval(&snapshot_expr(max_rows))?;
-    let rows = shape_snapshot_rows(&rows_val, max_rows as usize);
+    let mut rows = shape_snapshot_rows(&rows_val, max_rows as usize);
+    let mut backend_nodes: Vec<Option<i64>> = vec![None; rows.len()];
+    let mut ax_added = 0usize;
+    if rows.len() < max_rows as usize {
+        if let Ok(ax_res) = cdp.call("Accessibility.getFullAXTree", json!({})) {
+            let existing: std::collections::HashSet<String> = rows
+                .iter()
+                .filter_map(|r| r["name"].as_str().map(|s| s.trim().to_lowercase()))
+                .filter(|s| !s.is_empty())
+                .collect();
+            for (ax_row, backend_id) in parse_ax_tree_rows(&ax_res, rows.len(), max_rows as usize, &existing) {
+                rows.push(ax_row);
+                backend_nodes.push(Some(backend_id));
+                ax_added += 1;
+            }
+        }
+    }
     let labels: Vec<String> = rows
         .iter()
         .map(|r| r["name"].as_str().unwrap_or("").to_string())
         .collect();
-    set_snapshot(url.clone(), labels);
+    set_snapshot_with_nodes(url.clone(), labels, backend_nodes);
     let iframes = cdp
         .eval(IFRAME_COUNT_JS)
         .ok()
@@ -306,6 +388,9 @@ pub(super) fn snapshot_impl(limit: i64) -> Result<Value, String> {
     let mut out = json!({
         "status": "snapshot", "url": url, "title": title, "count": count, "elements": rows,
     });
+    if ax_added > 0 {
+        out["ax_nodes_added"] = json!(ax_added);
+    }
     if iframes > 0 {
         out["iframes_skipped"] = json!(iframes);
     }

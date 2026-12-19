@@ -2079,3 +2079,40 @@ fn tabs_live_lists_pages() {
     let tabs = out["tabs"].as_array().expect("tabs");
     assert_eq!(out["count"].as_u64().unwrap() as usize, tabs.len());
 }
+
+#[test]
+fn ref_arg_accepts_integers_and_at_e_identifiers() {
+    assert_eq!(ref_arg(Some(&json!(0))), Some(0));
+    assert_eq!(ref_arg(Some(&json!("12"))), Some(12));
+    assert_eq!(ref_arg(Some(&json!("@e0"))), Some(0));
+    assert_eq!(ref_arg(Some(&json!("@E14"))), Some(14));
+    assert_eq!(ref_arg(Some(&json!("e7"))), Some(7));
+    assert_eq!(ref_arg(Some(&json!("@e"))), None);
+    assert_eq!(ref_arg(Some(&json!("@e-1"))), None);
+    assert_eq!(ref_arg(Some(&json!("button"))), None);
+}
+
+#[test]
+fn parse_ax_tree_rows_extracts_shadow_dom_interactive_nodes_and_dedups() {
+    let ax = json!({
+        "nodes": [
+            {"ignored": true, "role": {"value": "button"}, "name": {"value": "Hidden"}, "backendDOMNodeId": 10},
+            {"ignored": false, "role": {"value": "StaticText"}, "name": {"value": "Hello"}, "backendDOMNodeId": 11},
+            {"ignored": false, "role": {"value": "button"}, "name": {"value": "Submit"}, "backendDOMNodeId": 12},
+            {"ignored": false, "role": {"value": "searchbox"}, "name": {"value": "Search YouTube"}, "backendDOMNodeId": 42},
+            {"ignored": false, "role": {"value": "menuitem"}, "name": {"value": "Download"}, "backendDOMNodeId": 99}
+        ]
+    });
+    let existing: std::collections::HashSet<String> = ["submit".to_string()].into_iter().collect();
+    let rows = parse_ax_tree_rows(&ax, 3, 10, &existing);
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].0["ref"], 3);
+    assert_eq!(rows[0].0["eid"], "@e3");
+    assert_eq!(rows[0].0["tag"], "searchbox");
+    assert_eq!(rows[0].0["name"], "Search YouTube");
+    assert_eq!(rows[0].0["source"], "ax");
+    assert_eq!(rows[0].1, 42);
+    assert_eq!(rows[1].0["ref"], 4);
+    assert_eq!(rows[1].0["eid"], "@e4");
+    assert_eq!(rows[1].1, 99);
+}
