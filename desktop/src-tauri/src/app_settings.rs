@@ -30,7 +30,7 @@ impl Default for AppSettings {
             stealth: false,
             system_instruction: "ตอบเป็นภาษาไทยธรรมชาติ กระชับ ชัดเจน และตรงประเด็น".to_string(),
             dictate_mode: "smart".to_string(),
-            dictate_style: "natural".to_string(),
+            dictate_style: "smart".to_string(),
             dictate_target_lang: "en".to_string(),
         }
     }

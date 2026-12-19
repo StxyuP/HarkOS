@@ -62,20 +62,20 @@ window.createOrbModes = function createOrbModes({ callInvoke, callCore, showPill
     ]);
     const isActive = statusRes.ok && Boolean(statusRes.data?.active);
     let selectedMode = (isActive ? statusRes.data?.mode : cfgRes.data?.dictate_mode) || 'smart';
-    let selectedStyle = (isActive ? statusRes.data?.style : cfgRes.data?.dictate_style) || 'natural';
+    const rawStyle = (isActive ? statusRes.data?.style : cfgRes.data?.dictate_style) || 'smart';
+    let selectedStyle = ['smart', 'natural', 'formal'].includes(rawStyle) ? rawStyle : 'smart';
     let selectedLang = (isActive ? statusRes.data?.target_lang : cfgRes.data?.dictate_target_lang) || 'en';
     const items = histRes.ok ? (histRes.data?.items || []) : [];
     const pmap = dictRes.ok ? (dictRes.data?.phonetic_map || {}) : {};
     const entries = Object.entries(pmap);
 
     const styleHint = {
-      natural: 'ตัดคำฟุ่มเฟือย + แก้คำกลางประโยค + จำคำใหม่ลงพจนานุกรมอัตโนมัติ',
+      smart: 'ตัดคำฟุ่มเฟือย + แก้คำกลางประโยค + จำคำใหม่ลงพจนานุกรมอัตโนมัติ',
+      natural: 'คงน้ำเสียงพูดที่เป็นธรรมชาติ เกลาเฉพาะคำติดปากเบา ๆ ไม่เปลี่ยนสำนวน',
       formal: 'เรียบเรียงภาษาสุภาพเป็นทางการ เหมาะกับอีเมลและเอกสาร',
-      code: 'คงชื่อตัวแปร camelCase/snake_case, CLI flags และสัญลักษณ์โค้ดตรงตัว',
-      concise: 'ย่อให้สั้นกระชับ เหลือเฉพาะใจความสำคัญพร้อมส่งทันที',
     };
     const modeHint = {
-      smart: styleHint[selectedStyle] || styleHint.natural,
+      smart: styleHint[selectedStyle] || styleHint.smart,
       verbatim: 'พิมพ์ตรงตามที่พูด 100% ไม่ตัดคำ (เหมาะกับนิยาย/บทพูด/ชื่อเฉพาะ)',
       translate: 'พูดไทย → พิมพ์เป็นภาษาปลายทางสดๆ รอบเดียว (Single-Hop)',
     };
@@ -98,7 +98,7 @@ window.createOrbModes = function createOrbModes({ callInvoke, callCore, showPill
 
     const styleRowHtml = selectedMode === 'smart'
       ? `<div class="seg-group" id="dictStyleRow">
-          ${[['natural', 'Natural'], ['formal', 'Formal'], ['code', 'Code'], ['concise', 'Concise']].map(([k, lbl]) => `<button type="button" class="seg-btn ${selectedStyle === k ? 'active' : ''}" data-dict-style="${k}">${lbl}</button>`).join('')}
+          ${[['smart', 'Smart'], ['natural', 'Natural'], ['formal', 'Formal']].map(([k, lbl]) => `<button type="button" class="seg-btn ${selectedStyle === k ? 'active' : ''}" data-dict-style="${k}">${lbl}</button>`).join('')}
         </div>`
       : '';
 
@@ -176,7 +176,7 @@ window.createOrbModes = function createOrbModes({ callInvoke, callCore, showPill
         });
         if (startRes.ok) {
           const tone = selectedMode === 'translate' ? 'cyan' : (selectedMode === 'verbatim' ? 'default' : 'amber');
-          const tag = selectedMode === 'smart' && selectedStyle !== 'natural' ? `${selectedMode} · ${selectedStyle}` : selectedMode;
+          const tag = selectedMode === 'smart' && selectedStyle !== 'smart' ? `${selectedMode} · ${selectedStyle}` : selectedMode;
           showPill(`Dictate (${tag}) เริ่มแล้ว — พูดเพื่อพิมพ์สด`, tone, 2800);
           dictate();
         } else {

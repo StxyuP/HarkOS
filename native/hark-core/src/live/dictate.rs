@@ -43,41 +43,37 @@ pub enum DictateMode {
     Translate,
 }
 
-/// Optional formatting style applied under `DictateMode::Smart`.
+/// Formatting style applied under `DictateMode::Smart` (3 focused styles: Smart, Natural, Formal).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum DictateStyle {
     #[default]
+    Smart,
     Natural,
     Formal,
-    Code,
-    Concise,
 }
 
 impl DictateStyle {
     pub fn from_str_loose(raw: &str) -> Self {
         match raw.trim().to_lowercase().as_str() {
             "formal" | "polite" | "email" => Self::Formal,
-            "code" | "dev" | "tech" => Self::Code,
-            "concise" | "short" | "brief" => Self::Concise,
-            _ => Self::Natural,
+            "natural" | "casual" => Self::Natural,
+            _ => Self::Smart,
         }
     }
 
     pub fn as_str(self) -> &'static str {
         match self {
+            Self::Smart => "smart",
             Self::Natural => "natural",
             Self::Formal => "formal",
-            Self::Code => "code",
-            Self::Concise => "concise",
         }
     }
 
     pub fn label(self) -> &'static str {
         match self {
+            Self::Smart => "Smart",
             Self::Natural => "Natural",
             Self::Formal => "Formal",
-            Self::Code => "Code",
-            Self::Concise => "Concise",
         }
     }
 }
@@ -110,7 +106,7 @@ impl DictateMode {
     pub fn badge_with_style(self, target_lang: &str, style: DictateStyle) -> String {
         match self {
             Self::Smart => match style {
-                DictateStyle::Natural => "● Smart".to_string(),
+                DictateStyle::Smart => "● Smart".to_string(),
                 other => format!("● Smart · {}", other.label()),
             },
             Self::Verbatim => "● Verbatim".to_string(),
@@ -122,7 +118,7 @@ impl DictateMode {
     }
 
     pub fn badge(self, target_lang: &str) -> String {
-        self.badge_with_style(target_lang, DictateStyle::Natural)
+        self.badge_with_style(target_lang, DictateStyle::Smart)
     }
 }
 
@@ -255,7 +251,7 @@ impl Default for DictateConfig {
         Self {
             model: None,
             mode: DictateMode::Smart,
-            style: DictateStyle::Natural,
+            style: DictateStyle::Smart,
             target_lang: "en".to_string(),
             auto_type: true,
         }
@@ -399,13 +395,12 @@ pub fn build_dictate_setup_for_config(
                 "You are a live speech-to-text translator. Listen to the user's speech and output ONLY the natural, clean translation in {lang_name}. Never reply conversationally, never explain, never add quotes or markdown.{vocab}"
             ))
         }
-        DictateMode::Smart if style != DictateStyle::Natural => {
+        DictateMode::Smart if style != DictateStyle::Smart => {
             let vocab = format_vocab_bias_hint();
             let base = match style {
+                DictateStyle::Natural => "You are a live speech-to-text formatter. Listen to the user's speech and output ONLY a smooth, natural-sounding version in the same language that keeps the speaker's casual tone while removing spoken fillers and false starts. Never reply conversationally, never explain, never add quotes or markdown.",
                 DictateStyle::Formal => "You are a live speech-to-text formatter. Listen to the user's speech and output ONLY a polished, polite, professional version in the same language. Remove spoken fillers and self-corrections. Never reply conversationally, never explain, never add quotes or markdown.",
-                DictateStyle::Code => "You are a live speech-to-text formatter for software developers. Listen to the user's speech and output ONLY the exact technical text, preserving identifiers (camelCase, snake_case, kebab-case), CLI flags, file paths, and symbols verbatim without translating technical terms. Remove spoken fillers. Never reply conversationally, never explain, never wrap in markdown code fences.",
-                DictateStyle::Concise => "You are a live speech-to-text editor. Listen to the user's speech and output ONLY a short, crisp, ready-to-send version capturing the core point in the same language. Remove fillers, repetition, and fluff. Never reply conversationally, never explain, never add quotes.",
-                DictateStyle::Natural => unreachable!(),
+                DictateStyle::Smart => unreachable!(),
             };
             Some(format!("{base}{vocab}"))
         }
@@ -417,9 +412,9 @@ pub fn build_dictate_setup_for_config(
     json!({ "setup": setup })
 }
 
-/// Backwards-compatible setup builder defaulting `style` to `DictateStyle::Natural`.
+/// Backwards-compatible setup builder defaulting `style` to `DictateStyle::Smart`.
 pub fn build_dictate_setup_for_mode(model: &str, mode: DictateMode, target_lang: &str) -> Value {
-    build_dictate_setup_for_config(model, mode, target_lang, DictateStyle::Natural)
+    build_dictate_setup_for_config(model, mode, target_lang, DictateStyle::Smart)
 }
 
 /// Backwards-compatible default setup builder.
@@ -576,7 +571,7 @@ impl DictateLiveManager {
         let target_lang = lang_code.to_string();
         let auto_type = cfg.auto_type;
         let uses_model_output = mode == DictateMode::Translate
-            || (mode == DictateMode::Smart && style != DictateStyle::Natural);
+            || (mode == DictateMode::Smart && style != DictateStyle::Smart);
 
         let mut models: Vec<String> = Vec::new();
         if let Some(m) = cfg.model.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
@@ -866,7 +861,7 @@ impl DictateLiveManager {
             DictateConfig {
                 model: requested_model,
                 mode: DictateMode::Smart,
-                style: DictateStyle::Natural,
+                style: DictateStyle::Smart,
                 target_lang: "en".to_string(),
                 auto_type,
             },
@@ -970,26 +965,22 @@ mod tests {
 
     #[test]
     fn smart_style_normalization_badges_and_setup_instructions() {
+        assert_eq!(DictateStyle::from_str_loose("smart"), DictateStyle::Smart);
+        assert_eq!(DictateStyle::from_str_loose("natural"), DictateStyle::Natural);
         assert_eq!(DictateStyle::from_str_loose("formal"), DictateStyle::Formal);
-        assert_eq!(DictateStyle::from_str_loose("code"), DictateStyle::Code);
-        assert_eq!(DictateStyle::from_str_loose("concise"), DictateStyle::Concise);
-        assert_eq!(DictateStyle::from_str_loose("other"), DictateStyle::Natural);
+        assert_eq!(DictateStyle::from_str_loose("other"), DictateStyle::Smart);
 
-        assert_eq!(DictateMode::Smart.badge_with_style("en", DictateStyle::Natural), "● Smart");
-        assert_eq!(DictateMode::Smart.badge_with_style("en", DictateStyle::Code), "● Smart · Code");
+        assert_eq!(DictateMode::Smart.badge_with_style("en", DictateStyle::Smart), "● Smart");
+        assert_eq!(DictateMode::Smart.badge_with_style("en", DictateStyle::Natural), "● Smart · Natural");
         assert_eq!(DictateMode::Smart.badge_with_style("en", DictateStyle::Formal), "● Smart · Formal");
 
-        let natural = build_dictate_setup_for_config("gemini-transcribe-live-1", DictateMode::Smart, "en", DictateStyle::Natural);
-        assert!(natural["setup"].get("systemInstruction").is_none());
+        let smart = build_dictate_setup_for_config("gemini-transcribe-live-1", DictateMode::Smart, "en", DictateStyle::Smart);
+        assert!(smart["setup"].get("systemInstruction").is_none());
 
-        let code = build_dictate_setup_for_config("gemini-3.5-transcribe-live", DictateMode::Smart, "en", DictateStyle::Code);
-        let code_txt = code["setup"]["systemInstruction"]["parts"][0]["text"].as_str().unwrap();
-        assert!(code_txt.contains("camelCase"));
+        let natural = build_dictate_setup_for_config("gemini-3.5-transcribe-live", DictateMode::Smart, "en", DictateStyle::Natural);
+        assert!(natural["setup"]["systemInstruction"]["parts"][0]["text"].as_str().unwrap().contains("natural-sounding"));
 
         let formal = build_dictate_setup_for_config("gemini-3.5-transcribe-live", DictateMode::Smart, "en", DictateStyle::Formal);
         assert!(formal["setup"]["systemInstruction"]["parts"][0]["text"].as_str().unwrap().contains("professional"));
-
-        let concise = build_dictate_setup_for_config("gemini-3.5-transcribe-live", DictateMode::Smart, "en", DictateStyle::Concise);
-        assert!(concise["setup"]["systemInstruction"]["parts"][0]["text"].as_str().unwrap().contains("core point"));
     }
 }
