@@ -72,10 +72,10 @@ def print_table(rows: list[dict]) -> None:
         print("No rounds recorded in bench/ledger.jsonl yet.")
         return
     print(
-        "| Round | Commit | Note | Schema+Policy Chars | Tool Pass | Err % | p50 / p95 / max (ms) | Slowest Tool (p95) | Routing Acc |"
+        "| Round | Commit | Note | Schema+Policy Chars | Tool Pass | p50 / p95 / max (ms) | Routing Acc | KPI Pass (Bluff) |"
     )
     print(
-        "| :--- | :--- | :--- | ---: | :---: | ---: | :---: | :--- | :---: |"
+        "| :--- | :--- | :--- | ---: | :---: | :---: | :---: | :---: |"
     )
     base = rows[0]
     for r in rows:
@@ -84,14 +84,17 @@ def print_table(rows: list[dict]) -> None:
         delta_s = "" if r is base else f" ({schema_total - base_schema:+d})"
         route = r.get("routing_acc_pct")
         route_str = f"{route:.1f}%" if isinstance(route, (int, float)) else "—"
-        slow = f"{r.get('slowest_tool', '-')}: {r.get('slowest_p95_ms', 0)} ms"
+        kpi_pct = r.get("kpi_pass_pct")
+        if isinstance(kpi_pct, (int, float)):
+            kpi_str = f"{r.get('kpi_passed', 0)}/{r.get('kpi_total', 0)} ({kpi_pct:.1f}%, bluff={r.get('kpi_bluffs', 0)})"
+        else:
+            kpi_str = "—"
         print(
             f"| {r['round']} | `{r['commit']}` | {r['note']} | "
             f"{schema_total:,}{delta_s} | "
             f"{r['ok_calls']}/{r['total_calls']} | "
-            f"{r['error_rate_pct']:.1f}% | "
             f"{r['p50_ms']} / {r['p95_ms']} / {r['max_ms']} | "
-            f"{slow} | {route_str} |"
+            f"{route_str} | {kpi_str} |"
         )
 
 
@@ -101,6 +104,7 @@ def main() -> None:
     ap.add_argument("--note", default="", help="Short description of what changed in this round")
     ap.add_argument("--runs", type=int, default=3, help="Iterations per tool case (default 3)")
     ap.add_argument("--routing-json", default="", help="Optional routing_eval.py JSON report to merge")
+    ap.add_argument("--kpi-json", default="", help="Optional kpi_eval.py JSON report to merge")
     ap.add_argument("--show", action="store_true", help="Print existing ledger without running a new benchmark")
     args = ap.parse_args()
 
@@ -130,6 +134,19 @@ def main() -> None:
             routing_passed = rdata.get("passed")
             routing_total = rdata.get("total")
 
+    kpi_pass_pct = None
+    kpi_passed = None
+    kpi_total = None
+    kpi_bluffs = None
+    kpi_loops = None
+    if args.kpi_json:
+        kdata = json.loads(Path(args.kpi_json).read_text(encoding="utf-8"))
+        kpi_pass_pct = kdata.get("pass_rate_pct")
+        kpi_passed = kdata.get("passed")
+        kpi_total = kdata.get("total")
+        kpi_bluffs = kdata.get("bluffs")
+        kpi_loops = kdata.get("loop_exhausted")
+
     entry = {
         "round": args.round,
         "ts": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -152,6 +169,11 @@ def main() -> None:
         "routing_acc_pct": routing_acc,
         "routing_passed": routing_passed,
         "routing_total": routing_total,
+        "kpi_pass_pct": kpi_pass_pct,
+        "kpi_passed": kpi_passed,
+        "kpi_total": kpi_total,
+        "kpi_bluffs": kpi_bluffs,
+        "kpi_loop_exhausted": kpi_loops,
         "by_tool": by_tool,
     }
     LEDGER_PATH.parent.mkdir(parents=True, exist_ok=True)
