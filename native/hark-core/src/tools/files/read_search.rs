@@ -362,6 +362,11 @@ pub(super) fn fs_find(pattern: &str, root: &str, limit: i64, content: bool) -> V
                 "note".into(),
                 json!("No filename matched; content_hits lists files whose text contains the pattern."),
             );
+        } else if sugg.is_empty() {
+            out.insert(
+                "hint".into(),
+                json!("No matching files found. Do not loop with repeated find/list/grep calls; tell the user honestly that the file was not found."),
+            );
         }
     }
     Value::Object(out)
