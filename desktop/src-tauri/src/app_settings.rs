@@ -112,6 +112,7 @@ pub fn get_app_settings() -> AppSettings {
 
 #[tauri::command]
 pub fn save_app_settings(app: tauri::AppHandle, settings: AppSettings) -> Result<AppSettings, String> {
+    let prev = current();
     let mut clean = settings;
     let def = AppSettings::default();
     clean.live_model = clean.live_model.trim().to_string();
@@ -130,6 +131,15 @@ pub fn save_app_settings(app: tauri::AppHandle, settings: AppSettings) -> Result
     }
     if clean.voice.is_empty() {
         clean.voice = def.voice;
+    }
+    if clean.dictate_mode.trim().is_empty() {
+        clean.dictate_mode = prev.dictate_mode;
+    }
+    if clean.dictate_style.trim().is_empty() {
+        clean.dictate_style = prev.dictate_style;
+    }
+    if clean.dictate_target_lang.trim().is_empty() {
+        clean.dictate_target_lang = prev.dictate_target_lang;
     }
 
     save_to_disk(&clean)?;

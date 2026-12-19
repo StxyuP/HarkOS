@@ -387,6 +387,9 @@ window.createOrbModes = function createOrbModes({ callInvoke, callCore, showPill
         google_search: curSearch,
         stealth: curStealth,
         system_instruction: document.getElementById('setInstruction').value.trim(),
+        dictate_mode: cfg.dictate_mode || 'smart',
+        dictate_style: cfg.dictate_style || 'natural',
+        dictate_target_lang: cfg.dictate_target_lang || 'en',
       };
       const liveChanged =
         payload.live_model !== cfg.live_model ||

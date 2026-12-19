@@ -532,7 +532,9 @@ fn backend_node_for_ref(index: i64) -> Option<i64> {
         .flatten()
 }
 
-/// Python `_drop_ref`: remove one ref before dispatch so an ambiguous outcome cannot replay it.
+/// Python `_drop_ref`: mark ref consumed before dispatch so an ambiguous outcome cannot replay it.
+/// Keeps `snapshot_backend_nodes` intact until `clear_snapshot()` so in-flight post-dispatch reads
+/// (`focus_ref`, `focus_select_ref`, `read_value`) still resolve Shadow-DOM elements.
 fn drop_ref(index: i64) {
     if index < 0 {
         return;
@@ -543,9 +545,6 @@ fn drop_ref(index: i64) {
     }
     if let Some(slot) = st.snapshot_labels.get_mut(index as usize) {
         slot.clear();
-    }
-    if let Some(slot) = st.snapshot_backend_nodes.get_mut(index as usize) {
-        *slot = None;
     }
 }
 

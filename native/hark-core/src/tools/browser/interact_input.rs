@@ -270,46 +270,26 @@ pub(super) fn ref_element_from_probe(v: &Value) -> Option<RefElement> {
     })
 }
 
-/// Probes a Shadow-DOM or AXTree element via CDP `DOM.resolveNode` + `Runtime.callFunctionOn`.
-fn probe_backend_node(cdp: &mut Cdp, backend_node_id: i64) -> Result<Value, String> {
-    let resolved = cdp.call("DOM.resolveNode", json!({"backendNodeId": backend_node_id}))?;
-    let Some(obj_id) = resolved
-        .get("object")
-        .and_then(|o| o.get("objectId"))
-        .and_then(|v| v.as_str())
-    else {
-        return Ok(json!({"found": false}));
-    };
-    let res = cdp.call(
-        "Runtime.callFunctionOn",
-        json!({
-            "objectId": obj_id,
-            "returnByValue": true,
-            "functionDeclaration": "function() { const el = this; if (!el || !el.getBoundingClientRect) return {found: false}; const r = el.getBoundingClientRect(); const a = el.getAttribute ? el.getAttribute('aria-checked') : null; const checked = (typeof el.checked === 'boolean') ? !!el.checked : (a === 'true' ? true : (a === 'false' ? false : null)); return {found: true, connected: !!el.isConnected, tag: (el.tagName || '').toLowerCase(), type: String(el.type || ''), role: String((el.getAttribute && el.getAttribute('role')) || ''), readOnly: !!el.readOnly, disabled: !!el.disabled, contentEditable: !!el.isContentEditable, x: r.x + r.width / 2, y: r.y + r.height / 2, width: r.width, height: r.height, visible: !!(r.width > 0 && r.height > 0), checked: checked}; }"
-        }),
-    )?;
-    Ok(res.get("result").and_then(|r| r.get("value")).cloned().unwrap_or_else(|| json!({"found": false})))
-}
+const PROBE_NODE_FN: &str = "function() { const el = this; if (!el || !el.getBoundingClientRect) return {found: false}; const r = el.getBoundingClientRect(); const a = el.getAttribute ? el.getAttribute('aria-checked') : null; const checked = (typeof el.checked === 'boolean') ? !!el.checked : (a === 'true' ? true : (a === 'false' ? false : null)); return {found: true, connected: !!el.isConnected, tag: (el.tagName || '').toLowerCase(), type: String(el.type || ''), role: String((el.getAttribute && el.getAttribute('role')) || ''), readOnly: !!el.readOnly, disabled: !!el.disabled, contentEditable: !!el.isContentEditable, x: r.x + r.width / 2, y: r.y + r.height / 2, width: r.width, height: r.height, visible: !!(r.width > 0 && r.height > 0), checked: checked}; }";
+const FOCUS_NODE_FN: &str = "function() { if (!this || typeof this.focus !== 'function') return false; this.focus(); return true; }";
+const FOCUS_SELECT_NODE_FN: &str = "function() { const el = this; if (!el || typeof el.focus !== 'function') return false; el.focus(); const tag = (el.tagName || '').toLowerCase(); if (tag === 'input' || tag === 'textarea') { if (typeof el.select === 'function') el.select(); else if (typeof el.setSelectionRange === 'function') el.setSelectionRange(0, String(el.value || '').length); } else { const r = document.createRange(); r.selectNodeContents(el); const s = window.getSelection(); if (s) { s.removeAllRanges(); s.addRange(r); } } return true; }";
+const VALUE_NODE_FN: &str = "function() { const el = this; if (!el) return null; const v = (el.value !== undefined && el.value !== null) ? el.value : ((el.innerText !== undefined && el.innerText !== null) ? el.innerText : ''); return String(v); }";
 
-/// Focuses a Shadow-DOM or AXTree element via CDP `DOM.resolveNode` + `Runtime.callFunctionOn`.
-fn focus_backend_node(cdp: &mut Cdp, backend_node_id: i64) -> Result<bool, String> {
+/// Runs a JS function on a Shadow-DOM/AXTree element via CDP `DOM.resolveNode` + `Runtime.callFunctionOn`.
+fn call_on_backend_node(cdp: &mut Cdp, backend_node_id: i64, fn_decl: &str) -> Result<Value, String> {
     let resolved = cdp.call("DOM.resolveNode", json!({"backendNodeId": backend_node_id}))?;
     let Some(obj_id) = resolved
         .get("object")
         .and_then(|o| o.get("objectId"))
         .and_then(|v| v.as_str())
     else {
-        return Ok(false);
+        return Ok(Value::Null);
     };
     let res = cdp.call(
         "Runtime.callFunctionOn",
-        json!({
-            "objectId": obj_id,
-            "returnByValue": true,
-            "functionDeclaration": "function() { if (!this || typeof this.focus !== 'function') return false; this.focus(); return true; }"
-        }),
+        json!({"objectId": obj_id, "returnByValue": true, "functionDeclaration": fn_decl}),
     )?;
-    Ok(res.get("result").and_then(|r| r.get("value")).and_then(|v| v.as_bool()).unwrap_or(false))
+    Ok(res.get("result").and_then(|r| r.get("value")).cloned().unwrap_or(Value::Null))
 }
 
 /// Python `_handle_for_ref`: snapshot must be current, the ref live, the element connected.
@@ -344,7 +324,7 @@ pub(super) fn lookup_ref(cdp: &mut Cdp, page_url: &str, ref_index: i64) -> Resul
         return Err("Unknown or stale ref; take a new snapshot and use one of its refs.".to_string());
     }
     let v = match backend_id {
-        Some(bid) => probe_backend_node(cdp, bid)?,
+        Some(bid) => call_on_backend_node(cdp, bid, PROBE_NODE_FN)?,
         None => cdp.eval(&elem_probe_expr(ref_index))?,
     };
     match ref_element_from_probe(&v) {
@@ -377,7 +357,7 @@ pub(super) fn invalidate_if_navigated(cdp: &mut Cdp) -> bool {
 
 pub(super) fn probe_visible(cdp: &mut Cdp, ref_index: i64) -> bool {
     let res = match backend_node_for_ref(ref_index) {
-        Some(bid) => probe_backend_node(cdp, bid),
+        Some(bid) => call_on_backend_node(cdp, bid, PROBE_NODE_FN),
         None => cdp.eval(&elem_probe_expr(ref_index)),
     };
     match res {
@@ -389,21 +369,22 @@ pub(super) fn probe_visible(cdp: &mut Cdp, ref_index: i64) -> bool {
 }
 
 pub(super) fn focus_ref(cdp: &mut Cdp, ref_index: i64) -> Result<(), String> {
-    if let Some(bid) = backend_node_for_ref(ref_index) {
-        return if focus_backend_node(cdp, bid)? {
-            Ok(())
-        } else {
-            Err("element is no longer in the page".to_string())
-        };
-    }
-    match cdp.eval(&focus_expr(ref_index))? {
+    let v = match backend_node_for_ref(ref_index) {
+        Some(bid) => call_on_backend_node(cdp, bid, FOCUS_NODE_FN)?,
+        None => cdp.eval(&focus_expr(ref_index))?,
+    };
+    match v {
         Value::Bool(true) => Ok(()),
         _ => Err("element is no longer in the page".to_string()),
     }
 }
 
 pub(super) fn focus_select_ref(cdp: &mut Cdp, ref_index: i64) -> Result<(), String> {
-    match cdp.eval(&focus_select_expr(ref_index))? {
+    let v = match backend_node_for_ref(ref_index) {
+        Some(bid) => call_on_backend_node(cdp, bid, FOCUS_SELECT_NODE_FN)?,
+        None => cdp.eval(&focus_select_expr(ref_index))?,
+    };
+    match v {
         Value::Bool(true) => Ok(()),
         _ => Err("element is no longer in the page".to_string()),
     }
@@ -411,7 +392,11 @@ pub(super) fn focus_select_ref(cdp: &mut Cdp, ref_index: i64) -> Result<(), Stri
 
 /// Read `el.value ?? el.innerText ?? ''`; None when the element is gone or the read fails.
 pub(super) fn read_value(cdp: &mut Cdp, ref_index: i64) -> Option<String> {
-    match cdp.eval(&value_expr(ref_index)) {
+    let res = match backend_node_for_ref(ref_index) {
+        Some(bid) => call_on_backend_node(cdp, bid, VALUE_NODE_FN),
+        None => cdp.eval(&value_expr(ref_index)),
+    };
+    match res {
         Ok(Value::String(s)) => Some(s),
         Ok(Value::Null) | Err(_) => None,
         Ok(other) => Some(other.to_string()),
