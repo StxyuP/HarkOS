@@ -1,5 +1,4 @@
 use super::*;
-use crate::tools::ps_bridge;
 use fancy_regex::Regex;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -61,31 +60,6 @@ use std::time::{Duration, SystemTime};
         // negative seconds (pre-epoch) stay well-formed
         let (y, m, d, _, _, _, _) = civil_from_unix(-86_400);
         assert_eq!((y, m, d), (1969, 12, 31));
-    }
-
-    #[test]
-    fn utf8_preamble_lands_right_after_param() {
-        let body = "\nparam([string]$ArgFile)\n$cfg = 1\n";
-        let out = ps_bridge::with_utf8_preamble(body);
-        assert!(
-            out.starts_with("\nparam([string]$ArgFile)\n[Console]::OutputEncoding"),
-            "{out}"
-        );
-        assert!(
-            out.contains("$OutputEncoding = [System.Text.UTF8Encoding]::new($false)\n$cfg = 1\n"),
-            "{out}"
-        );
-        let plain = ps_bridge::with_utf8_preamble("Get-Date\n");
-        assert!(plain.starts_with("[Console]::OutputEncoding"), "{plain}");
-        assert!(plain.ends_with("Get-Date\n"), "{plain}");
-    }
-
-    #[test]
-    fn parse_last_json_line_uses_the_final_line_and_caps_errors() {
-        let v = ps_bridge::parse_last_json_line("noise\r\n{\"a\":1}\r\n").expect("json");
-        assert_eq!(v["a"], 1);
-        let err = ps_bridge::parse_last_json_line(&"x".repeat(900)).expect_err("not json");
-        assert_eq!(err.chars().count(), 400);
     }
 
     #[test]
@@ -458,29 +432,6 @@ use std::time::{Duration, SystemTime};
             .starts_with("Downloads folder not found: "));
 
         let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn ps_file_bridge_round_trips_utf8_payload() {
-        const ECHO_PS: &str = r#"
-param([string]$ArgFile)
-$cfg = Get-Content -Raw -Encoding UTF8 $ArgFile | ConvertFrom-Json
-@{ limit = [int]$cfg.limit; query = [string]$cfg.query } | ConvertTo-Json -Compress
-"#;
-        let out = ps_file(ECHO_PS, &json!({"limit": 7, "query": "ทดสอบ"}), 15.0);
-        assert!(out.get("error").is_none(), "{out}");
-        assert_eq!(out["limit"], 7);
-        assert_eq!(out["query"], "ทดสอบ");
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn ps_file_bridge_reports_script_failure_as_error() {
-        const BOOM_PS: &str = "param([string]$ArgFile)\nthrow 'boom'\n";
-        let out = ps_file(BOOM_PS, &json!({}), 15.0);
-        let err = out.get("error").and_then(|v| v.as_str()).unwrap_or("");
-        assert!(!err.is_empty(), "{out}");
     }
 
     #[test]

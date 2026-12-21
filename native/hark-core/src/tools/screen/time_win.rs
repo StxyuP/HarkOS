@@ -224,12 +224,6 @@ mod win_time {
     }
 }
 
-#[cfg(test)]
-pub(super) fn ps_file(script_body: &str, payload: &Value, timeout: f64) -> Value {
-    crate::tools::ps_bridge::run_ps(script_body, payload, std::time::Duration::from_secs_f64(timeout))
-        .unwrap_or_else(|e| json!({"error": e}))
-}
-
 // ---------------------------------------------------------------------------
 // secret clipboard guard (delegated to policy.rs)
 // ---------------------------------------------------------------------------

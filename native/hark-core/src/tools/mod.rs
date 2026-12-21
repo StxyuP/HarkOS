@@ -9,7 +9,6 @@ pub mod browser;
 pub mod dictate;
 pub mod files;
 pub mod look;
-pub mod ps_bridge;
 pub mod quick_command;
 pub mod read_aloud;
 pub mod recall_memory;
@@ -78,6 +77,47 @@ pub fn catalog_chars() -> usize {
         .iter()
         .map(|d| serde_json::to_string(d).map(|s| s.chars().count()).unwrap_or(0))
         .sum()
+}
+
+/// Bases tried in order: `HARK_TMP` / `HARK_PS_TMP`, OS temp dir, then `target/tmp`.
+pub fn scratch_candidates() -> Vec<std::path::PathBuf> {
+    let mut bases: Vec<std::path::PathBuf> = Vec::new();
+    for var in ["HARK_TMP", "HARK_PS_TMP"] {
+        if let Some(v) = std::env::var_os(var) {
+            if !v.is_empty() {
+                bases.push(std::path::PathBuf::from(v));
+                break;
+            }
+        }
+    }
+    bases.push(std::env::temp_dir());
+    bases.push(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("target")
+            .join("tmp"),
+    );
+    bases
+}
+
+/// Create a fresh writable scratch directory. Callers own it and remove it when done.
+pub fn make_scratch_dir(tag: &str) -> Result<std::path::PathBuf, String> {
+    static NONCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = NONCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed) as u128;
+    let ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0)
+        ^ (n << 64);
+    let name = format!("{tag}-{}-{ts}", std::process::id());
+    let mut last_err = String::new();
+    for base in scratch_candidates() {
+        let dir = base.join(&name);
+        match std::fs::create_dir_all(&dir) {
+            Ok(()) => return Ok(dir),
+            Err(e) => last_err = e.to_string(),
+        }
+    }
+    Err(format!("could not create scratch dir: {last_err}"))
 }
 
 /// Slim production system contract + active tool list.

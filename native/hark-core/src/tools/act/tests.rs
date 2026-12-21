@@ -1006,14 +1006,6 @@ fn helper_coercions_mirror_python() {
 }
 
 #[test]
-fn parse_last_json_line_uses_the_final_line_and_caps_errors() {
-    let v = ps_bridge::parse_last_json_line("noise\r\n{\"a\":1}\r\n").expect("json");
-    assert_eq!(v["a"], 1);
-    let err = ps_bridge::parse_last_json_line(&"x".repeat(900)).expect_err("not json");
-    assert_eq!(err.chars().count(), 400);
-}
-
-#[test]
 #[ignore = "needs a live desktop session"]
 fn windows_live_lists_visible_windows_with_process() {
     let out = Act.call(&json!({"action": "windows"})).expect("windows");

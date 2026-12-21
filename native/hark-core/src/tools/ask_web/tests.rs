@@ -154,23 +154,6 @@ use std::net::{IpAddr, Ipv4Addr};
             cap_chars(&thai, SEARCH_QUERY_MAX_CHARS).chars().count(),
             SEARCH_QUERY_MAX_CHARS
         );
-        let url = format!(
-            "{}{}",
-            SEARCH_ENDPOINT,
-            percent_encode_query(&cap_chars(&thai, SEARCH_QUERY_MAX_CHARS))
-        );
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("target").join("tmp");
-        let payload = search_payload(&dir, &url);
-        assert_eq!(payload["url"], url);
-        assert_eq!(payload["method"], "Post");
-        assert_eq!(payload["user_agent"], SEARCH_USER_AGENT);
-        assert_eq!(
-            payload["body_file"].as_str().unwrap(),
-            dir.join("search-body.bin").to_string_lossy().as_ref()
-        );
-        // The query lives only in args.json, never in the PowerShell script.
-        assert!(!FETCH_PS.contains("duckduckgo"), "{FETCH_PS}");
-        assert!(FETCH_PS.contains("Get-Content -Raw -Encoding UTF8 $ArgFile"));
     }
 
     #[test]
@@ -379,26 +362,7 @@ use std::net::{IpAddr, Ipv4Addr};
     }
 
     #[test]
-    fn parse_last_json_line_reads_the_final_line_and_keeps_preamble_noise_out() {
-        let v = ps_bridge::parse_last_json_line("WARNING: something\r\n{\"ok\":true,\"status\":200}\r\n").unwrap();
-        assert_eq!(v["ok"], true);
-        assert_eq!(v["status"], 200);
-        assert!(ps_bridge::parse_last_json_line("not json at all").is_err());
-    }
-
-    #[test]
-    fn with_utf8_preamble_keeps_param_first() {
-        let script = "param([string]$ArgFile)\nWrite-Output 'x'\n";
-        let out = ps_bridge::with_utf8_preamble(script);
-        assert!(out.starts_with("param([string]$ArgFile)\n"), "{out}");
-        assert!(out.contains("OutputEncoding"), "{out}");
-        assert!(out.trim_end().ends_with("Write-Output 'x'"), "{out}");
-        let plain = ps_bridge::with_utf8_preamble("Write-Output 'x'\n");
-        assert!(plain.starts_with("[Console]::OutputEncoding"), "{plain}");
-    }
-
-    #[test]
-    #[ignore = "live network: fetches https://example.com through PowerShell"]
+    #[ignore = "live network: fetches https://example.com via ureq"]
     fn live_fetch_example_com() {
         let out = AskWeb
             .call(&json!({"query": "What is this page?", "url": "https://example.com"}))

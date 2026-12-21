@@ -13,9 +13,8 @@
 //! (`image`, `mime`, `bytes`, `width`, `height`, `mode`) plus `path`.
 
 use super::Tool;
-use super::ps_bridge;
 use serde_json::{json, Value};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 pub struct Look;
 
@@ -297,17 +296,12 @@ fn read_geometry_native() -> Geometry {
 }
 
 fn make_scratch_dir() -> Result<PathBuf, String> {
-    ps_bridge::make_scratch_dir("hark-look")
+    super::make_scratch_dir("hark-look")
 }
 
 // ---------------------------------------------------------------------------
 // handlers
 // ---------------------------------------------------------------------------
-
-fn cleanup_scripts(dir: &Path) {
-    let _ = std::fs::remove_file(dir.join("run.ps1"));
-    let _ = std::fs::remove_file(dir.join("args.json"));
-}
 
 pub(crate) fn screen_capture_result(mode: &str, max_width: i64) -> Value {
     #[cfg(not(windows))]
@@ -385,7 +379,6 @@ pub(crate) fn screen_capture_result(mode: &str, max_width: i64) -> Value {
                 "image/png"
             }
         });
-    cleanup_scripts(&dir);
     let image = crate::audio::base64_from_bytes(&bytes);
     json!({
         "skipped": false,
@@ -501,6 +494,7 @@ fn clipboard_image_result(_max_width: i64) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
 
     #[test]
     fn mode_defaults_and_invalid_mode_payload() {
@@ -672,16 +666,8 @@ mod tests {
     }
 
     #[test]
-    fn last_json_line_parsing_and_error_cap() {
-        let v = ps_bridge::parse_last_json_line("noise\r\n{\"ok\":true,\"width\":10}\r\n").expect("json");
-        assert_eq!(v["width"], 10);
-        let err = ps_bridge::parse_last_json_line(&"x".repeat(900)).expect_err("not json");
-        assert_eq!(err.chars().count(), 400);
-    }
-
-    #[test]
     fn scratch_dir_is_created_under_a_writable_base() {
-        let candidates = ps_bridge::scratch_candidates();
+        let candidates = super::super::scratch_candidates();
         assert!(candidates
             .iter()
             .any(|p| p.ends_with(Path::new("target").join("tmp"))));

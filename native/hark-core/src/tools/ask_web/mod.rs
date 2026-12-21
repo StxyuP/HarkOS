@@ -22,10 +22,7 @@
 //!   `via` is `"search"`, sources are the top three result URLs, as in Python).
 
 use super::Tool;
-use super::ps_bridge;
 use serde_json::{json, Value};
-use std::fs;
-use std::path::{Path, PathBuf};
 
 mod fetch_html;
 pub(crate) mod url_guard;
@@ -45,8 +42,6 @@ pub(super) const ANSWER_MAX_CHARS: usize = 10_000;
 pub(super) const FETCH_TIMEOUT_SECS: i64 = 15;
 /// Python reader User-Agent.
 pub(super) const FETCH_USER_AGENT: &str = "hark-reader/1.0";
-/// PowerShell budget: the 15 s request timeout plus process startup slack.
-pub(super) const PS_TIMEOUT_SECS: f64 = 20.0;
 /// Python `_search_snippets` endpoint and headers.
 pub(super) const SEARCH_ENDPOINT: &str = "https://lite.duckduckgo.com/lite/?q=";
 pub(super) const SEARCH_USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64)";
@@ -97,24 +92,13 @@ pub(super) struct SearchHit {
     snippet: String,
 }
 
-/// Query-only mode: fetch DuckDuckGo lite through the same PowerShell bridge URL
-/// mode uses, parse the hits and build the answer from them (the Python handler
-/// would hand the same listing to the model pool).
+/// Query-only mode: fetch DuckDuckGo lite via pure-Rust `ureq` and parse hits.
 pub(super) fn ask_search(query: &str) -> Result<Value, String> {
-    let dir = make_scratch_dir()?;
-    let out = ask_search_in(&dir, query);
-    let _ = fs::remove_dir_all(&dir);
-    out
-}
-
-pub(super) fn ask_search_in(dir: &Path, query: &str) -> Result<Value, String> {
-    // Python quotes `str(query or "")[:300]` into the lite URL.
     let q = cap_chars(query, SEARCH_QUERY_MAX_CHARS);
     let url = format!("{}{}", SEARCH_ENDPOINT, percent_encode_query(&q));
-    let body = match fetch_search_body_in(dir, &url) {
+    let body = match fetch_search_body(&url) {
         Ok(body) => body,
         Err(err) => {
-            // Python's search-failure payload; there is no grounding error here.
             return Ok(json!({
                 "error": format!("Web lookup failed (search fallback: {}).", cap_chars(&err, 240))
             }));
@@ -123,19 +107,8 @@ pub(super) fn ask_search_in(dir: &Path, query: &str) -> Result<Value, String> {
     Ok(shape_search_result(&parse_search_html(&body, SEARCH_LIMIT)))
 }
 
-#[allow(dead_code)]
-pub(super) fn search_payload(dir: &Path, url: &str) -> Value {
-    json!({
-        "url": url,
-        "method": "Post",
-        "user_agent": SEARCH_USER_AGENT,
-        "timeout": SEARCH_TIMEOUT_SECS,
-        "body_file": dir.join("search-body.bin").to_string_lossy(),
-    })
-}
-
-/// Pure-Rust in-process search HTTP POST via `ureq` (no PowerShell spawn).
-pub(super) fn fetch_search_body_in(_dir: &Path, url: &str) -> Result<String, String> {
+/// Pure-Rust in-process search HTTP POST via `ureq`.
+pub(super) fn fetch_search_body(url: &str) -> Result<String, String> {
     let (_final_url, _ct, body) = http_fetch_native(
         "POST",
         url,

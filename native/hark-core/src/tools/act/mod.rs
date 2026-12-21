@@ -18,8 +18,6 @@
 //!   bbox grounding in `vision_grounding`), chain. Every enum action is handled.
 
 use super::Tool;
-#[cfg(test)]
-use super::ps_bridge;
 use super::{look, screen, vision_grounding};
 use serde_json::{json, Value};
 use std::io::Write;
