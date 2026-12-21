@@ -183,12 +183,11 @@ pub(crate) fn attach_recovery_hint(name: &str, args: &Value, output: &mut Value)
     {
         Some("Do not retry or work around this refusal. Explain briefly to the user that it is blocked by safety policy.")
     } else if name == "browser" {
-        if err_lower.contains("cdp")
-            || err_lower.contains("9222")
-            || err_lower.contains("connect")
-            || err_lower.contains("refused")
+        if err_lower.contains("not supported without cdp")
+            || err_lower.contains("not focused")
+            || err_lower.contains("no open browser window")
         {
-            Some("Browser CDP is not running. Use act(click/type/scroll/hotkey/open) directly on the visible browser window instead — act(click) works on any web element via vision grounding.")
+            Some("Restore or focus the browser window, or use act(click/type/scroll/hotkey/open) directly on the visible window.")
         } else if err_lower.contains("ref") || err_lower.contains("snapshot") || err_lower.contains("stale") {
             Some("Call browser(action='snapshot') to refresh interactive refs, then retry with the updated ref.")
         } else if err_lower.contains("tab") {

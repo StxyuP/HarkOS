@@ -17,20 +17,16 @@ fn catalog_has_the_13_tools_in_catalog_order() {
 }
 
 #[test]
-fn look_declaration_matches_the_python_catalog() {
+fn look_declaration_exposes_native_window_and_change_gate_params() {
     let got = tools::catalog().into_iter().find(|d| d["name"] == "look").expect("look");
-    let want = json!({
-        "name": "look",
-        "description": "See the screen or clipboard image (mode=window|cursor|desktop|clipboard). Pixels only: to click or type use act, for window/clipboard text use screen.",
-        "parameters": {
-            "type": "OBJECT",
-            "properties": {
-                "mode": {"type": "STRING", "enum": ["window", "cursor", "desktop", "clipboard"]}
-            },
-            "required": []
-        }
-    });
-    assert_eq!(got, want);
+    let props = got["parameters"]["properties"].as_object().expect("properties");
+    assert_eq!(
+        props["mode"],
+        json!({"type": "STRING", "enum": ["window", "cursor", "desktop", "clipboard"]})
+    );
+    assert_eq!(props["window"]["type"], "STRING");
+    assert_eq!(props["if_changed"]["type"], "BOOLEAN");
+    assert_eq!(got["parameters"]["required"], json!([]));
 }
 
 #[test]

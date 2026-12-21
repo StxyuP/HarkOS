@@ -1,16 +1,7 @@
 //! `look` — See the screen or clipboard image (mode=window|cursor|desktop|clipboard)
 //!
-//! Declaration generated from the Python catalog by scripts/gen_rust_tool_modules.py;
-//! keep the two byte-equal (scripts/rust_catalog_parity.py is the gate).
-//!
-//! Handler port of `hark_files.capture_screen` / `hark.tools.vision.capture_smart`
-//! / `win_system.capture_clipboard_image` using the PowerShell bridge pattern from
-//! `screen.rs` (`run.ps1` + `args.json` + CREATE_NO_WINDOW + last-line JSON).
-//! Screen modes crop exactly like `vision.compute_crop_rect` and save a PNG into a
-//! writable scratch dir; the result carries the same keys as Python (base64 `image`,
-//! `mime`, `bytes`, `rect`, `window`, `mode`, `max_width`) plus the saved `path`.
-//! Clipboard mode grabs `Clipboard::GetImage()` and returns the Python clipboard shape
-//! (`image`, `mime`, `bytes`, `width`, `height`, `mode`) plus `path`.
+//! Pure native Windows capture (`win32_bitblt` / `PrintWindow` / `CF_BITMAP` + GDI+ JPEG)
+//! with `privacy_mask` redaction and sampled FNV-1a `frame_hash` / `if_changed` change gating.
 
 use super::Tool;
 use serde_json::{json, Value};

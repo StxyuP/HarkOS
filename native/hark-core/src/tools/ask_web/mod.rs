@@ -1,25 +1,9 @@
 //! `ask_web` — Search the web for current facts or summarize a URL
 //!
-//! Declaration generated from the Python catalog by scripts/gen_rust_tool_modules.py;
-//! keep the two byte-equal (scripts/rust_catalog_parity.py is the gate).
-//!
-//! Handler port notes (Python: `hark/tools/web_search.py` + `hark/tools/reader.py`):
-//!
-//! * URL mode is ported end to end: `browser.normalize_http_url` (scheme check,
-//!   bare-domain -> https://), `reader._resolve_public_fetch_target` (no embedded
-//!   credentials, ports 80/443 only, public hosts only), the page fetch through
-//!   PowerShell `Invoke-WebRequest` (this core has no HTTP crate) and the
-//!   `_TextExtractor` HTML -> (title, text) strip.
-//! * Python then hands the page to the Gemini pool for a 2-4 sentence answer. The
-//!   native core has no model pool, so the extracted page text itself is returned
-//!   as `answer` (capped at the same 10 000 chars Python puts into its prompt) and
-//!   `via` says `"fetch"` so a caller can tell it is raw page text.
-//! * Query-only mode ports `web_search._search_snippets`: the DuckDuckGo lite
-//!   HTML is fetched through the same PowerShell HTTP bridge and parsed by a
-//!   hand-written scanner for `result-link` anchors / `result-snippet` cells.
-//!   Python then hands the hits to the Gemini pool for a summary; the core has
-//!   no model pool, so `answer` is built from the snippets themselves (and
-//!   `via` is `"search"`, sources are the top three result URLs, as in Python).
+//! Pure native HTTP via `ureq` (`url_guard` blocks private/non-http(s) URLs, embedded
+//! credentials, and non-80/443 ports). No PowerShell spawn.
+//! * URL mode extracts page title/text capped at 10 000 chars (`via: "fetch"`).
+//! * Query-only mode posts to DuckDuckGo lite and returns up to 6 snippets (`via: "search"`).
 
 use super::Tool;
 use serde_json::{json, Value};
