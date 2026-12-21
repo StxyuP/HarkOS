@@ -478,6 +478,14 @@ fn scroll_and_scroll_amount_validation_happen_before_any_input() {
         both["error"],
         "scroll amount must be a number of wheel steps, for example 3."
     );
+    // `steps` is accepted as an alias when `amount` is omitted.
+    let bad_steps = tool
+        .call(&json!({"action": "scroll", "steps": "lots"}))
+        .expect("scroll steps result");
+    assert_eq!(
+        bad_steps["error"],
+        "scroll amount must be a number of wheel steps, for example 3."
+    );
 }
 
 #[test]

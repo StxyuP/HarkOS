@@ -173,13 +173,15 @@ mod win32_input {
         Ok(())
     }
 
-    pub(super) fn drag(x1: i32, y1: i32, x2: i32, y2: i32) -> Result<(), String> {
+    pub(super) fn drag(x1: i32, y1: i32, x2: i32, y2: i32, duration_ms: u64) -> Result<(), String> {
         crate::human_interrupt::check_or_err()?;
         ensure_dpi();
         move_cursor_verified(x1, y1)?;
         thread::sleep(Duration::from_millis(4));
         send_all(&[mouse_ev(MOUSEEVENTF_LEFTDOWN, 0)])?;
         let steps = 12i32;
+        let ms = duration_ms.clamp(0, 5000);
+        let step_sleep_ms = if ms == 0 { 0 } else { (ms / steps as u64).max(1) };
         for i in 1..=steps {
             if let Err(err) = crate::human_interrupt::check_or_err() {
                 let _ = send_all(&[mouse_ev(MOUSEEVENTF_LEFTUP, 0)]);
@@ -191,7 +193,9 @@ mod win32_input {
             unsafe {
                 let _ = SetCursorPos(nx, ny);
             }
-            thread::sleep(Duration::from_millis(10));
+            if step_sleep_ms > 0 {
+                thread::sleep(Duration::from_millis(step_sleep_ms));
+            }
         }
         send_all(&[mouse_ev(MOUSEEVENTF_LEFTUP, 0)])?;
         Ok(())
@@ -527,16 +531,27 @@ pub(super) fn drag_action(args: &Value) -> Value {
             None => return json!({"error": "drag requires integer x1, y1, x2, y2."}),
         }
     }
+    let duration_ms = args
+        .get("duration_ms")
+        .and_then(py_int)
+        .map(|n| n.clamp(0, 5000) as u64)
+        .unwrap_or(120);
     #[cfg(windows)]
     {
-        match win32_input::drag(nums[0] as i32, nums[1] as i32, nums[2] as i32, nums[3] as i32) {
-            Ok(()) => json!({"status": "dragged", "from": [nums[0], nums[1]], "to": [nums[2], nums[3]]}),
+        match win32_input::drag(
+            nums[0] as i32,
+            nums[1] as i32,
+            nums[2] as i32,
+            nums[3] as i32,
+            duration_ms,
+        ) {
+            Ok(()) => json!({"status": "dragged", "from": [nums[0], nums[1]], "to": [nums[2], nums[3]], "duration_ms": duration_ms}),
             Err(e) => json!({"error": e}),
         }
     }
     #[cfg(not(windows))]
     {
-        let _ = nums;
+        let _ = (nums, duration_ms);
         json!({"error": "Desktop input is only available on Windows."}) 
     }
 }
@@ -554,7 +569,10 @@ pub(super) fn scroll_action(args: &Value) -> Value {
     let clicks: i64 = {
         let base = match args.get("amount") {
             Some(v) if truthy(Some(v)) => v.clone(),
-            _ => json!(3),
+            _ => match args.get("steps") {
+                Some(v) if truthy(Some(v)) => v.clone(),
+                _ => json!(3),
+            },
         };
         match py_float(&base) {
             Some(f) => (f as i64).clamp(1, 30),
