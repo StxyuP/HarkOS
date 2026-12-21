@@ -454,17 +454,18 @@ pub(super) fn resolve_app_launch(raw: &str) -> Option<(String, String)> {
     if is_blocked_app(raw) {
         return None;
     }
-    let key = collapse_ws(raw).to_lowercase();
+    let key_raw = collapse_ws(raw).to_lowercase();
+    let key = key_raw.strip_suffix(".exe").unwrap_or(&key_raw);
     if let Some((id, cmd)) = APP_CATALOG.iter().find(|(id, _)| *id == key) {
         return Some((id.to_string(), cmd.to_string()));
     }
-    if let Some(id) = app_alias(&key) {
+    if let Some(id) = app_alias(key) {
         if let Some((_, cmd)) = APP_CATALOG.iter().find(|(cid, _)| *cid == id) {
             return Some((id.to_string(), cmd.to_string()));
         }
     }
     let entries = collect_app_entries();
-    let q = norm_text(&key);
+    let q = norm_text(key);
     entries
         .iter()
         .find(|e| norm_text(&e.name) == q || e.aliases.iter().any(|a| *a == q))
@@ -577,14 +578,7 @@ pub(super) fn quote_path(s: &str) -> String {
 }
 
 pub(super) fn launch_detached(target: &str) -> Result<(), String> {
-    if crate::win_com::shell_execute_open(target).is_ok() {
-        return Ok(());
-    }
-    let v = ps_file_try(LAUNCH_PS, &json!({"target": target}), 20.0)?;
-    if let Some(err) = v.get("error").and_then(|e| e.as_str()) {
-        return Err(err.to_string());
-    }
-    Ok(())
+    crate::win_com::shell_execute_open(target)
 }
 
 pub(super) fn open_action(args: &Value) -> Value {

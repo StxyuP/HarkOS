@@ -27,6 +27,7 @@ windows = { version = "0.62", features = [
     "Win32_Security",
     "Win32_System_Com",
     "Win32_System_Com_StructuredStorage",
+    "Win32_System_Ole",
     "Win32_System_Variant",
     "Win32_System_Registry",
     "Win32_Media_Audio",
@@ -40,6 +41,13 @@ windows = { version = "0.62", features = [
     "Win32_Graphics_Direct3D11",
     "UI_Notifications",
     "Data_Xml_Dom",
+    "Media_Control",
+    "Media_Ocr",
+    "Graphics_Imaging",
+    "Storage_Streams",
+    "Globalization",
+    "Foundation",
+    "Foundation_Collections",
 ] }
 
 [features]

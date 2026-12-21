@@ -251,14 +251,6 @@ pub fn set_orb_bounds(
     Ok(mode_name.to_string())
 }
 
-#[tauri::command]
-pub fn start_orb_drag(app: tauri::AppHandle) -> Result<(), String> {
-    if let Some(win) = app.get_webview_window("orb") {
-        win.start_dragging().map_err(|e| e.to_string())?;
-    }
-    Ok(())
-}
-
 /// Moves the Orb window directly via Win32 SetWindowPos (physical pixel delta) without triggering
 /// Windows DWM's native modal move loop or rectangular drag/Snap-Assist frame outline.
 #[tauri::command]
@@ -323,38 +315,3 @@ pub fn get_stealth_mode() -> bool {
     is_stealth()
 }
 
-/// Reports logical screen space (px) around the Orb window so the radial arc can fan out or collapse into +N.
-#[tauri::command]
-pub fn get_orb_space(app: tauri::AppHandle) -> serde_json::Value {
-    let Some(win) = app.get_webview_window("orb") else {
-        return serde_json::json!({ "space_left": 300.0, "space_right": 0.0, "space_top": 300.0, "space_bottom": 0.0 });
-    };
-    let scale = win.scale_factor().unwrap_or(1.0);
-    let pos = win
-        .outer_position()
-        .map(|p| (p.x as f64 / scale, p.y as f64 / scale))
-        .unwrap_or((0.0, 0.0));
-    let size = win
-        .outer_size()
-        .map(|s| (s.width as f64 / scale, s.height as f64 / scale))
-        .unwrap_or((ORB_COMPACT_W, ORB_COMPACT_H));
-    if let Some(mon) = win.current_monitor().ok().flatten().or_else(|| win.primary_monitor().ok().flatten()) {
-        let m_pos = mon.position();
-        let m_size = mon.size();
-        let left_edge = m_pos.x as f64 / scale;
-        let top_edge = m_pos.y as f64 / scale;
-        let right_edge = (m_pos.x + m_size.width as i32) as f64 / scale;
-        let bottom_edge = (m_pos.y + m_size.height as i32) as f64 / scale;
-        let space_left = (pos.0 - left_edge).max(0.0);
-        let space_right = (right_edge - (pos.0 + size.0)).max(0.0);
-        let space_top = (pos.1 - top_edge).max(0.0);
-        let space_bottom = (bottom_edge - (pos.1 + size.1)).max(0.0);
-        return serde_json::json!({
-            "space_left": space_left,
-            "space_right": space_right,
-            "space_top": space_top,
-            "space_bottom": space_bottom,
-        });
-    }
-    serde_json::json!({ "space_left": 300.0, "space_right": 0.0, "space_top": 300.0, "space_bottom": 0.0 })
-}

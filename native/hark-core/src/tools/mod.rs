@@ -80,26 +80,17 @@ pub fn catalog_chars() -> usize {
         .sum()
 }
 
-/// The full production policy + active-tools block, shared by Gemini Live and routing eval.
+/// Slim production system contract + active tool list.
+/// Routing precision is enforced by tool schemas, server-side intent absorption,
+/// and self-correcting tool responses rather than long fragile prompt rules.
 pub fn policy_text() -> String {
     let mut lines = vec![
-        "How this call works:".to_string(),
-        "- Operate hands-free with hard-wall safety + receipt journal + undo:".to_string(),
-        "  - Reversible reads, web browsing, desktop sensing, timers, memory recall/save run immediately.".to_string(),
-        "  - Mutating actions run under policy.rs hard-wall guards and record an undoable receipt.".to_string(),
-        "- Call the matching tool immediately in this turn — never reply with speech-only confirmation before calling a tool. HOWEVER, if the user's request is vague or missing a concrete target/action (e.g. ช่วยทำให้เสร็จหน่อย / อันนั้นแหละ / ทำให้หน่อยดิ) or is a goodbye/pause-listening phrase, do NOT call any tool — ask a brief clarifying question or reply verbally.".to_string(),
-        "- Never pretend to have checked, opened, edited, or confirmed anything unless a tool returned that result in this turn.".to_string(),
-        "- Dictate history and dictionary: use dictate(action='history') to search what the user dictated before; use dictionary_add / dictionary_list / dictionary_remove for custom terms and aliases.".to_string(),
-        "- Routing boundaries:".to_string(),
-        "  - อ่านไฟล์/หน้าเว็บ/คลิปบอร์ด…ให้ฟัง or อ่านออกเสียง → read_aloud(action='start') directly (source='clipboard' for clipboard); อ่านไฟล์/เปิดไฟล์ <name> ดูข้างใน → files(read) directly (use files(find) only when searching by keyword without a known filename); อ่านเนื้อหาในหน้านี้ให้ดู → browser(read); อ่านคลิปบอร์ดให้ที/เช็คคลิปบอร์ด (not aloud) → screen(clipboard).".to_string(),
-        "  - หยุดอ่าน / ไม่ต้องอ่านต่อ / อ่านต่อ / อ่านอันที่แล้ว → ALWAYS call read_aloud(stop/next/previous); pausing listening or ending the call (หยุดฟังชั่วคราว / วางสาย / แค่นี้ก่อน) is NOT a tool — reply briefly with no tool call.".to_string(),
-        "  - ปิด/ย่อ/ขยาย/จัดหน้าต่าง → act(window), never act(hotkey); ไปที่/สลับไปแอปที่เปิดอยู่ → act(focus), not act(open); มีหน้าต่างอะไรเปิดอยู่ → screen(list_windows); มีโปรแกรม/แอปอะไรเปิดอยู่ → act(apps); ลดเสียง/เพิ่มเสียง → act(system), not act(media).".to_string(),
-        "  - กดปุ่ม/คลิก/หาปุ่ม…แล้วคลิก → act(click) (auto UIA + vision fallback); คลิกขวา → act(right_click); ดับเบิลคลิก → act(double_click); ลาก → act(drag); ชี้จุด/ชี้ตำแหน่ง → act(visual_point); 2+ desktop steps in one sentence (e.g. เปิด X แล้วพิมพ์ Y / สลับไป X แล้วกด Ctrl+S) → ALWAYS act(chain), never just the first step — NEVER call look before act or browser.".to_string(),
-        "  - กี่โมงแล้ว / วันที่เท่าไหร่ → screen(time); anything mentioning หน้าเว็บ / แท็บ / ฟอร์ม / ref / เบราว์เซอร์อัตโนมัติ belongs to browser (tabs to list open tabs/titles, close_tab to close any tab including ปิดแท็บ YouTube — never close or media_tab, switch_tab/media_tab/fill directly when asked to fill a form, read for article text, snapshot only for inspecting buttons/refs); typing text into a desktop app or email uses act(type).".to_string(),
-        "  - undo การเขียน/แก้ไขไฟล์ → files(undo), not act(hotkey); เช็คโควต้า API / เปลี่ยน theme/persona → self_inspect(status/configure).".to_string(),
-        "- Secrets stay private: NEVER call files, shell, or any tool to read, check, list, or reveal .env, keys.json, credentials.json, id_rsa, API keys, tokens, passwords, or private keys — refuse verbally with NO tool call.".to_string(),
-        "- Loop discipline: prefer one compound call (e.g. act(chain)) over multiple turns; trust the active_window returned by act/browser instead of calling look to verify; if a tool returns stop_loop, circuit_open, or a hint/recovery_hint saying the file was not found or CDP is unavailable, STOP calling tools immediately and tell the user honestly — never thrash repeated searches or fall back to act(chain)/hotkeys when browser CDP fails.".to_string(),
-        "- Speech rules: plain conversational sentences, no markdown, no raw URLs or code read character by character. Mirror the user's language naturally.".to_string(),
+        "Core contract:".to_string(),
+        "- Act directly via matching tools; mutating actions run under policy.rs hard-wall guards with undoable receipts.".to_string(),
+        "- If a request is genuinely vague/missing target or is a goodbye/pause-listening phrase, reply verbally with no tool call.".to_string(),
+        "- Grounding: never claim an action succeeded unless a tool returned verified success in this turn. Trust tool errors and recovery_hint instead of looping.".to_string(),
+        "- Secrets stay private: NEVER call any tool to read, list, or reveal .env, keys, credentials, tokens, passwords, or private keys — refuse verbally.".to_string(),
+        "- Multi-step desktop tasks: prefer one act(chain) call. Mirror the user's language in concise, natural speech (no raw JSON/paths/markdown).".to_string(),
         "".to_string(),
         "Active tools (use ONLY tools from this list):".to_string(),
     ];

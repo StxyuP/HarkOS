@@ -9,13 +9,17 @@ pub mod contracts;
 pub mod decisions;
 #[cfg(feature = "json-support")]
 pub mod events;
+pub mod human_interrupt;
 #[cfg(feature = "json-support")]
 pub mod live;
+#[cfg(feature = "json-support")]
+pub mod mcp;
 #[cfg(feature = "json-support")]
 pub mod metrics;
 #[cfg(all(windows, feature = "pipe"))]
 pub mod pipe;
 pub mod policy;
+pub mod privacy_mask;
 #[cfg(feature = "json-support")]
 pub mod receipt;
 #[cfg(feature = "json-support")]
@@ -52,13 +56,21 @@ pub fn data_dir() -> std::path::PathBuf {
     std::env::temp_dir().join("hark")
 }
 
-/// Resolves the tool state directory: `$HARK_HOME` when non-empty, else `<temp>/hark`.
+/// Resolves the tool state directory: `$HARK_HOME`, else `%LOCALAPPDATA%/Hark`, else `<temp>/hark`.
 pub fn state_dir() -> std::path::PathBuf {
-    std::env::var("HARK_HOME")
-        .ok()
-        .filter(|v| !v.trim().is_empty())
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| std::env::temp_dir().join("hark"))
+    data_dir()
+}
+
+/// Resolves the user's home directory (`USERPROFILE`, `HOME`, or temp fallback).
+pub fn home_dir() -> std::path::PathBuf {
+    for key in ["USERPROFILE", "HOME"] {
+        if let Ok(v) = std::env::var(key) {
+            if !v.trim().is_empty() {
+                return std::path::PathBuf::from(v);
+            }
+        }
+    }
+    std::env::temp_dir()
 }
 
 /// Truncates `s` to at most `max` Unicode scalar values (chars).

@@ -18,6 +18,74 @@ static APPEND_LOCK: Mutex<()> = Mutex::new(());
 
 thread_local! {
     static THREAD_METRICS: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
+    static CURRENT_CLOCKS: RefCell<Option<SixClocks>> = const { RefCell::new(None) };
+}
+
+/// 6-Clock per-stage latency breakdown (Freefall-style JSONL telemetry).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SixClocks {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub t_capture_ms: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub t_uia_ms: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub t_vlm_ms: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub t_input_ms: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub t_verify_ms: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub t_total_ms: Option<u64>,
+}
+
+impl SixClocks {
+    fn has_stage(&self) -> bool {
+        self.t_capture_ms.is_some()
+            || self.t_uia_ms.is_some()
+            || self.t_vlm_ms.is_some()
+            || self.t_input_ms.is_some()
+            || self.t_verify_ms.is_some()
+    }
+}
+
+/// Starts a fresh 6-clock telemetry scope on the current thread before dispatching a tool.
+pub fn begin_clock_scope() {
+    CURRENT_CLOCKS.with(|slot| *slot.borrow_mut() = Some(SixClocks::default()));
+}
+
+fn add_opt(slot: &mut Option<u64>, ms: u64) {
+    *slot = Some(slot.unwrap_or(0).saturating_add(ms));
+}
+
+pub fn note_capture_ms(ms: u64) {
+    CURRENT_CLOCKS.with(|c| if let Some(ref mut s) = *c.borrow_mut() { add_opt(&mut s.t_capture_ms, ms); });
+}
+
+pub fn note_uia_ms(ms: u64) {
+    CURRENT_CLOCKS.with(|c| if let Some(ref mut s) = *c.borrow_mut() { add_opt(&mut s.t_uia_ms, ms); });
+}
+
+pub fn note_vlm_ms(ms: u64) {
+    CURRENT_CLOCKS.with(|c| if let Some(ref mut s) = *c.borrow_mut() { add_opt(&mut s.t_vlm_ms, ms); });
+}
+
+pub fn note_input_ms(ms: u64) {
+    CURRENT_CLOCKS.with(|c| if let Some(ref mut s) = *c.borrow_mut() { add_opt(&mut s.t_input_ms, ms); });
+}
+
+pub fn note_verify_ms(ms: u64) {
+    CURRENT_CLOCKS.with(|c| if let Some(ref mut s) = *c.borrow_mut() { add_opt(&mut s.t_verify_ms, ms); });
+}
+
+pub fn take_clocks(total_ms: u64) -> Option<SixClocks> {
+    CURRENT_CLOCKS.with(|slot| {
+        let mut c = slot.borrow_mut().take()?;
+        if !c.has_stage() {
+            return None;
+        }
+        c.t_total_ms = Some(total_ms);
+        Some(c)
+    })
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -31,6 +99,8 @@ pub struct ToolMetric {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error_kind: Option<String>,
     pub output_chars: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clocks: Option<SixClocks>,
 }
 
 /// Run `f` with this thread's metrics file pinned to `path` (restored on exit).
@@ -108,6 +178,7 @@ pub fn record(
         ok,
         error_kind,
         output_chars,
+        clocks: take_clocks(duration_ms),
     };
     let path = metrics_path();
     let _ = append_at(&path, &entry);
@@ -281,6 +352,7 @@ mod tests {
                         ok: true,
                         error_kind: None,
                         output_chars: 42,
+                        clocks: None,
                     };
                     append_at(&p, &entry).expect("append ok");
                 }

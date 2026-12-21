@@ -272,7 +272,7 @@ pub async fn dictate_start(
     let lang_str = target_lang
         .filter(|s| !s.trim().is_empty())
         .unwrap_or(saved.dictate_target_lang);
-    let persisted = crate::app_settings::save_dictate_prefs(&mode_str, &lang_str, Some(&style_str));
+    let persisted = crate::app_settings::save_dictate_prefs(&mode_str, Some(&lang_str), Some(&style_str));
     let parsed_mode = hark_core::live::dictate::DictateMode::from_str_loose(&persisted.dictate_mode);
     let parsed_style = hark_core::live::dictate::DictateStyle::from_str_loose(&persisted.dictate_style);
     let cfg = hark_core::live::dictate::DictateConfig {

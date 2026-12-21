@@ -100,33 +100,18 @@ pub(super) fn registry_toggle_result(op: &str, subkey: &str, names: &[&str], val
     if want == "invalid" {
         return json!({"error": format!("{} failed: Value must be on, off, or toggle.", op)});
     }
-    if let Ok(next_on) = crate::win_com::registry_toggle(subkey, names, want, true) {
-        let mut out = json!({"status": "ok", "op": op});
-        if op == "dark_mode" {
-            out["dark_mode"] = json!(next_on);
-        } else {
-            out["dnd"] = json!(next_on);
+    match crate::win_com::registry_toggle(subkey, names, want, true) {
+        Ok(next_on) => {
+            let mut out = json!({"status": "ok", "op": op});
+            if op == "dark_mode" {
+                out["dark_mode"] = json!(next_on);
+            } else {
+                out["dnd"] = json!(next_on);
+            }
+            out
         }
-        return out;
+        Err(e) => json!({"error": format!("{} failed: {}", op, e)}),
     }
-    let payload = json!({"subkey": subkey, "names": names, "want": want, "active_is_zero": true});
-    let v = ps_file(REGISTRY_TOGGLE_PS, &payload, 15.0);
-    if v.get("ok") == Some(&json!(true)) {
-        let next_on = truthy(v.get("next_on"));
-        let mut out = json!({"status": "ok", "op": op});
-        if op == "dark_mode" {
-            out["dark_mode"] = json!(next_on);
-        } else {
-            out["dnd"] = json!(next_on);
-        }
-        return out;
-    }
-    let detail = if v.get("message").is_some() {
-        py_or_empty(v.get("message"))
-    } else {
-        py_or_empty(v.get("error"))
-    };
-    json!({"error": format!("{} failed: {}", op, detail)})
 }
 
 pub(super) fn valid_audio_app_name(app: &str) -> bool {
@@ -155,139 +140,64 @@ pub(super) fn audio_result(op: &str, value: &Value, target: &str) -> Value {
         return json!({"error": "Invalid app name for audio control."});
     }
     if !app.is_empty() {
-        if let Ok((matched, level, muted)) = crate::win_com::audio_app_op(&app, pct, mute_mode) {
-            if matched == 0 {
-                return json!({"error": format!("No active audio session matched '{}'.", app)});
-            }
-            return json!({
+        match crate::win_com::audio_app_op(&app, pct, mute_mode) {
+            Ok((0, _, _)) => json!({"error": format!("No active audio session matched '{}'.", app)}),
+            Ok((matched, level, muted)) => json!({
                 "status": "ok",
                 "op": op,
                 "target": app,
                 "sessions": matched,
                 "volume": level,
                 "muted": muted,
-            });
+            }),
+            Err(e) => json!({"error": format!("Audio control failed: {e}")}),
         }
-    } else if let Ok((level, muted)) = crate::win_com::audio_master_op(pct, mute_mode) {
-        return json!({
-            "status": "ok",
-            "op": op,
-            "volume": level,
-            "muted": muted,
-        });
-    }
-    let payload = json!({"app": app, "pct": pct, "mute_mode": mute_mode});
-    let v = ps_file(AUDIO_PS, &payload, 25.0);
-    if v.get("out").is_none() {
-        return json!({"error": format!("Audio control failed: {}", py_or_empty(v.get("error")))});
-    }
-    let out = py_or_empty(v.get("out"));
-    let lines: Vec<&str> = out
-        .split(|c| c == '\n' || c == '\r')
-        .map(|l| l.trim())
-        .filter(|l| !l.is_empty())
-        .collect();
-    let last = match lines.last() {
-        Some(l) => *l,
-        None => return json!({"error": "Unexpected empty audio output."}),
-    };
-    let parts: Vec<&str> = last.split('|').collect();
-    if !app.is_empty() {
-        if parts.len() < 3 {
-            return json!({"error": format!("Unexpected audio output: {}", out)});
+    } else {
+        match crate::win_com::audio_master_op(pct, mute_mode) {
+            Ok((level, muted)) => json!({
+                "status": "ok",
+                "op": op,
+                "volume": level,
+                "muted": muted,
+            }),
+            Err(e) => json!({"error": format!("Audio control failed: {e}")}),
         }
-        let (matched, level) = match (parts[0].trim().parse::<i64>(), parts[1].trim().parse::<i64>()) {
-            (Ok(m), Ok(l)) => (m, l),
-            _ => return json!({"error": format!("Unexpected audio output: {}", out)}),
-        };
-        let muted = parts[2].trim() == "1";
-        if matched == 0 {
-            return json!({"error": format!("No active audio session matched '{}'.", app)});
-        }
-        return json!({
-            "status": "ok",
-            "op": op,
-            "target": app,
-            "sessions": matched,
-            "volume": level,
-            "muted": muted,
-        });
     }
-    if parts.len() < 2 {
-        return json!({"error": format!("Unexpected audio output: {}", out)});
-    }
-    let level = match parts[0].trim().parse::<i64>() {
-        Ok(l) => l,
-        Err(_) => return json!({"error": format!("Unexpected audio output: {}", out)}),
-    };
-    json!({"status": "ok", "op": op, "volume": level, "muted": parts[1].trim() == "1"})
 }
 
 pub(super) fn brightness_result(value: &Value) -> Value {
     let has_value = !value.is_null() && !py_str(value).trim().is_empty();
     if !has_value {
-        let v = match ps_file_try(BRIGHTNESS_PS, &json!({"pct": -1}), 20.0) {
-            Ok(v) => v,
-            Err(e) => {
-                return json!({"error": format!("Brightness read unavailable (external monitors may not support WMI): {}", e)})
-            }
+        return match crate::win32_native::display_brightness(None) {
+            Ok(b) => json!({"status": "ok", "op": "brightness", "brightness": b}),
+            Err(e) => json!({"error": format!("Brightness read unavailable (external monitors may not support LCD IOCTL): {e}")}),
         };
-        if v.get("brightness").is_none() {
-            return json!({"error": format!(
-                "Brightness read unavailable (external monitors may not support WMI): {}",
-                py_or_empty(v.get("error"))
-            )});
-        }
-        let b = v.get("brightness").and_then(|x| x.as_i64()).unwrap_or(0);
-        return json!({"status": "ok", "op": "brightness", "brightness": b});
     }
     let pct = match clamp_pct(value) {
         Some(p) => p,
         None => return json!({"error": "brightness requires a percentage 0-100."}),
     };
-    let v = match ps_file_try(BRIGHTNESS_PS, &json!({"pct": pct}), 20.0) {
-        Ok(v) => v,
-        Err(e) => {
-            return json!({"error": format!("Brightness control unavailable (external monitors may not support DDC/WMI): {}", e)})
-        }
-    };
-    if v.get("brightness").is_none() {
-        return json!({"error": format!(
-            "Brightness control unavailable (external monitors may not support DDC/WMI): {}",
-            py_or_empty(v.get("error"))
-        )});
+    match crate::win32_native::display_brightness(Some(pct as u8)) {
+        Ok(b) => json!({"status": "ok", "op": "brightness", "brightness": b}),
+        Err(e) => json!({"error": format!("Brightness control unavailable (external monitors may not support LCD IOCTL): {e}")}),
     }
-    json!({"status": "ok", "op": "brightness", "brightness": pct})
 }
 
 pub(super) fn battery_result() -> Value {
-    if let Ok((ac, flag, pct_raw)) = crate::win32_native::system_power_status() {
-        let percent = if pct_raw == 255 { Value::Null } else { json!(pct_raw) };
-        return json!({
-            "status": "ok",
-            "op": "battery",
-            "percent": percent,
-            "plugged_in": ac == 1,
-            "charging": (flag & 8) != 0,
-            "no_battery": (flag & 128) != 0,
-        });
+    match crate::win32_native::system_power_status() {
+        Ok((ac, flag, pct_raw)) => {
+            let percent = if pct_raw == 255 { Value::Null } else { json!(pct_raw) };
+            json!({
+                "status": "ok",
+                "op": "battery",
+                "percent": percent,
+                "plugged_in": ac == 1,
+                "charging": (flag & 8) != 0,
+                "no_battery": (flag & 128) != 0,
+            })
+        }
+        Err(e) => json!({"error": e}),
     }
-    let v = ps_file(BATTERY_PS, &json!({}), 15.0);
-    if v.get("pct").is_none() {
-        return json!({"error": py_or_empty(v.get("error"))});
-    }
-    let ac = v.get("ac").and_then(|x| x.as_i64()).unwrap_or(0);
-    let flag = v.get("flag").and_then(|x| x.as_i64()).unwrap_or(0);
-    let pct_raw = v.get("pct").and_then(|x| x.as_i64()).unwrap_or(255);
-    let percent = if pct_raw == 255 { Value::Null } else { json!(pct_raw) };
-    json!({
-        "status": "ok",
-        "op": "battery",
-        "percent": percent,
-        "plugged_in": (ac & 0xFF) == 1,
-        "charging": (flag & 0xFF & 8) != 0,
-        "no_battery": (flag & 0xFF & 128) != 0,
-    })
 }
 
 pub(super) fn valid_process_name(name: &str) -> bool {
@@ -427,13 +337,7 @@ pub(super) fn copy_result(value: &Value, target: &str) -> Value {
     if payload.is_empty() {
         return json!({"error": "copy needs text in value or target."});
     }
-    let ok = if crate::win32_native::clipboard_write_text(&payload).is_ok() {
-        true
-    } else {
-        let v = ps_file(COPY_PS, &json!({"text": payload}), 15.0);
-        truthy(v.get("ok"))
-    };
-    if !ok {
+    if crate::win32_native::clipboard_write_text(&payload).is_err() {
         return json!({"error": "Could not set Windows clipboard."});
     }
     let saved = super::screen::record_clipboard_at(
@@ -500,14 +404,10 @@ pub(super) fn notify_result(value: &Value, target: &str) -> Value {
     if msg.is_empty() {
         return json!({"error": "notify requires message text in value."});
     }
-    if crate::win_com::show_toast_notification(&title, &msg).is_ok() {
-        return json!({"status": "ok", "op": "notify", "title": title, "message": msg});
+    match crate::win_com::show_toast_notification(&title, &msg) {
+        Ok(()) => json!({"status": "ok", "op": "notify", "title": title, "message": msg}),
+        Err(e) => json!({"error": format!("Could not show notification: {e}")}),
     }
-    let v = ps_file(NOTIFY_PS, &json!({"title": title, "message": msg}), 15.0);
-    if v.get("ok").is_none() {
-        return json!({"error": format!("Could not show notification: {}", py_or_empty(v.get("error")))});
-    }
-    json!({"status": "ok", "op": "notify", "title": title, "message": msg})
 }
 
 pub(super) fn lock_sleep_result(op: &str) -> Value {
@@ -516,30 +416,11 @@ pub(super) fn lock_sleep_result(op: &str) -> Value {
         "sleep" => crate::win32_native::suspend_system(),
         _ => Err("unsupported op".to_string()),
     };
-    if native_res.is_ok() {
-        return json!({"status": "ok", "op": op});
+    match native_res {
+        Ok(()) => json!({"status": "ok", "op": op}),
+        Err(e) => json!({"error": format!("{op} failed: {e}")}),
     }
-    let v = ps_file(LOCK_SLEEP_PS, &json!({"op": op}), 15.0);
-    if v.get("ok").is_none() {
-        return json!({"error": format!("{} failed: {}", op, py_or_empty(v.get("error")))});
-    }
-    json!({"status": "ok", "op": op})
 }
-
-pub(super) const EMPTY_TRASH_PS: &str = r#"
-param([string]$ArgFile)
-Add-Type @"
-using System;
-using System.Runtime.InteropServices;
-public static class HarkOSRecycle {
-  [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
-  public static extern int SHEmptyRecycleBinW(IntPtr hwnd, string root, uint flags);
-  public static int Empty() { return SHEmptyRecycleBinW(IntPtr.Zero, null, 7u); }
-}
-"@
-$rc = [HarkOSRecycle]::Empty()
-@{ rc = [int]$rc } | ConvertTo-Json -Compress
-"#;
 
 pub(super) fn parse_netsh_wlan(out: &str) -> (String, String) {
     let mut ssid = String::new();
@@ -604,14 +485,9 @@ pub(super) fn network_result() -> Value {
 }
 
 pub(super) fn empty_trash_result() -> Value {
-    let rc = if let Ok(native_rc) = crate::win32_native::empty_recycle_bin() {
-        native_rc as i64
-    } else {
-        let v = ps_file(EMPTY_TRASH_PS, &json!({}), 20.0);
-        let Some(ps_rc) = v.get("rc").and_then(py_int) else {
-            return json!({"error": format!("SHEmptyRecycleBinW failed ({})", py_or_empty(v.get("error")))});
-        };
-        ps_rc
+    let rc = match crate::win32_native::empty_recycle_bin() {
+        Ok(native_rc) => native_rc as i64,
+        Err(e) => return json!({"error": format!("SHEmptyRecycleBinW failed ({e})")}),
     };
     if rc == 0 || rc == -2_147_418_113 || (rc as u32) == 0x8000_FFFF {
         return json!({"status": "ok", "op": "empty_trash", "already_empty": rc != 0});

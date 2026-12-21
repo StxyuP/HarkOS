@@ -1,4 +1,5 @@
 use super::*;
+use crate::tools::ps_bridge;
 use fancy_regex::Regex;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -77,14 +78,6 @@ use std::time::{Duration, SystemTime};
         let plain = ps_bridge::with_utf8_preamble("Get-Date\n");
         assert!(plain.starts_with("[Console]::OutputEncoding"), "{plain}");
         assert!(plain.ends_with("Get-Date\n"), "{plain}");
-        // every shipped script keeps param() as the first statement
-        for script in [UI_TREE_PS] {
-            let prepped = ps_bridge::with_utf8_preamble(script);
-            let first = prepped.trim_start().lines().next().unwrap_or("");
-            assert!(first.starts_with("param("), "{first}");
-            let second = prepped.trim_start().lines().nth(1).unwrap_or("");
-            assert!(second.starts_with("[Console]::OutputEncoding"), "{second}");
-        }
     }
 
     #[test]

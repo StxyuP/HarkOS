@@ -3,6 +3,8 @@
 //! Checks: `load_routes`, `load_settings`, `load_catalog` against the fixtures.
 
 fn main() {
+    hark_core::win32_native::ensure_per_monitor_dpi();
+
     // The differential-test seam: run one tool handler with JSON args and print
     // the result. Kept tiny so scripts/handler_parity.py can compare Rust and Python.
     if let Some(pos) = std::env::args().position(|a| a == "--call") {
@@ -28,6 +30,13 @@ fn main() {
     }
     if std::env::args().any(|a| a == "--emit-policy") {
         println!("{}", hark_core::tools::policy_text());
+        return;
+    }
+    if std::env::args().any(|a| a == "--mcp" || a == "mcp") {
+        if let Err(err) = hark_core::mcp::serve_stdio() {
+            eprintln!("harkos-mcp error: {err}");
+            std::process::exit(1);
+        }
         return;
     }
     if let Some(pos) = std::env::args().position(|a| a == "--bench-tools") {
@@ -157,6 +166,7 @@ fn run_bench_tools(runs: usize) {
                 ok,
                 error_kind,
                 output_chars,
+                clocks: None,
             });
         }
     }

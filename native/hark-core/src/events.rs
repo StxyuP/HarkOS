@@ -181,8 +181,13 @@ pub fn ack_event_at(path: &Path, id: Option<&str>) -> usize {
             .map(|l| format!("{l}\n"))
             .collect();
         let tmp = path.with_extension("jsonl.tmp");
-        if fs::write(&tmp, body).is_ok() {
-            let _ = fs::rename(&tmp, path);
+        if fs::write(&tmp, &body).is_ok() {
+            if fs::rename(&tmp, path).is_err() {
+                let _ = fs::remove_file(&tmp);
+                let _ = fs::write(path, &body);
+            }
+        } else {
+            let _ = fs::write(path, &body);
         }
     }
     updated

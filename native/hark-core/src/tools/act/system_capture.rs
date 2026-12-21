@@ -158,12 +158,8 @@ pub(super) fn infer_app_tone(active_app: &str) -> &'static str {
 }
 
 pub(crate) fn clipboard_set_raw(text: &str) -> Result<(), String> {
-    let v = ps_file(COPY_PS, &json!({"text": text}), 15.0);
-    if truthy(v.get("ok")) {
-        Ok(())
-    } else {
-        Err("Could not open Windows clipboard.".to_string())
-    }
+    crate::win32_native::clipboard_write_text(text)
+        .map_err(|_| "Could not open Windows clipboard.".to_string())
 }
 
 /// `_transform_selection` with injectable clipboard, hotkey, typing and LLM so
@@ -279,90 +275,34 @@ pub(super) fn transform_selection_result(instruction: &str) -> Value {
     )
 }
 
-pub(super) const REGION_JPEG_PS: &str = r#"
-param([string]$ArgFile)
-$cfg = Get-Content -Raw -Encoding UTF8 $ArgFile | ConvertFrom-Json
-Add-Type -AssemblyName System.Drawing
-Add-Type @"
-using System;
-using System.Runtime.InteropServices;
-public static class HarkRegionDpi {
-  [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr value);
-  [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
-  public static void Init() {
-    try { SetProcessDpiAwarenessContext(new IntPtr(-4)); } catch {}
-    try { SetProcessDPIAware(); } catch {}
-  }
-}
-"@
-[HarkRegionDpi]::Init()
-$left = [int]$cfg.left
-$top = [int]$cfg.top
-$w = [Math]::Max(1, [int]$cfg.right - $left)
-$h = [Math]::Max(1, [int]$cfg.bottom - $top)
-$maxW = [int]$cfg.max_width
-$img = $null
-$ms = $null
-try {
-  $img = [System.Drawing.Bitmap]::new($w, $h)
-  $g = [System.Drawing.Graphics]::FromImage($img)
-  try {
-    $g.CopyFromScreen($left, $top, 0, 0, [System.Drawing.Size]::new($w, $h))
-  } finally {
-    $g.Dispose()
-  }
-  if ($maxW -gt 0 -and $w -gt $maxW) {
-    $newW = $maxW
-    $newH = [Math]::Max(1, [Math]::Floor($h * ($maxW / [double]$w)))
-    $dst = [System.Drawing.Bitmap]::new($newW, $newH)
-    $gd = [System.Drawing.Graphics]::FromImage($dst)
-    try {
-      $gd.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
-      $gd.DrawImage($img, 0, 0, $newW, $newH)
-    } finally {
-      $gd.Dispose()
-    }
-    $img.Dispose()
-    $img = $dst
-    $w = $newW
-    $h = $newH
-  }
-  $codec = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq 'image/jpeg' } | Select-Object -First 1
-  $ep = [System.Drawing.Imaging.EncoderParameters]::new(1)
-  $ep.Param[0] = [System.Drawing.Imaging.EncoderParameter]::new([System.Drawing.Imaging.Encoder]::Quality, [long]85)
-  $ms = [System.IO.MemoryStream]::new()
-  $img.Save($ms, $codec, $ep)
-  $b64 = [Convert]::ToBase64String($ms.ToArray())
-  @{ ok = $true; width = $w; height = $h; b64 = $b64 } | ConvertTo-Json -Compress
-} catch {
-  @{ error = $_.Exception.Message } | ConvertTo-Json -Compress
-} finally {
-  if ($null -ne $ms) { $ms.Dispose() }
-  if ($null -ne $img) { $img.Dispose() }
-}
-"#;
-
 pub(super) fn capture_region_jpeg(rect: &[i64; 4]) -> Result<Vec<u8>, String> {
-    let v = ps_file(
-        REGION_JPEG_PS,
-        &json!({
-            "left": rect[0],
-            "top": rect[1],
-            "right": rect[2],
-            "bottom": rect[3],
-            "max_width": 1600,
-        }),
-        25.0,
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let dir = std::env::temp_dir().join(format!("hark_region_{}_{}", std::process::id(), nanos));
+    let _ = std::fs::create_dir_all(&dir);
+    let out_path = dir.join("region.jpg");
+    let w = (rect[2] - rect[0]).max(1) as i32;
+    let h = (rect[3] - rect[1]).max(1) as i32;
+    let res = crate::win32_native::capture_rect_jpeg(
+        rect[0] as i32,
+        rect[1] as i32,
+        w,
+        h,
+        1600,
+        &out_path,
     );
-    if !truthy(v.get("ok")) {
-        let msg = py_or_empty(v.get("error"));
-        return Err(if msg.is_empty() { "No screenshot backend available.".to_string() } else { msg });
-    }
-    let b64 = py_or_empty(v.get("b64"));
-    if b64.is_empty() {
+    let bytes = match res {
+        Ok(_) => std::fs::read(&out_path).map_err(|e| format!("Could not read region JPEG: {e}")),
+        Err(e) => Err(e),
+    };
+    let _ = std::fs::remove_dir_all(&dir);
+    let bytes = bytes?;
+    if bytes.is_empty() {
         return Err("Region capture returned no image bytes.".to_string());
     }
-    crate::audio::bytes_from_base64(&b64).map_err(|e| e.to_string())
+    Ok(bytes)
 }
 
 pub(super) fn normalize_ocr_rect(rect: [i64; 4]) -> Result<[i64; 4], Value> {
@@ -627,26 +567,6 @@ pub(super) fn listen_audio_result(seconds: &Value, prompt: &str) -> Value {
     res
 }
 
-pub(super) const JPEG_FROM_PNG_PS: &str = r#"
-param([string]$ArgFile)
-$cfg = Get-Content -Raw -Encoding UTF8 $ArgFile | ConvertFrom-Json
-Add-Type -AssemblyName System.Drawing
-try {
-  $img = [System.Drawing.Image]::FromFile([string]$cfg.src)
-  try {
-    $codec = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq 'image/jpeg' } | Select-Object -First 1
-    $ep = [System.Drawing.Imaging.EncoderParameters]::new(1)
-    $ep.Param[0] = [System.Drawing.Imaging.EncoderParameter]::new([System.Drawing.Imaging.Encoder]::Quality, [long]$cfg.quality)
-    $img.Save([string]$cfg.out, $codec, $ep)
-    @{ ok = $true } | ConvertTo-Json -Compress
-  } finally {
-    $img.Dispose()
-  }
-} catch {
-  @{ error = $_.Exception.Message } | ConvertTo-Json -Compress
-}
-"#;
-
 pub(super) fn screenshot_mode(raw: &str) -> &'static str {
     match raw.trim().to_lowercase().as_str() {
         "window" => "window",
@@ -680,23 +600,10 @@ pub(super) fn screenshot_save_result(mode: &str, out_dir: &Path) -> Value {
         return json!({"error": format!("Could not create screenshot folder: {e}")});
     }
     let dest = out_dir.join(name);
-    let converted = ps_file(
-        JPEG_FROM_PNG_PS,
-        &json!({
-            "src": src,
-            "out": dest.to_string_lossy(),
-            "quality": 75,
-        }),
-        20.0,
-    );
+    let copy_res = std::fs::copy(&src, &dest);
     let _ = std::fs::remove_file(&src);
-    if converted.get("ok").is_none() {
-        let detail = if converted.get("error").is_some() {
-            py_or_empty(converted.get("error"))
-        } else {
-            "no result from JPEG encoder".to_string()
-        };
-        return json!({"error": format!("Could not encode screenshot JPEG: {detail}")});
+    if let Err(e) = copy_res {
+        return json!({"error": format!("Could not save screenshot JPEG: {e}")});
     }
     let bytes = std::fs::metadata(&dest).map(|m| m.len()).unwrap_or(0);
     json!({

@@ -65,7 +65,7 @@ fn probe_cdp_tcp(base: &str) -> Result<(), String> {
         }
     }
     Err(format!(
-        "No CDP browser is listening on {target}. Do not retry browser; use act(open/click/visual_click/scroll) or look() on the user's open browser window instead."
+        "No CDP browser is listening on {target}. Do not retry browser; use act(open/click/scroll) or look() on the user's open browser window instead."
     ))
 }
 
@@ -351,27 +351,7 @@ pub(super) fn parse_ws_url(raw: &str) -> Result<WsUrl, String> {
 }
 
 pub(super) fn base64_encode(bytes: &[u8]) -> String {
-    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::new();
-    for chunk in bytes.chunks(3) {
-        let b0 = chunk[0] as u32;
-        let b1 = *chunk.get(1).unwrap_or(&0) as u32;
-        let b2 = *chunk.get(2).unwrap_or(&0) as u32;
-        let n = (b0 << 16) | (b1 << 8) | b2;
-        out.push(ALPHABET[((n >> 18) & 63) as usize] as char);
-        out.push(ALPHABET[((n >> 12) & 63) as usize] as char);
-        if chunk.len() > 1 {
-            out.push(ALPHABET[((n >> 6) & 63) as usize] as char);
-        } else {
-            out.push('=');
-        }
-        if chunk.len() > 2 {
-            out.push(ALPHABET[(n & 63) as usize] as char);
-        } else {
-            out.push('=');
-        }
-    }
-    out
+    crate::audio::base64_from_bytes(bytes)
 }
 
 pub(super) fn pseudo_random_bytes(n: usize) -> Vec<u8> {

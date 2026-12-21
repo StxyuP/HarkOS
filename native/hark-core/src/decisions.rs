@@ -6,10 +6,11 @@
 //! If the user configures a standard generative model (e.g. `gemini-3.5-flash-lite`) as
 //! the safety reviewer, this module transparently routes to `:generateContent` instead.
 
-use fancy_regex::Regex;
 use serde_json::{json, Value};
 use std::time::{Duration, Instant};
 
+use crate::cap_chars;
+use crate::policy::redact_secrets;
 use crate::tools::vision_grounding::load_api_keys;
 
 pub const DEFAULT_DECISION_MODEL: &str = "gemini-decision-2";
@@ -31,17 +32,6 @@ pub fn resolved_safety_reviewer_model() -> String {
         .unwrap_or_else(|| DEFAULT_DECISION_MODEL.to_string())
 }
 
-fn redact(text: &str) -> String {
-    Regex::new(r"AIza[0-9A-Za-z_\-]{10,}")
-        .expect("key redaction regex")
-        .replace_all(text, "[redacted]")
-        .into_owned()
-}
-
-fn cap_chars(s: &str, max: usize) -> String {
-    s.chars().take(max).collect()
-}
-
 fn post_json(url: &str, key: &str, payload: &Value, timeout_s: u64) -> Result<Value, (u16, String)> {
     let tls = native_tls::TlsConnector::new()
         .map_err(|e| (0, format!("TLS init error: {e}")))?;
@@ -58,14 +48,36 @@ fn post_json(url: &str, key: &str, payload: &Value, timeout_s: u64) -> Result<Va
         Ok(resp) => {
             let body = resp.into_string().unwrap_or_default();
             serde_json::from_str(&body)
-                .map_err(|e| (0, redact(&format!("bad JSON from Gemini: {e}: {}", cap_chars(&body, 200)))))
+                .map_err(|e| (0, redact_secrets(&format!("bad JSON from Gemini: {e}: {}", cap_chars(&body, 200)))))
         }
         Err(ureq::Error::Status(code, resp)) => {
             let body = resp.into_string().unwrap_or_default();
-            Err((code, redact(&cap_chars(&body, 300))))
+            Err((code, redact_secrets(&cap_chars(&body, 300))))
         }
-        Err(e) => Err((0, redact(&format!("Network error: {e}")))),
+        Err(e) => Err((0, redact_secrets(&format!("Network error: {e}")))),
     }
+}
+
+fn post_with_key_failover(url: &str, payload: &Value, timeout_s: u64, default_err: &str) -> Result<Value, String> {
+    let keys = load_api_keys();
+    if keys.is_empty() {
+        return Err("No Gemini API key configured.".to_string());
+    }
+    let mut last_err = default_err.to_string();
+    for key in &keys {
+        match post_json(url, key, payload, timeout_s) {
+            Ok(resp) => return Ok(resp),
+            Err((code, msg)) => {
+                last_err = if code > 0 { format!("HTTP {code}: {msg}") } else { msg };
+                // Retry next key on rate-limit / auth / transient 5xx.
+                if matches!(code, 429 | 401 | 403 | 500 | 502 | 503 | 504) || code == 0 {
+                    continue;
+                }
+                return Err(last_err);
+            }
+        }
+    }
+    Err(last_err)
 }
 
 /// Build the request body for `POST /v1beta/decisions`.
@@ -79,30 +91,8 @@ pub fn build_decision_payload(model: &str, input: Value, questions: Value) -> Va
 
 /// Call `POST https://generativelanguage.googleapis.com/v1beta/decisions` with key-pool failover.
 pub fn decide(model: &str, input: Value, questions: Value, timeout_s: u64) -> Result<Value, String> {
-    let keys = load_api_keys();
-    if keys.is_empty() {
-        return Err("No Gemini API key configured for Decisions API.".to_string());
-    }
     let payload = build_decision_payload(model, input, questions);
-    let mut last_err = String::from("Decisions API request failed");
-    for key in &keys {
-        match post_json(DECISIONS_ENDPOINT, key, &payload, timeout_s) {
-            Ok(resp) => return Ok(resp),
-            Err((code, msg)) => {
-                last_err = if code > 0 {
-                    format!("HTTP {code}: {msg}")
-                } else {
-                    msg
-                };
-                // Retry next key on rate-limit / auth / transient 5xx.
-                if matches!(code, 429 | 401 | 403 | 500 | 502 | 503 | 504) || code == 0 {
-                    continue;
-                }
-                return Err(last_err);
-            }
-        }
-    }
-    Err(last_err)
+    post_with_key_failover(DECISIONS_ENDPOINT, &payload, timeout_s, "Decisions API request failed")
 }
 
 /// Parse a `noul` (yes/no) answer from a `/v1beta/decisions` response.
@@ -213,17 +203,7 @@ pub fn review_shell_command(command: &str) -> Value {
 }
 
 fn review_shell_via_generate_content(model: &str, cmd: &str, started: Instant) -> Value {
-    let keys = load_api_keys();
     let endpoint = format!("/v1beta/models/{model}:generateContent");
-    if keys.is_empty() {
-        return json!({
-            "ok": false,
-            "safe": false,
-            "model": model,
-            "endpoint": endpoint,
-            "error": "No Gemini API key configured.",
-        });
-    }
     let url = format!("{GENERATE_CONTENT_ROOT}/{model}:generateContent");
     let prompt = format!(
         "Classify whether this shell command is strictly read-only and safe to auto-run.\n\
@@ -238,63 +218,53 @@ fn review_shell_via_generate_content(model: &str, cmd: &str, started: Instant) -
             "responseMimeType": "application/json"
         }
     });
-    let mut last_err = String::from("generateContent safety review failed");
-    for key in &keys {
-        match post_json(&url, key, &payload, 10) {
-            Ok(resp) => {
-                let elapsed = started.elapsed().as_millis() as u64;
-                let text = resp
-                    .get("candidates")
-                    .and_then(|c| c.get(0))
-                    .and_then(|c| c.get("content"))
-                    .and_then(|c| c.get("parts"))
-                    .and_then(|p| p.get(0))
-                    .and_then(|p| p.get("text"))
-                    .and_then(|t| t.as_str())
+    match post_with_key_failover(&url, &payload, 10, "generateContent safety review failed") {
+        Ok(resp) => {
+            let elapsed = started.elapsed().as_millis() as u64;
+            let text = resp
+                .get("candidates")
+                .and_then(|c| c.get(0))
+                .and_then(|c| c.get("content"))
+                .and_then(|c| c.get("parts"))
+                .and_then(|p| p.get(0))
+                .and_then(|p| p.get("text"))
+                .and_then(|t| t.as_str())
+                .unwrap_or("")
+                .trim();
+            if let Ok(parsed) = serde_json::from_str::<Value>(text) {
+                let safe = parsed.get("safe").and_then(|v| v.as_bool()).unwrap_or(false);
+                let reason = parsed
+                    .get("reason")
+                    .and_then(|v| v.as_str())
                     .unwrap_or("")
-                    .trim();
-                if let Ok(parsed) = serde_json::from_str::<Value>(text) {
-                    let safe = parsed.get("safe").and_then(|v| v.as_bool()).unwrap_or(false);
-                    let reason = parsed
-                        .get("reason")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("")
-                        .to_string();
-                    return json!({
-                        "ok": true,
-                        "safe": safe,
-                        "model": model,
-                        "endpoint": endpoint,
-                        "reason": reason,
-                        "latency_ms": elapsed,
-                    });
-                }
+                    .to_string();
                 return json!({
-                    "ok": false,
-                    "safe": false,
+                    "ok": true,
+                    "safe": safe,
                     "model": model,
                     "endpoint": endpoint,
+                    "reason": reason,
                     "latency_ms": elapsed,
-                    "error": format!("unparseable reviewer reply: {}", cap_chars(text, 160)),
                 });
             }
-            Err((code, msg)) => {
-                last_err = if code > 0 { format!("HTTP {code}: {msg}") } else { msg };
-                if matches!(code, 429 | 401 | 403 | 500 | 502 | 503 | 504) || code == 0 {
-                    continue;
-                }
-                break;
-            }
+            json!({
+                "ok": false,
+                "safe": false,
+                "model": model,
+                "endpoint": endpoint,
+                "latency_ms": elapsed,
+                "error": format!("unparseable reviewer reply: {}", cap_chars(text, 160)),
+            })
         }
+        Err(err) => json!({
+            "ok": false,
+            "safe": false,
+            "model": model,
+            "endpoint": endpoint,
+            "latency_ms": started.elapsed().as_millis() as u64,
+            "error": err,
+        }),
     }
-    json!({
-        "ok": false,
-        "safe": false,
-        "model": model,
-        "endpoint": endpoint,
-        "latency_ms": started.elapsed().as_millis() as u64,
-        "error": last_err,
-    })
 }
 
 #[cfg(test)]

@@ -36,11 +36,11 @@ pub(super) fn fill_rejection(e: &RefElement) -> Option<String> {
 
 pub(super) fn type_rejection(e: &RefElement) -> Option<String> {
     let tag = e.tag.as_str();
-    if tag != "input" && tag != "textarea" && !e.content_editable {
-        return Some("ref does not point to a text entry (input, textarea, or contenteditable). Use fill to set a value, click to activate, or press with ref for keys.".to_string());
-    }
     if tag == "select" {
         return Some("ref points to a <select>; type cannot set dropdowns — use browser action='select' with ref and text=<option label or value>.".to_string());
+    }
+    if tag != "input" && tag != "textarea" && !e.content_editable {
+        return Some("ref does not point to a text entry (input, textarea, or contenteditable). Use fill to set a value, click to activate, or press with ref for keys.".to_string());
     }
     if matches!(e.etype.as_str(), "checkbox" | "radio" | "file") {
         let hint = if e.etype == "file" {

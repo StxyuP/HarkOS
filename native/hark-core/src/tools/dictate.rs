@@ -149,11 +149,13 @@ fn save_dictionary(path: &Path, doc: &Value) -> Result<(), String> {
         .map(|n| n.to_string_lossy().to_string())
         .unwrap_or_else(|| "dictionary.json".to_string());
     let tmp = path.with_file_name(format!(".{name}.{}.tmp", std::process::id()));
-    fs::write(&tmp, body).map_err(|e| format!("dictate: cannot write {}: {e}", tmp.display()))?;
-    fs::rename(&tmp, path).map_err(|e| {
+    fs::write(&tmp, &body).map_err(|e| format!("dictate: cannot write {}: {e}", tmp.display()))?;
+    if fs::rename(&tmp, path).is_err() {
         let _ = fs::remove_file(&tmp);
-        format!("dictate: cannot replace {}: {e}", path.display())
-    })
+        fs::write(path, &body)
+            .map_err(|e| format!("dictate: cannot replace {}: {e}", path.display()))?;
+    }
+    Ok(())
 }
 
 // -- dictionary helpers ------------------------------------------------------

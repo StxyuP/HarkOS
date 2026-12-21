@@ -443,6 +443,17 @@ mod imp {
                             }
                         }
                     };
+                    let clear_inflight = |queue: &mut std::collections::VecDeque<(Box<WaveHdr>, Box<[u8]>)>| {
+                        unsafe {
+                            waveOutReset(hwo);
+                        }
+                        while let Some((mut hdr, _buf)) = queue.pop_front() {
+                            unsafe {
+                                waveOutUnprepareHeader(hwo, &mut *hdr, hdr_size);
+                            }
+                        }
+                        playing_c.store(false, std::sync::atomic::Ordering::Relaxed);
+                    };
                     let mut last_played: Option<Instant> = None;
 
                     loop {
@@ -474,28 +485,12 @@ mod imp {
                                 playing_c.store(true, std::sync::atomic::Ordering::Relaxed);
                             }
                             Ok(SpeakerCmd::Clear) => {
-                                unsafe {
-                                    waveOutReset(hwo);
-                                }
-                                while let Some((mut hdr, _buf)) = inflight.pop_front() {
-                                    unsafe {
-                                        waveOutUnprepareHeader(hwo, &mut *hdr, hdr_size);
-                                    }
-                                }
+                                clear_inflight(&mut inflight);
                                 last_played = None;
-                                playing_c.store(false, std::sync::atomic::Ordering::Relaxed);
                             }
                             Ok(SpeakerCmd::Shutdown)
                             | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
-                                unsafe {
-                                    waveOutReset(hwo);
-                                }
-                                while let Some((mut hdr, _buf)) = inflight.pop_front() {
-                                    unsafe {
-                                        waveOutUnprepareHeader(hwo, &mut *hdr, hdr_size);
-                                    }
-                                }
-                                playing_c.store(false, std::sync::atomic::Ordering::Relaxed);
+                                clear_inflight(&mut inflight);
                                 break;
                             }
                             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {

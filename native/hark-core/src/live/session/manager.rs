@@ -165,7 +165,10 @@ pub fn start_live_session_with_keys(
 
     if cfg.active_window.is_none() {
         if let Ok(win) = win32_native::active_window() {
-            if !win.title.is_empty() && !win.title.to_lowercase().contains("harkos") {
+            if !win.title.is_empty()
+                && !win.title.to_lowercase().contains("harkos")
+                && !crate::privacy_mask::is_window_title_excluded(&win.title)
+            {
                 cfg.active_window = Some(win.title);
             }
         }
@@ -247,6 +250,7 @@ pub fn start_live_session_with_keys(
                     if let Ok(win) = win32_native::active_window() {
                         if !win.title.is_empty()
                             && !win.title.to_lowercase().contains("harkos")
+                            && !crate::privacy_mask::is_window_title_excluded(&win.title)
                             && win.title != last_win
                         {
                             last_win = win.title.clone();
@@ -298,8 +302,9 @@ pub fn start_live_session_with_keys(
                     Ok(true) => continue, // GoAway -> auto-reconnect with resume_handle
                     Ok(false) => {
                         if !stop_c.load(Ordering::Relaxed) && cfg.resume_handle.is_some() {
-                            // Stale/expired resume handle rejected on setup — clear it and retry fresh immediately.
+                            // Stale/expired resume handle rejected on setup — clear both cfg & processor slots.
                             cfg.resume_handle = None;
+                            processor.clear_resume_handle();
                             clear_persisted_resume_handle();
                             continue;
                         }
@@ -315,6 +320,7 @@ pub fn start_live_session_with_keys(
                     Err(err) => {
                         if !stop_c.load(Ordering::Relaxed) && cfg.resume_handle.is_some() {
                             cfg.resume_handle = None;
+                            processor.clear_resume_handle();
                             clear_persisted_resume_handle();
                             continue;
                         }

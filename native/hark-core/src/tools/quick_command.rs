@@ -189,6 +189,72 @@ pub fn parse_quick_command(text: &str) -> Option<Value> {
         "prev" | "previous" | "เพลงก่อนหน้า" => {
             return Some(json!({"action": "media", "target": "prev"}))
         }
+        // --- Free-hand scrolling & navigation (Skydive/Freefall QoL, 0 tokens) ---
+        "scroll down" | "เลื่อนลง" => {
+            return Some(json!({"action": "scroll", "direction": "down", "amount": 5}))
+        }
+        "scroll up" | "เลื่อนขึ้น" => {
+            return Some(json!({"action": "scroll", "direction": "up", "amount": 5}))
+        }
+        "page down" | "เลื่อนลงเยอะๆ" | "หน้าถัดไป" => {
+            return Some(json!({"action": "hotkey", "keys": "pagedown"}))
+        }
+        "page up" | "เลื่อนขึ้นเยอะๆ" | "หน้าก่อนหน้า" => {
+            return Some(json!({"action": "hotkey", "keys": "pageup"}))
+        }
+        "scroll top" | "เลื่อนสุดบน" | "ขึ้นบนสุด" => {
+            return Some(json!({"action": "hotkey", "keys": "home"}))
+        }
+        "scroll bottom" | "เลื่อนสุดล่าง" | "ลงล่างสุด" => {
+            return Some(json!({"action": "hotkey", "keys": "end"}))
+        }
+        // --- Free-hand YouTube / browser shortcuts ---
+        "fullscreen" | "เต็มจอ" | "เปิดเต็มจอ" => {
+            return Some(json!({"action": "hotkey", "keys": "f"}))
+        }
+        "exit fullscreen" | "ออกจากเต็มจอ" | "กด esc" => {
+            return Some(json!({"action": "hotkey", "keys": "escape"}))
+        }
+        "skip 10" | "forward 10" | "ข้าม 10 วิ" | "ข้ามสิบวิ" => {
+            return Some(json!({"action": "hotkey", "keys": "l"}))
+        }
+        "rewind 10" | "back 10" | "ย้อน 10 วิ" | "ย้อนสิบวิ" => {
+            return Some(json!({"action": "hotkey", "keys": "j"}))
+        }
+        "new tab" | "แท็บใหม่" | "เปิดแท็บใหม่" => {
+            return Some(json!({"action": "hotkey", "keys": "ctrl+t"}))
+        }
+        "close tab" | "ปิดแท็บ" => {
+            return Some(json!({"action": "hotkey", "keys": "ctrl+w"}))
+        }
+        "next tab" | "สลับแท็บ" | "แท็บถัดไป" => {
+            return Some(json!({"action": "hotkey", "keys": "ctrl+tab"}))
+        }
+        "prev tab" | "previous tab" | "แท็บก่อนหน้า" => {
+            return Some(json!({"action": "hotkey", "keys": "ctrl+shift+tab"}))
+        }
+        "go back" | "ย้อนกลับหน้า" => {
+            return Some(json!({"action": "hotkey", "keys": "alt+left"}))
+        }
+        "go forward" | "ไปหน้าถัดไป" => {
+            return Some(json!({"action": "hotkey", "keys": "alt+right"}))
+        }
+        "refresh" | "reload" | "รีเฟรช" | "รีโหลด" => {
+            return Some(json!({"action": "hotkey", "keys": "ctrl+r"}))
+        }
+        // --- Free-hand edit / zoom / confirm ---
+        "copy" | "ก๊อปปี้" | "คัดลอก" => {
+            return Some(json!({"action": "hotkey", "keys": "ctrl+c"}))
+        }
+        "paste" | "วาง" => return Some(json!({"action": "hotkey", "keys": "ctrl+v"})),
+        "undo" | "ย้อนกลับคำสั่ง" => {
+            return Some(json!({"action": "hotkey", "keys": "ctrl+z"}))
+        }
+        "press enter" | "กด enter" | "ส่งเลย" => {
+            return Some(json!({"action": "hotkey", "keys": "enter"}))
+        }
+        "zoom in" | "ซูมเข้า" => return Some(json!({"action": "hotkey", "keys": "ctrl+="})),
+        "zoom out" | "ซูมออก" => return Some(json!({"action": "hotkey", "keys": "ctrl+-"})),
         _ => {}
     }
 
@@ -288,6 +354,27 @@ mod tests {
         assert_eq!(
             parse_quick_command("แบ่งจอ Chrome, Code"),
             Some(json!({"action": "window", "op": "tile_pair", "target": "Chrome, Code"}))
+        );
+        // Free-hand QoL commands
+        assert_eq!(
+            parse_quick_command("เลื่อนลง"),
+            Some(json!({"action": "scroll", "direction": "down", "amount": 5}))
+        );
+        assert_eq!(
+            parse_quick_command("เต็มจอ"),
+            Some(json!({"action": "hotkey", "keys": "f"}))
+        );
+        assert_eq!(
+            parse_quick_command("ข้าม 10 วิ"),
+            Some(json!({"action": "hotkey", "keys": "l"}))
+        );
+        assert_eq!(
+            parse_quick_command("ปิดแท็บ"),
+            Some(json!({"action": "hotkey", "keys": "ctrl+w"}))
+        );
+        assert_eq!(
+            parse_quick_command("ส่งเลย"),
+            Some(json!({"action": "hotkey", "keys": "enter"}))
         );
     }
 

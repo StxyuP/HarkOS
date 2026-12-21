@@ -29,8 +29,9 @@ let fadeTimer = 0;
 let hideTimer = 0;
 let clickTimer = 0;
 
-// Active flight state + continuously decaying trail & concentric ripples
+// Active flight state + continuously decaying trail, concentric ripples & Guide-mode callout
 let flight = null;
+let guideCallout = null;
 const trail = [];
 const ripples = [];
 
@@ -85,12 +86,14 @@ function renderLoop(now) {
         clickTimer = setTimeout(() => pointer.classList.remove('clicking'), 150);
       }
 
+      const holdMs = done.durationMs || (done.click ? 1050 : 1550);
       fadeTimer = setTimeout(() => {
         pointer.classList.remove('visible');
         hideTimer = setTimeout(() => {
+          guideCallout = null;
           window.__TAURI_INTERNALS__?.invoke('ghost_cursor_hide').catch(() => {});
         }, 260);
-      }, done.click ? 1050 : 1550);
+      }, holdMs);
     }
   }
 
@@ -147,7 +150,77 @@ function renderLoop(now) {
     }
   }
 
-  if (flight || trail.length > 0 || ripples.length > 0) {
+  // 4. Render Guide-mode annotation (highlight box / breathing circle / callout arrow)
+  if (guideCallout) {
+    const g = guideCallout;
+    const elapsed = now - g.born;
+    if (elapsed >= g.life) {
+      guideCallout = null;
+    } else {
+      const fadeIn = Math.min(1, elapsed / 220);
+      const fadeOut = elapsed > g.life - 320 ? Math.max(0, (g.life - elapsed) / 320) : 1;
+      const alpha = fadeIn * fadeOut;
+      const pulse = 0.5 + 0.5 * Math.sin(elapsed * 0.008);
+
+      ctx.save();
+      if (g.shape === 'highlight') {
+        const pad = 6;
+        const rx = g.rect ? g.rect.left - pad : g.tx - 38;
+        const ry = g.rect ? g.rect.top - pad : g.ty - 24;
+        const rw = g.rect ? g.rect.width + pad * 2 : 76;
+        const rh = g.rect ? g.rect.height + pad * 2 : 48;
+        const rad = Math.min(10, rw / 4, rh / 4);
+
+        ctx.beginPath();
+        ctx.roundRect(rx, ry, rw, rh, rad);
+        ctx.fillStyle = `rgba(${g.rgb}, ${(alpha * (0.10 + pulse * 0.08)).toFixed(3)})`;
+        ctx.fill();
+        ctx.strokeStyle = `rgba(${g.rgb}, ${(alpha * (0.72 + pulse * 0.25)).toFixed(3)})`;
+        ctx.lineWidth = 2.2;
+        ctx.shadowColor = `rgba(${g.rgb}, 0.55)`;
+        ctx.shadowBlur = 12;
+        ctx.stroke();
+      } else if (g.shape === 'circle') {
+        const baseR = g.rect ? Math.max(g.rect.width, g.rect.height) / 2 + 10 : 34;
+        const r = baseR + pulse * 4;
+        ctx.beginPath();
+        ctx.arc(g.tx, g.ty, r, 0, 6.283);
+        ctx.fillStyle = `rgba(${g.rgb}, ${(alpha * 0.08).toFixed(3)})`;
+        ctx.fill();
+        ctx.strokeStyle = `rgba(${g.rgb}, ${(alpha * 0.90).toFixed(3)})`;
+        ctx.lineWidth = 2.6;
+        ctx.setLineDash([8, 5]);
+        ctx.lineDashOffset = -elapsed * 0.03;
+        ctx.shadowColor = `rgba(${g.rgb}, 0.55)`;
+        ctx.shadowBlur = 10;
+        ctx.stroke();
+      } else if (g.shape === 'arrow') {
+        const ax = g.tx - 72 - pulse * 6;
+        const ay = g.ty - 52 - pulse * 6;
+        const ex = g.tx - 10;
+        const ey = g.ty - 8;
+        ctx.beginPath();
+        ctx.moveTo(ax, ay);
+        ctx.quadraticCurveTo(ax + 34, ay - 6, ex, ey);
+        ctx.strokeStyle = `rgba(${g.rgb}, ${(alpha * 0.95).toFixed(3)})`;
+        ctx.lineWidth = 3.2;
+        ctx.lineCap = 'round';
+        ctx.shadowColor = `rgba(${g.rgb}, 0.65)`;
+        ctx.shadowBlur = 12;
+        ctx.stroke();
+        const ang = Math.atan2(ey - (ay - 6), ex - (ax + 34));
+        ctx.beginPath();
+        ctx.moveTo(ex, ey);
+        ctx.lineTo(ex - 12 * Math.cos(ang - 0.45), ey - 12 * Math.sin(ang - 0.45));
+        ctx.moveTo(ex, ey);
+        ctx.lineTo(ex - 12 * Math.cos(ang + 0.45), ey - 12 * Math.sin(ang + 0.45));
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+  }
+
+  if (flight || trail.length > 0 || ripples.length > 0 || guideCallout) {
     rafId = requestAnimationFrame(renderLoop);
   }
 }
@@ -156,7 +229,7 @@ function ensureLoop() {
   if (!rafId) rafId = requestAnimationFrame(renderLoop);
 }
 
-function showGhost({ x, y, label = 'Hark', mood = 'amber', click = false, fromX, fromY }) {
+function showGhost({ x, y, label = 'Hark', mood = 'amber', click = false, shape: guideShape = 'point', rect = null, duration_ms = null, fromX, fromY }) {
   clearTimeout(fadeTimer);
   clearTimeout(hideTimer);
   clearTimeout(clickTimer);
@@ -186,10 +259,16 @@ function showGhost({ x, y, label = 'Hark', mood = 'amber', click = false, fromX,
   const cx = (sx + tx) / 2 + (ty >= sy ? 1 : -1) * curve * 0.45;
   const cy = (sy + ty) / 2 - curve;
 
+  const parsedDur = (duration_ms !== null && duration_ms !== undefined && duration_ms !== '') ? Number(duration_ms) : NaN;
+  const holdMs = (Number.isFinite(parsedDur) && parsedDur > 0) ? parsedDur : (click ? 1050 : (guideShape !== 'point' ? 3200 : 1550));
+  guideCallout = (!click && guideShape && guideShape !== 'point')
+    ? { shape: guideShape, tx, ty, rect, rgb, born: performance.now(), life: duration + holdMs + 260 }
+    : null;
+
   updateBadgePlacement(tx, ty);
   pointer.classList.add('visible');
 
-  flight = { sx, sy, cx, cy, tx, ty, rgb, click, start: performance.now(), duration };
+  flight = { sx, sy, cx, cy, tx, ty, rgb, click, durationMs: holdMs, start: performance.now(), duration };
   ensureLoop();
 }
 
@@ -201,6 +280,7 @@ window.addEventListener('hark:ghost-hide', () => {
   clearTimeout(hideTimer);
   clearTimeout(clickTimer);
   flight = null;
+  guideCallout = null;
   trail.length = 0;
   ripples.length = 0;
   if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }

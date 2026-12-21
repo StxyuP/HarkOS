@@ -30,6 +30,7 @@ mod imp {
     use std::thread;
     use std::time::Duration;
 
+    const CF_BITMAP: u32 = 2;
     const CF_UNICODETEXT: u32 = 13;
     const SM_CXSCREEN: i32 = 0;
     const SM_CYSCREEN: i32 = 1;
@@ -54,6 +55,7 @@ mod imp {
 
     const SRCCOPY: u32 = 0x00CC0020;
     const CAPTUREBLT: u32 = 0x40000000;
+    const BLACKNESS: u32 = 0x00000042;
     const HALFTONE: i32 = 4;
 
     #[repr(C)]
@@ -97,15 +99,19 @@ mod imp {
         fn GetCursorPos(lp_point: *mut Point) -> i32;
         fn SetProcessDpiAwarenessContext(value: isize) -> i32;
         fn EnumWindows(lp_enum_func: EnumWindowsProc, lparam: isize) -> i32;
+        fn IsWindow(hwnd: isize) -> i32;
         fn IsWindowVisible(hwnd: isize) -> i32;
         fn IsIconic(hwnd: isize) -> i32;
         fn ShowWindow(hwnd: isize, n_cmd_show: i32) -> i32;
+        fn SwitchToThisWindow(hwnd: isize, f_alt_tab: i32);
         fn MoveWindow(hwnd: isize, x: i32, y: i32, w: i32, h: i32, repaint: i32) -> i32;
         fn SetWindowPos(hwnd: isize, after: isize, x: i32, y: i32, cx: i32, cy: i32, flags: u32) -> i32;
         fn BringWindowToTop(hwnd: isize) -> i32;
         fn SetForegroundWindow(hwnd: isize) -> i32;
         fn AttachThreadInput(id_attach: u32, id_attach_to: u32, f_attach: i32) -> i32;
         fn PostMessageW(hwnd: isize, msg: u32, wparam: usize, lparam: isize) -> i32;
+        fn ScreenToClient(hwnd: isize, lp_point: *mut Point) -> i32;
+        fn PrintWindow(hwnd: isize, hdc_blt: isize, n_flags: u32) -> i32;
         fn GetWindowLongW(hwnd: isize, n_index: i32) -> i32;
         fn SetWindowLongW(hwnd: isize, n_index: i32, dw_new_long: i32) -> i32;
         fn SetLayeredWindowAttributes(hwnd: isize, cr_key: u32, b_alpha: u8, dw_flags: u32) -> i32;
@@ -166,6 +172,30 @@ mod imp {
             h_src: i32,
             rop: u32,
         ) -> i32;
+        fn PatBlt(hdc: isize, x: i32, y: i32, w: i32, h: i32, rop: u32) -> i32;
+        fn CreateDIBSection(
+            hdc: isize,
+            pbmi: *const BitmapInfoHeader,
+            usage: u32,
+            ppv_bits: *mut *mut c_void,
+            h_section: isize,
+            offset: u32,
+        ) -> isize;
+    }
+
+    #[repr(C)]
+    struct BitmapInfoHeader {
+        bi_size: u32,
+        bi_width: i32,
+        bi_height: i32,
+        bi_planes: u16,
+        bi_bit_count: u16,
+        bi_compression: u32,
+        bi_size_image: u32,
+        bi_x_pels_per_meter: i32,
+        bi_y_pels_per_meter: i32,
+        bi_clr_used: u32,
+        bi_clr_important: u32,
     }
 
     #[link(name = "gdiplus")]
@@ -194,6 +224,8 @@ mod imp {
             clsid_encoder: *const Guid,
             encoder_params: *const EncoderParameters,
         ) -> i32;
+        fn GdipGetImageWidth(image: *mut c_void, width: *mut u32) -> i32;
+        fn GdipGetImageHeight(image: *mut c_void, height: *mut u32) -> i32;
         fn GdipDisposeImage(image: *mut c_void) -> i32;
     }
 
@@ -219,6 +251,25 @@ mod imp {
         fn GetCurrentThreadId() -> u32;
         fn OpenProcess(desired_access: u32, inherit_handle: i32, process_id: u32) -> isize;
         fn QueryFullProcessImageNameW(h_process: isize, flags: u32, exe_name: *mut u16, size: *mut u32) -> i32;
+        fn CreateFileW(
+            lp_file_name: *const u16,
+            dw_desired_access: u32,
+            dw_share_mode: u32,
+            lp_security_attributes: *mut c_void,
+            dw_creation_disposition: u32,
+            dw_flags_and_attributes: u32,
+            h_template_file: isize,
+        ) -> isize;
+        fn DeviceIoControl(
+            h_device: isize,
+            dw_io_control_code: u32,
+            lp_in_buffer: *const c_void,
+            n_in_buffer_size: u32,
+            lp_out_buffer: *mut c_void,
+            n_out_buffer_size: u32,
+            lp_bytes_returned: *mut u32,
+            lp_overlapped: *mut c_void,
+        ) -> i32;
         fn CloseHandle(h_object: isize) -> i32;
     }
 
@@ -466,6 +517,90 @@ mod imp {
         Ok(rc)
     }
 
+    /// Reads (`None`) or sets (`Some(0..=100)`) laptop LCD brightness via pure Win32 `\\.\LCD` IOCTL (zero PowerShell/WMI).
+    pub fn display_brightness(set_pct: Option<u8>) -> Result<u8, String> {
+        #[repr(C)]
+        struct DisplayBrightness {
+            display_policy: u8,
+            ac_brightness: u8,
+            dc_brightness: u8,
+        }
+        const GENERIC_READ: u32 = 0x8000_0000;
+        const GENERIC_WRITE: u32 = 0x4000_0000;
+        const FILE_SHARE_RW: u32 = 0x0000_0003;
+        const OPEN_EXISTING: u32 = 3;
+        const INVALID_HANDLE: isize = -1;
+        const IOCTL_VIDEO_QUERY_DISPLAY_BRIGHTNESS: u32 = 0x0023_0498;
+        const IOCTL_VIDEO_SET_DISPLAY_BRIGHTNESS: u32 = 0x0023_049C;
+
+        let mut path: Vec<u16> = r"\\.\LCD".encode_utf16().collect();
+        path.push(0);
+        unsafe {
+            let access = if set_pct.is_some() {
+                GENERIC_READ | GENERIC_WRITE
+            } else {
+                GENERIC_READ
+            };
+            let h = CreateFileW(
+                path.as_ptr(),
+                access,
+                FILE_SHARE_RW,
+                std::ptr::null_mut(),
+                OPEN_EXISTING,
+                0,
+                0,
+            );
+            if h == 0 || h == INVALID_HANDLE {
+                return Err("Built-in LCD brightness interface (\\\\.\\LCD) unavailable on this display.".to_string());
+            }
+            let mut returned: u32 = 0;
+            let res = if let Some(pct) = set_pct {
+                let p = pct.min(100);
+                let val = DisplayBrightness {
+                    display_policy: 3, // AC | DC
+                    ac_brightness: p,
+                    dc_brightness: p,
+                };
+                let ok = DeviceIoControl(
+                    h,
+                    IOCTL_VIDEO_SET_DISPLAY_BRIGHTNESS,
+                    &val as *const DisplayBrightness as *const c_void,
+                    std::mem::size_of::<DisplayBrightness>() as u32,
+                    std::ptr::null_mut(),
+                    0,
+                    &mut returned,
+                    std::ptr::null_mut(),
+                );
+                if ok != 0 { Ok(p) } else { Err("IOCTL_VIDEO_SET_DISPLAY_BRIGHTNESS failed.".to_string()) }
+            } else {
+                let mut val = DisplayBrightness {
+                    display_policy: 0,
+                    ac_brightness: 0,
+                    dc_brightness: 0,
+                };
+                let ok = DeviceIoControl(
+                    h,
+                    IOCTL_VIDEO_QUERY_DISPLAY_BRIGHTNESS,
+                    std::ptr::null(),
+                    0,
+                    &mut val as *mut DisplayBrightness as *mut c_void,
+                    std::mem::size_of::<DisplayBrightness>() as u32,
+                    &mut returned,
+                    std::ptr::null_mut(),
+                );
+                if ok != 0 {
+                    // Use AC brightness when plugged in, else DC brightness.
+                    let ac_on = system_power_status().map(|(ac, _, _)| ac == 1).unwrap_or(true);
+                    Ok(if ac_on { val.ac_brightness } else { val.dc_brightness })
+                } else {
+                    Err("IOCTL_VIDEO_QUERY_DISPLAY_BRIGHTNESS failed.".to_string())
+                }
+            };
+            let _ = CloseHandle(h);
+            res
+        }
+    }
+
     pub fn ensure_per_monitor_dpi() {
         use std::sync::Once;
         static INIT: Once = Once::new();
@@ -567,6 +702,51 @@ mod imp {
         }
     }
 
+    unsafe fn save_gp_bitmap_jpeg(
+        gp_bmp: *mut c_void,
+        out_path: &std::path::Path,
+    ) -> Result<(), String> {
+        const JPEG_CLSID: Guid = Guid {
+            data1: 0x557C_F401,
+            data2: 0x1A04,
+            data3: 0x11D3,
+            data4: [0x9A, 0x73, 0x00, 0x00, 0xF8, 0x1E, 0xF3, 0x2E],
+        };
+        const ENCODER_QUALITY: Guid = Guid {
+            data1: 0x1D5B_E4B5,
+            data2: 0xFA4A,
+            data3: 0x452D,
+            data4: [0x9C, 0xDD, 0x5D, 0xB3, 0x51, 0x05, 0xE7, 0xEB],
+        };
+        let quality: u32 = 82;
+        let params = EncoderParameters {
+            count: 1,
+            parameter: [EncoderParameter {
+                guid: ENCODER_QUALITY,
+                number_of_values: 1,
+                value_type: 4, // EncoderParameterValueTypeLong
+                value: (&quality as *const u32).cast::<c_void>(),
+            }],
+        };
+        let mut path_w: Vec<u16> = out_path.to_string_lossy().encode_utf16().collect();
+        path_w.push(0);
+        let save_status = GdipSaveImageToFile(gp_bmp, path_w.as_ptr(), &JPEG_CLSID, &params);
+        if save_status != 0 {
+            return Err(format!("GdipSaveImageToFile failed (status {save_status})"));
+        }
+        Ok(())
+    }
+
+    unsafe fn save_hbitmap_jpeg(hbm: isize, out_path: &std::path::Path) -> Result<(), String> {
+        let mut gp_bmp: *mut c_void = std::ptr::null_mut();
+        let st = GdipCreateBitmapFromHBITMAP(hbm, 0, &mut gp_bmp);
+        if st != 0 || gp_bmp.is_null() {
+            return Err(format!("GdipCreateBitmapFromHBITMAP failed (status {st})"));
+        }
+        let _gp_bmp = GpImageGuard(gp_bmp);
+        save_gp_bitmap_jpeg(gp_bmp, out_path)
+    }
+
     /// Captures a screen rectangle via pure Win32 `BitBlt`/`StretchBlt` and encodes JPEG (quality 82)
     /// directly via in-process `gdiplus.dll` (zero subprocess spawns).
     pub fn capture_rect_jpeg(
@@ -591,11 +771,20 @@ mod imp {
             (src_w, src_h)
         };
 
+        // Compute private-window redaction rectangles once for both DXGI and GDI capture paths.
+        let redact_rects = crate::privacy_mask::active_redaction_rects(left, top, src_w, src_h, dst_w, dst_h);
+
         // Optional GPU-accelerated DXGI Desktop Duplication fast-path for 1:1 primary-monitor
         // captures. Automatically and silently falls back to Win32 GDI BitBlt on CPU-only,
         // iGPU, RDP, or idle-frame hosts.
         if dst_w == src_w && dst_h == src_h {
             if let Ok(mut bgra) = crate::win_com::capture_rect_dxgi_bgra(left, top, src_w, src_h) {
+                crate::privacy_mask::redact_bgra_buffer(
+                    &mut bgra,
+                    src_w as usize,
+                    src_h as usize,
+                    &redact_rects,
+                );
                 unsafe {
                     const PIXEL_FORMAT_32BPP_ARGB: i32 = 0x0026_200A;
                     let mut gp_bmp: *mut c_void = std::ptr::null_mut();
@@ -609,32 +798,7 @@ mod imp {
                     );
                     if st == 0 && !gp_bmp.is_null() {
                         let _gp_bmp = GpImageGuard(gp_bmp);
-                        const JPEG_CLSID: Guid = Guid {
-                            data1: 0x557C_F401,
-                            data2: 0x1A04,
-                            data3: 0x11D3,
-                            data4: [0x9A, 0x73, 0x00, 0x00, 0xF8, 0x1E, 0xF3, 0x2E],
-                        };
-                        const ENCODER_QUALITY: Guid = Guid {
-                            data1: 0x1D5B_E4B5,
-                            data2: 0xFA4A,
-                            data3: 0x452D,
-                            data4: [0x9C, 0xDD, 0x5D, 0xB3, 0x51, 0x05, 0xE7, 0xEB],
-                        };
-                        let quality: u32 = 82;
-                        let params = EncoderParameters {
-                            count: 1,
-                            parameter: [EncoderParameter {
-                                guid: ENCODER_QUALITY,
-                                number_of_values: 1,
-                                value_type: 4,
-                                value: (&quality as *const u32).cast::<c_void>(),
-                            }],
-                        };
-                        let mut path_w: Vec<u16> =
-                            out_path.to_string_lossy().encode_utf16().collect();
-                        path_w.push(0);
-                        if GdipSaveImageToFile(gp_bmp, path_w.as_ptr(), &JPEG_CLSID, &params) == 0 {
+                        if save_gp_bitmap_jpeg(gp_bmp, out_path).is_ok() {
                             return Ok((dst_w as u32, dst_h as u32));
                         }
                     }
@@ -692,6 +856,11 @@ mod imp {
                     SRCCOPY | CAPTUREBLT,
                 )
             };
+            if blt_ok != 0 {
+                for r in &redact_rects {
+                    let _ = PatBlt(mem_dc, r.x, r.y, r.w, r.h, BLACKNESS);
+                }
+            }
             // Always unselect bitmap from DC before GDI+ reads it.
             SelectObject(mem_dc, old_obj);
 
@@ -699,45 +868,272 @@ mod imp {
                 return Err("BitBlt/StretchBlt failed".to_string());
             }
 
+            save_hbitmap_jpeg(hbm, out_path)?;
+            Ok((dst_w as u32, dst_h as u32))
+        }
+    }
+
+    /// Captures an image from the Windows clipboard via pure Win32 `CF_BITMAP` + GDI+ JPEG (zero PowerShell).
+    pub fn capture_clipboard_jpeg(out_path: &std::path::Path) -> Result<(u32, u32), String> {
+        ensure_gdiplus()?;
+        unsafe {
+            if OpenClipboard(0) == 0 {
+                return Err("Could not open Windows clipboard.".to_string());
+            }
+            let _clip = ClipboardGuard;
+            if IsClipboardFormatAvailable(CF_BITMAP) == 0 {
+                return Err("No image found in the clipboard.".to_string());
+            }
+            let hbm = GetClipboardData(CF_BITMAP) as isize;
+            if hbm == 0 {
+                return Err("No image found in the clipboard.".to_string());
+            }
             let mut gp_bmp: *mut c_void = std::ptr::null_mut();
-            let create_status = GdipCreateBitmapFromHBITMAP(hbm, 0, &mut gp_bmp);
-            if create_status != 0 || gp_bmp.is_null() {
-                return Err(format!(
-                    "GdipCreateBitmapFromHBITMAP failed (status {create_status})"
-                ));
+            let st = GdipCreateBitmapFromHBITMAP(hbm, 0, &mut gp_bmp);
+            if st != 0 || gp_bmp.is_null() {
+                return Err(format!("GdipCreateBitmapFromHBITMAP failed (status {st})"));
             }
             let _gp_bmp = GpImageGuard(gp_bmp);
+            let mut w: u32 = 0;
+            let mut h: u32 = 0;
+            let _ = GdipGetImageWidth(gp_bmp, &mut w);
+            let _ = GdipGetImageHeight(gp_bmp, &mut h);
+            save_gp_bitmap_jpeg(gp_bmp, out_path)?;
+            Ok((w, h))
+        }
+    }
 
-            const JPEG_CLSID: Guid = Guid {
-                data1: 0x557C_F401,
-                data2: 0x1A04,
-                data3: 0x11D3,
-                data4: [0x9A, 0x73, 0x00, 0x00, 0xF8, 0x1E, 0xF3, 0x2E],
-            };
-            const ENCODER_QUALITY: Guid = Guid {
-                data1: 0x1D5B_E4B5,
-                data2: 0xFA4A,
-                data3: 0x452D,
-                data4: [0x9C, 0xDD, 0x5D, 0xB3, 0x51, 0x05, 0xE7, 0xEB],
-            };
-            let quality: u32 = 82;
-            let params = EncoderParameters {
-                count: 1,
-                parameter: [EncoderParameter {
-                    guid: ENCODER_QUALITY,
-                    number_of_values: 1,
-                    value_type: 4, // EncoderParameterValueTypeLong
-                    value: (&quality as *const u32).cast::<c_void>(),
-                }],
-            };
-
-            let mut path_w: Vec<u16> = out_path.to_string_lossy().encode_utf16().collect();
-            path_w.push(0);
-            let save_status = GdipSaveImageToFile(gp_bmp, path_w.as_ptr(), &JPEG_CLSID, &params);
-            if save_status != 0 {
-                return Err(format!("GdipSaveImageToFile failed (status {save_status})"));
+    /// Background-safe mouse click delivered directly to `hwnd` via `PostMessageW` (zero cursor jump, zero focus steal).
+    pub fn post_click_window(
+        hwnd_raw: i64,
+        screen_x: i32,
+        screen_y: i32,
+        button: &str,
+        clicks: i64,
+    ) -> Result<(), String> {
+        crate::human_interrupt::check_or_err()?;
+        if hwnd_raw == 0 {
+            return Err("Invalid window handle for background click.".to_string());
+        }
+        ensure_per_monitor_dpi();
+        let hwnd = hwnd_raw as isize;
+        let mut pt = Point { x: screen_x, y: screen_y };
+        unsafe {
+            if ScreenToClient(hwnd, &mut pt) == 0 {
+                return Err("ScreenToClient failed for target window.".to_string());
             }
+        }
+        let lparam = (((pt.y as u32 & 0xFFFF) << 16) | (pt.x as u32 & 0xFFFF)) as isize;
+        const WM_LBUTTONDOWN: u32 = 0x0201;
+        const WM_LBUTTONUP: u32 = 0x0202;
+        const WM_LBUTTONDBLCLK: u32 = 0x0203;
+        const WM_RBUTTONDOWN: u32 = 0x0204;
+        const WM_RBUTTONUP: u32 = 0x0205;
+        const MK_LBUTTON: usize = 0x0001;
+        const MK_RBUTTON: usize = 0x0002;
+
+        let (down_msg, up_msg, wparam) = if button == "right" {
+            (WM_RBUTTONDOWN, WM_RBUTTONUP, MK_RBUTTON)
+        } else {
+            (WM_LBUTTONDOWN, WM_LBUTTONUP, MK_LBUTTON)
+        };
+        let n = clicks.clamp(1, 3);
+        for i in 0..n {
+            crate::human_interrupt::check_or_err()?;
+            let msg_down = if i == 1 && button != "right" {
+                WM_LBUTTONDBLCLK
+            } else {
+                down_msg
+            };
+            unsafe {
+                if PostMessageW(hwnd, msg_down, wparam, lparam) == 0 {
+                    return Err("PostMessageW down failed (window may be elevated/UIPI protected).".to_string());
+                }
+                thread::sleep(Duration::from_millis(12));
+                let _ = PostMessageW(hwnd, up_msg, 0, lparam);
+            }
+            if i + 1 < n {
+                thread::sleep(Duration::from_millis(35));
+            }
+        }
+        Ok(())
+    }
+
+    /// Captures a specific window (even when occluded in the background) via Win32 `PrintWindow(PW_RENDERFULLCONTENT)`.
+    pub fn capture_window_jpeg(
+        hwnd_raw: i64,
+        max_width: i32,
+        out_path: &std::path::Path,
+    ) -> Result<(u32, u32), String> {
+        if hwnd_raw == 0 {
+            return Err("Invalid window handle.".to_string());
+        }
+        ensure_per_monitor_dpi();
+        ensure_gdiplus()?;
+        let hwnd = hwnd_raw as isize;
+        let title = read_window_title(hwnd);
+        if crate::privacy_mask::is_window_title_excluded(&title) {
+            return Err(format!("Target window '{title}' is excluded by privacy_mask."));
+        }
+        let mut r = Rect::default();
+        if unsafe { GetWindowRect(hwnd, &mut r) } == 0 {
+            return Err("GetWindowRect failed.".to_string());
+        }
+        let src_w = (r.right - r.left).max(1);
+        let src_h = (r.bottom - r.top).max(1);
+        let (dst_w, dst_h) = if max_width > 0 && src_w > max_width {
+            let scaled_h = ((src_h as f64) * (max_width as f64 / src_w as f64))
+                .floor()
+                .max(1.0) as i32;
+            (max_width, scaled_h)
+        } else {
+            (src_w, src_h)
+        };
+
+        const PW_RENDERFULLCONTENT: u32 = 0x0000_0002;
+        unsafe {
+            let screen_dc = GetDC(0);
+            if screen_dc == 0 {
+                return Err("GetDC(0) returned null".to_string());
+            }
+            let _screen_dc = ScreenDcGuard(screen_dc);
+
+            let src_dc = CreateCompatibleDC(screen_dc);
+            if src_dc == 0 {
+                return Err("CreateCompatibleDC(src) failed".to_string());
+            }
+            let _src_dc = MemDcGuard(src_dc);
+
+            let src_bm = CreateCompatibleBitmap(screen_dc, src_w, src_h);
+            if src_bm == 0 {
+                return Err("CreateCompatibleBitmap(src) failed".to_string());
+            }
+            let _src_bm = GdiObjGuard(src_bm);
+
+            let old_src = SelectObject(src_dc, src_bm);
+            let pw_ok = PrintWindow(hwnd, src_dc, PW_RENDERFULLCONTENT);
+            if pw_ok == 0 {
+                SelectObject(src_dc, old_src);
+                return Err("PrintWindow failed for target window".to_string());
+            }
+
+            if dst_w == src_w && dst_h == src_h {
+                SelectObject(src_dc, old_src);
+                save_hbitmap_jpeg(src_bm, out_path)?;
+                return Ok((dst_w as u32, dst_h as u32));
+            }
+
+            let dst_dc = CreateCompatibleDC(screen_dc);
+            if dst_dc == 0 {
+                SelectObject(src_dc, old_src);
+                return Err("CreateCompatibleDC(dst) failed".to_string());
+            }
+            let _dst_dc = MemDcGuard(dst_dc);
+            let dst_bm = CreateCompatibleBitmap(screen_dc, dst_w, dst_h);
+            if dst_bm == 0 {
+                SelectObject(src_dc, old_src);
+                return Err("CreateCompatibleBitmap(dst) failed".to_string());
+            }
+            let _dst_bm = GdiObjGuard(dst_bm);
+            let old_dst = SelectObject(dst_dc, dst_bm);
+            SetStretchBltMode(dst_dc, HALFTONE);
+            SetBrushOrgEx(dst_dc, 0, 0, std::ptr::null_mut());
+            let ok = StretchBlt(dst_dc, 0, 0, dst_w, dst_h, src_dc, 0, 0, src_w, src_h, SRCCOPY);
+            SelectObject(dst_dc, old_dst);
+            SelectObject(src_dc, old_src);
+            if ok == 0 {
+                return Err("StretchBlt failed for PrintWindow".to_string());
+            }
+            save_hbitmap_jpeg(dst_bm, out_path)?;
             Ok((dst_w as u32, dst_h as u32))
+        }
+    }
+
+    /// Captures a window (even when occluded) into top-down 32-bit BGRA bytes via `PrintWindow(PW_RENDERFULLCONTENT)`.
+    /// Returns `(left, top, width, height, bgra_bytes)` for in-memory WinRT OCR (zero temp files).
+    pub fn capture_window_bgra(hwnd_raw: i64) -> Result<(i32, i32, i32, i32, Vec<u8>), String> {
+        ensure_per_monitor_dpi();
+        let hwnd = if hwnd_raw != 0 {
+            hwnd_raw as isize
+        } else {
+            unsafe { GetForegroundWindow() }
+        };
+        if hwnd == 0 {
+            return Err("Target window handle is null.".to_string());
+        }
+        let title = read_window_title(hwnd);
+        if crate::privacy_mask::is_window_title_excluded(&title) {
+            return Err(format!("Target window '{title}' is excluded by privacy_mask."));
+        }
+        let mut r = Rect::default();
+        if unsafe { GetWindowRect(hwnd, &mut r) } == 0 {
+            return Err("GetWindowRect failed.".to_string());
+        }
+        let w = r.right - r.left;
+        let h = r.bottom - r.top;
+        if w < 16 || h < 16 || w > 8192 || h > 8192 {
+            return Err(format!("Window rect invalid or minimized ({w}x{h})."));
+        }
+        const PW_RENDERFULLCONTENT: u32 = 0x0000_0002;
+        const DIB_RGB_COLORS: u32 = 0;
+        let bmi = BitmapInfoHeader {
+            bi_size: std::mem::size_of::<BitmapInfoHeader>() as u32,
+            bi_width: w,
+            bi_height: -h, // top-down BGRA
+            bi_planes: 1,
+            bi_bit_count: 32,
+            bi_compression: 0, // BI_RGB
+            bi_size_image: 0,
+            bi_x_pels_per_meter: 0,
+            bi_y_pels_per_meter: 0,
+            bi_clr_used: 0,
+            bi_clr_important: 0,
+        };
+        unsafe {
+            let screen_dc = GetDC(0);
+            if screen_dc == 0 {
+                return Err("GetDC(0) returned null".to_string());
+            }
+            let _screen_dc = ScreenDcGuard(screen_dc);
+            let mem_dc = CreateCompatibleDC(screen_dc);
+            if mem_dc == 0 {
+                return Err("CreateCompatibleDC failed".to_string());
+            }
+            let _mem_dc = MemDcGuard(mem_dc);
+            let mut bits: *mut c_void = std::ptr::null_mut();
+            let hbm = CreateDIBSection(mem_dc, &bmi, DIB_RGB_COLORS, &mut bits, 0, 0);
+            if hbm == 0 || bits.is_null() {
+                return Err("CreateDIBSection failed".to_string());
+            }
+            let _hbm = GdiObjGuard(hbm);
+            let old = SelectObject(mem_dc, hbm);
+            let is_fg = GetForegroundWindow() == hwnd;
+            let mut ok = PrintWindow(hwnd, mem_dc, PW_RENDERFULLCONTENT) != 0;
+            if !ok && is_fg {
+                ok = BitBlt(mem_dc, 0, 0, w, h, screen_dc, r.left, r.top, SRCCOPY | CAPTUREBLT) != 0;
+            }
+            SelectObject(mem_dc, old);
+            if !ok {
+                return Err(if is_fg {
+                    "PrintWindow and BitBlt both failed.".to_string()
+                } else {
+                    "Target window is occluded or minimized and PrintWindow failed (refusing BitBlt of another window).".to_string()
+                });
+            }
+            let byte_len = (w as usize) * (h as usize) * 4;
+            let mut bgra = std::slice::from_raw_parts(bits.cast::<u8>(), byte_len).to_vec();
+            let stride_px = ((w as usize) * (h as usize) / 64).max(1);
+            let non_black = bgra
+                .chunks_exact(4)
+                .step_by(stride_px)
+                .any(|px| px[0] != 0 || px[1] != 0 || px[2] != 0);
+            if !non_black {
+                return Err("Target window rendered a blank frame (minimized or GPU-occluded).".to_string());
+            }
+            for px in bgra.chunks_exact_mut(4) {
+                px[3] = 255;
+            }
+            Ok((r.left, r.top, w, h, bgra))
         }
     }
 
@@ -772,17 +1168,31 @@ mod imp {
         }
         let h = hwnd as isize;
         unsafe {
+            if IsWindow(h) == 0 {
+                return Err("Invalid window handle.".to_string());
+            }
             if IsIconic(h) != 0 {
                 let _ = ShowWindow(h, 9); // SW_RESTORE
+                for _ in 0..10 {
+                    thread::sleep(Duration::from_millis(15));
+                    if IsIconic(h) == 0 {
+                        break;
+                    }
+                }
             }
             let fg = GetForegroundWindow();
             let fg_tid = if fg != 0 { GetWindowThreadProcessId(fg, std::ptr::null_mut()) } else { 0 };
             let cur_tid = GetCurrentThreadId();
             let attached = fg_tid != 0 && fg_tid != cur_tid && AttachThreadInput(cur_tid, fg_tid, 1) != 0;
             let _ = BringWindowToTop(h);
-            let ok = SetForegroundWindow(h) != 0;
+            let mut ok = SetForegroundWindow(h) != 0 || GetForegroundWindow() == h;
             if attached {
                 let _ = AttachThreadInput(cur_tid, fg_tid, 0);
+            }
+            if !ok {
+                SwitchToThisWindow(h, 1);
+                thread::sleep(Duration::from_millis(25));
+                ok = GetForegroundWindow() == h || IsIconic(h) == 0;
             }
             if ok { Ok(()) } else { Err("SetForegroundWindow failed.".to_string()) }
         }
@@ -834,10 +1244,23 @@ mod imp {
         }
         let hw = hwnd as isize;
         let ok = unsafe {
+            if IsWindow(hw) == 0 {
+                return Err("Invalid window handle.".to_string());
+            }
             match op {
-                "max" => ShowWindow(hw, 3) != 0,
-                "min" => ShowWindow(hw, 6) != 0,
-                "restore" => ShowWindow(hw, 9) != 0,
+                // ShowWindow returns previous visibility state, not success/failure.
+                "max" => {
+                    let _ = ShowWindow(hw, 3);
+                    true
+                }
+                "min" => {
+                    let _ = ShowWindow(hw, 6);
+                    true
+                }
+                "restore" => {
+                    let _ = ShowWindow(hw, 9);
+                    true
+                }
                 "move" => {
                     let _ = ShowWindow(hw, 9);
                     MoveWindow(hw, x, y, w, h, 1) != 0
@@ -910,6 +1333,28 @@ mod imp {
         Err("Win32 BitBlt capture unavailable on this OS.".to_string())
     }
 
+    pub fn post_click_window(
+        _hwnd_raw: i64,
+        _screen_x: i32,
+        _screen_y: i32,
+        _button: &str,
+        _clicks: i64,
+    ) -> Result<(), String> {
+        Err("Win32 background click unavailable on this OS.".to_string())
+    }
+
+    pub fn capture_window_jpeg(
+        _hwnd_raw: i64,
+        _max_width: i32,
+        _out_path: &std::path::Path,
+    ) -> Result<(u32, u32), String> {
+        Err("Win32 PrintWindow capture unavailable on this OS.".to_string())
+    }
+
+    pub fn capture_window_bgra(_hwnd_raw: i64) -> Result<(i32, i32, i32, i32, Vec<u8>), String> {
+        Err("Win32 PrintWindow BGRA capture unavailable on this OS.".to_string())
+    }
+
     pub fn process_name_for_pid(_pid: u32) -> String {
         String::new()
     }
@@ -922,6 +1367,14 @@ mod imp {
         Err("Windows API unavailable on this OS.".to_string())
     }
 
+    pub fn capture_clipboard_jpeg(_out_path: &std::path::Path) -> Result<(u32, u32), String> {
+        Err("Clipboard image capture unavailable on this OS.".to_string())
+    }
+
+    pub fn display_brightness(_set_pct: Option<u8>) -> Result<u8, String> {
+        Err("Display brightness unavailable on this OS.".to_string())
+    }
+
     pub fn window_op(_op: &str, _hwnd: i64, _x: i32, _y: i32, _w: i32, _h: i32, _alpha: u8) -> Result<(), String> {
         Err("Windows API unavailable on this OS.".to_string())
     }
@@ -929,6 +1382,7 @@ mod imp {
 
 /// Returns the active foreground window's handle, title, pid, and bounding rectangle.
 pub fn active_window() -> Result<WindowInfo, String> {
+    imp::ensure_per_monitor_dpi();
     imp::active_window()
 }
 
@@ -954,6 +1408,7 @@ pub fn window_op(op: &str, hwnd: i64, x: i32, y: i32, w: i32, h: i32, alpha: u8)
 
 /// Enumerates visible top-level windows, optionally including untitled ones.
 pub fn list_windows(include_empty: bool) -> Result<Vec<WindowInfo>, String> {
+    imp::ensure_per_monitor_dpi();
     imp::list_windows(include_empty)
 }
 
@@ -997,6 +1452,16 @@ pub fn screen_geometry() -> (String, [i64; 4], (i64, i64), [i64; 4]) {
     imp::screen_geometry()
 }
 
+/// Reads (`None`) or sets (`Some(0..=100)`) display brightness via pure Win32 `\\.\LCD` IOCTL.
+pub fn display_brightness(set_pct: Option<u8>) -> Result<u8, String> {
+    imp::display_brightness(set_pct)
+}
+
+/// Captures an image currently on the Windows clipboard directly via Win32 `CF_BITMAP` + GDI+.
+pub fn capture_clipboard_jpeg(out_path: &std::path::Path) -> Result<(u32, u32), String> {
+    imp::capture_clipboard_jpeg(out_path)
+}
+
 /// Captures a screen rectangle via pure Win32 `BitBlt`/`StretchBlt` + `gdiplus` JPEG (quality 82).
 pub fn capture_rect_jpeg(
     left: i32,
@@ -1007,6 +1472,31 @@ pub fn capture_rect_jpeg(
     out_path: &std::path::Path,
 ) -> Result<(u32, u32), String> {
     imp::capture_rect_jpeg(left, top, width, height, max_width, out_path)
+}
+
+/// Delivers a background mouse click to `hwnd` via `PostMessageW` without moving the physical cursor or stealing focus.
+pub fn post_click_window(
+    hwnd: i64,
+    screen_x: i32,
+    screen_y: i32,
+    button: &str,
+    clicks: i64,
+) -> Result<(), String> {
+    imp::post_click_window(hwnd, screen_x, screen_y, button, clicks)
+}
+
+/// Captures an occluded/background window by HWND via `PrintWindow(PW_RENDERFULLCONTENT)` + JPEG.
+pub fn capture_window_jpeg(
+    hwnd: i64,
+    max_width: i32,
+    out_path: &std::path::Path,
+) -> Result<(u32, u32), String> {
+    imp::capture_window_jpeg(hwnd, max_width, out_path)
+}
+
+/// Captures a window into top-down 32-bit BGRA bytes `(left, top, width, height, bgra)` for WinRT OCR.
+pub fn capture_window_bgra(hwnd: i64) -> Result<(i32, i32, i32, i32, Vec<u8>), String> {
+    imp::capture_window_bgra(hwnd)
 }
 
 #[cfg(test)]

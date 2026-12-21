@@ -1,5 +1,5 @@
 // Pluggable Mode Registry for HarkOS Orb Commander — add new modes as single entries here.
-window.createOrbModes = function createOrbModes({ callInvoke, callCore, showPill, esc, cardTitle, cardBody, isLiveActive, restartLive }) {
+window.createOrbModes = function createOrbModes({ callInvoke, callCore, showPill, esc, cardTitle, cardBody, isLiveActive, restartLive, testGhost, testSafety }) {
   let renderSeq = 0;
   async function feed() {
     const seq = ++renderSeq;
@@ -125,7 +125,7 @@ window.createOrbModes = function createOrbModes({ callInvoke, callCore, showPill
         <button type="button" class="btn-primary" id="btnToggleLiveDictate">${isActive ? 'หยุดพิมพ์สด (Stop)' : 'เริ่มพิมพ์สด (Alt+Shift+D)'}</button>
         <label class="toggle-row">
           <span>พิมพ์ลงเคอร์เซอร์อัตโนมัติ</span>
-          <input type="checkbox" class="toggle-input" id="chkAutoType" checked />
+          <input type="checkbox" class="toggle-input" id="chkAutoType" ${(isActive ? statusRes.data?.auto_type !== false : true) ? 'checked' : ''} />
           <span class="toggle-track"></span>
         </label>
         <div class="live-box" id="dictateLiveBox">${esc(statusRes.data?.text || (isActive ? 'กำลังฟัง… พูดได้เลยครับ' : 'วางเคอร์เซอร์ไว้ในช่องพิมพ์ แล้วกด Alt+Shift+D'))}</div>
@@ -447,74 +447,15 @@ window.createOrbModes = function createOrbModes({ callInvoke, callCore, showPill
     btnSafety.onclick = async () => {
       if (btnSafety.disabled) return;
       btnSafety.disabled = true;
-      try {
-        showPill('กำลังทดสอบ Decisions API...', 'sky', 2000);
-        const res = await callInvoke('test_safety_reviewer', { command: 'git status' });
-        const d = res.ok ? res.data : null;
-        if (d?.ok) {
-          const score = typeof d.p_readonly === 'number'
-            ? `P(safe)=${(d.p_readonly * 100).toFixed(0)}%`
-            : (d.safe ? 'SAFE' : 'BLOCK');
-          showPill(`${d.model} OK · ${score} · ${d.latency_ms}ms`, 'amber', 3800);
-        } else {
-          showPill(`Safety Gate ผิดพลาด: ${d?.error || res.error || 'unknown'}`, 'error', 4200);
-        }
-      } finally {
-        btnSafety.disabled = false;
-      }
+      try { await testSafety?.(); } finally { btnSafety.disabled = false; }
     };
-
-    document.getElementById('btnTestGhost').onclick = async () => {
-      const res = await callInvoke('ghost_cursor_move', {
-        x: Math.round(window.screen.width * 0.45),
-        y: Math.round(window.screen.height * 0.45),
-        label: 'Ready',
-        mood: isLiveActive() ? 'sky' : 'amber',
-        click: true,
-        physical: false,
-      });
-      if (!res.ok) showPill(`Ghost Cursor ผิดพลาด: ${res.error}`, 'error', 3200);
-    };
-
-    document.getElementById('btnQuitApp').onclick = () => {
-      callInvoke('quit_app');
-    };
-  }
-
-  async function more() {
-    const seq = ++renderSeq;
-    cardTitle.textContent = 'More · Quick Actions';
-    const stRes = await callInvoke('get_stealth_mode');
-    if (seq !== renderSeq) return;
-    let stealthOn = stRes.ok && Boolean(stRes.data);
-    cardBody.innerHTML = `
-      <div class="card-section">
-        <div class="muted-note">เมนูลัดด้านบนจะขยายอัตโนมัติเมื่อมีพื้นที่รอบ Orb</div>
-        <button type="button" class="btn-mini ${stealthOn ? 'on' : ''}" id="btnMoreStealth">Stealth: ${stealthOn ? 'ON' : 'OFF'}</button>
-      </div>
-      <button type="button" class="btn-danger" id="btnMoreQuit">ออกจากโปรแกรม (Quit HarkOS)</button>`;
-    const btnMoreStealth = document.getElementById('btnMoreStealth');
-    btnMoreStealth.onclick = async () => {
-      if (btnMoreStealth.disabled) return;
-      btnMoreStealth.disabled = true;
-      try {
-        const r = await callInvoke('set_stealth_mode', { enabled: !stealthOn });
-        if (r.ok) {
-          stealthOn = Boolean(r.data);
-          btnMoreStealth.textContent = `Stealth: ${stealthOn ? 'ON' : 'OFF'}`;
-          btnMoreStealth.classList.toggle('on', stealthOn);
-          showPill(stealthOn ? 'Stealth เปิดแล้ว (ซ่อนจากการแชร์จอ)' : 'Stealth ปิดแล้ว', 'amber', 2200);
-        }
-      } finally {
-        btnMoreStealth.disabled = false;
-      }
-    };
-    document.getElementById('btnMoreQuit').onclick = () => callInvoke('quit_app');
+    document.getElementById('btnTestGhost').onclick = () => testGhost?.();
+    document.getElementById('btnQuitApp').onclick = () => callInvoke('quit_app');
   }
 
   function cancel() {
     ++renderSeq;
   }
 
-  return { feed, dictate, read, settings, more, cancel };
+  return { feed, dictate, read, settings, cancel };
 };

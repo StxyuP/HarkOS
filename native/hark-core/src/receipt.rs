@@ -251,7 +251,7 @@ fn act_entry(args: &Value, result: &Value) -> Option<Value> {
         "hotkey" => {
             target = arg_str(args, "keys").to_string();
         }
-        "click" | "double_click" | "right_click" => {
+        "click" | "double_click" | "right_click" | "visual_click" => {
             let name = ["target", "name", "id"]
                 .iter()
                 .map(|k| arg_str(args, k))
@@ -301,7 +301,8 @@ fn act_entry(args: &Value, result: &Value) -> Option<Value> {
         }
         "chain" => {
             let n = args
-                .get("steps")
+                .get("actions")
+                .or_else(|| args.get("steps"))
                 .and_then(|v| v.as_array())
                 .map(|a| a.len())
                 .unwrap_or(0);

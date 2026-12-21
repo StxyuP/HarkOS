@@ -998,65 +998,11 @@ fn helper_coercions_mirror_python() {
 }
 
 #[test]
-fn scripts_keep_param_first_and_utf8_preamble() {
-    for script in [
-        POINT_CLICK_PS,
-        CLICK_PS,
-        SCROLL_PS,
-        DRAG_PS,
-        TYPE_PS,
-        COPY_PS,
-        KEY_PS,
-        LIST_WINDOWS_PS,
-        ACTIVE_WINDOW_PS,
-        FOCUS_PS,
-        WINOP_PS,
-        MONITORS_PS,
-        AUDIO_PS,
-        BRIGHTNESS_PS,
-        REGISTRY_TOGGLE_PS,
-        LOCK_SLEEP_PS,
-        NOTIFY_PS,
-        BATTERY_PS,
-        LAUNCH_PS,
-    ] {
-        let prepped = ps_bridge::with_utf8_preamble(script);
-        let first = prepped.trim_start().lines().next().unwrap_or("");
-        assert!(first.starts_with("param("), "{first}");
-        let second = prepped.trim_start().lines().nth(1).unwrap_or("");
-        assert!(second.starts_with("[Console]::OutputEncoding"), "{second}");
-    }
-}
-
-#[test]
 fn parse_last_json_line_uses_the_final_line_and_caps_errors() {
     let v = ps_bridge::parse_last_json_line("noise\r\n{\"a\":1}\r\n").expect("json");
     assert_eq!(v["a"], 1);
     let err = ps_bridge::parse_last_json_line(&"x".repeat(900)).expect_err("not json");
     assert_eq!(err.chars().count(), 400);
-}
-
-#[cfg(windows)]
-#[test]
-fn ps_file_bridge_round_trips_utf8_payload() {
-    const ECHO_PS: &str = r#"
-param([string]$ArgFile)
-$cfg = Get-Content -Raw -Encoding UTF8 $ArgFile | ConvertFrom-Json
-@{ text = [string]$cfg.text; n = [int]$cfg.n } | ConvertTo-Json -Compress
-"#;
-    let out = ps_file(ECHO_PS, &json!({"text": "ทดสอบ", "n": 4}), 15.0);
-    assert!(out.get("error").is_none(), "{out}");
-    assert_eq!(out["text"], "ทดสอบ");
-    assert_eq!(out["n"], 4);
-}
-
-#[cfg(windows)]
-#[test]
-fn ps_file_bridge_reports_script_failure_as_error() {
-    const BOOM_PS: &str = "param([string]$ArgFile)\nthrow 'boom'\n";
-    let out = ps_file(BOOM_PS, &json!({}), 15.0);
-    let err = out.get("error").and_then(|v| v.as_str()).unwrap_or("");
-    assert!(!err.is_empty(), "{out}");
 }
 
 #[test]
@@ -1096,77 +1042,8 @@ fn monitors_battery_and_audio_read_live() {
     assert_eq!(battery["status"], "ok", "{battery}");
     assert_eq!(battery["op"], "battery");
 
-    // pct = -1, mute_mode = -1 only reads the master volume (no change)
-    let audio = ps_file(AUDIO_PS, &json!({"app": "", "pct": -1, "mute_mode": -1}), 30.0);
-    let out = py_or_empty(audio.get("out"));
-    assert!(out.contains('|'), "audio out: {out} / {audio}");
-}
-
-#[test]
-#[ignore = "needs a live desktop session"]
-fn winop_script_compiles_without_touching_a_window() {
-    let v = ps_file(
-        WINOP_PS,
-        &json!({"op": "noop", "hwnd": 0, "x": 0, "y": 0, "w": 0, "h": 0, "alpha": 0}),
-        20.0,
-    );
-    assert!(v.get("ok").is_some(), "{v}");
-}
-
-#[test]
-#[ignore = "needs PowerShell (parser-only, no side effects)"]
-fn every_shipped_script_parses_without_errors() {
-    const PARSE_CHECK_PS: &str = r#"
-param([string]$ArgFile)
-$cfg = Get-Content -Raw -Encoding UTF8 $ArgFile | ConvertFrom-Json
-$errs = @()
-foreach ($f in @($cfg.files)) {
-  $tokens = $null
-  $parseErrors = $null
-  [System.Management.Automation.Language.Parser]::ParseFile([string]$f, [ref]$tokens, [ref]$parseErrors) | Out-Null
-  if ($parseErrors -and $parseErrors.Count -gt 0) { $errs += ([string]$f + ": " + [string]$parseErrors[0].Message) }
-}
-@{ count = @($cfg.files).Count; errors = @($errs) } | ConvertTo-Json -Compress
-"#;
-    let dir = scratch_dir("parse");
-    let mut files: Vec<String> = Vec::new();
-    for (name, script) in [
-        ("point_click", POINT_CLICK_PS),
-        ("click", CLICK_PS),
-        ("scroll", SCROLL_PS),
-        ("drag", DRAG_PS),
-        ("type", TYPE_PS),
-        ("copy", COPY_PS),
-        ("key", KEY_PS),
-        ("list_windows", LIST_WINDOWS_PS),
-        ("active_window", ACTIVE_WINDOW_PS),
-        ("focus", FOCUS_PS),
-        ("winop", WINOP_PS),
-        ("monitors", MONITORS_PS),
-        ("audio", AUDIO_PS),
-        ("brightness", BRIGHTNESS_PS),
-        ("registry_toggle", REGISTRY_TOGGLE_PS),
-        ("lock_sleep", LOCK_SLEEP_PS),
-        ("notify", NOTIFY_PS),
-        ("battery", BATTERY_PS),
-        ("launch", LAUNCH_PS),
-        ("empty_trash", EMPTY_TRASH_PS),
-        ("jpeg_from_png", JPEG_FROM_PNG_PS),
-        ("region_jpeg", REGION_JPEG_PS),
-    ] {
-        let p = dir.join(format!("{name}.ps1"));
-        let text = ps_bridge::with_utf8_preamble(script);
-        let mut bytes = Vec::with_capacity(text.len() + 3);
-        bytes.extend_from_slice(&[0xEF, 0xBB, 0xBF]);
-        bytes.extend_from_slice(text.as_bytes());
-        std::fs::write(&p, bytes).expect("write script");
-        files.push(p.to_string_lossy().to_string());
-    }
-    let out = ps_file(PARSE_CHECK_PS, &json!({"files": files}), 30.0);
-    let errors = out.get("errors").and_then(|v| v.as_array()).cloned().unwrap_or_default();
-    assert!(errors.is_empty(), "parse errors: {errors:?} / {out}");
-    assert_eq!(out["count"], 22);
-    let _ = std::fs::remove_dir_all(&dir);
+    let audio = audio_result("volume", &Value::Null, "");
+    assert_eq!(audio["status"], "ok", "{audio}");
 }
 
 #[test]

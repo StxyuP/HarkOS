@@ -12,9 +12,7 @@
 //! EnumDisplayMonitors + `tasklist` top RAM, mirroring win_system.system_doctor).
 
 use super::Tool;
-use super::ps_bridge;
 use serde_json::{json, Value};
-use std::path::PathBuf;
 
 mod system;
 mod time_win;
@@ -162,9 +160,7 @@ fn py_str_or_empty(val: Option<&Value>) -> String {
     }
 }
 
-fn cap_chars(s: &str, max: usize) -> String {
-    s.chars().take(max).collect()
-}
+use crate::cap_chars;
 
 fn invalid_arg(msg: &str) -> Value {
     json!({"error": msg, "code": "invalid_arg", "tool": "screen"})
@@ -180,14 +176,5 @@ fn normalize_action(raw: &str) -> String {
     }
 }
 
-pub(crate) fn home_dir() -> PathBuf {
-    for key in ["USERPROFILE", "HOME"] {
-        if let Ok(v) = std::env::var(key) {
-            if !v.trim().is_empty() {
-                return PathBuf::from(v);
-            }
-        }
-    }
-    std::env::temp_dir()
-}
+pub(crate) use crate::home_dir;
 

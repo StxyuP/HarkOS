@@ -58,16 +58,7 @@ pub(super) fn bool_arg(args: &Value, key: &str, default: bool) -> bool {
     }
 }
 
-pub(super) fn home_dir() -> PathBuf {
-    for key in ["USERPROFILE", "HOME"] {
-        if let Ok(v) = std::env::var(key) {
-            if !v.trim().is_empty() {
-                return PathBuf::from(v);
-            }
-        }
-    }
-    std::env::temp_dir()
-}
+pub(super) use crate::home_dir;
 
 pub(super) fn expand_user(raw: &str) -> String {
     if raw == "~" {

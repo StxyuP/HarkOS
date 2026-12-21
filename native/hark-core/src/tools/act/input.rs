@@ -62,10 +62,41 @@ mod win32_input {
         u: InputUnion,
     }
 
+    #[repr(C)]
+    #[derive(Clone, Copy, Default)]
+    struct Point {
+        x: i32,
+        y: i32,
+    }
+
     #[link(name = "user32")]
     extern "system" {
         fn SetCursorPos(x: i32, y: i32) -> i32;
+        fn GetCursorPos(lp_point: *mut Point) -> i32;
         fn SendInput(c_inputs: u32, p_inputs: *const Input, cb_size: i32) -> u32;
+    }
+
+    fn move_cursor_verified(x: i32, y: i32) -> Result<(), String> {
+        crate::human_interrupt::record_agent_cursor(x, y);
+        let ok = unsafe { SetCursorPos(x, y) };
+        if ok == 0 {
+            return Err(format!(
+                "Win32 SetCursorPos({x}, {y}) failed (blocked by Windows UIPI, secure desktop, or sandbox)."
+            ));
+        }
+        thread::sleep(Duration::from_millis(8));
+        let mut actual = Point::default();
+        if unsafe { GetCursorPos(&mut actual) } != 0 {
+            let dx = (actual.x - x).abs();
+            let dy = (actual.y - y).abs();
+            if dx > 12 || dy > 12 {
+                return Err(format!(
+                    "Cursor did not move to target ({x}, {y}) — actual position is ({}, {}). Input may be blocked by Windows UIPI or sandbox.",
+                    actual.x, actual.y
+                ));
+            }
+        }
+        Ok(())
     }
 
     fn ensure_dpi() {
@@ -115,18 +146,17 @@ mod win32_input {
             )
         };
         if sent == 0 {
-            Err("Win32 SendInput failed (possibly blocked by UIPI)".to_string())
+            Err("Win32 SendInput failed: target window may be running as Administrator (Windows UIPI blocks input from non-admin apps).".to_string())
         } else {
             Ok(())
         }
     }
 
     pub(super) fn click_point(x: i32, y: i32, button: &str, clicks: i64) -> Result<(), String> {
+        crate::human_interrupt::check_or_err()?;
         ensure_dpi();
-        unsafe {
-            let _ = SetCursorPos(x, y);
-        }
-        thread::sleep(Duration::from_millis(8));
+        move_cursor_verified(x, y)?;
+        crate::human_interrupt::check_or_err()?;
         let (down, up) = if button == "right" {
             (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP)
         } else {
@@ -134,6 +164,7 @@ mod win32_input {
         };
         let n = clicks.clamp(1, 3);
         for i in 0..n {
+            crate::human_interrupt::check_or_err()?;
             send_all(&[mouse_ev(down, 0), mouse_ev(up, 0)])?;
             if i + 1 < n {
                 thread::sleep(Duration::from_millis(35));
@@ -143,16 +174,20 @@ mod win32_input {
     }
 
     pub(super) fn drag(x1: i32, y1: i32, x2: i32, y2: i32) -> Result<(), String> {
+        crate::human_interrupt::check_or_err()?;
         ensure_dpi();
-        unsafe {
-            let _ = SetCursorPos(x1, y1);
-        }
-        thread::sleep(Duration::from_millis(12));
+        move_cursor_verified(x1, y1)?;
+        thread::sleep(Duration::from_millis(4));
         send_all(&[mouse_ev(MOUSEEVENTF_LEFTDOWN, 0)])?;
         let steps = 12i32;
         for i in 1..=steps {
+            if let Err(err) = crate::human_interrupt::check_or_err() {
+                let _ = send_all(&[mouse_ev(MOUSEEVENTF_LEFTUP, 0)]);
+                return Err(err);
+            }
             let nx = x1 + ((x2 - x1) * i) / steps;
             let ny = y1 + ((y2 - y1) * i) / steps;
+            crate::human_interrupt::record_agent_cursor(nx, ny);
             unsafe {
                 let _ = SetCursorPos(nx, ny);
             }
@@ -163,13 +198,12 @@ mod win32_input {
     }
 
     pub(super) fn scroll(direction: &str, clicks: i64, pos: Option<(i32, i32)>) -> Result<(), String> {
+        crate::human_interrupt::check_or_err()?;
         ensure_dpi();
         if let Some((x, y)) = pos {
-            unsafe {
-                let _ = SetCursorPos(x, y);
-            }
-            thread::sleep(Duration::from_millis(8));
+            move_cursor_verified(x, y)?;
         }
+        crate::human_interrupt::check_or_err()?;
         let (flag, sign): (u32, i32) = match direction {
             "up" => (MOUSEEVENTF_WHEEL, 1),
             "down" => (MOUSEEVENTF_WHEEL, -1),
@@ -182,6 +216,7 @@ mod win32_input {
     }
 
     pub(super) fn type_text(text: &str) -> Result<(), String> {
+        crate::human_interrupt::check_or_err()?;
         let mut batch: Vec<Input> = Vec::with_capacity(64);
         let mut prev_cr = false;
         for ch in text.chars() {
@@ -204,18 +239,21 @@ mod win32_input {
                 }
             }
             if batch.len() >= 64 {
+                crate::human_interrupt::check_or_err()?;
                 send_all(&batch)?;
                 batch.clear();
                 thread::sleep(Duration::from_millis(2));
             }
         }
         if !batch.is_empty() {
+            crate::human_interrupt::check_or_err()?;
             send_all(&batch)?;
         }
         Ok(())
     }
 
     pub(super) fn send_hotkey(vk_codes: &[i64]) -> Result<(), String> {
+        crate::human_interrupt::check_or_err()?;
         let mut downs = Vec::with_capacity(vk_codes.len());
         let mut ups = Vec::with_capacity(vk_codes.len());
         for &vk in vk_codes {
@@ -232,6 +270,7 @@ mod win32_input {
     pub(super) fn send_media_key(vk: i64, steps: i64) -> Result<(), String> {
         let n = steps.clamp(1, 10);
         for i in 0..n {
+            crate::human_interrupt::check_or_err()?;
             send_all(&[
                 key_ev(vk as u16, 0, 0),
                 key_ev(vk as u16, 0, KEYEVENTF_KEYUP),
@@ -244,7 +283,25 @@ mod win32_input {
     }
 }
 
+#[cfg(windows)]
+fn resolve_target_hwnd(window_query: &str) -> Option<(i64, String)> {
+    let q = window_query.trim().to_lowercase();
+    if q.is_empty() {
+        return crate::win32_native::active_window()
+            .ok()
+            .filter(|w| w.hwnd != 0)
+            .map(|w| (w.hwnd, w.title));
+    }
+    let wins = crate::win32_native::list_windows(false).ok()?;
+    wins.into_iter()
+        .find(|w| w.hwnd != 0 && w.title.to_lowercase().contains(&q))
+        .map(|w| (w.hwnd, w.title))
+}
+
 pub(super) fn click_action(action: &str, args: &Value) -> Value {
+    let background = args.get("background").and_then(|v| v.as_bool()).unwrap_or(false);
+    let target_window = first_truthy_str(args, &["window"]);
+    let use_background = background || !target_window.is_empty();
     let x = args.get("x");
     let y = args.get("y");
     if is_number(x) && is_number(y) {
@@ -254,19 +311,37 @@ pub(super) fn click_action(action: &str, args: &Value) -> Value {
         let clicks = if action == "double_click" { 2 } else { 1 };
         #[cfg(windows)]
         {
-            return match win32_input::click_point(xi as i32, yi as i32, btn, clicks) {
+            if use_background {
+                if let Some((hwnd, win_title)) = resolve_target_hwnd(&target_window) {
+                    let t_in = std::time::Instant::now();
+                    let ok = crate::win32_native::post_click_window(hwnd, xi as i32, yi as i32, btn, clicks).is_ok();
+                    crate::metrics::note_input_ms(t_in.elapsed().as_millis() as u64);
+                    if ok {
+                        return json!({
+                            "status": "clicked",
+                            "x": xi,
+                            "y": yi,
+                            "button": btn,
+                            "clicks": clicks,
+                            "window": win_title,
+                            "background": true,
+                            "via": "background_post_message",
+                        });
+                    }
+                }
+            }
+            let t_in = std::time::Instant::now();
+            let res = win32_input::click_point(xi as i32, yi as i32, btn, clicks);
+            crate::metrics::note_input_ms(t_in.elapsed().as_millis() as u64);
+            return match res {
                 Ok(()) => json!({"status": "clicked", "x": xi, "y": yi, "button": btn, "clicks": clicks}),
                 Err(e) => json!({"error": e}),
             };
         }
         #[cfg(not(windows))]
         {
-            let payload = json!({"x": xi, "y": yi, "button": btn, "clicks": clicks});
-            let v = ps_file(POINT_CLICK_PS, &payload, 15.0);
-            if v.get("status").is_none() {
-                return json!({"error": py_or_empty(v.get("error"))});
-            }
-            return v;
+            let _ = (xi, yi, btn, clicks, use_background, target_window);
+            return json!({"error": "Desktop input is only available on Windows."});
         }
     }
     // Unified click: try fast Win32 UIA control resolution first, then fall back to
@@ -282,13 +357,81 @@ pub(super) fn click_action(action: &str, args: &Value) -> Value {
         Some(v) if truthy(Some(v)) => py_int(v).unwrap_or(0),
         _ => 0,
     };
+    let type_text_arg = first_truthy_str(args, &["text"]);
     #[cfg(windows)]
     if index == 0 {
-        if let Ok(hit) = crate::win_com::ui_find_control(&name, &role, &element_id) {
-            let btn = if action == "right_click" { "right" } else { "left" };
-            let clicks = if action == "double_click" { 2 } else { 1 };
-            if win32_input::click_point(hit.cx, hit.cy, btn, clicks).is_ok() {
+        let btn = if action == "right_click" { "right" } else { "left" };
+        let clicks = if action == "double_click" { 2 } else { 1 };
+        // Background input ladder (CUA-style): UIA Invoke/Toggle -> PostMessageW -> foreground SendInput.
+        if use_background {
+            if let Some((hwnd, win_title)) = resolve_target_hwnd(&target_window) {
+                let allow_invoke = action == "click" && type_text_arg.is_empty();
+                let t_uia = std::time::Instant::now();
+                let uia_res = crate::win_com::ui_invoke_control_in_hwnd(
+                    hwnd,
+                    &name,
+                    &role,
+                    &element_id,
+                    allow_invoke,
+                );
+                crate::metrics::note_uia_ms(t_uia.elapsed().as_millis() as u64);
+                if let Ok((hit, via)) = uia_res {
+                    if via == "background_uia_invoke" || via == "background_uia_toggle" {
+                        return json!({
+                            "status": "clicked",
+                            "name": hit.name,
+                            "role": hit.role,
+                            "x": hit.cx,
+                            "y": hit.cy,
+                            "window": win_title,
+                            "background": true,
+                            "via": via,
+                        });
+                    }
+                    let t_in = std::time::Instant::now();
+                    let post_ok = crate::win32_native::post_click_window(hwnd, hit.cx, hit.cy, btn, clicks).is_ok();
+                    crate::metrics::note_input_ms(t_in.elapsed().as_millis() as u64);
+                    if post_ok {
+                        return json!({
+                            "status": "clicked",
+                            "name": hit.name,
+                            "role": hit.role,
+                            "x": hit.cx,
+                            "y": hit.cy,
+                            "button": btn,
+                            "clicks": clicks,
+                            "window": win_title,
+                            "background": true,
+                            "via": "background_post_message",
+                        });
+                    }
+                }
                 return json!({
+                    "error": format!(
+                        "Background click could not find control '{}' in window '{}'. Focus/restore the window first if it is minimized or requires visual/OCR clicking.",
+                        name, win_title
+                    ),
+                    "window": win_title,
+                    "background": true,
+                });
+            }
+            return json!({
+                "error": format!(
+                    "Background click target window '{}' was not found.",
+                    target_window
+                ),
+                "background": true,
+            });
+        }
+        let t_uia = std::time::Instant::now();
+        let hit_res = crate::win_com::ui_find_control(&name, &role, &element_id);
+        crate::metrics::note_uia_ms(t_uia.elapsed().as_millis() as u64);
+        if let Ok(hit) = hit_res {
+            let t_in = std::time::Instant::now();
+            let click_ok = win32_input::click_point(hit.cx, hit.cy, btn, clicks).is_ok();
+            crate::metrics::note_input_ms(t_in.elapsed().as_millis() as u64);
+            if click_ok {
+                let mut res = json!({
                     "status": "clicked",
                     "name": hit.name,
                     "role": hit.role,
@@ -298,16 +441,49 @@ pub(super) fn click_action(action: &str, args: &Value) -> Value {
                     "clicks": clicks,
                     "via": "com_uia",
                 });
+                if !type_text_arg.is_empty() {
+                    let type_res = type_text(&type_text_arg);
+                    res["typed"] = json!(type_text_arg);
+                    if let Some(err) = type_res.get("error") {
+                        res["type_error"] = json!(py_or_empty(Some(err)));
+                    }
+                }
+                return res;
+            }
+        }
+        // Tier 2 (Offline, Zero-Token): Native WinRT OCR on active window before calling Vision LLM.
+        if !name.is_empty() {
+            if let Ok(hit) = crate::win_com::ocr_find_text_in_hwnd(0, &name) {
+                let t_in = std::time::Instant::now();
+                let click_ok = win32_input::click_point(hit.cx, hit.cy, btn, clicks).is_ok();
+                crate::metrics::note_input_ms(t_in.elapsed().as_millis() as u64);
+                if click_ok {
+                    let mut res = json!({
+                        "status": "clicked",
+                        "name": hit.name,
+                        "role": hit.role,
+                        "x": hit.cx,
+                        "y": hit.cy,
+                        "button": btn,
+                        "clicks": clicks,
+                        "via": "winrt_ocr",
+                    });
+                    if !type_text_arg.is_empty() {
+                        let type_res = type_text(&type_text_arg);
+                        res["typed"] = json!(type_text_arg);
+                        if let Some(err) = type_res.get("error") {
+                            res["type_error"] = json!(py_or_empty(Some(err)));
+                        }
+                    }
+                    return res;
+                }
             }
         }
     }
-    let payload = json!({"name": name, "role": role, "index": index, "id": element_id});
-    let uia_res = ps_file(CLICK_PS, &payload, 15.0);
-    if uia_res.get("error").is_none() {
-        return uia_res;
-    }
-    // Automatic vision-grounding fallback when UIA misses a named/visual target.
+    // Automatic vision-grounding fallback immediately when native COM UIA misses a visual/web target
+    // (avoids spawning a slow 1-2s PowerShell UIA process on browser/canvas pages).
     let skip_vision = args.get("no_vision").and_then(|v| v.as_bool()).unwrap_or(false);
+    let mut vision_err_opt: Option<Value> = None;
     if !skip_vision && !name.is_empty() {
         let op = match action {
             "right_click" => "right",
@@ -318,6 +494,9 @@ pub(super) fn click_action(action: &str, args: &Value) -> Value {
         if let Some(browser) = args.get("browser").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
             vis_args["browser"] = json!(browser);
         }
+        if !type_text_arg.is_empty() {
+            vis_args["text"] = json!(type_text_arg);
+        }
         if let Ok(mut vis_res) = visual_click_action(&vis_args) {
             if vis_res.get("error").is_none() {
                 if let Some(obj) = vis_res.as_object_mut() {
@@ -325,16 +504,19 @@ pub(super) fn click_action(action: &str, args: &Value) -> Value {
                 }
                 return vis_res;
             }
-            if let Some(vis_err) = vis_res.get("error").cloned() {
-                let mut merged = uia_res;
-                if let Some(obj) = merged.as_object_mut() {
-                    obj.insert("vision_error".to_string(), vis_err);
-                }
-                return merged;
-            }
+            vision_err_opt = vis_res.get("error").cloned();
         }
     }
-    uia_res
+    let mut out = json!({
+        "error": format!("no visible control matched name='{name}' role='{role}'"),
+        "matched": 0,
+    });
+    if let Some(vis_err) = vision_err_opt {
+        if let Some(obj) = out.as_object_mut() {
+            obj.insert("vision_error".to_string(), vis_err);
+        }
+    }
+    out
 }
 
 pub(super) fn drag_action(args: &Value) -> Value {
@@ -354,12 +536,8 @@ pub(super) fn drag_action(args: &Value) -> Value {
     }
     #[cfg(not(windows))]
     {
-        let payload = json!({"x1": nums[0], "y1": nums[1], "x2": nums[2], "y2": nums[3]});
-        let v = ps_file(DRAG_PS, &payload, 15.0);
-        if v.get("status").is_none() {
-            return json!({"error": py_or_empty(v.get("error"))});
-        }
-        v
+        let _ = nums;
+        json!({"error": "Desktop input is only available on Windows."}) 
     }
 }
 
@@ -403,16 +581,8 @@ pub(super) fn scroll_action(args: &Value) -> Value {
     }
     #[cfg(not(windows))]
     {
-        let mut payload = json!({"direction": direction, "amount": clicks});
-        if let Some((x, y)) = opt_pos {
-            payload["x"] = json!(x);
-            payload["y"] = json!(y);
-        }
-        let v = ps_file(SCROLL_PS, &payload, 15.0);
-        if v.get("status").is_none() {
-            return json!({"error": py_or_empty(v.get("error"))});
-        }
-        json!({"status": "scrolled", "direction": direction, "amount": clicks})
+        let _ = (direction, clicks, opt_pos);
+        json!({"error": "Desktop input is only available on Windows."})
     }
 }
 
@@ -450,15 +620,8 @@ pub(super) fn type_text(text: &str) -> Value {
     }
     #[cfg(not(windows))]
     {
-        let v = ps_file(TYPE_PS, &json!({"text": text}), 20.0);
-        if v.get("status").is_none() {
-            return json!({"error": py_or_empty(v.get("error"))});
-        }
-        json!({
-            "status": "typed",
-            "chars": text.chars().count(),
-            "clipboard_restored": truthy(v.get("clipboard_restored")),
-        })
+        let _ = text;
+        json!({"error": "Desktop input is only available on Windows."})
     }
 }
 
@@ -556,12 +719,8 @@ pub(super) fn hotkey_send(keys: &str) -> Value {
     }
     #[cfg(not(windows))]
     {
-        let payload = json!({"mode": "hotkey", "vk_codes": codes, "repeat": 1});
-        let v = ps_file(KEY_PS, &payload, 15.0);
-        if v.get("status").is_none() {
-            return json!({"error": py_or_empty(v.get("error"))});
-        }
-        json!({"status": "sent", "keys": keys, "vk_codes": codes})
+        let _ = (keys, codes);
+        json!({"error": "Desktop input is only available on Windows."})
     }
 }
 
@@ -626,12 +785,8 @@ pub(super) fn media_action(args: &Value) -> Value {
     }
     #[cfg(not(windows))]
     {
-        let payload = json!({"mode": "media", "vk_codes": [vk], "repeat": steps});
-        let v = ps_file(KEY_PS, &payload, 15.0);
-        if v.get("status").is_none() {
-            return json!({"error": format!("Could not control media: {}", py_or_empty(v.get("error")))});
-        }
-        json!({"status": "ok", "action": action, "steps": steps})
+        let _ = (action, vk, steps);
+        json!({"error": "Media key control is only available on Windows."})
     }
 }
 

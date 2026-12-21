@@ -118,7 +118,6 @@ pub fn run() {
             app_settings::save_app_settings,
             orb_window::toggle_native_orb,
             orb_window::set_orb_bounds,
-            orb_window::start_orb_drag,
             orb_window::move_orb_by,
             orb_window::orb_ready_show,
             orb_window::set_stealth_mode,
@@ -137,7 +136,6 @@ pub fn run() {
             core_bridge::dictate_stop,
             core_bridge::dictate_status,
             app_settings::set_dictate_prefs,
-            orb_window::get_orb_space,
             app_settings::test_safety_reviewer
         ])
         .setup(|app| {

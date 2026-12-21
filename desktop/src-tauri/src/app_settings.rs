@@ -42,32 +42,33 @@ fn settings_file_path() -> Option<PathBuf> {
     crate::ensure_writable_data_dir().map(|d| d.join("settings.json"))
 }
 
+impl AppSettings {
+    fn normalize_with(&mut self, fallback: &AppSettings) {
+        self.live_model = self.live_model.trim().to_string();
+        self.vision_model = self.vision_model.trim().to_string();
+        self.safety_reviewer_model = self.safety_reviewer_model.trim().to_string();
+        self.voice = self.voice.trim().to_string();
+        self.system_instruction = self.system_instruction.trim().to_string();
+        self.dictate_mode = self.dictate_mode.trim().to_string();
+        self.dictate_style = self.dictate_style.trim().to_string();
+        self.dictate_target_lang = self.dictate_target_lang.trim().to_string();
+
+        let def = AppSettings::default();
+        if self.live_model.is_empty() { self.live_model = def.live_model; }
+        if self.vision_model.is_empty() { self.vision_model = def.vision_model; }
+        if self.safety_reviewer_model.is_empty() { self.safety_reviewer_model = def.safety_reviewer_model; }
+        if self.voice.is_empty() { self.voice = def.voice; }
+        if self.dictate_mode.is_empty() { self.dictate_mode = fallback.dictate_mode.clone(); }
+        if self.dictate_style.is_empty() { self.dictate_style = fallback.dictate_style.clone(); }
+        if self.dictate_target_lang.is_empty() { self.dictate_target_lang = fallback.dictate_target_lang.clone(); }
+    }
+}
+
 fn load_from_disk() -> AppSettings {
     if let Some(path) = settings_file_path() {
         if let Ok(raw) = std::fs::read_to_string(path) {
             if let Ok(mut parsed) = serde_json::from_str::<AppSettings>(&raw) {
-                let def = AppSettings::default();
-                if parsed.live_model.trim().is_empty() {
-                    parsed.live_model = def.live_model;
-                }
-                if parsed.vision_model.trim().is_empty() {
-                    parsed.vision_model = def.vision_model;
-                }
-                if parsed.safety_reviewer_model.trim().is_empty() {
-                    parsed.safety_reviewer_model = def.safety_reviewer_model;
-                }
-                if parsed.voice.trim().is_empty() {
-                    parsed.voice = def.voice;
-                }
-                if parsed.dictate_mode.trim().is_empty() {
-                    parsed.dictate_mode = def.dictate_mode;
-                }
-                if parsed.dictate_style.trim().is_empty() {
-                    parsed.dictate_style = def.dictate_style;
-                }
-                if parsed.dictate_target_lang.trim().is_empty() {
-                    parsed.dictate_target_lang = def.dictate_target_lang;
-                }
+                parsed.normalize_with(&AppSettings::default());
                 return parsed;
             }
         }
@@ -119,44 +120,20 @@ pub fn get_app_settings() -> AppSettings {
 pub fn save_app_settings(app: tauri::AppHandle, settings: AppSettings) -> Result<AppSettings, String> {
     let prev = current();
     let mut clean = settings;
-    let def = AppSettings::default();
-    clean.live_model = clean.live_model.trim().to_string();
-    clean.vision_model = clean.vision_model.trim().to_string();
-    clean.safety_reviewer_model = clean.safety_reviewer_model.trim().to_string();
-    clean.voice = clean.voice.trim().to_string();
-    clean.system_instruction = clean.system_instruction.trim().to_string();
-    if clean.live_model.is_empty() {
-        clean.live_model = def.live_model;
-    }
-    if clean.vision_model.is_empty() {
-        clean.vision_model = def.vision_model;
-    }
-    if clean.safety_reviewer_model.is_empty() {
-        clean.safety_reviewer_model = def.safety_reviewer_model;
-    }
-    if clean.voice.is_empty() {
-        clean.voice = def.voice;
-    }
-    if clean.dictate_mode.trim().is_empty() {
-        clean.dictate_mode = prev.dictate_mode;
-    }
-    if clean.dictate_style.trim().is_empty() {
-        clean.dictate_style = prev.dictate_style;
-    }
-    if clean.dictate_target_lang.trim().is_empty() {
-        clean.dictate_target_lang = prev.dictate_target_lang;
-    }
+    clean.normalize_with(&prev);
 
     save_to_disk(&clean)?;
     apply_env(&clean);
-    if orb_window::is_stealth() != clean.stealth {
-        orb_window::apply_stealth(&app, clean.stealth);
-    }
 
+    // Update cache BEFORE apply_stealth so set_stealth_pref sees the new value and skips a stale overwrite.
     let lock = SETTINGS_CACHE.get_or_init(|| Mutex::new(clean.clone()));
     if let Ok(mut g) = lock.lock() {
         *g = clean.clone();
     }
+    if orb_window::is_stealth() != clean.stealth {
+        orb_window::apply_stealth(&app, clean.stealth);
+    }
+
     crate::append_runtime_log(&format!(
         "[settings] saved live_model={} vision_model={} safety_reviewer={} voice={} google_search={} stealth={}",
         clean.live_model, clean.vision_model, clean.safety_reviewer_model, clean.voice, clean.google_search, clean.stealth
@@ -178,19 +155,21 @@ pub fn set_stealth_pref(enabled: bool) {
     let _ = save_to_disk(&updated);
 }
 
-pub fn save_dictate_prefs(mode: &str, target_lang: &str, style: Option<&str>) -> AppSettings {
+pub fn save_dictate_prefs(mode: &str, target_lang: Option<&str>, style: Option<&str>) -> AppSettings {
     let norm_mode = hark_core::live::dictate::DictateMode::from_str_loose(mode)
         .as_str()
         .to_string();
-    let (lang_code, _) = hark_core::live::dictate::resolve_target_language(target_lang);
     let mut cfg = current();
     cfg.dictate_mode = norm_mode;
-    if let Some(st) = style {
+    if let Some(st) = style.filter(|s| !s.trim().is_empty()) {
         cfg.dictate_style = hark_core::live::dictate::DictateStyle::from_str_loose(st)
             .as_str()
             .to_string();
     }
-    cfg.dictate_target_lang = lang_code.to_string();
+    if let Some(lang) = target_lang.filter(|s| !s.trim().is_empty()) {
+        let (lang_code, _) = hark_core::live::dictate::resolve_target_language(lang);
+        cfg.dictate_target_lang = lang_code.to_string();
+    }
     let _ = save_to_disk(&cfg);
     let lock = SETTINGS_CACHE.get_or_init(|| Mutex::new(cfg.clone()));
     if let Ok(mut g) = lock.lock() {
@@ -200,8 +179,12 @@ pub fn save_dictate_prefs(mode: &str, target_lang: &str, style: Option<&str>) ->
 }
 
 #[tauri::command]
-pub fn set_dictate_prefs(mode: String, target_lang: String, style: Option<String>) -> AppSettings {
-    save_dictate_prefs(&mode, &target_lang, style.as_deref())
+pub fn set_dictate_prefs(
+    mode: String,
+    target_lang: Option<String>,
+    style: Option<String>,
+) -> AppSettings {
+    save_dictate_prefs(&mode, target_lang.as_deref(), style.as_deref())
 }
 
 #[tauri::command]

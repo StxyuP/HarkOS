@@ -16,7 +16,6 @@ use super::Tool;
 use super::ps_bridge;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 pub struct Look;
 
@@ -30,11 +29,11 @@ impl Tool for Look {
     }
 
     fn declaration(&self) -> Value {
-        serde_json::from_str(r#"{"name": "look", "description": "See the screen or clipboard image (mode=window|cursor|desktop|clipboard). Pixels only: to click or type use act, for window/clipboard text use screen.", "parameters": {"type": "OBJECT", "properties": {"mode": {"type": "STRING", "enum": ["window", "cursor", "desktop", "clipboard"]}}, "required": []}}"#).expect("static declaration")
+        serde_json::from_str(r#"{"name": "look", "description": "See the screen or clipboard image (mode=window|cursor|desktop|clipboard). Pass optional window title substring to capture an occluded/background window without focusing it. Pixels only: to click or type use act, for window/clipboard text use screen.", "parameters": {"type": "OBJECT", "properties": {"mode": {"type": "STRING", "enum": ["window", "cursor", "desktop", "clipboard"]}, "window": {"type": "STRING", "description": "Optional window title substring to capture directly via PrintWindow even when occluded in the background."}}, "required": []}}"#).expect("static declaration")
     }
 
     fn routing_hint(&self) -> &'static str {
-        "Capture screen or clipboard pixels (mode=window|cursor|desktop|clipboard) when the user asks what is visibly on screen. Pixels only — never call look before clicking, typing, or filling a web form (use act or browser directly)."
+        "Capture screen or clipboard pixels (mode=window|cursor|desktop|clipboard, optional window for background PrintWindow capture) when the user asks what is visibly on screen. Pixels only — never call look before clicking, typing, or filling a web form (use act or browser directly)."
     }
 
     fn call(&self, args: &Value) -> Result<Value, String> {
@@ -45,6 +44,9 @@ impl Tool for Look {
         let max_width = max_width_arg(args);
         if mode == "clipboard" {
             return Ok(clipboard_image_result(max_width));
+        }
+        if let Some(win_q) = args.get("window").and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty()) {
+            return Ok(background_window_capture_result(win_q, max_width));
         }
         Ok(screen_capture_result(&mode, max_width))
     }
@@ -99,6 +101,7 @@ fn max_width_arg(args: &Value) -> i64 {
 }
 
 /// `max(320, min(int(max_width or 1280), 2560))` from `capture_clipboard_image`.
+#[cfg(test)]
 fn clipboard_limit(max_width: i64) -> i64 {
     let v = if max_width == 0 {
         DEFAULT_MAX_WIDTH
@@ -297,191 +300,6 @@ fn make_scratch_dir() -> Result<PathBuf, String> {
     ps_bridge::make_scratch_dir("hark-look")
 }
 
-fn ps_file_in(
-    dir: &Path,
-    script_body: &str,
-    payload: &Value,
-    timeout: f64,
-) -> Result<Value, String> {
-    ps_bridge::run_ps_in(dir, script_body, payload, Duration::from_secs_f64(timeout))
-}
-
-// ---------------------------------------------------------------------------
-// PowerShell scripts (Add-Type System.Drawing / CopyFromScreen)
-// ---------------------------------------------------------------------------
-
-/// Active window rect/title, cursor position, and primary screen rect in one probe (non-Windows fallback).
-#[cfg(any(not(windows), test))]
-const GEOMETRY_PS: &str = r#"
-param([string]$ArgFile)
-Add-Type @"
-using System;
-using System.Runtime.InteropServices;
-using System.Text;
-public static class HarkLookGeom {
-  [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
-  [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X; public int Y; }
-  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
-  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowTextLengthW(IntPtr hWnd);
-  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowTextW(IntPtr hWnd, StringBuilder sb, int max);
-  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT r);
-  [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT p);
-  [DllImport("user32.dll")] public static extern int GetSystemMetrics(int n);
-  [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr value);
-  [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
-  public static void Init() {
-    try { SetProcessDpiAwarenessContext(new IntPtr(-4)); } catch {}
-    try { SetProcessDPIAware(); } catch {}
-  }
-  public static string[] Read() {
-    int sw = GetSystemMetrics(0); if (sw <= 0) sw = 1920;
-    int sh = GetSystemMetrics(1); if (sh <= 0) sh = 1080;
-    IntPtr hwnd = GetForegroundWindow();
-    string title = "";
-    int l = 0, t = 0, r = sw, b = sh;
-    if (hwnd != IntPtr.Zero) {
-      int n = GetWindowTextLengthW(hwnd);
-      var sb = new StringBuilder(n + 1);
-      if (n > 0) GetWindowTextW(hwnd, sb, n + 1);
-      title = sb.ToString().Trim();
-      RECT rc;
-      if (GetWindowRect(hwnd, out rc)) { l = rc.Left; t = rc.Top; r = rc.Right; b = rc.Bottom; }
-    }
-    POINT pt;
-    int cx = 0, cy = 0;
-    if (GetCursorPos(out pt)) { cx = pt.X; cy = pt.Y; }
-    return new string[] { hwnd.ToInt64().ToString(), title, l.ToString(), t.ToString(), r.ToString(), b.ToString(), cx.ToString(), cy.ToString(), sw.ToString(), sh.ToString() };
-  }
-}
-"@
-[HarkLookGeom]::Init()
-$r = [HarkLookGeom]::Read()
-@{ hwnd = [long]$r[0]; title = $r[1]; rect = @([int]$r[2], [int]$r[3], [int]$r[4], [int]$r[5]); cursor = @([int]$r[6], [int]$r[7]); screen = @(0, 0, [int]$r[8], [int]$r[9]) } | ConvertTo-Json -Compress
-"#;
-
-/// Capture a screen rect with System.Drawing CopyFromScreen, downscale to max_width,
-/// and save a PNG to `cfg.out`.
-const CAPTURE_PS: &str = r#"
-param([string]$ArgFile)
-$cfg = Get-Content -Raw -Encoding UTF8 $ArgFile | ConvertFrom-Json
-Add-Type -AssemblyName System.Drawing
-Add-Type @"
-using System;
-using System.Runtime.InteropServices;
-public static class HarkLookDpi {
-  [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr value);
-  [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
-  public static void Init() {
-    try { SetProcessDpiAwarenessContext(new IntPtr(-4)); } catch {}
-    try { SetProcessDPIAware(); } catch {}
-  }
-}
-"@
-[HarkLookDpi]::Init()
-$left = [int]$cfg.left
-$top = [int]$cfg.top
-$w = [int]$cfg.width
-$h = [int]$cfg.height
-if ($w -lt 1) { $w = 1 }
-if ($h -lt 1) { $h = 1 }
-$maxW = [int]$cfg.max_width
-$out = [string]$cfg.out
-$src = $null
-try {
-  $src = [System.Drawing.Bitmap]::new($w, $h)
-  $g = [System.Drawing.Graphics]::FromImage($src)
-  try {
-    $g.CopyFromScreen($left, $top, 0, 0, [System.Drawing.Size]::new($w, $h))
-  } finally {
-    $g.Dispose()
-  }
-  if ($maxW -gt 0 -and $w -gt $maxW) {
-    $newW = $maxW
-    $newH = [int][Math]::Max(1, [Math]::Floor($h * ($maxW / [double]$w)))
-    $dst = [System.Drawing.Bitmap]::new($newW, $newH)
-    $gd = [System.Drawing.Graphics]::FromImage($dst)
-    try {
-      $gd.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
-      $gd.DrawImage($src, 0, 0, $newW, $newH)
-    } finally {
-      $gd.Dispose()
-    }
-    $src.Dispose()
-    $src = $dst
-    $w = $newW
-    $h = $newH
-  }
-  $jpegCodec = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq 'image/jpeg' } | Select-Object -First 1
-  if ($null -ne $jpegCodec) {
-    $ep = [System.Drawing.Imaging.EncoderParameters]::new(1)
-    $ep.Param[0] = [System.Drawing.Imaging.EncoderParameter]::new([System.Drawing.Imaging.Encoder]::Quality, [long]82)
-    $src.Save($out, $jpegCodec, $ep)
-    $ep.Dispose()
-    @{ ok = $true; width = $w; height = $h; mime = 'image/jpeg' } | ConvertTo-Json -Compress
-  } else {
-    $src.Save($out, [System.Drawing.Imaging.ImageFormat]::Png)
-    @{ ok = $true; width = $w; height = $h; mime = 'image/png' } | ConvertTo-Json -Compress
-  }
-} catch {
-  @{ error = $_.Exception.Message } | ConvertTo-Json -Compress
-} finally {
-  if ($null -ne $src) { $src.Dispose() }
-}
-"#;
-
-/// Grab the clipboard image via System.Windows.Forms and save a PNG to `cfg.out`.
-const CLIPBOARD_IMG_PS: &str = r#"
-param([string]$ArgFile)
-$cfg = Get-Content -Raw -Encoding UTF8 $ArgFile | ConvertFrom-Json
-Add-Type -AssemblyName System.Windows.Forms,System.Drawing
-$limit = [int]$cfg.max_width
-if ($limit -lt 320) { $limit = 320 }
-if ($limit -gt 2560) { $limit = 2560 }
-$out = [string]$cfg.out
-$img = $null
-$ok = $false
-for ($i = 0; $i -lt 4; $i++) {
-  try {
-    $img = [System.Windows.Forms.Clipboard]::GetImage()
-    $ok = $true
-    break
-  } catch {
-    if ($i -lt 3) { Start-Sleep -Milliseconds 20 }
-  }
-}
-if (-not $ok -or $null -eq $img) {
-  @{ error = 'No image found in the clipboard.' } | ConvertTo-Json -Compress
-  exit 0
-}
-$work = $img
-$resized = $false
-try {
-  if ($img.Width -gt $limit) {
-    $newW = $limit
-    $newH = [int][Math]::Max(1, [Math]::Floor($img.Height * ($limit / [double]$img.Width)))
-    $dst = [System.Drawing.Bitmap]::new($newW, $newH)
-    $gd = [System.Drawing.Graphics]::FromImage($dst)
-    try {
-      $gd.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
-      $gd.DrawImage($img, 0, 0, $newW, $newH)
-    } finally {
-      $gd.Dispose()
-    }
-    $work = $dst
-    $resized = $true
-  }
-  $w = $work.Width
-  $h = $work.Height
-  $work.Save($out, [System.Drawing.Imaging.ImageFormat]::Png)
-  @{ ok = $true; width = $w; height = $h } | ConvertTo-Json -Compress
-} catch {
-  @{ error = $_.Exception.Message } | ConvertTo-Json -Compress
-} finally {
-  if ($resized -and $null -ne $work) { $work.Dispose() }
-  if ($null -ne $img) { $img.Dispose() }
-}
-"#;
-
 // ---------------------------------------------------------------------------
 // handlers
 // ---------------------------------------------------------------------------
@@ -492,27 +310,18 @@ fn cleanup_scripts(dir: &Path) {
 }
 
 pub(crate) fn screen_capture_result(mode: &str, max_width: i64) -> Value {
+    #[cfg(not(windows))]
+    {
+        let _ = (mode, max_width);
+        return json!({"error": "Screen capture is only available on Windows."});
+    }
+    #[cfg(windows)]
+    {
     let dir = match make_scratch_dir() {
         Ok(d) => d,
         Err(e) => return json!({"error": format!("Could not capture the screen: {e}")}),
     };
-    #[cfg(windows)]
     let geom = read_geometry_native();
-    #[cfg(not(windows))]
-    let geom = {
-        let geom_raw = match ps_file_in(&dir, GEOMETRY_PS, &json!({}), 15.0) {
-            Ok(v) => v,
-            Err(e) => {
-                let _ = std::fs::remove_dir_all(&dir);
-                return json!({"error": format!("Could not capture the screen: {e}")});
-            }
-        };
-        if let Some(err) = geom_raw.get("error") {
-            let _ = std::fs::remove_dir_all(&dir);
-            return json!({"error": format!("Could not capture the screen: {err}")});
-        }
-        geometry_from_json(&geom_raw)
-    };
     let rect = compute_crop_rect(
         mode,
         Some(geom.window_rect),
@@ -524,7 +333,7 @@ pub(crate) fn screen_capture_result(mode: &str, max_width: i64) -> Value {
     let height = (rect[3] - rect[1]).max(1);
     let out_path = dir.join("shot.jpg");
 
-    #[cfg(windows)]
+    let cap_t = std::time::Instant::now();
     let native_capture = crate::win32_native::capture_rect_jpeg(
         rect[0] as i32,
         rect[1] as i32,
@@ -533,27 +342,13 @@ pub(crate) fn screen_capture_result(mode: &str, max_width: i64) -> Value {
         max_width as i32,
         &out_path,
     );
-    #[cfg(not(windows))]
-    let native_capture: Result<(u32, u32), String> = Err("non-windows".to_string());
+    crate::metrics::note_capture_ms(cap_t.elapsed().as_millis() as u64);
 
     let raw = match native_capture {
         Ok((nw, nh)) => json!({ "ok": true, "width": nw, "height": nh, "mime": "image/jpeg", "engine": "win32_bitblt" }),
-        Err(_) => {
-            let payload = json!({
-                "out": out_path.to_string_lossy(),
-                "left": rect[0],
-                "top": rect[1],
-                "width": width,
-                "height": height,
-                "max_width": max_width,
-            });
-            match ps_file_in(&dir, CAPTURE_PS, &payload, 20.0) {
-                Ok(v) => v,
-                Err(e) => {
-                    let _ = std::fs::remove_dir_all(&dir);
-                    return json!({"error": format!("Could not capture the screen: {e}")});
-                }
-            }
+        Err(e) => {
+            let _ = std::fs::remove_dir_all(&dir);
+            return json!({"error": format!("Could not capture the screen: {e}")});
         }
     };
     if let Some(err) = raw.get("error") {
@@ -605,34 +400,85 @@ pub(crate) fn screen_capture_result(mode: &str, max_width: i64) -> Value {
         "path": out_path.to_string_lossy(),
         "image": image,
     })
+    }
 }
 
-fn clipboard_image_result(max_width: i64) -> Value {
+fn background_window_capture_result(window_query: &str, max_width: i64) -> Value {
+    #[cfg(not(windows))]
+    {
+        let _ = (window_query, max_width);
+        return json!({"error": "Background window capture is only available on Windows."});
+    }
+    #[cfg(windows)]
+    {
+        let q = window_query.to_lowercase();
+        let wins = match crate::win32_native::list_windows(false) {
+            Ok(w) => w,
+            Err(e) => return json!({"error": format!("Could not enumerate windows: {e}")}),
+        };
+        let Some(target) = wins.into_iter().find(|w| w.hwnd != 0 && w.title.to_lowercase().contains(&q)) else {
+            return json!({"error": format!("No visible window matching '{window_query}'.")});
+        };
+        let dir = match make_scratch_dir() {
+            Ok(d) => d,
+            Err(e) => return json!({"error": format!("Could not capture window: {e}")}),
+        };
+        let out_path = dir.join("shot.jpg");
+        let cap_t = std::time::Instant::now();
+        let (w, h) = match crate::win32_native::capture_window_jpeg(target.hwnd, max_width as i32, &out_path) {
+            Ok(dims) => dims,
+            Err(e) => {
+                let _ = std::fs::remove_dir_all(&dir);
+                return json!({"error": format!("Could not capture window '{}': {e}", target.title)});
+            }
+        };
+        crate::metrics::note_capture_ms(cap_t.elapsed().as_millis() as u64);
+        let bytes = match std::fs::read(&out_path) {
+            Ok(b) if !b.is_empty() => b,
+            Ok(_) => {
+                let _ = std::fs::remove_dir_all(&dir);
+                return json!({"error": "Window capture file is empty."});
+            }
+            Err(e) => {
+                let _ = std::fs::remove_dir_all(&dir);
+                return json!({"error": format!("Could not read window capture: {e}")});
+            }
+        };
+        let image = crate::audio::base64_from_bytes(&bytes);
+        json!({
+            "skipped": false,
+            "mode": "window",
+            "background": true,
+            "engine": "win32_printwindow",
+            "rect": target.rect.to_vec(),
+            "window": target.title,
+            "mime": "image/jpeg",
+            "bytes": bytes.len(),
+            "width": w,
+            "height": h,
+            "max_width": max_width,
+            "path": out_path.to_string_lossy(),
+            "image": image,
+        })
+    }
+}
+
+fn clipboard_image_result(_max_width: i64) -> Value {
     if !cfg!(windows) {
         return json!({"error": "Clipboard image capture is only available on Windows."});
     }
-    let limit = clipboard_limit(max_width);
     let dir = match make_scratch_dir() {
         Ok(d) => d,
         Err(e) => return json!({"error": format!("Could not read clipboard image: {e}")}),
     };
-    let out_path = dir.join("clip.png");
-    let payload = json!({
-        "out": out_path.to_string_lossy(),
-        "max_width": limit,
-    });
-    let raw = match ps_file_in(&dir, CLIPBOARD_IMG_PS, &payload, 15.0) {
-        Ok(v) => v,
-        Err(e) => {
+    let out_path = dir.join("clip.jpg");
+    let (w, h) = match crate::win32_native::capture_clipboard_jpeg(&out_path) {
+        Ok(dims) => dims,
+        Err(msg) => {
             let _ = std::fs::remove_dir_all(&dir);
-            return json!({"error": format!("Could not read clipboard image: {e}")});
+            return json!({"error": msg});
         }
     };
-    if let Some(err) = raw.get("error") {
-        let _ = std::fs::remove_dir_all(&dir);
-        let msg = err.as_str().map(|s| s.to_string()).unwrap_or_else(|| err.to_string());
-        return json!({"error": msg});
-    }
     let bytes = match std::fs::read(&out_path) {
         Ok(b) if !b.is_empty() => b,
         Ok(_) | Err(_) => {
@@ -640,18 +486,10 @@ fn clipboard_image_result(max_width: i64) -> Value {
             return json!({"error": "No image found in the clipboard."});
         }
     };
-    let (w, h) = match resolve_dimensions(&raw, &bytes) {
-        Ok(d) => d,
-        Err(_) => {
-            let _ = std::fs::remove_dir_all(&dir);
-            return json!({"error": "No image found in the clipboard."});
-        }
-    };
-    cleanup_scripts(&dir);
     let image = crate::audio::base64_from_bytes(&bytes);
     json!({
         "image": image,
-        "mime": "image/png",
+        "mime": "image/jpeg",
         "bytes": bytes.len(),
         "width": w,
         "height": h,
@@ -831,29 +669,6 @@ mod tests {
         assert_eq!(jpeg_dimensions(&jpg), Some((1280, 720)));
         assert_eq!(resolve_dimensions(&json!({"ok": true}), &jpg), Ok((1280, 720)));
         assert_eq!(jpeg_dimensions(b"not a jpeg"), None);
-    }
-
-    #[test]
-    fn scripts_keep_param_first_and_carry_expected_capture_calls() {
-        for script in [GEOMETRY_PS, CAPTURE_PS, CLIPBOARD_IMG_PS] {
-            let prepped = ps_bridge::with_utf8_preamble(script);
-            let first = prepped.trim_start().lines().next().unwrap_or("");
-            let second = prepped.trim_start().lines().nth(1).unwrap_or("");
-            assert!(first.starts_with("param("), "{first}");
-            assert!(second.starts_with("[Console]::OutputEncoding"), "{second}");
-        }
-        assert!(CAPTURE_PS.contains("CopyFromScreen"));
-        assert!(CAPTURE_PS.contains("System.Drawing.Bitmap"));
-        assert!(CAPTURE_PS.contains("image/jpeg"));
-        assert!(CAPTURE_PS.contains("ImageFormat]::Png"));
-        assert!(GEOMETRY_PS.contains("GetForegroundWindow"));
-        assert!(GEOMETRY_PS.contains("GetCursorPos"));
-        assert!(GEOMETRY_PS.contains("SetProcessDpiAwarenessContext"));
-        assert!(CLIPBOARD_IMG_PS.contains("Clipboard]::GetImage"));
-        assert!(CLIPBOARD_IMG_PS.contains("No image found in the clipboard."));
-        // payload values are passed via args.json, never interpolated into the script
-        assert!(!CAPTURE_PS.contains("{out}"));
-        assert!(CAPTURE_PS.contains("$cfg.out"));
     }
 
     #[test]

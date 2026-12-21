@@ -10,15 +10,18 @@
 //! `~/.config/gemini-api/keys.json`; `GEMINI_API_KEY` / `GOOGLE_API_KEY` are a
 //! last-resort fallback. A missing key is reported, never guessed.
 
+use crate::policy::redact_secrets;
 use fancy_regex::Regex;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::time::Duration;
 
 const API_ROOT: &str = "https://generativelanguage.googleapis.com";
-const MODEL_LADDER: [&str; 4] = [
-    "gemini-3.5-flash-lite",
+const MODEL_LADDER: [&str; 5] = [
+    "gemini-2.5-flash",
     "gemini-2.5-flash-lite",
+    "gemini-3.5-flash-lite",
     "gemma-4-31b-it",
     "gemini-4-hydrogen",
 ];
@@ -39,11 +42,12 @@ fn resolved_model_ladder() -> Vec<String> {
     list
 }
 
-const BBOX_PROMPT: &str = "Locate the UI element described as: '{target}'.\n\
+const BBOX_PROMPT: &str = "You are a precise desktop UI vision grounder. Locate the clickable UI element, video thumbnail, link, button, or input box described as: '{target}'.\n\
+Understand both Thai and English spatial/semantic cues (e.g. 'คลิปแรก'/'วิดีโอแรก'/'first video' = top-left main video thumbnail/title in the feed; 'ช่องแชท'/'ช่องค้นหา' = chat or search input box; 'ปุ่มเล่น' = play button).\n\
 Return ONLY a JSON object with keys: \
 {{\"found\": true, \"box_2d\": [ymin, xmin, ymax, xmax], \"label\": \"short label\"}} \
-where coordinates are integers normalized to 0..1000 relative to the image.\n\
-If the element is not visible in the image, return {{\"found\": false, \"reason\": \"not visible\"}}.";
+where coordinates are integers normalized to 0..1000 relative to the image, tightly framing the clickable target.\n\
+If the element is genuinely not visible in the image, return {{\"found\": false, \"reason\": \"not visible\"}}.";
 
 fn py_truthy(v: Option<&Value>) -> bool {
     match v {
@@ -62,22 +66,30 @@ fn py_round_i64(f: f64) -> i64 {
 
 use crate::cap_chars;
 
+fn bbox_fence_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"(?s)```(?:json)?\s*(\{.*?\})\s*```").expect("bbox fence regex"))
+}
+
+fn bbox_obj_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"(?s)\{.*\}").expect("bbox object regex"))
+}
+
 /// Extract `{found, box_2d, label, reason}` from a Gemini JSON/markdown response.
 pub fn parse_bbox_response(text: &str) -> Option<Value> {
     let raw = text.trim();
     if raw.is_empty() {
         return None;
     }
-    let fenced = Regex::new(r"(?s)```(?:json)?\s*(\{.*?\})\s*```")
-        .expect("bbox fence regex")
+    let fenced = bbox_fence_re()
         .captures(raw)
         .ok()
         .flatten()
         .and_then(|c| c.get(1).map(|m| m.as_str().to_string()));
     let mut candidate = fenced.unwrap_or_else(|| raw.to_string());
     if !candidate.starts_with('{') {
-        let found = Regex::new(r"(?s)\{.*\}")
-            .expect("bbox object regex")
+        let found = bbox_obj_re()
             .find(&candidate)
             .ok()
             .flatten()
@@ -298,13 +310,6 @@ fn extract_text(resp: &Value) -> String {
         .join(" ")
 }
 
-fn redact(text: &str) -> String {
-    Regex::new(r"AIza[0-9A-Za-z_\-]{10,}")
-        .expect("key redaction regex")
-        .replace_all(text, "[redacted]")
-        .into_owned()
-}
-
 fn post_gemini(url: &str, key: &str, payload: &Value, timeout_s: u64) -> Result<Value, (u16, String)> {
     let tls = native_tls::TlsConnector::new()
         .map_err(|e| (0, format!("TLS init error: {e}")))?;
@@ -320,13 +325,14 @@ fn post_gemini(url: &str, key: &str, payload: &Value, timeout_s: u64) -> Result<
     {
         Ok(resp) => {
             let body = resp.into_string().unwrap_or_default();
-            serde_json::from_str(&body).map_err(|e| (0, redact(&format!("bad JSON from Gemini: {e}: {body}"))))
+            serde_json::from_str(&body)
+                .map_err(|e| (0, redact_secrets(&format!("bad JSON from Gemini: {e}: {}", cap_chars(&body, 300)))))
         }
         Err(ureq::Error::Status(code, resp)) => {
             let body = resp.into_string().unwrap_or_default();
-            Err((code, redact(&cap_chars(&body, 300))))
+            Err((code, redact_secrets(&cap_chars(&body, 300))))
         }
-        Err(e) => Err((0, redact(&format!("Network error: {e}")))),
+        Err(e) => Err((0, redact_secrets(&format!("Network error: {e}")))),
     }
 }
 
@@ -375,9 +381,11 @@ pub fn generate_multimodal(
                     } else {
                         format!("{model} HTTP {code}: {body}")
                     };
-                    if code == 400 || code == 401 || code == 403 || code == 404 {
-                        return json!({"error": last_error});
+                    // 404/400 is model/request-specific: skip to the next model in the ladder.
+                    if code == 404 || code == 400 {
+                        break;
                     }
+                    // 401/403/429/5xx may be key-specific or transient: try the next key.
                 }
             }
         }
@@ -387,72 +395,40 @@ pub fn generate_multimodal(
 
 /// Ask Gemini for the normalized box of `target`; retries the model ladder and keys.
 pub fn locate_target_bbox(image_b64: &str, mime: &str, target: &str, timeout_s: u64) -> Value {
-    let keys = load_api_keys();
-    if keys.is_empty() {
-        return json!({
-            "error": format!(
-                "No Gemini API key configured. Add one to {} or set GEMINI_API_KEY.",
-                api_keys_path().display()
-            )
-        });
-    }
     let prompt = BBOX_PROMPT.replace("{target}", &target.replace('\'', "\\'"));
-    let payload = json!({
-        "contents": [{
-            "role": "user",
-            "parts": [
-                {"inlineData": {"mimeType": if mime.trim().is_empty() { "image/jpeg" } else { mime }, "data": image_b64}},
-                {"text": prompt},
-            ]
-        }],
-        "generationConfig": {
-            "temperature": 0.0,
-            "maxOutputTokens": 128,
-            "responseMimeType": "application/json",
-        }
-    });
-    let mut last_error = String::new();
-    let models = resolved_model_ladder();
-    for model_owned in &models {
-        let model = model_owned.as_str();
-        let url = format!("{API_ROOT}/v1beta/models/{model}:generateContent");
-        for key in &keys {
-            match post_gemini(&url, key, &payload, timeout_s) {
-                Ok(resp) => {
-                    let text = extract_text(&resp);
-                    return match parse_bbox_response(&text) {
-                        Some(parsed) => {
-                            let mut out = json!({"model": model});
-                            if let Value::Object(obj) = parsed {
-                                for (k, v) in obj {
-                                    out[&k] = v;
-                                }
-                            }
-                            out
-                        }
-                        None => json!({
-                            "error": format!(
-                                "Could not parse visual bounding box from {model}: {}",
-                                cap_chars(&text, 120)
-                            )
-                        }),
-                    };
-                }
-                Err((code, body)) => {
-                    last_error = if code == 0 {
-                        body
-                    } else {
-                        format!("{model} HTTP {code}: {body}")
-                    };
-                    // Auth errors and a bad request will fail on every key/model.
-                    if code == 400 || code == 401 || code == 403 || code == 404 {
-                        return json!({"error": last_error});
-                    }
+    let mime_type = if mime.trim().is_empty() { "image/jpeg" } else { mime };
+    let resp = generate_multimodal(
+        vec![
+            json!({"inlineData": {"mimeType": mime_type, "data": image_b64}}),
+            json!({"text": prompt}),
+        ],
+        0.0,
+        128,
+        "application/json",
+        timeout_s,
+    );
+    if resp.get("error").is_some() {
+        return resp;
+    }
+    let model = resp.get("model").and_then(|v| v.as_str()).unwrap_or("gemini");
+    let text = resp.get("text").and_then(|v| v.as_str()).unwrap_or("");
+    match parse_bbox_response(text) {
+        Some(parsed) => {
+            let mut out = json!({"model": model});
+            if let Value::Object(obj) = parsed {
+                for (k, v) in obj {
+                    out[&k] = v;
                 }
             }
+            out
         }
+        None => json!({
+            "error": format!(
+                "Could not parse visual bounding box from {model}: {}",
+                cap_chars(text, 120)
+            )
+        }),
     }
-    json!({"error": if last_error.is_empty() { "Gemini vision call failed".to_string() } else { last_error }})
 }
 
 #[cfg(test)]

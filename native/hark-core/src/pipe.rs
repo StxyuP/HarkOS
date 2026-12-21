@@ -117,9 +117,16 @@ pub fn dispatch(req: &Request) -> Response {
             if name.trim().is_empty() {
                 return Response::err(req.id, "tool.call params.name must not be empty".to_string());
             }
+            let tool_name = name.trim();
             let args = req.params.get("args").cloned().unwrap_or_else(|| serde_json::json!({}));
+            let _interrupt_guard = if matches!(tool_name, "act" | "browser" | "shell") {
+                Some(crate::human_interrupt::arm_scope())
+            } else {
+                None
+            };
+            crate::metrics::begin_clock_scope();
             let started = std::time::Instant::now();
-            match crate::tools::dispatch(name.trim(), &args) {
+            match crate::tools::dispatch(tool_name, &args) {
                 Ok(mut result) => {
                     let is_err = result.get("error").is_some()
                         || result.get("ok").and_then(|v| v.as_bool()) == Some(false)

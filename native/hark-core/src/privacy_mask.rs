@@ -1,0 +1,318 @@
+//! Private Window Redaction (`--exclude-app` blackout mask) for screen captures.
+//!
+//! Before any captured screenshot is JPEG-encoded and sent to Gemini Vision, this module
+//! finds visible top-level windows matching built-in sensitive title patterns (password managers,
+//! private browser tabs, API/recovery files, banking apps) plus user-configured exclusions
+//! (`HARK_EXCLUDE_APPS` env var or `<data_dir>/privacy_exclude.txt`) and computes destination
+//! bitmap rectangles to paint solid black.
+
+use crate::win32_native::WindowInfo;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+/// Destination bitmap rectangle (in pixels, `[0..dst_w] x [0..dst_h]`) to paint solid black.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RedactRect {
+    pub x: i32,
+    pub y: i32,
+    pub w: i32,
+    pub h: i32,
+}
+
+/// Built-in case-insensitive window-title substrings that should never leak to cloud Vision.
+pub const DEFAULT_EXCLUDE_PATTERNS: &[&str] = &[
+    // Password managers & OS credential prompts
+    "bitwarden",
+    "keepass",
+    "1password",
+    "lastpass",
+    "dashlane",
+    "proton pass",
+    "nordpass",
+    "enpass",
+    "windows security",
+    // Private / Incognito browser windows
+    "inprivate",
+    "incognito",
+    "private browsing",
+    // API keys, secrets & recovery codes
+    ".env",
+    "api.txt",
+    "api - สำเนา",
+    "github-recovery",
+    "recovery-codes",
+    "secret",
+    "password",
+    "credential",
+    // Banking & crypto wallets
+    "k-plus",
+    "scb easy",
+    "krungthai",
+    "bangkok bank",
+    "metamask",
+    "phantom wallet",
+];
+
+struct CachedUserPatterns {
+    checked_at: Instant,
+    patterns: Vec<String>,
+}
+
+static USER_PATTERNS_CACHE: OnceLock<Mutex<Option<CachedUserPatterns>>> = OnceLock::new();
+
+/// Returns `true` unless `HARK_PRIVACY_MASK` is explicitly set to `0`/`false`/`off`.
+pub fn is_enabled() -> bool {
+    match std::env::var("HARK_PRIVACY_MASK") {
+        Ok(val) => !matches!(
+            val.trim().to_ascii_lowercase().as_str(),
+            "0" | "false" | "off" | "no"
+        ),
+        Err(_) => true,
+    }
+}
+
+/// Parses comma/newline-separated exclusion patterns (ignoring blank lines and `#` comments).
+pub fn parse_patterns(raw: &str) -> Vec<String> {
+    raw.lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .flat_map(|l| l.split(','))
+        .map(|s| s.trim().to_lowercase())
+        .filter(|s| !s.is_empty())
+        .collect()
+}
+
+/// Loads user-configured patterns from `HARK_EXCLUDE_APPS` and `<data_dir>/privacy_exclude.txt`
+/// (cached for 2 seconds so edits apply hot without restarting HarkOS).
+fn load_user_patterns() -> Vec<String> {
+    let cache = USER_PATTERNS_CACHE.get_or_init(|| Mutex::new(None));
+    if let Ok(guard) = cache.lock() {
+        if let Some(ref entry) = *guard {
+            if entry.checked_at.elapsed() < Duration::from_secs(2) {
+                return entry.patterns.clone();
+            }
+        }
+    }
+
+    let mut out = Vec::new();
+    if let Ok(env_raw) = std::env::var("HARK_EXCLUDE_APPS") {
+        out.extend(parse_patterns(&env_raw));
+    }
+    let cfg_path = crate::data_dir().join("privacy_exclude.txt");
+    if let Ok(file_raw) = std::fs::read_to_string(&cfg_path) {
+        out.extend(parse_patterns(&file_raw));
+    }
+
+    if let Ok(mut guard) = cache.lock() {
+        *guard = Some(CachedUserPatterns {
+            checked_at: Instant::now(),
+            patterns: out.clone(),
+        });
+    }
+    out
+}
+
+/// Returns `true` if `title` matches any built-in or user-supplied exclusion substring.
+pub fn is_title_excluded(title: &str, extra_patterns: &[String]) -> bool {
+    let t = title.trim().to_lowercase();
+    if t.is_empty() {
+        return false;
+    }
+    if DEFAULT_EXCLUDE_PATTERNS.iter().any(|p| t.contains(p)) {
+        return true;
+    }
+    extra_patterns.iter().any(|p| !p.is_empty() && t.contains(p.as_str()))
+}
+
+/// Returns `true` if privacy masking is enabled and `title` matches either built-in
+/// or user-configured exclusion patterns (`HARK_EXCLUDE_APPS` / `privacy_exclude.txt`).
+pub fn is_window_title_excluded(title: &str) -> bool {
+    if !is_enabled() {
+        return false;
+    }
+    let extra = load_user_patterns();
+    is_title_excluded(title, &extra)
+}
+
+/// Pure geometry mapper: converts excluded window bounds into scaled destination bitmap rectangles.
+pub fn compute_redaction_rects(
+    windows: &[WindowInfo],
+    extra_patterns: &[String],
+    cap_left: i32,
+    cap_top: i32,
+    src_w: i32,
+    src_h: i32,
+    dst_w: i32,
+    dst_h: i32,
+) -> Vec<RedactRect> {
+    if src_w <= 0 || src_h <= 0 || dst_w <= 0 || dst_h <= 0 {
+        return Vec::new();
+    }
+    let cap_l = cap_left as i64;
+    let cap_t = cap_top as i64;
+    let cap_r = cap_l + src_w as i64;
+    let cap_b = cap_t + src_h as i64;
+    let sx = dst_w as f64 / src_w as f64;
+    let sy = dst_h as f64 / src_h as f64;
+
+    let mut rects = Vec::new();
+    for w in windows {
+        if !is_title_excluded(&w.title, extra_patterns) {
+            continue;
+        }
+        let [wl, wt, wr, wb] = w.rect;
+        // Skip minimized / zero-area windows.
+        if wr <= wl || wb <= wt || wl <= -30_000 || wt <= -30_000 {
+            continue;
+        }
+        let il = wl.max(cap_l);
+        let it = wt.max(cap_t);
+        let ir = wr.min(cap_r);
+        let ib = wb.min(cap_b);
+        if ir <= il || ib <= it {
+            continue;
+        }
+        let x0 = (((il - cap_l) as f64) * sx).floor() as i32;
+        let y0 = (((it - cap_t) as f64) * sy).floor() as i32;
+        let x1 = (((ir - cap_l) as f64) * sx).ceil() as i32;
+        let y1 = (((ib - cap_t) as f64) * sy).ceil() as i32;
+        let cx0 = x0.clamp(0, dst_w);
+        let cy0 = y0.clamp(0, dst_h);
+        let cx1 = x1.clamp(0, dst_w);
+        let cy1 = y1.clamp(0, dst_h);
+        if cx1 > cx0 && cy1 > cy0 {
+            rects.push(RedactRect {
+                x: cx0,
+                y: cy0,
+                w: cx1 - cx0,
+                h: cy1 - cy0,
+            });
+        }
+    }
+    rects
+}
+
+/// Queries currently visible Windows top-level windows and returns redaction rects for a capture.
+pub fn active_redaction_rects(
+    cap_left: i32,
+    cap_top: i32,
+    src_w: i32,
+    src_h: i32,
+    dst_w: i32,
+    dst_h: i32,
+) -> Vec<RedactRect> {
+    if !is_enabled() {
+        return Vec::new();
+    }
+    let Ok(windows) = crate::win32_native::list_windows(false) else {
+        return Vec::new();
+    };
+    let user_patterns = load_user_patterns();
+    compute_redaction_rects(
+        &windows,
+        &user_patterns,
+        cap_left,
+        cap_top,
+        src_w,
+        src_h,
+        dst_w,
+        dst_h,
+    )
+}
+
+/// Paints solid obsidian-black (`#0C0C10`) rectangles directly into a 32-bpp BGRA pixel buffer (DXGI path).
+pub fn redact_bgra_buffer(bgra: &mut [u8], width: usize, height: usize, rects: &[RedactRect]) {
+    if rects.is_empty() || width == 0 || height == 0 {
+        return;
+    }
+    let stride = width.saturating_mul(4);
+    if bgra.len() < stride.saturating_mul(height) {
+        return;
+    }
+    for r in rects {
+        let x0 = (r.x.max(0) as usize).min(width);
+        let y0 = (r.y.max(0) as usize).min(height);
+        let x1 = ((r.x.saturating_add(r.w)).max(0) as usize).min(width);
+        let y1 = ((r.y.saturating_add(r.h)).max(0) as usize).min(height);
+        for y in y0..y1 {
+            let row_start = y * stride;
+            for x in x0..x1 {
+                let idx = row_start + x * 4;
+                bgra[idx] = 16;      // B
+                bgra[idx + 1] = 12;  // G
+                bgra[idx + 2] = 12;  // R
+                bgra[idx + 3] = 255; // A
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn win(title: &str, rect: [i64; 4]) -> WindowInfo {
+        WindowInfo {
+            hwnd: 1,
+            title: title.to_string(),
+            pid: 100,
+            rect,
+        }
+    }
+
+    #[test]
+    fn default_and_user_title_matching() {
+        let extra = parse_patterns("# comment\nLINE, Telegram\nObsidian");
+        assert!(is_title_excluded("Bitwarden Vault - Brave", &extra));
+        assert!(is_title_excluded("Api.txt - Notepad", &extra));
+        assert!(is_title_excluded("github-recovery-codes.txt", &extra));
+        assert!(is_title_excluded("YouTube - InPrivate", &extra));
+        assert!(is_title_excluded("LINE", &extra));
+        assert!(!is_title_excluded("YouTube - Brave", &extra));
+    }
+
+    #[test]
+    fn redaction_rects_clip_and_scale_accurately() {
+        let wins = vec![
+            win("Bitwarden", [100, 200, 500, 600]),
+            win("YouTube - Brave", [0, 0, 1920, 1080]),
+            // Minimized window should be skipped
+            win("KeePass", [-32000, -32000, -31840, -31972]),
+        ];
+        // Capture full 1920x1080 downscaled 2x to 960x540
+        let rects = compute_redaction_rects(&wins, &[], 0, 0, 1920, 1080, 960, 540);
+        assert_eq!(
+            rects,
+            vec![RedactRect {
+                x: 50,
+                y: 100,
+                w: 200,
+                h: 200
+            }]
+        );
+    }
+
+    #[test]
+    fn bgra_redaction_blacks_out_exact_region() {
+        let mut buf = vec![255u8; 4 * 4 * 4]; // 4x4 white image
+        redact_bgra_buffer(
+            &mut buf,
+            4,
+            4,
+            &[RedactRect {
+                x: 1,
+                y: 1,
+                w: 2,
+                h: 2,
+            }],
+        );
+        // (0,0) untouched white
+        assert_eq!(&buf[0..4], &[255, 255, 255, 255]);
+        // (1,1) masked obsidian black
+        let idx = (1 * 4 + 1) * 4;
+        assert_eq!(&buf[idx..idx + 4], &[16, 12, 12, 255]);
+        // (3,3) untouched white
+        let last = (3 * 4 + 3) * 4;
+        assert_eq!(&buf[last..last + 4], &[255, 255, 255, 255]);
+    }
+}

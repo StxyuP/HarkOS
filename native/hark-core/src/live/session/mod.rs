@@ -188,7 +188,7 @@ pub(crate) fn attach_recovery_hint(name: &str, args: &Value, output: &mut Value)
             || err_lower.contains("connect")
             || err_lower.contains("refused")
         {
-            Some("Browser CDP is unavailable. Open the URL with act(action='open') or tell the user to enable Chrome/Edge remote debugging.")
+            Some("Browser CDP is not running. Use act(click/type/scroll/hotkey/open) directly on the visible browser window instead — act(click) works on any web element via vision grounding.")
         } else if err_lower.contains("ref") || err_lower.contains("snapshot") || err_lower.contains("stale") {
             Some("Call browser(action='snapshot') to refresh interactive refs, then retry with the updated ref.")
         } else if err_lower.contains("tab") {
@@ -219,7 +219,7 @@ pub(crate) fn attach_recovery_hint(name: &str, args: &Value, output: &mut Value)
         Some("Pass an exact filename/path from files(action='find'), a URL, or 'clipboard' to read_aloud(action='start').")
     } else if name == "shell" {
         if err_lower.contains("timeout") || err_lower.contains("timed out") {
-            Some("Command timed out. Narrow the command or increase timeout_s (max 120) if safe.")
+            Some("Command timed out. Narrow the command or increase timeout (max 120) if safe.")
         } else if err_lower.contains("cwd") || err_lower.contains("directory") {
             Some("Verify the working directory path exists before re-running shell.")
         } else {
@@ -242,6 +242,7 @@ pub(crate) fn attach_recovery_hint(name: &str, args: &Value, output: &mut Value)
 
 /// Runs one tool call through `hark-core`'s dispatch + receipt journal, returning `(output, ok, receipt)`.
 pub fn execute_tool_with_receipt(name: &str, args: &Value) -> (Value, bool, Option<Value>) {
+    crate::metrics::begin_clock_scope();
     let started = std::time::Instant::now();
     let (mut output, ok, rec) = match tools::dispatch(name, args) {
         Ok(mut result) => {
@@ -320,28 +321,42 @@ fn extract_look_image(name: &str, output: &Value) -> Option<(Vec<u8>, String)> {
     None
 }
 
-/// Extracts screen coordinates `(x, y, label, click)` from `act` outputs for the AI Ghost Cursor overlay.
+/// Extracts screen coordinates `(x, y, label, click, shape, rect, duration_ms)` from `act` / `browser` outputs for the AI Ghost Cursor & Guide overlay.
 pub fn extract_ghost_target(name: &str, args: &Value, output: &Value) -> Option<Value> {
-    if name != "act" {
+    if !matches!(name, "act" | "browser") {
         return None;
     }
     let action = args.get("action").and_then(|v| v.as_str()).unwrap_or("");
     let is_click = matches!(action, "click" | "double_click" | "right_click" | "visual_click" | "drag");
     let label = output
-        .get("label")
+        .get("note")
+        .or_else(|| output.get("label"))
         .or_else(|| output.get("target"))
         .or_else(|| args.get("target"))
         .or_else(|| args.get("name"))
         .and_then(|v| v.as_str())
         .unwrap_or(action);
+    let shape = output
+        .get("shape")
+        .and_then(|v| v.as_str())
+        .unwrap_or(if is_click { "point" } else { "highlight" });
+    let duration_ms = output.get("duration_ms").and_then(|v| v.as_i64());
 
-    if let (Some(x), Some(y)) = (
+    let mut payload = if let (Some(x), Some(y)) = (
         output.get("x").and_then(|v| v.as_i64()),
         output.get("y").and_then(|v| v.as_i64()),
     ) {
-        return Some(json!({ "x": x, "y": y, "label": label, "click": is_click }));
-    }
-    if let Some(arr) = output.get("rect").and_then(|v| v.as_array()) {
+        json!({ "x": x, "y": y, "label": label, "click": is_click, "shape": shape })
+    } else if let Some(rect_obj) = output.get("rect").and_then(|v| v.as_object()) {
+        if let (Some(cx), Some(cy)) = (
+            rect_obj.get("cx").and_then(|v| v.as_i64()),
+            rect_obj.get("cy").and_then(|v| v.as_i64()),
+        ) {
+            json!({ "x": cx, "y": cy, "label": label, "click": is_click, "shape": shape })
+        } else {
+            return None;
+        }
+    } else if let Some(arr) = output.get("rect").and_then(|v| v.as_array()) {
         if arr.len() == 4 {
             if let (Some(l), Some(t), Some(r), Some(b)) = (
                 arr[0].as_i64(),
@@ -349,16 +364,45 @@ pub fn extract_ghost_target(name: &str, args: &Value, output: &Value) -> Option<
                 arr[2].as_i64(),
                 arr[3].as_i64(),
             ) {
-                return Some(json!({
+                json!({
                     "x": (l + r) / 2,
                     "y": (t + b) / 2,
                     "label": label,
                     "click": is_click,
-                }));
+                    "shape": shape,
+                    "rect": { "left": l, "top": t, "width": (r - l).max(1), "height": (b - t).max(1) },
+                })
+            } else {
+                return None;
+            }
+        } else {
+            return None;
+        }
+    } else {
+        return None;
+    };
+
+    if let Some(obj) = payload.as_object_mut() {
+        if !obj.contains_key("rect") {
+            if let Some(rect_obj) = output.get("rect").and_then(|v| v.as_object()) {
+                if let (Some(l), Some(t), Some(w), Some(h)) = (
+                    rect_obj.get("left").and_then(|v| v.as_i64()),
+                    rect_obj.get("top").and_then(|v| v.as_i64()),
+                    rect_obj.get("width").and_then(|v| v.as_i64()),
+                    rect_obj.get("height").and_then(|v| v.as_i64()),
+                ) {
+                    obj.insert(
+                        "rect".to_string(),
+                        json!({ "left": l, "top": t, "width": w.max(1), "height": h.max(1) }),
+                    );
+                }
             }
         }
+        if let Some(dur) = duration_ms {
+            obj.insert("duration_ms".to_string(), json!(dur));
+        }
     }
-    None
+    Some(payload)
 }
 
 /// Returns true for tiny leading all-zero PCM glitch frames (<=4 bytes) that cause clicks/TTFA skew.
@@ -407,6 +451,12 @@ impl<S: SpeakerSink + 'static> LiveEventProcessor<S> {
 
     pub fn latest_resume_handle(&self) -> Option<String> {
         self.resume_handle.lock().ok().and_then(|g| g.clone())
+    }
+
+    pub fn clear_resume_handle(&self) {
+        if let Ok(mut slot) = self.resume_handle.lock() {
+            *slot = None;
+        }
     }
 
     fn emit(&self, ev: LiveEvent) {
@@ -481,7 +531,9 @@ impl<S: SpeakerSink + 'static> LiveEventProcessor<S> {
             .name("hark-quick-cmd".to_string())
             .spawn(move || {
                 if let Some(res) = crate::tools::quick_command::try_execute_quick_command(&cmd_text) {
-                    let ok = res.get("error").is_none();
+                    let ok = res.get("error").is_none()
+                        && res.pointer("/result/error").is_none()
+                        && res.pointer("/result/ok").and_then(|v| v.as_bool()) != Some(false);
                     let notice = build_silent_context_message(&format!(
                         "[Quick command already executed locally (<1ms): '{cmd_text}' -> ok={ok}; do not call tools again for this command.]"
                     ));
@@ -491,7 +543,10 @@ impl<S: SpeakerSink + 'static> LiveEventProcessor<S> {
                             id: "quick-local".to_string(),
                             name: "act".to_string(),
                             ok,
-                            receipt: res.get("_receipt").cloned(),
+                            receipt: res
+                                .get("_receipt")
+                                .or_else(|| res.pointer("/result/_receipt"))
+                                .cloned(),
                             ghost_target: None,
                         });
                     }
@@ -521,6 +576,7 @@ impl<S: SpeakerSink + 'static> LiveEventProcessor<S> {
                 false
             }
             ServerEvent::InputTranscript(t) => {
+                crate::human_interrupt::clear();
                 self.loop_guard.reset_if_active();
                 self.collector.push_user_text(&t);
                 self.try_intercept_quick_command(&t);
@@ -538,6 +594,7 @@ impl<S: SpeakerSink + 'static> LiveEventProcessor<S> {
                 false
             }
             ServerEvent::TurnComplete => {
+                crate::human_interrupt::clear();
                 self.collector.complete_turn();
                 self.loop_guard.reset_turn();
                 self.clear_quick_cmd_buf();
@@ -588,13 +645,22 @@ impl<S: SpeakerSink + 'static> LiveEventProcessor<S> {
 
         let use_async = self.non_blocking_enabled
             && calls.iter().any(|c| is_non_blocking_tool(&c.name));
+        let watch_human_interrupt = calls
+            .iter()
+            .any(|c| matches!(c.name.as_str(), "act" | "browser" | "shell"));
         let non_blocking_enabled = self.non_blocking_enabled;
         let out_tx = self.out_tx.clone();
         let event_tx = self.event_tx.clone();
+        let speaker = Arc::clone(&self.speaker);
         let cancelled = Arc::clone(&self.cancelled);
         let loop_guard = Arc::clone(&self.loop_guard);
 
         let run_batch = move || {
+            let _interrupt_guard = if watch_human_interrupt {
+                Some(crate::human_interrupt::arm_scope())
+            } else {
+                None
+            };
             let mut batch_aborted_reason: Option<String> = None;
 
             for call in calls {
@@ -606,14 +672,19 @@ impl<S: SpeakerSink + 'static> LiveEventProcessor<S> {
                     continue;
                 }
 
+                if let Some(reason) = crate::human_interrupt::is_interrupted() {
+                    speaker.clear_barge_in();
+                    batch_aborted_reason = Some(format!("user physical interrupt ({reason})"));
+                }
+
                 let call_async = non_blocking_enabled && is_non_blocking_tool(&call.name);
                 let (mut output, ok, rec) = if let Some(ref reason) = batch_aborted_reason {
                     (
                         json!({
                             "skipped": true,
                             "stop_loop": true,
-                            "error": format!("Skipped because an earlier stateful step in this batch failed ({reason})."),
-                            "recovery_hint": "Address the failed earlier step before retrying remaining actions."
+                            "error": format!("Skipped because execution was halted ({reason})."),
+                            "recovery_hint": "Stop immediately and wait for the user's next instruction."
                         }),
                         false,
                         None,
@@ -625,6 +696,10 @@ impl<S: SpeakerSink + 'static> LiveEventProcessor<S> {
                         }
                         super::loop_guard::GuardDecision::Allow { remaining_budget } => {
                             let (mut out, ok, rec) = execute_tool_with_receipt(&call.name, &call.args);
+                            if let Some(reason) = crate::human_interrupt::is_interrupted() {
+                                speaker.clear_barge_in();
+                                batch_aborted_reason = Some(format!("user physical interrupt ({reason})"));
+                            }
                             loop_guard.record_outcome(
                                 &call.name,
                                 &call.args,
@@ -632,7 +707,10 @@ impl<S: SpeakerSink + 'static> LiveEventProcessor<S> {
                                 ok,
                                 remaining_budget,
                             );
-                            if !ok && super::loop_guard::is_stateful_tool(&call.name) {
+                            if !ok
+                                && batch_aborted_reason.is_none()
+                                && super::loop_guard::is_stateful_tool(&call.name)
+                            {
                                 let err_msg = out
                                     .get("error")
                                     .and_then(|v| v.as_str())
@@ -678,6 +756,16 @@ impl<S: SpeakerSink + 'static> LiveEventProcessor<S> {
                 } else {
                     None
                 };
+                let log_receipt = rec.or_else(|| {
+                    if !ok {
+                        output
+                            .get("error")
+                            .and_then(|v| v.as_str())
+                            .map(|e| json!({"error": crate::cap_chars(e, 200)}))
+                    } else {
+                        None
+                    }
+                });
                 let resp_msg = build_tool_response_message(&[ToolCallResult {
                     id: call.id.clone(),
                     name: call.name.clone(),
@@ -691,7 +779,7 @@ impl<S: SpeakerSink + 'static> LiveEventProcessor<S> {
                         id: call.id,
                         name: call.name,
                         ok,
-                        receipt: rec,
+                        receipt: log_receipt,
                         ghost_target,
                     });
                 }

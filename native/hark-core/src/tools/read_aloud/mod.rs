@@ -69,6 +69,8 @@ impl State {
 
 /// Serialize the process-wide state machine (mirrors Python's `_READER_LOCK`).
 static STATE_LOCK: Mutex<()> = Mutex::new(());
+/// In-memory fallback cache keyed by path so read_aloud stays stateful even if disk writes are denied.
+static MEM_STATE: Mutex<Option<(PathBuf, State)>> = Mutex::new(None);
 
 // ---------------------------------------------------------------------------
 // state persistence
@@ -123,6 +125,13 @@ pub(super) fn state_to_value(state: &State) -> Value {
 pub(super) fn load_state(path: &Path) -> State {
     let mut state = State::default();
     let Ok(text) = fs::read_to_string(path) else {
+        if let Ok(guard) = MEM_STATE.lock() {
+            if let Some((p, cached)) = guard.as_ref() {
+                if p == path {
+                    return cached.clone();
+                }
+            }
+        }
         return state;
     };
     let Ok(doc) = serde_json::from_str::<Value>(&text) else {
@@ -197,6 +206,9 @@ pub(super) fn load_state(path: &Path) -> State {
 }
 
 pub(super) fn save_state(path: &Path, state: &State) {
+    if let Ok(mut guard) = MEM_STATE.lock() {
+        *guard = Some((path.to_path_buf(), state.clone()));
+    }
     if let Some(parent) = path.parent() {
         let _ = fs::create_dir_all(parent);
     }

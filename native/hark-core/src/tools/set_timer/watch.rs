@@ -266,16 +266,7 @@ pub(super) fn new_watch_id() -> String {
     format!("w-{}", t.get(2..).unwrap_or("000000"))
 }
 
-pub(super) fn home_dir() -> PathBuf {
-    for key in ["USERPROFILE", "HOME"] {
-        if let Ok(v) = std::env::var(key) {
-            if !v.trim().is_empty() {
-                return PathBuf::from(v);
-            }
-        }
-    }
-    std::env::temp_dir()
-}
+pub(super) use crate::home_dir;
 
 /// Python `_scan_download_state(target, downloads_dir)`.
 pub(super) fn scan_download_state(target: &str, root: &Path) -> DownloadScan {

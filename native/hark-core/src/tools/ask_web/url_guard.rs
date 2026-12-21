@@ -152,7 +152,7 @@ pub(super) fn parse_url_parts(url: &str) -> Result<UrlParts, String> {
 /// embedded credentials, ports 80/443, no local/private hosts or addresses.
 /// Python pins the resolved IP for the socket; `Invoke-WebRequest` cannot, so
 /// the DNS check here cannot rule out a rebinding race.
-pub(super) fn validate_public_fetch_url(raw: &str) -> Result<String, String> {
+pub(crate) fn validate_public_fetch_url(raw: &str) -> Result<String, String> {
     let url = normalize_http_url(raw)
         .map_err(|err| format!("Only http:// and https:// web URLs are allowed ({err})."))?;
     let parts = parse_url_parts(&url)?;

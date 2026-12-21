@@ -136,6 +136,8 @@
     cardBody,
     isLiveActive: () => liveActive,
     restartLive,
+    testGhost: runTestGhost,
+    testSafety: runTestSafety,
   });
 
   // ── The Sims Nested 360° Radial Orbit Menu Tree ──
@@ -297,7 +299,8 @@
   // Quick actions invoked directly from Level-2 Sims Sub-Rings
   async function quickDictateMode(mode) {
     closeOrbit();
-    const res = await callInvoke('set_dictate_prefs', { mode, targetLang: 'en', style: 'smart' });
+    // Omit targetLang/style so existing user language & formatting preferences are preserved.
+    const res = await callInvoke('set_dictate_prefs', { mode });
     if (res.ok) {
       const tone = mode === 'translate' ? 'cyan' : (mode === 'verbatim' ? 'default' : 'amber');
       showPill(`ตั้งค่า Dictate เป็นโหมด ${mode.toUpperCase()} แล้ว`, tone, 2600);
@@ -314,8 +317,7 @@
     const r = await callInvoke('set_stealth_mode', {});
     if (r.ok) showPill(r.data ? 'Stealth เปิดแล้ว (ซ่อนจากการแชร์จอ)' : 'Stealth ปิดแล้ว', 'amber', 2400);
   }
-  async function quickTestGhost() {
-    closeOrbit();
+  async function runTestGhost() {
     const res = await callInvoke('ghost_cursor_move', {
       x: Math.round(window.screen.width * 0.45),
       y: Math.round(window.screen.height * 0.45),
@@ -326,8 +328,7 @@
     });
     if (!res.ok) showPill(`Ghost Cursor ผิดพลาด: ${res.error}`, 'error', 3200);
   }
-  async function quickTestSafety() {
-    closeOrbit();
+  async function runTestSafety() {
     showPill('กำลังทดสอบ Decisions API...', 'sky', 2000);
     const res = await callInvoke('test_safety_reviewer', { command: 'git status' });
     const d = res.ok ? res.data : null;
@@ -340,6 +341,8 @@
       showPill(`Safety Gate ผิดพลาด: ${d?.error || res.error || 'unknown'}`, 'error', 4200);
     }
   }
+  function quickTestGhost() { closeOrbit(); return runTestGhost(); }
+  function quickTestSafety() { closeOrbit(); return runTestSafety(); }
 
   async function toggleLive() {
     if (liveBusy) return;
@@ -498,7 +501,7 @@
   window.addEventListener('hark:core-event', (e) => {
     const d = e.detail || {};
     if (d.status) engine.setMood(d.status);
-    if (d.kind === 'connected') {
+    if (d.kind === 'connected' || d.kind === 'live') {
       liveActive = true;
     } else if (d.kind === 'live_stopped' || d.kind === 'disconnected') {
       liveActive = false;

@@ -18,6 +18,7 @@
 //!   bbox grounding in `vision_grounding`), chain. Every enum action is handled.
 
 use super::Tool;
+#[cfg(test)]
 use super::ps_bridge;
 use super::{look, screen, vision_grounding};
 use serde_json::{json, Value};
@@ -29,7 +30,6 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub(crate) mod input;
 mod launcher;
-mod ps_scripts;
 mod system;
 mod system_capture;
 mod vision;
@@ -40,7 +40,6 @@ mod tests;
 use input::*;
 pub(crate) use launcher::open_url_in_default_browser;
 use launcher::*;
-use ps_scripts::*;
 use system::*;
 pub(crate) use system_capture::clipboard_set_raw;
 use system_capture::*;
@@ -55,7 +54,7 @@ impl Tool for Act {
     }
 
     fn declaration(&self) -> Value {
-        serde_json::from_str(r#"{"name": "act", "description": "Desktop & OS control: open, apps, focus, click/double_click/right_click (auto UIA+vision, no look first), drag, visual_point, scroll, type, hotkey, media, window, system (volume/brightness/dark_mode/lock/sleep/kill), chain (2+ steps in actions:[...]).", "parameters": {"type": "OBJECT", "properties": {"action": {"type": "STRING", "enum": ["open", "apps", "focus", "click", "double_click", "right_click", "drag", "scroll", "type", "hotkey", "media", "window", "system", "visual_point", "chain"]}, "actions": {"type": "ARRAY", "items": {"type": "OBJECT"}}, "op": {"type": "STRING"}, "target": {"type": "STRING"}, "value": {"type": "STRING"}, "monitor": {"type": "INTEGER"}, "browser": {"type": "STRING"}, "kind": {"type": "STRING", "enum": ["auto", "app", "music", "url", "search"]}, "site": {"type": "STRING", "enum": ["youtube", "spotify", "google", "web"]}, "media_action": {"type": "STRING", "enum": ["mute", "next", "play_pause", "previous", "stop", "volume_down", "volume_up"]}, "steps": {"type": "INTEGER"}, "name": {"type": "STRING"}, "id": {"type": "STRING"}, "text": {"type": "STRING"}, "keys": {"type": "STRING"}, "direction": {"type": "STRING", "enum": ["up", "down", "left", "right"]}, "amount": {"type": "INTEGER"}, "x": {"type": "INTEGER"}, "y": {"type": "INTEGER"}, "x1": {"type": "INTEGER"}, "y1": {"type": "INTEGER"}, "x2": {"type": "INTEGER"}, "y2": {"type": "INTEGER"}}, "required": ["action"]}}"#).expect("static declaration")
+        serde_json::from_str(r#"{"name": "act", "description": "Desktop & OS control: open, apps, focus, click/double_click/right_click (auto UIA+vision, supports background:true / window:'...' without stealing focus), drag, visual_point (Guide mode: shape=highlight|circle|arrow|point), scroll, type, hotkey, media, window, system, chain (2+ steps in actions:[...]).", "parameters": {"type": "OBJECT", "properties": {"action": {"type": "STRING", "enum": ["open", "apps", "focus", "click", "double_click", "right_click", "drag", "scroll", "type", "hotkey", "media", "window", "system", "visual_point", "chain"]}, "actions": {"type": "ARRAY", "items": {"type": "OBJECT"}}, "op": {"type": "STRING"}, "target": {"type": "STRING"}, "value": {"type": "STRING"}, "monitor": {"type": "INTEGER"}, "browser": {"type": "STRING"}, "window": {"type": "STRING"}, "background": {"type": "BOOLEAN"}, "shape": {"type": "STRING", "enum": ["highlight", "circle", "arrow", "point"]}, "duration_ms": {"type": "INTEGER"}, "kind": {"type": "STRING", "enum": ["auto", "app", "music", "url", "search"]}, "site": {"type": "STRING", "enum": ["youtube", "spotify", "google", "web"]}, "media_action": {"type": "STRING", "enum": ["mute", "next", "play_pause", "previous", "stop", "volume_down", "volume_up"]}, "steps": {"type": "INTEGER"}, "name": {"type": "STRING"}, "id": {"type": "STRING"}, "text": {"type": "STRING"}, "keys": {"type": "STRING"}, "direction": {"type": "STRING", "enum": ["up", "down", "left", "right"]}, "amount": {"type": "INTEGER"}, "x": {"type": "INTEGER"}, "y": {"type": "INTEGER"}, "x1": {"type": "INTEGER"}, "y1": {"type": "INTEGER"}, "x2": {"type": "INTEGER"}, "y2": {"type": "INTEGER"}}, "required": ["action"]}}"#).expect("static declaration")
     }
 
     fn routing_hint(&self) -> &'static str {
@@ -115,7 +114,7 @@ fn action_alias(raw: &str) -> Option<&'static str> {
     Some(match raw {
         "launch" | "start" => "open",
         "n" | "visualclick" | "click_visual" => "visual_click",
-        "point" => "visual_point",
+        "point" | "guide" | "highlight" | "circle" | "arrow" => "visual_point",
         "snap" => "window",
         _ => return None,
     })
@@ -363,18 +362,7 @@ fn clamp_pct(val: &Value) -> Option<i64> {
     Some(py_round(f).clamp(0, 100))
 }
 
-fn cap_chars(s: &str, max: usize) -> String {
-    s.chars().take(max).collect()
-}
-
-fn ps_file(script_body: &str, payload: &Value, timeout: f64) -> Value {
-    ps_bridge::run_ps(script_body, payload, Duration::from_secs_f64(timeout))
-        .unwrap_or_else(|e| json!({"error": e}))
-}
-
-fn ps_file_try(script_body: &str, payload: &Value, timeout: f64) -> Result<Value, String> {
-    ps_bridge::run_ps(script_body, payload, Duration::from_secs_f64(timeout))
-}
+use crate::cap_chars;
 
 fn is_secret_clip(text: &str) -> bool {
     crate::policy::contains_secret_value(text)
@@ -421,6 +409,9 @@ pub(super) fn evaluate_post_verify(
             verified = false;
             warning = Some("Foreground window did not switch to requested target.");
         }
+    } else if action == "open" && !window_changed && !title_changed {
+        verified = false;
+        warning = Some("Foreground window did not change after open; target may have launched in the background or failed to start.");
     }
     let mut out = json!({
         "verified": verified,

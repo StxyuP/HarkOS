@@ -28,7 +28,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 mod fetch_html;
-mod url_guard;
+pub(crate) mod url_guard;
 #[cfg(test)]
 mod tests;
 
@@ -340,9 +340,7 @@ pub(super) fn str_arg(args: &Value, key: &str) -> String {
     }
 }
 
-pub(super) fn cap_chars(s: &str, max: usize) -> String {
-    s.chars().take(max).collect()
-}
+pub(super) use crate::cap_chars;
 
 // ---------------------------------------------------------------------------
 // ask_web URL mode

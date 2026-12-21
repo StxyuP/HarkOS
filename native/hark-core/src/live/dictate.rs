@@ -116,10 +116,6 @@ impl DictateMode {
             }
         }
     }
-
-    pub fn badge(self, target_lang: &str) -> String {
-        self.badge_with_style(target_lang, DictateStyle::Smart)
-    }
 }
 
 /// Normalizes target language aliases into `(short_code, English_name)`.
@@ -412,16 +408,6 @@ pub fn build_dictate_setup_for_config(
     json!({ "setup": setup })
 }
 
-/// Backwards-compatible setup builder defaulting `style` to `DictateStyle::Smart`.
-pub fn build_dictate_setup_for_mode(model: &str, mode: DictateMode, target_lang: &str) -> Value {
-    build_dictate_setup_for_config(model, mode, target_lang, DictateStyle::Smart)
-}
-
-/// Backwards-compatible default setup builder.
-pub fn build_dictate_setup(model: &str) -> Value {
-    build_dictate_setup_for_mode(model, DictateMode::Smart, "en")
-}
-
 /// Parses `(interim, confirmed, model_text, turn_done)` from one `BidiGenerateContent` JSON message.
 pub fn parse_dictate_server_message_ext(raw: &str) -> (String, String, String, bool) {
     let Ok(msg) = serde_json::from_str::<Value>(raw) else {
@@ -457,12 +443,6 @@ pub fn parse_dictate_server_message_ext(raw: &str) -> (String, String, String, b
     let done = sc.get("generationComplete").and_then(|v| v.as_bool()).unwrap_or(false)
         || sc.get("turnComplete").and_then(|v| v.as_bool()).unwrap_or(false);
     (interim, confirmed, model_text, done)
-}
-
-/// Backwards-compatible parser returning `(interim, confirmed, turn_done)`.
-pub fn parse_dictate_server_message(raw: &str) -> (String, String, bool) {
-    let (interim, confirmed, _model_text, done) = parse_dictate_server_message_ext(raw);
-    (interim, confirmed, done)
 }
 
 /// Types UTF-16 text directly into the currently focused Windows cursor via `SendInput`.
@@ -810,6 +790,25 @@ impl DictateLiveManager {
                     }
                 }
 
+                drop(process_payload);
+                // Flush any trailing model-output segment (Translate / Natural / Formal) still buffered on stop.
+                if uses_model_output && !translate_buf.trim().is_empty() {
+                    let final_seg = apply_dictionary_replacements(translate_buf.trim());
+                    translate_buf.clear();
+                    let typed = deliver_dictated_text(&final_seg, auto_type);
+                    final_parts.push(final_seg.clone());
+                    if let Ok(mut lt) = last_text_c.lock() {
+                        *lt = final_parts.join(" ");
+                    }
+                    emit(DictateEvent::Confirmed {
+                        raw: raw_parts.last().cloned().unwrap_or_default(),
+                        text: final_seg,
+                        typed,
+                        mode,
+                        style,
+                        target_lang: target_lang_t.clone(),
+                    });
+                }
                 drop(mic);
                 stop_c.store(true, Ordering::Relaxed);
                 let full_raw = raw_parts.join(" ");
@@ -913,7 +912,7 @@ mod tests {
 
     #[test]
     fn build_dictate_setup_strips_models_prefix_and_requests_text() {
-        let s = build_dictate_setup("models/gemini-transcribe-live-1");
+        let s = build_dictate_setup_for_config("models/gemini-transcribe-live-1", DictateMode::Smart, "en", DictateStyle::Smart);
         assert_eq!(s["setup"]["model"], "models/gemini-transcribe-live-1");
         assert_eq!(s["setup"]["generationConfig"]["responseModalities"][0], "TEXT");
         assert!(s["setup"].get("systemInstruction").is_none());
@@ -921,7 +920,7 @@ mod tests {
 
     #[test]
     fn build_dictate_setup_for_translate_adds_single_hop_instruction() {
-        let s = build_dictate_setup_for_mode("gemini-3.5-transcribe-live", DictateMode::Translate, "jp");
+        let s = build_dictate_setup_for_config("gemini-3.5-transcribe-live", DictateMode::Translate, "jp", DictateStyle::Smart);
         let text = s["setup"]["systemInstruction"]["parts"][0]["text"]
             .as_str()
             .expect("translate instruction");

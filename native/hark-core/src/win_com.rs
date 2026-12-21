@@ -22,12 +22,44 @@ pub struct UiHit {
     pub id: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BrowserTabInfo {
+    pub index: usize,
+    pub title: String,
+    pub selected: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BrowserUiNode {
+    pub role: String,
+    pub name: String,
+    pub value: String,
+    pub rect: [i32; 4],
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SmtcStatus {
+    pub app_id: String,
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+    pub playback_status: String,
+    pub position_secs: i64,
+    pub duration_secs: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OcrLine {
+    pub text: String,
+    pub rect: [i32; 4],
+}
+
 #[cfg(windows)]
 mod imp {
-    use super::{UiElement, UiHit};
+    use super::{BrowserTabInfo, BrowserUiNode, OcrLine, SmtcStatus, UiElement, UiHit};
     use std::ffi::c_void;
     use windows::core::{Interface, GUID, HSTRING, PCWSTR};
-    use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+    use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
     use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_HARDWARE;
     use windows::Win32::Graphics::Direct3D11::{
         D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext, ID3D11Texture2D,
@@ -43,17 +75,23 @@ mod imp {
         IMMDeviceEnumerator, ISimpleAudioVolume, MMDeviceEnumerator,
     };
     use windows::Win32::System::Com::{
-        CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_MULTITHREADED,
+        CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_APARTMENTTHREADED,
+        COINIT_MULTITHREADED,
     };
     use windows::Win32::System::Registry::{
         RegCloseKey, RegCreateKeyExW, RegQueryValueExW, RegSetValueExW, HKEY, HKEY_CURRENT_USER,
         KEY_READ, KEY_WRITE, REG_DWORD, REG_OPTION_NON_VOLATILE, REG_VALUE_TYPE,
     };
+    use windows::Win32::System::Variant::VARIANT;
     use windows::Win32::UI::Accessibility::{
-        CUIAutomation, IUIAutomation, TreeScope_Descendants, UIA_ButtonControlTypeId,
+        CUIAutomation, IUIAutomation, IUIAutomationCondition, IUIAutomationElement,
+        IUIAutomationInvokePattern, IUIAutomationSelectionItemPattern, IUIAutomationTogglePattern,
+        IUIAutomationValuePattern, TreeScope_Descendants, UIA_ButtonControlTypeId,
+        UIA_CheckBoxControlTypeId, UIA_ComboBoxControlTypeId, UIA_ControlTypePropertyId,
         UIA_DocumentControlTypeId, UIA_EditControlTypeId, UIA_HyperlinkControlTypeId,
-        UIA_ListItemControlTypeId, UIA_MenuItemControlTypeId, UIA_TabItemControlTypeId,
-        UIA_TextControlTypeId, UIA_CONTROLTYPE_ID,
+        UIA_InvokePatternId, UIA_ListItemControlTypeId, UIA_MenuItemControlTypeId,
+        UIA_RadioButtonControlTypeId, UIA_SelectionItemPatternId, UIA_TabItemControlTypeId,
+        UIA_TextControlTypeId, UIA_TogglePatternId, UIA_ValuePatternId, UIA_CONTROLTYPE_ID,
     };
     use windows::Win32::UI::Shell::ShellExecuteW;
     use windows::Win32::UI::WindowsAndMessaging::{
@@ -61,24 +99,29 @@ mod imp {
         WM_SETTINGCHANGE,
     };
 
-    /// RAII COM apartment guard; only calls `CoUninitialize` if this scope initialized COM.
-    struct ComGuard(bool);
+    /// One-time per-thread COM MTA initializer + UIA mutex guard.
+    /// Avoids repeated `CoUninitialize()` after `CUIAutomation` calls (which causes
+    /// `0xc0000005` Access Violations in `UIAutomationCore.dll` on Windows).
+    struct ComGuard;
+
+    static COM_UIA_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     impl ComGuard {
         fn init() -> Self {
-            // S_OK (0) or S_FALSE (1) means we own a CoUninitialize pair; RPC_E_CHANGED_MODE means
-            // the thread is already initialized in another apartment (e.g. STA) and we can still
-            // make COM calls without calling CoUninitialize.
-            let hr = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
-            Self(hr.is_ok())
-        }
-    }
-
-    impl Drop for ComGuard {
-        fn drop(&mut self) {
-            if self.0 {
-                unsafe { CoUninitialize() };
+            thread_local! {
+                static THREAD_COM_INIT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
             }
+            THREAD_COM_INIT.with(|inited| {
+                if !inited.get() {
+                    let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+                    inited.set(true);
+                }
+            });
+            Self
+        }
+
+        fn lock_uia() -> std::sync::MutexGuard<'static, ()> {
+            COM_UIA_LOCK.lock().unwrap_or_else(|e| e.into_inner())
         }
     }
 
@@ -250,6 +293,7 @@ mod imp {
 
     pub fn ui_tree_active(limit: usize) -> Result<Vec<UiElement>, String> {
         let _com = ComGuard::init();
+        let _uia_guard = ComGuard::lock_uia();
         unsafe {
             let hwnd = GetForegroundWindow();
             if hwnd.0.is_null() {
@@ -304,12 +348,36 @@ mod imp {
                     id,
                 });
             }
+            if out.is_empty() {
+                if let Ok(lines) = ocr_window_hwnd(0) {
+                    for l in lines.into_iter().take(limit) {
+                        out.push(UiElement {
+                            role: "OcrText".to_string(),
+                            name: l.text,
+                            id: String::new(),
+                        });
+                    }
+                }
+            }
             Ok(out)
         }
     }
 
     pub fn ui_find_control(name: &str, role: &str, element_id: &str) -> Result<UiHit, String> {
+        ui_invoke_control_in_hwnd(0, name, role, element_id, false).map(|(hit, _)| hit)
+    }
+
+    /// Background-safe UIA control lookup + invoke ladder (`InvokePattern` -> `TogglePattern` -> rect-only)
+    /// targeting any HWND (including occluded background windows) without stealing focus or moving the mouse.
+    pub fn ui_invoke_control_in_hwnd(
+        hwnd_raw: i64,
+        name: &str,
+        role: &str,
+        element_id: &str,
+        invoke_pattern: bool,
+    ) -> Result<(UiHit, &'static str), String> {
         let _com = ComGuard::init();
+        let _uia_guard = ComGuard::lock_uia();
         let want_name = name.trim().to_lowercase();
         let want_role = role.trim().to_lowercase();
         let want_id = element_id.trim().to_lowercase();
@@ -317,9 +385,13 @@ mod imp {
             return Err("Control name or id is required.".to_string());
         }
         unsafe {
-            let hwnd = GetForegroundWindow();
+            let hwnd = if hwnd_raw != 0 {
+                HWND(hwnd_raw as *mut c_void)
+            } else {
+                GetForegroundWindow()
+            };
             if hwnd.0.is_null() {
-                return Err("No active window.".to_string());
+                return Err("Target window handle is null.".to_string());
             }
             let uia: IUIAutomation = CoCreateInstance(&CUIAutomation, None, CLSCTX_ALL)
                 .map_err(|e| format!("CUIAutomation failed: {e}"))?;
@@ -334,13 +406,14 @@ mod imp {
                 .map_err(|e| format!("UIA FindAll failed: {e}"))?;
             let len = all.Length().unwrap_or(0);
 
-            let mut best: Option<(u8, UiHit)> = None;
+            let mut best: Option<(u8, UiHit, IUIAutomationElement)> = None;
             for i in 0..len {
                 let Ok(el) = all.GetElement(i) else { continue };
-                if el.CurrentIsOffscreen().map(|b| b.as_bool()).unwrap_or(true) {
+                if el.CurrentIsPassword().map(|b| b.as_bool()).unwrap_or(false) {
                     continue;
                 }
-                if el.CurrentIsPassword().map(|b| b.as_bool()).unwrap_or(false) {
+                // Only reject offscreen controls when targeting the foreground window.
+                if hwnd_raw == 0 && el.CurrentIsOffscreen().map(|b| b.as_bool()).unwrap_or(true) {
                     continue;
                 }
                 let ct = el
@@ -386,14 +459,120 @@ mod imp {
                     id: el_id,
                 };
                 if score == 3 {
-                    return Ok(hit);
+                    best = Some((score, hit, el));
+                    break;
                 }
-                if best.as_ref().map(|(s, _)| score > *s).unwrap_or(true) {
-                    best = Some((score, hit));
+                if best.as_ref().map(|(s, _, _)| score > *s).unwrap_or(true) {
+                    best = Some((score, hit, el));
                 }
             }
-            best.map(|(_, h)| h)
-                .ok_or_else(|| "Control not found via native UIA.".to_string())
+
+            let Some((_, hit, el)) = best else {
+                return Err("Control not found in target window via native UIA.".to_string());
+            };
+            if invoke_pattern {
+                if let Ok(inv) = el.GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId) {
+                    if inv.Invoke().is_ok() {
+                        return Ok((hit, "background_uia_invoke"));
+                    }
+                }
+                if let Ok(tog) = el.GetCurrentPatternAs::<IUIAutomationTogglePattern>(UIA_TogglePatternId) {
+                    if tog.Toggle().is_ok() {
+                        return Ok((hit, "background_uia_toggle"));
+                    }
+                }
+            }
+            Ok((hit, "uia_rect_only"))
+        }
+    }
+
+    /// Zero-clipboard page/window text scraper (Windows-Use style): walks the active window's
+    /// `IUIAutomation` `Document` subtree (or root) and formats visible text, links, and list
+    /// items into deduplicated Markdown without touching the clipboard or flashing `Ctrl+A`.
+    pub fn ui_scrape_active_markdown(max_chars: usize) -> Result<String, String> {
+        let _com = ComGuard::init();
+        let budget = max_chars.clamp(200, 16_000);
+        unsafe {
+            let hwnd = GetForegroundWindow();
+            if hwnd.0.is_null() {
+                return Err("No active window.".to_string());
+            }
+            let uia: IUIAutomation = CoCreateInstance(&CUIAutomation, None, CLSCTX_ALL)
+                .map_err(|e| format!("CUIAutomation failed: {e}"))?;
+            let win_root = uia
+                .ElementFromHandle(hwnd)
+                .map_err(|e| format!("ElementFromHandle failed: {e}"))?;
+            let true_cond = uia
+                .CreateTrueCondition()
+                .map_err(|e| format!("CreateTrueCondition failed: {e}"))?;
+            let all = win_root
+                .FindAll(TreeScope_Descendants, &true_cond)
+                .map_err(|e| format!("UIA FindAll failed: {e}"))?;
+            let total = all.Length().unwrap_or(0).min(1500);
+
+            // Prefer scraping inside the first Document node (browser web content) if present.
+            let mut doc_el: Option<IUIAutomationElement> = None;
+            for i in 0..total {
+                if let Ok(el) = all.GetElement(i) {
+                    if el.CurrentControlType().ok() == Some(UIA_DocumentControlTypeId) {
+                        doc_el = Some(el);
+                        break;
+                    }
+                }
+            }
+            let nodes = if let Some(ref doc) = doc_el {
+                doc.FindAll(TreeScope_Descendants, &true_cond).unwrap_or(all)
+            } else {
+                all
+            };
+            let len = nodes.Length().unwrap_or(0).min(1500);
+
+            let mut lines: Vec<String> = Vec::new();
+            let mut total_chars: usize = 0;
+            let mut last_norm = String::new();
+
+            for i in 0..len {
+                if total_chars >= budget {
+                    break;
+                }
+                let Ok(el) = nodes.GetElement(i) else { continue };
+                if el.CurrentIsOffscreen().map(|b| b.as_bool()).unwrap_or(true) {
+                    continue;
+                }
+                if el.CurrentIsPassword().map(|b| b.as_bool()).unwrap_or(false) {
+                    continue;
+                }
+                let Ok(ct) = el.CurrentControlType() else { continue };
+                #[allow(non_upper_case_globals)]
+                let prefix = match ct {
+                    UIA_TextControlTypeId => "",
+                    UIA_HyperlinkControlTypeId => "[link] ",
+                    UIA_ListItemControlTypeId => "- ",
+                    UIA_DocumentControlTypeId => "",
+                    _ => continue,
+                };
+                let raw = el.CurrentName().map(|b| b.to_string()).unwrap_or_default();
+                let text = collapse_ws_cap(&raw, 400);
+                if text.len() < 2 {
+                    continue;
+                }
+                let norm = text.to_lowercase();
+                if norm == last_norm {
+                    continue;
+                }
+                last_norm = norm;
+                let line = if prefix.is_empty() {
+                    text
+                } else {
+                    format!("{prefix}{text}")
+                };
+                total_chars += line.chars().count() + 1;
+                lines.push(line);
+            }
+
+            let joined = lines.join("\n");
+            let capped: String = joined.chars().take(budget).collect();
+            Ok(capped)
         }
     }
 
@@ -576,6 +755,10 @@ mod imp {
             // 16ms (~1 frame at 60Hz) so idle desktops fall back to GDI without noticeable delay.
             dupl.AcquireNextFrame(16, &mut frame_info, &mut resource)
                 .map_err(|e| format!("AcquireNextFrame skipped: {e}"))?;
+            if frame_info.LastPresentTime == 0 && frame_info.AccumulatedFrames == 0 {
+                let _ = dupl.ReleaseFrame();
+                return Err("DXGI initial frame empty — using GDI.".to_string());
+            }
             let res = resource.ok_or_else(|| {
                 let _ = dupl.ReleaseFrame();
                 "DXGI frame resource empty".to_string()
@@ -645,6 +828,16 @@ mod imp {
                 }
             }
             context.Unmap(&staging, 0);
+            let mut has_non_black = false;
+            for px in out.chunks_exact_mut(4) {
+                if px[0] != 0 || px[1] != 0 || px[2] != 0 {
+                    has_non_black = true;
+                }
+                px[3] = 255;
+            }
+            if !has_non_black {
+                return Err("DXGI returned blank black frame — using GDI.".to_string());
+            }
             let _ = std::ptr::null::<c_void>();
             Ok(out)
         }
@@ -787,11 +980,930 @@ mod imp {
             .map_err(|e| format!("ToastNotifier::Show failed: {e}"))?;
         Ok(())
     }
+
+    // -----------------------------------------------------------------------
+    // 8. Native Win32/UIA Browser Control (tabs, snapshot, read, zero CDP)
+    // -----------------------------------------------------------------------
+
+    fn uia_root_for_hwnd(hwnd_raw: i64) -> Result<(IUIAutomation, IUIAutomationElement), String> {
+        unsafe {
+            let hwnd = if hwnd_raw != 0 {
+                HWND(hwnd_raw as *mut c_void)
+            } else {
+                GetForegroundWindow()
+            };
+            if hwnd.0.is_null() {
+                return Err("Target browser window handle is null.".to_string());
+            }
+            let uia: IUIAutomation = CoCreateInstance(&CUIAutomation, None, CLSCTX_ALL)
+                .map_err(|e| format!("CUIAutomation failed: {e}"))?;
+            let root = uia
+                .ElementFromHandle(hwnd)
+                .map_err(|e| format!("ElementFromHandle failed: {e}"))?;
+            Ok((uia, root))
+        }
+    }
+
+    fn uia_find_by_control_types(
+        uia: &IUIAutomation,
+        root: &IUIAutomationElement,
+        types: &[UIA_CONTROLTYPE_ID],
+    ) -> Result<Vec<IUIAutomationElement>, String> {
+        unsafe {
+            let mut conds: Vec<IUIAutomationCondition> = Vec::with_capacity(types.len());
+            for &ct in types {
+                let c = uia
+                    .CreatePropertyCondition(UIA_ControlTypePropertyId, &VARIANT::from(ct.0 as i32))
+                    .map_err(|e| format!("CreatePropertyCondition failed: {e}"))?;
+                conds.push(c);
+            }
+            let combined = match conds.len() {
+                0 => return Ok(Vec::new()),
+                1 => conds.remove(0),
+                _ => {
+                    let mut acc = conds.remove(0);
+                    for next in conds {
+                        acc = uia
+                            .CreateOrCondition(&acc, &next)
+                            .map_err(|e| format!("CreateOrCondition failed: {e}"))?;
+                    }
+                    acc
+                }
+            };
+            let arr = root
+                .FindAll(TreeScope_Descendants, &combined)
+                .map_err(|e| format!("UIA FindAll(ControlType) failed: {e}"))?;
+            let len = arr.Length().unwrap_or(0);
+            let mut out = Vec::with_capacity(len.max(0) as usize);
+            for i in 0..len {
+                if let Ok(el) = arr.GetElement(i) {
+                    out.push(el);
+                }
+            }
+            Ok(out)
+        }
+    }
+
+    pub fn browser_list_tabs(hwnd_raw: i64) -> Result<Vec<BrowserTabInfo>, String> {
+        let _com = ComGuard::init();
+        if let Ok((uia, root)) = uia_root_for_hwnd(hwnd_raw) {
+            if let Ok(elems) = uia_find_by_control_types(&uia, &root, &[UIA_TabItemControlTypeId]) {
+                unsafe {
+                    let mut tabs = Vec::new();
+                    for el in elems {
+                        let raw_name = el.CurrentName().map(|b| b.to_string()).unwrap_or_default();
+                        let title = collapse_ws_cap(&raw_name, 160);
+                        if title.is_empty() {
+                            continue;
+                        }
+                        let selected = el
+                            .GetCurrentPattern(UIA_SelectionItemPatternId)
+                            .ok()
+                            .and_then(|p| p.cast::<IUIAutomationSelectionItemPattern>().ok())
+                            .and_then(|sel| sel.CurrentIsSelected().ok())
+                            .map(|b| b.as_bool())
+                            .unwrap_or(false);
+                        tabs.push(BrowserTabInfo {
+                            index: tabs.len(),
+                            title,
+                            selected,
+                        });
+                    }
+                    if !tabs.is_empty() {
+                        return Ok(tabs);
+                    }
+                }
+            }
+        }
+        // Fallback to Win32 MSAA (oleacc.dll): Chromium/Brave without --force-renderer-accessibility
+        // often exposes only 2 nodes to UIA 3.0 but exposes full TabItems + Address Bar via MSAA.
+        msaa_list_tabs(hwnd_raw)
+    }
+
+    pub fn browser_select_tab(hwnd_raw: i64, query: &str) -> Result<String, String> {
+        let _com = ComGuard::init();
+        if let Ok((uia, root)) = uia_root_for_hwnd(hwnd_raw) {
+            if let Ok(elems) = uia_find_by_control_types(&uia, &root, &[UIA_TabItemControlTypeId]) {
+                unsafe {
+                    let mut items: Vec<(String, bool, IUIAutomationElement)> = Vec::new();
+                    for el in elems {
+                        let title = collapse_ws_cap(&el.CurrentName().map(|b| b.to_string()).unwrap_or_default(), 160);
+                        if title.is_empty() {
+                            continue;
+                        }
+                        let selected = el
+                            .GetCurrentPattern(UIA_SelectionItemPatternId)
+                            .ok()
+                            .and_then(|p| p.cast::<IUIAutomationSelectionItemPattern>().ok())
+                            .and_then(|sel| sel.CurrentIsSelected().ok())
+                            .map(|b| b.as_bool())
+                            .unwrap_or(false);
+                        items.push((title, selected, el));
+                    }
+                    if !items.is_empty() {
+                        let target_idx = resolve_tab_query(&items, query, |x| (&x.0, x.1))?;
+                        let (title, _, el) = &items[target_idx];
+                        if let Ok(pat) = el.GetCurrentPattern(UIA_SelectionItemPatternId) {
+                            if let Ok(sel) = pat.cast::<IUIAutomationSelectionItemPattern>() {
+                                if sel.Select().is_ok() {
+                                    return Ok(title.clone());
+                                }
+                            }
+                        }
+                        if let Ok(pat) = el.GetCurrentPattern(UIA_InvokePatternId) {
+                            if let Ok(inv) = pat.cast::<IUIAutomationInvokePattern>() {
+                                if inv.Invoke().is_ok() {
+                                    return Ok(title.clone());
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        msaa_select_tab(hwnd_raw, query)
+    }
+
+    fn resolve_tab_query<T, F>(items: &[T], query: &str, f: F) -> Result<usize, String>
+    where
+        F: Fn(&T) -> (&str, bool),
+    {
+        if items.is_empty() {
+            return Err("No browser tab controls found.".to_string());
+        }
+        let q = query.trim();
+        let lo = q.to_lowercase();
+        let cur_idx = items.iter().position(|x| f(x).1).unwrap_or(0);
+        if lo.is_empty() || lo == "next" {
+            Ok((cur_idx + 1) % items.len())
+        } else if lo == "prev" || lo == "previous" {
+            Ok(if cur_idx == 0 { items.len() - 1 } else { cur_idx - 1 })
+        } else if let Ok(n) = q.parse::<usize>() {
+            if n < items.len() {
+                Ok(n)
+            } else if n > 0 && n - 1 < items.len() {
+                Ok(n - 1)
+            } else {
+                Err(format!("Tab index {n} out of range (0..{}).", items.len()))
+            }
+        } else {
+            items
+                .iter()
+                .position(|x| f(x).0.to_lowercase().contains(&lo))
+                .ok_or_else(|| format!("No browser tab matched '{q}'."))
+        }
+    }
+
+    pub fn browser_snapshot_hwnd(
+        hwnd_raw: i64,
+        limit: usize,
+    ) -> Result<(String, Vec<BrowserUiNode>), String> {
+        let _com = ComGuard::init();
+        if let Ok((uia, root)) = uia_root_for_hwnd(hwnd_raw) {
+            if let Ok(elems) = uia_find_by_control_types(
+                &uia,
+                &root,
+                &[
+                    UIA_TabItemControlTypeId,
+                    UIA_EditControlTypeId,
+                    UIA_ButtonControlTypeId,
+                    UIA_HyperlinkControlTypeId,
+                    UIA_ComboBoxControlTypeId,
+                    UIA_CheckBoxControlTypeId,
+                    UIA_RadioButtonControlTypeId,
+                    UIA_MenuItemControlTypeId,
+                ],
+            ) {
+                unsafe {
+                    let mut url = String::new();
+                    let mut nodes = Vec::with_capacity(limit.min(120));
+                    for el in elems {
+                        if el.CurrentIsPassword().map(|b| b.as_bool()).unwrap_or(false) {
+                            continue;
+                        }
+                        let Ok(ct) = el.CurrentControlType() else { continue };
+                        let name = collapse_ws_cap(&el.CurrentName().map(|b| b.to_string()).unwrap_or_default(), 120);
+                        let val = el
+                            .GetCurrentPattern(UIA_ValuePatternId)
+                            .ok()
+                            .and_then(|p| p.cast::<IUIAutomationValuePattern>().ok())
+                            .and_then(|vp| vp.CurrentValue().ok())
+                            .map(|b| collapse_ws_cap(&b.to_string(), 240))
+                            .unwrap_or_default();
+                        if url.is_empty() && ct == UIA_EditControlTypeId {
+                            let nl = name.to_lowercase();
+                            if nl.contains("address") || nl.contains("search bar") || nl.contains("ที่อยู่") || val.starts_with("http") {
+                                url = val.clone();
+                            }
+                        }
+                        if nodes.len() >= limit {
+                            continue;
+                        }
+                        if hwnd_raw == 0 && el.CurrentIsOffscreen().map(|b| b.as_bool()).unwrap_or(true) {
+                            continue;
+                        }
+                        let role = if ct == UIA_ButtonControlTypeId {
+                            "button"
+                        } else if ct == UIA_HyperlinkControlTypeId {
+                            "link"
+                        } else if ct == UIA_EditControlTypeId {
+                            "input"
+                        } else if ct == UIA_ComboBoxControlTypeId {
+                            "select"
+                        } else if ct == UIA_CheckBoxControlTypeId {
+                            "checkbox"
+                        } else if ct == UIA_RadioButtonControlTypeId {
+                            "radio"
+                        } else if ct == UIA_MenuItemControlTypeId {
+                            "menuitem"
+                        } else if ct == UIA_TabItemControlTypeId {
+                            "tab"
+                        } else {
+                            continue;
+                        };
+                        if name.is_empty() && val.is_empty() {
+                            continue;
+                        }
+                        let Ok(r) = el.CurrentBoundingRectangle() else { continue };
+                        if r.right <= r.left || r.bottom <= r.top {
+                            continue;
+                        }
+                        nodes.push(BrowserUiNode {
+                            role: role.to_string(),
+                            name,
+                            value: val,
+                            rect: [r.left, r.top, r.right, r.bottom],
+                        });
+                    }
+                    if !nodes.is_empty() {
+                        return Ok((url, nodes));
+                    }
+                }
+            }
+        }
+        msaa_snapshot_hwnd(hwnd_raw, limit)
+    }
+
+    pub fn browser_read_hwnd(hwnd_raw: i64, max_chars: usize) -> Result<(String, String), String> {
+        let _com = ComGuard::init();
+        let mut best_url = String::new();
+        if let Ok((uia, root)) = uia_root_for_hwnd(hwnd_raw) {
+            if let Ok(elems) = uia_find_by_control_types(
+                &uia,
+                &root,
+                &[
+                    UIA_EditControlTypeId,
+                    UIA_TextControlTypeId,
+                    UIA_HyperlinkControlTypeId,
+                    UIA_DocumentControlTypeId,
+                ],
+            ) {
+                unsafe {
+                    let mut lines: Vec<String> = Vec::new();
+                    let mut total_chars = 0usize;
+                    let mut last = String::new();
+                    for el in elems {
+                        if el.CurrentIsPassword().map(|b| b.as_bool()).unwrap_or(false) {
+                            continue;
+                        }
+                        let Ok(ct) = el.CurrentControlType() else { continue };
+                        let name = collapse_ws_cap(&el.CurrentName().map(|b| b.to_string()).unwrap_or_default(), 300);
+                        if best_url.is_empty() && ct == UIA_EditControlTypeId {
+                            let nl = name.to_lowercase();
+                            if let Ok(vp) = el
+                                .GetCurrentPattern(UIA_ValuePatternId)
+                                .and_then(|p| p.cast::<IUIAutomationValuePattern>())
+                            {
+                                let val = collapse_ws_cap(&vp.CurrentValue().map(|b| b.to_string()).unwrap_or_default(), 240);
+                                if nl.contains("address") || nl.contains("search bar") || nl.contains("ที่อยู่") || val.starts_with("http") {
+                                    best_url = val;
+                                }
+                            }
+                            continue;
+                        }
+                        if total_chars >= max_chars {
+                            continue;
+                        }
+                        if name.is_empty() || name == last {
+                            continue;
+                        }
+                        let entry = if ct == UIA_HyperlinkControlTypeId {
+                            format!("[{name}]")
+                        } else {
+                            name.clone()
+                        };
+                        total_chars += entry.chars().count() + 1;
+                        last = name;
+                        lines.push(entry);
+                    }
+                    let joined = lines.join("\n");
+                    if joined.chars().count() >= 40 {
+                        return Ok((best_url, joined));
+                    }
+                }
+            }
+        }
+        let (msaa_url, msaa_text) = msaa_read_hwnd(hwnd_raw, max_chars).unwrap_or_default();
+        let url = if !best_url.is_empty() { best_url } else { msaa_url };
+        Ok((url, msaa_text))
+    }
+
+    // -----------------------------------------------------------------------
+    // 8b. Win32 MSAA (`oleacc.dll` / `IAccessible`) Chromium/Brave Walker
+    // -----------------------------------------------------------------------
+
+    const ROLE_SYSTEM_MENUITEM: i32 = 12;
+    const ROLE_SYSTEM_DOCUMENT: i32 = 15;
+    const ROLE_SYSTEM_TOOLBAR: i32 = 22;
+    const ROLE_SYSTEM_LINK: i32 = 30;
+    const ROLE_SYSTEM_PAGETAB: i32 = 37;
+    const ROLE_SYSTEM_STATICTEXT: i32 = 41;
+    const ROLE_SYSTEM_TEXT: i32 = 42;
+    const ROLE_SYSTEM_PUSHBUTTON: i32 = 43;
+    const ROLE_SYSTEM_CHECKBUTTON: i32 = 44;
+    const ROLE_SYSTEM_RADIOBUTTON: i32 = 45;
+    const ROLE_SYSTEM_COMBOBOX: i32 = 46;
+    const STATE_SYSTEM_SELECTED: i32 = 0x0000_0002;
+    const STATE_SYSTEM_INVISIBLE: i32 = 0x0000_8000;
+    const STATE_SYSTEM_PROTECTED: i32 = 0x2000_0000;
+
+    fn run_on_sta<T: Send + 'static, F: FnOnce() -> Result<T, String> + Send + 'static>(
+        f: F,
+    ) -> Result<T, String> {
+        use windows::Win32::System::Ole::{OleInitialize, OleUninitialize};
+        std::thread::spawn(move || {
+            let ole_ok = unsafe { OleInitialize(None) }.is_ok();
+            let co_ok = if !ole_ok {
+                unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_ok()
+            } else {
+                false
+            };
+            let res = f();
+            if ole_ok {
+                unsafe { OleUninitialize() };
+            } else if co_ok {
+                unsafe { CoUninitialize() };
+            }
+            res
+        })
+        .join()
+        .map_err(|_| "STA worker thread panicked.".to_string())?
+    }
+
+    fn msaa_root_for_hwnd(hwnd_raw: i64) -> Result<windows::Win32::UI::Accessibility::IAccessible, String> {
+        use windows::Win32::UI::Accessibility::{
+            AccessibleObjectFromWindow, IAccessible, ObjectFromLresult,
+        };
+        use windows::Win32::UI::WindowsAndMessaging::OBJID_CLIENT;
+        unsafe {
+            let hwnd = if hwnd_raw != 0 {
+                HWND(hwnd_raw as *mut c_void)
+            } else {
+                GetForegroundWindow()
+            };
+            if hwnd.0.is_null() {
+                return Err("Target browser window handle is null.".to_string());
+            }
+            // Direct WM_GETOBJECT(OBJID_CLIENT) + ObjectFromLresult avoids oleacc falling back
+            // to the generic Win32 window proxy on Chromium/Brave Views windows.
+            let mut lres: usize = 0;
+            let sent = SendMessageTimeoutW(
+                hwnd,
+                0x003D, // WM_GETOBJECT
+                WPARAM(0),
+                LPARAM(OBJID_CLIENT.0 as isize),
+                SMTO_ABORTIFHUNG,
+                500,
+                Some(&mut lres),
+            );
+            if sent.0 != 0 && lres != 0 {
+                let mut ptr: *mut c_void = std::ptr::null_mut();
+                if ObjectFromLresult(LRESULT(lres as isize), &IAccessible::IID, WPARAM(0), &mut ptr).is_ok()
+                    && !ptr.is_null()
+                {
+                    return Ok(IAccessible::from_raw(ptr));
+                }
+            }
+            let mut ptr: *mut c_void = std::ptr::null_mut();
+            AccessibleObjectFromWindow(
+                hwnd,
+                OBJID_CLIENT.0 as u32,
+                &IAccessible::IID,
+                &mut ptr,
+            )
+            .map_err(|e| format!("AccessibleObjectFromWindow failed: {e}"))?;
+            if ptr.is_null() {
+                return Err("AccessibleObjectFromWindow returned null IAccessible.".to_string());
+            }
+            Ok(IAccessible::from_raw(ptr))
+        }
+    }
+
+    struct MsaaEntry {
+        acc: windows::Win32::UI::Accessibility::IAccessible,
+        child_id: VARIANT,
+        role: i32,
+        state: i32,
+        name: String,
+        value: String,
+        rect: [i32; 4],
+    }
+
+    fn variant_to_iaccessible(v: &VARIANT) -> Option<windows::Win32::UI::Accessibility::IAccessible> {
+        use windows::Win32::System::Variant::{VT_DISPATCH, VT_UNKNOWN};
+        use windows::Win32::UI::Accessibility::IAccessible;
+        unsafe {
+            let inner = &v.Anonymous.Anonymous;
+            if inner.vt == VT_DISPATCH {
+                if let Some(disp) = inner.Anonymous.pdispVal.as_ref() {
+                    if let Ok(acc) = disp.cast::<IAccessible>() {
+                        return Some(acc);
+                    }
+                }
+            } else if inner.vt == VT_UNKNOWN {
+                if let Some(unk) = inner.Anonymous.punkVal.as_ref() {
+                    if let Ok(acc) = unk.cast::<IAccessible>() {
+                        return Some(acc);
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    fn msaa_walk_hwnd(
+        hwnd_raw: i64,
+        max_nodes: usize,
+        max_depth: usize,
+        tabs_only: bool,
+    ) -> Result<Vec<MsaaEntry>, String> {
+        use std::collections::VecDeque;
+        use std::time::{Duration, Instant};
+        use windows::Win32::UI::Accessibility::{AccessibleChildren, IAccessible};
+
+        let root = msaa_root_for_hwnd(hwnd_raw)?;
+        let deadline = Instant::now() + Duration::from_millis(800);
+        let mut queue: VecDeque<(IAccessible, usize)> = VecDeque::new();
+        queue.push_back((root, 0));
+        let mut out: Vec<MsaaEntry> = Vec::new();
+        let mut visited = 0usize;
+        let child_self = VARIANT::from(0i32);
+
+        let inspect = |acc: &IAccessible, var_id: &VARIANT, role_opt: Option<i32>| -> Option<MsaaEntry> {
+            unsafe {
+                let role = role_opt.unwrap_or_else(|| {
+                    acc.get_accRole(var_id)
+                        .ok()
+                        .and_then(|v| i32::try_from(&v).ok())
+                        .unwrap_or(0)
+                });
+                if tabs_only && role != ROLE_SYSTEM_PAGETAB {
+                    return None;
+                }
+                let state = acc
+                    .get_accState(var_id)
+                    .ok()
+                    .and_then(|v| i32::try_from(&v).ok())
+                    .unwrap_or(0);
+                if (state & STATE_SYSTEM_PROTECTED) != 0 {
+                    return None;
+                }
+                let name = acc
+                    .get_accName(var_id)
+                    .ok()
+                    .map(|b| collapse_ws_cap(&b.to_string(), 240))
+                    .unwrap_or_default();
+                let value = if tabs_only {
+                    String::new()
+                } else {
+                    acc.get_accValue(var_id)
+                        .ok()
+                        .map(|b| collapse_ws_cap(&b.to_string(), 240))
+                        .unwrap_or_default()
+                };
+                let (mut lx, mut ly, mut lw, mut lh) = (0i32, 0i32, 0i32, 0i32);
+                let _ = acc.accLocation(&mut lx, &mut ly, &mut lw, &mut lh, var_id);
+                let rect = if lw > 0 && lh > 0 {
+                    [lx, ly, lx + lw, ly + lh]
+                } else {
+                    [0, 0, 0, 0]
+                };
+                Some(MsaaEntry {
+                    acc: acc.clone(),
+                    child_id: var_id.clone(),
+                    role,
+                    state,
+                    name,
+                    value,
+                    rect,
+                })
+            }
+        };
+
+        while let Some((node, depth)) = queue.pop_front() {
+            if visited >= max_nodes || Instant::now() >= deadline {
+                break;
+            }
+            visited += 1;
+            let node_role = unsafe {
+                node.get_accRole(&child_self)
+                    .ok()
+                    .and_then(|v| i32::try_from(&v).ok())
+                    .unwrap_or(0)
+            };
+            if tabs_only && matches!(node_role, ROLE_SYSTEM_DOCUMENT | ROLE_SYSTEM_TOOLBAR) {
+                continue;
+            }
+            if let Some(entry) = inspect(&node, &child_self, Some(node_role)) {
+                if !entry.name.is_empty() || !entry.value.is_empty() {
+                    out.push(entry);
+                }
+            }
+            if depth >= max_depth {
+                continue;
+            }
+            let count = unsafe { node.accChildCount().unwrap_or(0) }.clamp(0, 128) as usize;
+            if count == 0 {
+                continue;
+            }
+            let mut raw_children = vec![VARIANT::default(); count];
+            let mut obtained = 0i32;
+            let ok = unsafe { AccessibleChildren(&node, 0, &mut raw_children, &mut obtained) }.is_ok();
+            if !ok || obtained <= 0 {
+                continue;
+            }
+            for ch in raw_children.into_iter().take(obtained as usize) {
+                if let Some(child_acc) = variant_to_iaccessible(&ch) {
+                    queue.push_back((child_acc, depth + 1));
+                    continue;
+                }
+                if let Ok(cid) = i32::try_from(&ch) {
+                    if cid > 0 {
+                        if let Ok(disp) = unsafe { node.get_accChild(&ch) } {
+                            if let Ok(child_acc) = disp.cast::<IAccessible>() {
+                                queue.push_back((child_acc, depth + 1));
+                                continue;
+                            }
+                        }
+                    }
+                    if let Some(entry) = inspect(&node, &ch, None) {
+                        if !entry.name.is_empty() || !entry.value.is_empty() {
+                            out.push(entry);
+                        }
+                    }
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    fn msaa_list_tabs(hwnd_raw: i64) -> Result<Vec<BrowserTabInfo>, String> {
+        run_on_sta(move || {
+            let entries = msaa_walk_hwnd(hwnd_raw, 1800, 14, true)?;
+            let mut tabs = Vec::new();
+            for e in entries {
+                if e.role != ROLE_SYSTEM_PAGETAB || e.name.is_empty() {
+                    continue;
+                }
+                tabs.push(BrowserTabInfo {
+                    index: tabs.len(),
+                    title: collapse_ws_cap(&e.name, 160),
+                    selected: (e.state & STATE_SYSTEM_SELECTED) != 0,
+                });
+            }
+            Ok(tabs)
+        })
+    }
+
+    fn msaa_select_tab(hwnd_raw: i64, query: &str) -> Result<String, String> {
+        let q = query.to_string();
+        run_on_sta(move || {
+            let entries = msaa_walk_hwnd(hwnd_raw, 1800, 14, true)?;
+            let tabs: Vec<MsaaEntry> = entries
+                .into_iter()
+                .filter(|e| e.role == ROLE_SYSTEM_PAGETAB && !e.name.is_empty())
+                .collect();
+            let target_idx = resolve_tab_query(&tabs, &q, |e| {
+                (e.name.as_str(), (e.state & STATE_SYSTEM_SELECTED) != 0)
+            })?;
+            let target = &tabs[target_idx];
+            let title = collapse_ws_cap(&target.name, 160);
+            unsafe {
+                if target.acc.accDoDefaultAction(&target.child_id).is_ok() {
+                    return Ok(title);
+                }
+                // SELFLAG_TAKEFOCUS (0x1) | SELFLAG_TAKESELECTION (0x2)
+                if target.acc.accSelect(0x03, &target.child_id).is_ok() {
+                    return Ok(title);
+                }
+            }
+            let r = target.rect;
+            if r[2] > r[0] && r[3] > r[1] && hwnd_raw != 0 {
+                let cx = (r[0] + r[2]) / 2;
+                let cy = (r[1] + r[3]) / 2;
+                if crate::win32_native::post_click_window(hwnd_raw, cx, cy, "left", 1).is_ok() {
+                    return Ok(title);
+                }
+            }
+            Err(format!("Found MSAA tab '{title}' but could not activate it."))
+        })
+    }
+
+    fn msaa_snapshot_hwnd(hwnd_raw: i64, limit: usize) -> Result<(String, Vec<BrowserUiNode>), String> {
+        run_on_sta(move || {
+            let entries = msaa_walk_hwnd(hwnd_raw, 2000, 14, false)?;
+            let mut url = String::new();
+            let mut nodes = Vec::with_capacity(limit.min(120));
+            for e in entries {
+                if (e.state & STATE_SYSTEM_INVISIBLE) != 0 {
+                    continue;
+                }
+                if url.is_empty() && e.role == ROLE_SYSTEM_TEXT {
+                    let nl = e.name.to_lowercase();
+                    if nl.contains("address") || nl.contains("search bar") || nl.contains("ที่อยู่") || e.value.starts_with("http") {
+                        url = e.value.clone();
+                    }
+                }
+                if nodes.len() >= limit {
+                    continue;
+                }
+                let role = match e.role {
+                    ROLE_SYSTEM_PUSHBUTTON => "button",
+                    ROLE_SYSTEM_LINK => "link",
+                    ROLE_SYSTEM_TEXT => "input",
+                    ROLE_SYSTEM_COMBOBOX => "select",
+                    ROLE_SYSTEM_CHECKBUTTON => "checkbox",
+                    ROLE_SYSTEM_RADIOBUTTON => "radio",
+                    ROLE_SYSTEM_MENUITEM => "menuitem",
+                    ROLE_SYSTEM_PAGETAB => "tab",
+                    _ => continue,
+                };
+                if e.rect[2] <= e.rect[0] || e.rect[3] <= e.rect[1] {
+                    continue;
+                }
+                nodes.push(BrowserUiNode {
+                    role: role.to_string(),
+                    name: collapse_ws_cap(&e.name, 120),
+                    value: e.value,
+                    rect: e.rect,
+                });
+            }
+            Ok((url, nodes))
+        })
+    }
+
+    fn msaa_read_hwnd(hwnd_raw: i64, max_chars: usize) -> Result<(String, String), String> {
+        run_on_sta(move || {
+            let entries = msaa_walk_hwnd(hwnd_raw, 2000, 14, false)?;
+            let mut url = String::new();
+            let mut lines = Vec::new();
+            let mut total_chars = 0usize;
+            let mut last = String::new();
+            for e in entries {
+                if url.is_empty() && e.role == ROLE_SYSTEM_TEXT {
+                    let nl = e.name.to_lowercase();
+                    if nl.contains("address") || nl.contains("search bar") || nl.contains("ที่อยู่") || e.value.starts_with("http") {
+                        url = e.value.clone();
+                    }
+                    continue;
+                }
+                if !matches!(e.role, ROLE_SYSTEM_STATICTEXT | ROLE_SYSTEM_LINK | ROLE_SYSTEM_TEXT) {
+                    continue;
+                }
+                if total_chars >= max_chars || e.name.is_empty() || e.name == last {
+                    continue;
+                }
+                let entry = if e.role == ROLE_SYSTEM_LINK {
+                    format!("[{}]", e.name)
+                } else {
+                    e.name.clone()
+                };
+                total_chars += entry.chars().count() + 1;
+                last = e.name;
+                lines.push(entry);
+            }
+            Ok((url, lines.join("\n")))
+        })
+    }
+
+    // -----------------------------------------------------------------------
+    // 8c. Native WinRT OCR (`Windows.Media.Ocr` — offline, Thai + English)
+    // -----------------------------------------------------------------------
+
+    pub fn ocr_window_hwnd(hwnd_raw: i64) -> Result<Vec<OcrLine>, String> {
+        use windows::Graphics::Imaging::{BitmapPixelFormat, SoftwareBitmap};
+        use windows::Media::Ocr::OcrEngine;
+        use windows::Storage::Streams::DataWriter;
+
+        let _com = ComGuard::init();
+        let (win_left, win_top, w, h, bgra) = crate::win32_native::capture_window_bgra(hwnd_raw)?;
+        let writer = DataWriter::new().map_err(|e| format!("DataWriter::new failed: {e}"))?;
+        writer
+            .WriteBytes(&bgra)
+            .map_err(|e| format!("DataWriter::WriteBytes failed: {e}"))?;
+        let ibuf = writer
+            .DetachBuffer()
+            .map_err(|e| format!("DataWriter::DetachBuffer failed: {e}"))?;
+        let bmp = SoftwareBitmap::CreateCopyFromBuffer(
+            &ibuf,
+            BitmapPixelFormat::Bgra8,
+            w,
+            h,
+        )
+        .map_err(|e| format!("SoftwareBitmap::CreateCopyFromBuffer failed: {e}"))?;
+        let engine = OcrEngine::TryCreateFromUserProfileLanguages()
+            .map_err(|e| format!("OcrEngine::TryCreateFromUserProfileLanguages failed: {e}"))?;
+        let res = engine
+            .RecognizeAsync(&bmp)
+            .map_err(|e| format!("OcrEngine::RecognizeAsync failed: {e}"))?
+            .join()
+            .map_err(|e| format!("OcrEngine join failed: {e}"))?;
+        let lines = res
+            .Lines()
+            .map_err(|e| format!("OcrResult::Lines failed: {e}"))?;
+        let n = lines.Size().unwrap_or(0);
+        let mut out = Vec::with_capacity(n as usize);
+        for i in 0..n {
+            let Ok(line) = lines.GetAt(i) else { continue };
+            let text = line
+                .Text()
+                .map(|s| collapse_ws_cap(&s.to_string(), 300))
+                .unwrap_or_default();
+            if text.is_empty() {
+                continue;
+            }
+            let (mut min_x, mut min_y, mut max_x, mut max_y) = (i32::MAX, i32::MAX, i32::MIN, i32::MIN);
+            if let Ok(words) = line.Words() {
+                let wn = words.Size().unwrap_or(0);
+                for wi in 0..wn {
+                    if let Ok(word) = words.GetAt(wi) {
+                        if let Ok(br) = word.BoundingRect() {
+                            let x1 = win_left + br.X.floor() as i32;
+                            let y1 = win_top + br.Y.floor() as i32;
+                            let x2 = win_left + (br.X + br.Width).ceil() as i32;
+                            let y2 = win_top + (br.Y + br.Height).ceil() as i32;
+                            min_x = min_x.min(x1);
+                            min_y = min_y.min(y1);
+                            max_x = max_x.max(x2);
+                            max_y = max_y.max(y2);
+                        }
+                    }
+                }
+            }
+            let rect = if min_x < max_x && min_y < max_y {
+                [min_x, min_y, max_x, max_y]
+            } else {
+                [win_left, win_top, win_left + w, win_top + h]
+            };
+            out.push(OcrLine { text, rect });
+        }
+        Ok(out)
+    }
+
+    pub fn ocr_find_text_in_hwnd(hwnd_raw: i64, query: &str) -> Result<UiHit, String> {
+        let q = query.trim().to_lowercase();
+        if q.is_empty() {
+            return Err("OCR query is empty.".to_string());
+        }
+        let lines = ocr_window_hwnd(hwnd_raw)?;
+        let mut best: Option<(i32, OcrLine)> = None;
+        for line in lines {
+            let lo = line.text.to_lowercase();
+            let score = if lo == q {
+                3
+            } else if lo.contains(&q) {
+                2
+            } else if q.split_whitespace().all(|tok| !tok.is_empty() && lo.contains(tok)) {
+                1
+            } else {
+                0
+            };
+            if score > 0 && best.as_ref().map(|(s, _)| score > *s).unwrap_or(true) {
+                best = Some((score, line));
+                if score == 3 {
+                    break;
+                }
+            }
+        }
+        let Some((_, hit)) = best else {
+            return Err(format!("WinRT OCR found no match for '{query}'."));
+        };
+        Ok(UiHit {
+            cx: (hit.rect[0] + hit.rect[2]) / 2,
+            cy: (hit.rect[1] + hit.rect[3]) / 2,
+            name: hit.text,
+            role: "ocr_text".to_string(),
+            id: String::new(),
+        })
+    }
+
+    // -----------------------------------------------------------------------
+    // 9. Native WinRT SMTC (System Media Transport Controls — zero CDP)
+    // -----------------------------------------------------------------------
+
+    pub fn smtc_media_action(media_action: &str, seek_secs: Option<i64>) -> Result<SmtcStatus, String> {
+        use windows::Media::Control::{
+            GlobalSystemMediaTransportControlsSessionManager,
+            GlobalSystemMediaTransportControlsSessionPlaybackStatus,
+        };
+        let _com = ComGuard::init();
+        let mgr = GlobalSystemMediaTransportControlsSessionManager::RequestAsync()
+            .map_err(|e| format!("SMTC RequestAsync failed: {e}"))?
+            .join()
+            .map_err(|e| format!("SMTC manager unavailable: {e}"))?;
+        let session = mgr
+            .GetCurrentSession()
+            .map_err(|_| "No active Windows media session (YouTube/Spotify/etc.) found.".to_string())?;
+        let act = media_action.trim().to_lowercase();
+        match act.as_str() {
+            "" | "status" => {}
+            "play" => {
+                let _ = session.TryPlayAsync().map_err(|e| e.to_string())?.join();
+            }
+            "pause" => {
+                let _ = session.TryPauseAsync().map_err(|e| e.to_string())?.join();
+            }
+            "toggle" => {
+                let _ = session.TryTogglePlayPauseAsync().map_err(|e| e.to_string())?.join();
+            }
+            "next" => {
+                let _ = session.TrySkipNextAsync().map_err(|e| e.to_string())?.join();
+            }
+            "previous" => {
+                let _ = session.TrySkipPreviousAsync().map_err(|e| e.to_string())?.join();
+            }
+            "seek" => {
+                let secs = seek_secs.ok_or_else(|| "seek requires seconds.".to_string())?;
+                // WinRT TimeSpan uses 100-nanosecond ticks.
+                let ticks = secs.saturating_mul(10_000_000);
+                let _ = session
+                    .TryChangePlaybackPositionAsync(ticks)
+                    .map_err(|e| e.to_string())?
+                    .join();
+            }
+            other => return Err(format!("Unsupported SMTC media_action '{other}'.")),
+        }
+        let app_id = session
+            .SourceAppUserModelId()
+            .map(|s| s.to_string())
+            .unwrap_or_default();
+        let props = session
+            .TryGetMediaPropertiesAsync()
+            .ok()
+            .and_then(|op| op.join().ok());
+        let title = props
+            .as_ref()
+            .and_then(|p| p.Title().ok())
+            .map(|s| s.to_string())
+            .unwrap_or_default();
+        let artist = props
+            .as_ref()
+            .and_then(|p| p.Artist().ok())
+            .map(|s| s.to_string())
+            .unwrap_or_default();
+        let album = props
+            .as_ref()
+            .and_then(|p| p.AlbumTitle().ok())
+            .map(|s| s.to_string())
+            .unwrap_or_default();
+        let playback_status = session
+            .GetPlaybackInfo()
+            .ok()
+            .and_then(|info| info.PlaybackStatus().ok())
+            .map(|st| match st {
+                GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing => "playing",
+                GlobalSystemMediaTransportControlsSessionPlaybackStatus::Paused => "paused",
+                GlobalSystemMediaTransportControlsSessionPlaybackStatus::Stopped => "stopped",
+                GlobalSystemMediaTransportControlsSessionPlaybackStatus::Opened => "opened",
+                GlobalSystemMediaTransportControlsSessionPlaybackStatus::Changing => "changing",
+                _ => "closed",
+            })
+            .unwrap_or("unknown")
+            .to_string();
+        let (position_secs, duration_secs) = session
+            .GetTimelineProperties()
+            .ok()
+            .map(|tl| {
+                let pos = tl.Position().map(|t| t.Duration / 10_000_000).unwrap_or(0);
+                let dur = tl.EndTime().map(|t| t.Duration / 10_000_000).unwrap_or(0);
+                (pos, dur)
+            })
+            .unwrap_or((0, 0));
+        Ok(SmtcStatus {
+            app_id,
+            title,
+            artist,
+            album,
+            playback_status,
+            position_secs,
+            duration_secs,
+        })
+    }
 }
 
 #[cfg(not(windows))]
 mod imp {
-    use super::{UiElement, UiHit};
+    use super::{BrowserTabInfo, BrowserUiNode, OcrLine, SmtcStatus, UiElement, UiHit};
 
     pub fn audio_master_op(_pct: i64, _mute_mode: i64) -> Result<(i64, bool), String> {
         Err("Windows COM unavailable".to_string())
@@ -803,6 +1915,18 @@ mod imp {
         Err("Windows COM unavailable".to_string())
     }
     pub fn ui_find_control(_name: &str, _role: &str, _element_id: &str) -> Result<UiHit, String> {
+        Err("Windows COM unavailable".to_string())
+    }
+    pub fn ui_invoke_control_in_hwnd(
+        _hwnd_raw: i64,
+        _name: &str,
+        _role: &str,
+        _element_id: &str,
+        _invoke_pattern: bool,
+    ) -> Result<(UiHit, &'static str), String> {
+        Err("Windows COM unavailable".to_string())
+    }
+    pub fn ui_scrape_active_markdown(_max_chars: usize) -> Result<String, String> {
         Err("Windows COM unavailable".to_string())
     }
     pub fn registry_toggle(
@@ -825,6 +1949,27 @@ mod imp {
     pub fn restore_ducked_sessions(_saved: &[(u32, f32)]) {}
     pub fn show_toast_notification(_title: &str, _message: &str) -> Result<(), String> {
         Err("WinRT Toast unavailable".to_string())
+    }
+    pub fn browser_list_tabs(_hwnd_raw: i64) -> Result<Vec<BrowserTabInfo>, String> {
+        Err("Windows UIA unavailable".to_string())
+    }
+    pub fn browser_select_tab(_hwnd_raw: i64, _query: &str) -> Result<String, String> {
+        Err("Windows UIA unavailable".to_string())
+    }
+    pub fn browser_snapshot_hwnd(_hwnd_raw: i64, _limit: usize) -> Result<(String, Vec<BrowserUiNode>), String> {
+        Err("Windows UIA unavailable".to_string())
+    }
+    pub fn browser_read_hwnd(_hwnd_raw: i64, _max_chars: usize) -> Result<(String, String), String> {
+        Err("Windows UIA unavailable".to_string())
+    }
+    pub fn smtc_media_action(_media_action: &str, _seek_secs: Option<i64>) -> Result<SmtcStatus, String> {
+        Err("Windows SMTC unavailable".to_string())
+    }
+    pub fn ocr_window_hwnd(_hwnd_raw: i64) -> Result<Vec<OcrLine>, String> {
+        Err("Windows WinRT OCR unavailable".to_string())
+    }
+    pub fn ocr_find_text_in_hwnd(_hwnd_raw: i64, _query: &str) -> Result<UiHit, String> {
+        Err("Windows WinRT OCR unavailable".to_string())
     }
 }
 
@@ -893,6 +2038,20 @@ pub fn ui_find_control(name: &str, role: &str, element_id: &str) -> Result<UiHit
     imp::ui_find_control(name, role, element_id)
 }
 
+pub fn ui_invoke_control_in_hwnd(
+    hwnd_raw: i64,
+    name: &str,
+    role: &str,
+    element_id: &str,
+    invoke_pattern: bool,
+) -> Result<(UiHit, &'static str), String> {
+    imp::ui_invoke_control_in_hwnd(hwnd_raw, name, role, element_id, invoke_pattern)
+}
+
+pub fn ui_scrape_active_markdown(max_chars: usize) -> Result<String, String> {
+    imp::ui_scrape_active_markdown(max_chars)
+}
+
 pub fn registry_toggle(
     subkey: &str,
     names: &[&str],
@@ -908,6 +2067,34 @@ pub fn shell_execute_open(target: &str) -> Result<(), String> {
 
 pub fn capture_rect_dxgi_bgra(x: i32, y: i32, w: i32, h: i32) -> Result<Vec<u8>, String> {
     imp::capture_rect_dxgi_bgra(x, y, w, h)
+}
+
+pub fn browser_list_tabs(hwnd_raw: i64) -> Result<Vec<BrowserTabInfo>, String> {
+    imp::browser_list_tabs(hwnd_raw)
+}
+
+pub fn browser_select_tab(hwnd_raw: i64, query: &str) -> Result<String, String> {
+    imp::browser_select_tab(hwnd_raw, query)
+}
+
+pub fn browser_snapshot_hwnd(hwnd_raw: i64, limit: usize) -> Result<(String, Vec<BrowserUiNode>), String> {
+    imp::browser_snapshot_hwnd(hwnd_raw, limit)
+}
+
+pub fn browser_read_hwnd(hwnd_raw: i64, max_chars: usize) -> Result<(String, String), String> {
+    imp::browser_read_hwnd(hwnd_raw, max_chars)
+}
+
+pub fn smtc_media_action(media_action: &str, seek_secs: Option<i64>) -> Result<SmtcStatus, String> {
+    imp::smtc_media_action(media_action, seek_secs)
+}
+
+pub fn ocr_window_hwnd(hwnd_raw: i64) -> Result<Vec<OcrLine>, String> {
+    imp::ocr_window_hwnd(hwnd_raw)
+}
+
+pub fn ocr_find_text_in_hwnd(hwnd_raw: i64, query: &str) -> Result<UiHit, String> {
+    imp::ocr_find_text_in_hwnd(hwnd_raw, query)
 }
 
 #[cfg(all(test, windows))]

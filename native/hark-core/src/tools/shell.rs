@@ -124,15 +124,17 @@ impl Tool for Shell {
             .map(|p| p.display().to_string())
             .unwrap_or_else(current_dir_string);
 
+        let safe_stdout = crate::policy::redact_secrets(&run.stdout);
+        let safe_stderr = crate::policy::redact_secrets(&run.stderr);
         if run.timed_out {
-            let out_chars = run.stdout.chars().count();
-            let err_chars = run.stderr.chars().count();
+            let out_chars = safe_stdout.chars().count();
+            let err_chars = safe_stderr.chars().count();
             return Ok(json!({
                 "ok": false,
                 "error": format!("Command timed out after {:.1}s (process tree stopped).", timeout_s),
                 "returncode": -1,
-                "stdout": run.stdout.chars().take(cap).collect::<String>(),
-                "stderr": run.stderr.chars().take(cap).collect::<String>(),
+                "stdout": safe_stdout.chars().take(cap).collect::<String>(),
+                "stderr": safe_stderr.chars().take(cap).collect::<String>(),
                 "mutating": mutating,
                 "duration_ms": run.duration_ms,
                 "truncated": out_chars > cap || err_chars > cap,
@@ -141,8 +143,8 @@ impl Tool for Shell {
             }));
         }
 
-        let (stdout, trunc_out) = cap_text(&run.stdout, cap);
-        let (stderr, trunc_err) = cap_text(&run.stderr, cap);
+        let (stdout, trunc_out) = cap_text(&safe_stdout, cap);
+        let (stderr, trunc_err) = cap_text(&safe_stderr, cap);
         let code = run.exit_code;
         let output = if stdout.is_empty() { stderr.clone() } else { stdout.clone() };
         let mut result = json!({
@@ -455,7 +457,8 @@ fn execute(argv: &[String], cwd: Option<&Path>, timeout_s: f64) -> Result<RawRun
     {
         use std::os::windows::process::CommandExt;
         const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
-        cmd.creation_flags(CREATE_NEW_PROCESS_GROUP);
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW);
     }
 
     let started = Instant::now();

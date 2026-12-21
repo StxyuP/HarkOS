@@ -1,6 +1,6 @@
 use super::*;
 use std::collections::HashSet;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 // ---------------------------------------------------------------------------
 // time — pure Rust, mirroring datetime.now().astimezone().strftime("%A %d %B %Y, %H:%M:%S %Z")
@@ -224,52 +224,11 @@ mod win_time {
     }
 }
 
+#[cfg(test)]
 pub(super) fn ps_file(script_body: &str, payload: &Value, timeout: f64) -> Value {
-    ps_bridge::run_ps(script_body, payload, Duration::from_secs_f64(timeout))
+    crate::tools::ps_bridge::run_ps(script_body, payload, std::time::Duration::from_secs_f64(timeout))
         .unwrap_or_else(|e| json!({"error": e}))
 }
-
-// ---------------------------------------------------------------------------
-// PowerShell scripts (UI Automation only; window/list_windows/clipboard use win32_native)
-// ---------------------------------------------------------------------------
-
-/// Verbatim copy of hark/tools/desktop_input.py `_UI_TREE_PS`: visible, non-password
-/// elements of the focused window via Windows UI Automation.
-pub(super) const UI_TREE_PS: &str = r#"
-param([string]$ArgFile)
-$cfg = Get-Content -Raw -Encoding UTF8 $ArgFile | ConvertFrom-Json
-$limit = [int]$cfg.limit
-Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
-Add-Type @"
-using System;
-using System.Runtime.InteropServices;
-public static class HarkWin32 {
-    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
-}
-"@
-$hwnd = [HarkWin32]::GetForegroundWindow()
-if ($hwnd -eq [IntPtr]::Zero) { '[]'; exit 0 }
-$root = [System.Windows.Automation.AutomationElement]::FromHandle($hwnd)
-if ($null -eq $root) { '[]'; exit 0 }
-$all = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
-$wanted = @('Button','Text','Edit','TabItem','MenuItem','Hyperlink','ListItem','Document')
-$out = New-Object System.Collections.Generic.List[object]
-foreach ($el in $all) {
-    if ($out.Count -ge $limit) { break }
-    try {
-        $cur = $el.Current
-        if ($cur.IsOffscreen -or $cur.IsPassword) { continue }
-        $role = $cur.ControlType.ProgrammaticName -replace '^ControlType\.',''
-        if ($wanted -notcontains $role) { continue }
-        $name = [string]$cur.Name
-        if ([string]::IsNullOrWhiteSpace($name)) { continue }
-        $name = ($name -replace '\s+',' ').Trim()
-        if ($name.Length -gt 120) { $name = $name.Substring(0, 120) }
-        $out.Add([pscustomobject]@{ role = $role; name = $name })
-    } catch {}
-}
-ConvertTo-Json -Compress -InputObject @($out | ForEach-Object { $_ }) -Depth 3
-"#;
 
 // ---------------------------------------------------------------------------
 // secret clipboard guard (delegated to policy.rs)
@@ -414,7 +373,7 @@ pub(super) fn clean_tree(rows: &Value, limit: usize) -> Vec<Value> {
     clean
 }
 
-/// `ui`: active window title + the UI Automation tree of the focused window.
+/// `ui`: active window title + the UI Automation tree of the focused window (pure COM UIA).
 pub(super) fn ui_result(limit: Option<i64>) -> Value {
     let limit = limit.unwrap_or(40).clamp(5, 80) as usize;
     let title = active_window_title();
@@ -423,22 +382,21 @@ pub(super) fn ui_result(limit: Option<i64>) -> Value {
     } else {
         title
     };
-    if let Ok(native_items) = crate::win_com::ui_tree_active(limit) {
-        let rows: Vec<Value> = native_items
-            .into_iter()
-            .map(|el| json!({"role": el.role, "name": el.name, "id": el.id}))
-            .collect();
-        let clean = clean_tree(&Value::Array(rows), limit);
-        let count = clean.len();
-        return json!({"status": "ok", "window": window, "elements": clean, "count": count});
+    let t_uia = std::time::Instant::now();
+    let res = crate::win_com::ui_tree_active(limit);
+    crate::metrics::note_uia_ms(t_uia.elapsed().as_millis() as u64);
+    match res {
+        Ok(native_items) => {
+            let rows: Vec<Value> = native_items
+                .into_iter()
+                .map(|el| json!({"role": el.role, "name": el.name, "id": el.id}))
+                .collect();
+            let clean = clean_tree(&Value::Array(rows), limit);
+            let count = clean.len();
+            json!({"status": "ok", "window": window, "elements": clean, "count": count})
+        }
+        Err(err) => json!({"status": "ok", "window": window, "elements": [], "error": err}),
     }
-    let raw = ps_file(UI_TREE_PS, &json!({"limit": limit}), 15.0);
-    if let Some(err) = raw.get("error") {
-        return json!({"status": "ok", "window": window, "elements": [], "error": err});
-    }
-    let clean = clean_tree(&raw, limit);
-    let count = clean.len();
-    json!({"status": "ok", "window": window, "elements": clean, "count": count})
 }
 
 /// Raw clipboard text via in-process Win32 FFI. `Err` carries the failure
