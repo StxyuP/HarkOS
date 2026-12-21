@@ -124,14 +124,44 @@ pub fn is_title_excluded(title: &str, extra_patterns: &[String]) -> bool {
     extra_patterns.iter().any(|p| !p.is_empty() && t.contains(p.as_str()))
 }
 
-/// Returns `true` if privacy masking is enabled and `title` matches either built-in
-/// or user-configured exclusion patterns (`HARK_EXCLUDE_APPS` / `privacy_exclude.txt`).
+/// Loads optional Freefall-style Private Mode allowlist from `HARK_PRIVATE_ALLOW_APPS`.
+/// When non-empty, ONLY window titles matching at least one pattern are accessible (denylist still wins).
+pub fn load_allow_patterns() -> Vec<String> {
+    std::env::var("HARK_PRIVATE_ALLOW_APPS")
+        .map(|raw| parse_patterns(&raw))
+        .unwrap_or_default()
+}
+
+/// Returns `true` when `HARK_PRIVATE_ALLOW_APPS` restricts agent access to an explicit allowlist.
+pub fn is_private_allowlist_active() -> bool {
+    !load_allow_patterns().is_empty()
+}
+
+/// Returns `true` if `title` should be blocked given both `deny_patterns` and optional `allow_patterns`.
+pub fn is_title_blocked(title: &str, deny_patterns: &[String], allow_patterns: &[String]) -> bool {
+    if is_title_excluded(title, deny_patterns) {
+        return true;
+    }
+    if allow_patterns.is_empty() {
+        return false;
+    }
+    let t = title.trim().to_lowercase();
+    if t.is_empty() {
+        return true;
+    }
+    !allow_patterns.iter().any(|p| !p.is_empty() && t.contains(p.as_str()))
+}
+
+/// Returns `true` if privacy masking is enabled and `title` matches either built-in/user
+/// exclusion patterns (`HARK_EXCLUDE_APPS` / `privacy_exclude.txt`) OR misses the active
+/// Private Mode allowlist (`HARK_PRIVATE_ALLOW_APPS`).
 pub fn is_window_title_excluded(title: &str) -> bool {
     if !is_enabled() {
         return false;
     }
     let extra = load_user_patterns();
-    is_title_excluded(title, &extra)
+    let allow = load_allow_patterns();
+    is_title_blocked(title, &extra, &allow)
 }
 
 /// Pure geometry mapper: converts excluded window bounds into scaled destination bitmap rectangles.
@@ -314,5 +344,18 @@ mod tests {
         // (3,3) untouched white
         let last = (3 * 4 + 3) * 4;
         assert_eq!(&buf[last..last + 4], &[255, 255, 255, 255]);
+    }
+
+    #[test]
+    fn allowlist_restricts_access_and_denylist_always_wins() {
+        let allow = parse_patterns("Notepad, Code");
+        let deny = parse_patterns("secret");
+        assert!(!is_title_blocked("notes.txt - Notepad", &deny, &allow));
+        assert!(is_title_blocked("YouTube - Brave", &deny, &allow));
+        // Denylist must still block even if window matches allowlist.
+        assert!(is_title_blocked("Bitwarden - Code", &deny, &allow));
+        assert!(is_title_blocked("secret.txt - Notepad", &deny, &allow));
+        // Empty allowlist keeps normal denylist-only behavior.
+        assert!(!is_title_blocked("YouTube - Brave", &deny, &[]));
     }
 }

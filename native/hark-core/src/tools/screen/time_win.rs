@@ -376,6 +376,16 @@ pub(super) fn ui_result(limit: Option<i64>) -> Value {
     } else {
         title
     };
+    if !window.is_empty() && window != "(none)" && crate::privacy_mask::is_window_title_excluded(&window) {
+        return json!({
+            "status": "refused",
+            "refused": true,
+            "layer": "privacy_mask",
+            "window": window,
+            "elements": [],
+            "reason": format!("Window '{window}' is blocked by privacy_mask / Private Mode."),
+        });
+    }
     let t_uia = std::time::Instant::now();
     let res = crate::win_com::ui_tree_active(limit);
     crate::metrics::note_uia_ms(t_uia.elapsed().as_millis() as u64);

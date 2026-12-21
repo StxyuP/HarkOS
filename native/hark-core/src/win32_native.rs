@@ -1525,6 +1525,90 @@ pub fn capture_window_bgra(hwnd: i64) -> Result<(i32, i32, i32, i32, Vec<u8>), S
     imp::capture_window_bgra(hwnd)
 }
 
+/// Returns the current Windows process Mandatory Integrity Level (`Untrusted`, `Low`,
+/// `Medium`, `High`, `System`, or `unknown`) via in-process `advapi32` token query.
+#[cfg(windows)]
+pub fn process_integrity_level() -> &'static str {
+    use std::ffi::c_void;
+    const TOKEN_QUERY: u32 = 0x0008;
+    const TOKEN_INTEGRITY_LEVEL: u32 = 25;
+
+    #[repr(C)]
+    struct SidAndAttributes {
+        sid: *mut c_void,
+        attributes: u32,
+    }
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetCurrentProcess() -> isize;
+        fn CloseHandle(handle: isize) -> i32;
+    }
+
+    #[link(name = "advapi32")]
+    unsafe extern "system" {
+        fn OpenProcessToken(process: isize, desired_access: u32, token: *mut isize) -> i32;
+        fn GetTokenInformation(
+            token: isize,
+            info_class: u32,
+            info: *mut c_void,
+            info_len: u32,
+            return_len: *mut u32,
+        ) -> i32;
+        fn GetSidSubAuthorityCount(sid: *mut c_void) -> *mut u8;
+        fn GetSidSubAuthority(sid: *mut c_void, sub_authority: u32) -> *mut u32;
+    }
+
+    unsafe {
+        let mut token: isize = 0;
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 || token == 0 {
+            return "unknown";
+        }
+        let mut needed: u32 = 0;
+        let _ = GetTokenInformation(token, TOKEN_INTEGRITY_LEVEL, std::ptr::null_mut(), 0, &mut needed);
+        if needed == 0 || needed > 4096 {
+            let _ = CloseHandle(token);
+            return "unknown";
+        }
+        let mut buf = vec![0u8; needed as usize];
+        let ok = GetTokenInformation(
+            token,
+            TOKEN_INTEGRITY_LEVEL,
+            buf.as_mut_ptr() as *mut c_void,
+            needed,
+            &mut needed,
+        );
+        let _ = CloseHandle(token);
+        if ok == 0 {
+            return "unknown";
+        }
+        let label = &*(buf.as_ptr() as *const SidAndAttributes);
+        if label.sid.is_null() {
+            return "unknown";
+        }
+        let count_ptr = GetSidSubAuthorityCount(label.sid);
+        if count_ptr.is_null() || *count_ptr == 0 {
+            return "unknown";
+        }
+        let rid_ptr = GetSidSubAuthority(label.sid, (*count_ptr as u32) - 1);
+        if rid_ptr.is_null() {
+            return "unknown";
+        }
+        match *rid_ptr {
+            0x0000..=0x0FFF => "Untrusted",
+            0x1000..=0x1FFF => "Low",
+            0x2000..=0x2FFF => "Medium",
+            0x3000..=0x3FFF => "High",
+            _ => "System",
+        }
+    }
+}
+
+#[cfg(not(windows))]
+pub fn process_integrity_level() -> &'static str {
+    "non_windows"
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -369,6 +369,15 @@ pub(super) fn click_action(action: &str, args: &Value) -> Value {
         // Background input ladder (CUA-style): UIA Invoke/Toggle -> PostMessageW -> foreground SendInput.
         if use_background {
             if let Some((hwnd, win_title)) = resolve_target_hwnd(&target_window) {
+                if crate::privacy_mask::is_window_title_excluded(&win_title) {
+                    return json!({
+                        "refused": true,
+                        "layer": "privacy_mask",
+                        "window": win_title,
+                        "background": true,
+                        "error": format!("Refused to click inside private/excluded window '{win_title}'."),
+                    });
+                }
                 let allow_invoke = action == "click" && type_text_arg.is_empty();
                 let t_uia = std::time::Instant::now();
                 let uia_res = crate::win_com::ui_invoke_control_in_hwnd(

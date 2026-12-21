@@ -54,6 +54,56 @@ fn configure_at(path: &std::path::Path, key: &str, value: &Value) -> Result<Valu
     Ok(serde_json::json!({ "status": "updated", "key": key, "value": value }))
 }
 
+fn build_status_probe() -> Value {
+    let integrity = crate::win32_native::process_integrity_level();
+    let ocr_lang = {
+        #[cfg(windows)]
+        {
+            crate::win_com::ocr_profile_language()
+        }
+        #[cfg(not(windows))]
+        {
+            String::new()
+        }
+    };
+    let thai_ocr = ocr_lang.to_lowercase().starts_with("th");
+    let mcp_schema = if std::env::var("HARK_MCP_SCHEMA")
+        .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "scoped" | "intent" | "1"))
+        .unwrap_or(false)
+    {
+        "scoped"
+    } else {
+        "legacy"
+    };
+    let allow_shell = std::env::var("HARK_MCP_ALLOW_SHELL")
+        .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
+        .unwrap_or(false);
+    let mut out = serde_json::json!({
+        "status": "ok",
+        "core": "hark-core",
+        "protocol": 1,
+        "tools": super::all().len(),
+        "catalog_chars": super::catalog_chars(),
+        "integrity_level": integrity,
+        "ocr_language": ocr_lang,
+        "thai_ocr_installed": thai_ocr,
+        "mcp_schema": mcp_schema,
+        "allow_shell": allow_shell,
+        "browser_driver": "win32_uia_native",
+        "privacy_mask_enabled": crate::privacy_mask::is_enabled(),
+        "private_allowlist_active": crate::privacy_mask::is_private_allowlist_active(),
+    });
+    if matches!(integrity, "Low" | "Untrusted") {
+        if let Some(obj) = out.as_object_mut() {
+            obj.insert(
+                "integrity_warning".to_string(),
+                serde_json::json!("Process is running at Low/Untrusted Integrity; Windows UIPI will block SetCursorPos, SendInput, and UIA. Fix folder/exe label with icacls /setintegritylevel Medium."),
+            );
+        }
+    }
+    out
+}
+
 impl Tool for SelfInspect {
     fn name(&self) -> &'static str {
         "self_inspect"
@@ -70,13 +120,7 @@ impl Tool for SelfInspect {
     fn call(&self, args: &Value) -> Result<Value, String> {
         let action = args.get("action").and_then(|v| v.as_str()).unwrap_or("status");
         match action {
-            "status" => Ok(serde_json::json!({
-                "status": "ok",
-                "core": "hark-core",
-                "protocol": 1,
-                "tools": super::all().len(),
-                "catalog_chars": super::catalog_chars(),
-            })),
+            "status" => Ok(build_status_probe()),
             "configure" => {
                 let key = args.get("key").and_then(|v| v.as_str()).unwrap_or("").trim();
                 if key.is_empty() {
@@ -148,5 +192,18 @@ mod tests {
         assert!(out.contains("key is required"), "{out}");
         let bad = super::super::dispatch("self_inspect", &json!({"action": "bogus"})).unwrap_err();
         assert!(bad.contains("status") && bad.contains("configure"), "{bad}");
+    }
+
+    #[test]
+    fn status_probe_reports_capability_fields() {
+        let st = super::super::dispatch("self_inspect", &json!({"action": "status"})).expect("status");
+        assert_eq!(st["status"], "ok");
+        assert_eq!(st["browser_driver"], "win32_uia_native");
+        assert!(!st["integrity_level"].as_str().unwrap_or("").is_empty(), "{st}");
+        assert!(st["mcp_schema"].is_string());
+        assert!(st["allow_shell"].is_boolean());
+        assert!(st["thai_ocr_installed"].is_boolean());
+        assert!(st["privacy_mask_enabled"].is_boolean());
+        assert!(st["private_allowlist_active"].is_boolean());
     }
 }
