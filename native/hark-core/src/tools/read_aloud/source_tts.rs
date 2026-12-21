@@ -292,51 +292,180 @@ pub(super) fn load_source(source: &str) -> Result<(String, String), String> {
 }
 
 // ---------------------------------------------------------------------------
-// speaking (Windows SAPI through PowerShell) — never called by unit tests
+// speaking (pure in-process Windows SAPI COM `ISpVoice` — zero PowerShell / zero taskkill)
 // ---------------------------------------------------------------------------
 
-/// Speak one passage with Windows SAPI in a background PowerShell process.
-/// Text goes through a temp file + env var, never string interpolation, so
-/// arbitrary passage text cannot inject PowerShell code.
-pub(super) fn speak_local(text: &str, state_path: &Path) -> Result<(String, Option<u32>), String> {
-    let speech_file = state_path.with_file_name(format!(
-        "read_aloud_speech_{}.txt",
-        std::process::id()
-    ));
-    fs::write(&speech_file, text)
-        .map_err(|e| format!("Could not write speech text: {e}"))?;
-    let script = "Add-Type -AssemblyName System.Speech; $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; $t = [IO.File]::ReadAllText($env:HARK_READ_ALOUD_TEXT, [Text.Encoding]::UTF8); $s.Speak($t)";
-    let mut cmd = std::process::Command::new("powershell");
-    cmd.args(["-NoProfile", "-Command", script])
-        .env("HARK_READ_ALOUD_TEXT", &speech_file)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000);
+#[cfg(windows)]
+mod native_sapi {
+    use std::ffi::c_void;
+    use std::sync::{mpsc, OnceLock};
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct Guid {
+        data1: u32,
+        data2: u16,
+        data3: u16,
+        data4: [u8; 8],
     }
-    let child = cmd
-        .spawn()
-        .map_err(|e| format!("No local TTS engine available on this machine. ({e})"))?;
-    Ok(("sapi".to_string(), Some(child.id())))
+
+    const fn guid_from_u128(v: u128) -> Guid {
+        Guid {
+            data1: (v >> 96) as u32,
+            data2: ((v >> 80) & 0xFFFF) as u16,
+            data3: ((v >> 64) & 0xFFFF) as u16,
+            data4: (v as u64).to_be_bytes(),
+        }
+    }
+
+    const CLSID_SP_VOICE: Guid = guid_from_u128(0x96749377_3391_11D2_9EE3_00C04F797396);
+    const IID_I_SP_VOICE: Guid = guid_from_u128(0x6C44DF74_72B9_4992_A1EC_EF996E0422D4);
+    const COINIT_APARTMENTTHREADED: u32 = 0x2;
+    const CLSCTX_ALL: u32 = 23;
+    const SPF_ASYNC: u32 = 1;
+    const SPF_PURGEBEFORESPEAK: u32 = 2;
+
+    #[link(name = "ole32")]
+    unsafe extern "system" {
+        fn CoInitializeEx(pv_reserved: *mut c_void, dw_co_init: u32) -> i32;
+        fn CoCreateInstance(
+            rclsid: *const Guid,
+            p_unk_outer: *mut c_void,
+            dw_cls_context: u32,
+            riid: *const Guid,
+            ppv: *mut *mut c_void,
+        ) -> i32;
+    }
+
+    enum Cmd {
+        Speak(String, mpsc::SyncSender<Result<(), String>>),
+        Stop,
+    }
+
+    type SpeakFn = unsafe extern "system" fn(*mut c_void, *const u16, u32, *mut u32) -> i32;
+
+    unsafe fn vtable_speak(voice: *mut c_void, text: *const u16, flags: u32) -> i32 {
+        // Verified SAPI 5 vtable layout:
+        // IUnknown (0..=2) + ISpNotifySource (3..=9, incl. GetNotifyEventHandle=9)
+        // + ISpEventSource (10..=12) + ISpVoice (SetOutput=13..GetVoice=19, Speak=20).
+        let vt = *(voice as *const *const *const c_void);
+        let speak_ptr = *vt.add(20);
+        let speak: SpeakFn = std::mem::transmute(speak_ptr);
+        speak(voice, text, flags, std::ptr::null_mut())
+    }
+
+    fn worker() -> &'static mpsc::Sender<Cmd> {
+        static TX: OnceLock<mpsc::Sender<Cmd>> = OnceLock::new();
+        TX.get_or_init(|| {
+            let (tx, rx) = mpsc::channel::<Cmd>();
+            std::thread::Builder::new()
+                .name("hark-sapi-tts".to_string())
+                .spawn(move || unsafe {
+                    let _ = CoInitializeEx(std::ptr::null_mut(), COINIT_APARTMENTTHREADED);
+                    let mut voice: *mut c_void = std::ptr::null_mut();
+                    let create_voice = || -> Result<*mut c_void, String> {
+                        let mut ptr: *mut c_void = std::ptr::null_mut();
+                        let hr = CoCreateInstance(
+                            &CLSID_SP_VOICE,
+                            std::ptr::null_mut(),
+                            CLSCTX_ALL,
+                            &IID_I_SP_VOICE,
+                            &mut ptr,
+                        );
+                        if hr < 0 || ptr.is_null() {
+                            Err(format!("SAPI COM CoCreateInstance failed (hr=0x{:08x})", hr as u32))
+                        } else {
+                            Ok(ptr)
+                        }
+                    };
+                    while let Ok(cmd) = rx.recv() {
+                        match cmd {
+                            Cmd::Speak(text, reply) => {
+                                if voice.is_null() {
+                                    match create_voice() {
+                                        Ok(p) => voice = p,
+                                        Err(e) => {
+                                            let _ = reply.send(Err(e));
+                                            continue;
+                                        }
+                                    }
+                                }
+                                let mut wide: Vec<u16> = text.encode_utf16().collect();
+                                wide.push(0);
+                                let hr = vtable_speak(
+                                    voice,
+                                    wide.as_ptr(),
+                                    SPF_ASYNC | SPF_PURGEBEFORESPEAK,
+                                );
+                                if hr < 0 {
+                                    let _ = reply.send(Err(format!(
+                                        "SAPI ISpVoice::Speak failed (hr=0x{:08x})",
+                                        hr as u32
+                                    )));
+                                } else {
+                                    let _ = reply.send(Ok(()));
+                                }
+                            }
+                            Cmd::Stop => {
+                                if !voice.is_null() {
+                                    let _ = vtable_speak(voice, std::ptr::null(), SPF_ASYNC | SPF_PURGEBEFORESPEAK);
+                                }
+                            }
+                        }
+                    }
+                })
+                .expect("spawn sapi worker");
+            tx
+        })
+    }
+
+    pub fn speak(text: &str) -> Result<(), String> {
+        let (rtx, rrx) = mpsc::sync_channel(1);
+        STARTED.store(true, std::sync::atomic::Ordering::Release);
+        worker()
+            .send(Cmd::Speak(text.to_string(), rtx))
+            .map_err(|_| "SAPI worker thread is unavailable.".to_string())?;
+        rrx.recv_timeout(std::time::Duration::from_secs(3))
+            .map_err(|_| "SAPI COM speak timed out.".to_string())?
+    }
+
+    static STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+    pub fn stop() {
+        if STARTED.load(std::sync::atomic::Ordering::Acquire) {
+            let _ = worker().send(Cmd::Stop);
+        }
+    }
 }
 
-/// Stop the background SAPI player, if one is recorded in state.
-pub(super) fn stop_speaking_pid(pid: Option<u32>) {
-    if let Some(pid) = pid {
-        let mut cmd = std::process::Command::new("taskkill");
-        cmd.args(["/PID", &pid.to_string(), "/T", "/F"])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            cmd.creation_flags(0x0800_0000);
-        }
-        let _ = cmd.status();
+#[cfg(all(test, windows))]
+mod sapi_tests {
+    #[test]
+    fn native_sapi_com_speak_empty_and_stop_succeed() {
+        super::native_sapi::speak("").expect("ISpVoice Speak empty must return S_OK");
+        super::native_sapi::stop();
+    }
+}
+
+/// Speak one passage with pure in-process Windows SAPI COM (`ISpVoice`, zero PowerShell).
+pub(super) fn speak_local(text: &str, _state_path: &Path) -> Result<(String, Option<u32>), String> {
+    #[cfg(windows)]
+    {
+        native_sapi::speak(text)?;
+        return Ok(("sapi_com".to_string(), Some(std::process::id())));
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = text;
+        Err("Local SAPI TTS is only available on Windows.".to_string())
+    }
+}
+
+/// Stop active in-process SAPI speech cleanly (zero `taskkill`).
+pub(super) fn stop_speaking_pid(_pid: Option<u32>) {
+    #[cfg(windows)]
+    {
+        native_sapi::stop();
     }
 }
 

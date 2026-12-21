@@ -28,7 +28,7 @@ impl Tool for Look {
     }
 
     fn declaration(&self) -> Value {
-        serde_json::from_str(r#"{"name": "look", "description": "See the screen or clipboard image (mode=window|cursor|desktop|clipboard). Pass optional window title substring to capture an occluded/background window without focusing it. Pixels only: to click or type use act, for window/clipboard text use screen.", "parameters": {"type": "OBJECT", "properties": {"mode": {"type": "STRING", "enum": ["window", "cursor", "desktop", "clipboard"]}, "window": {"type": "STRING", "description": "Optional window title substring to capture directly via PrintWindow even when occluded in the background."}}, "required": []}}"#).expect("static declaration")
+        serde_json::from_str(r#"{"name": "look", "description": "See the screen or clipboard image (mode=window|cursor|desktop|clipboard). Pass optional window title substring to capture an occluded/background window without focusing it, or if_changed=true to skip unchanged frames. Pixels only: to click or type use act, for window/clipboard text use screen.", "parameters": {"type": "OBJECT", "properties": {"mode": {"type": "STRING", "enum": ["window", "cursor", "desktop", "clipboard"]}, "window": {"type": "STRING", "description": "Optional window title substring to capture directly via PrintWindow even when occluded in the background."}, "if_changed": {"type": "BOOLEAN", "description": "If true, skips returning base64 pixels when frame_hash matches the previous capture for the same target."}}, "required": []}}"#).expect("static declaration")
     }
 
     fn routing_hint(&self) -> &'static str {
@@ -41,13 +41,14 @@ impl Tool for Look {
             return Ok(json!({"error": "mode must be window, cursor, desktop, or clipboard."}));
         }
         let max_width = max_width_arg(args);
+        let if_changed = args.get("if_changed").and_then(Value::as_bool).unwrap_or(false);
         if mode == "clipboard" {
             return Ok(clipboard_image_result(max_width));
         }
         if let Some(win_q) = args.get("window").and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty()) {
-            return Ok(background_window_capture_result(win_q, max_width));
+            return Ok(background_window_capture_result_opts(win_q, max_width, if_changed));
         }
-        Ok(screen_capture_result(&mode, max_width))
+        Ok(screen_capture_result_opts(&mode, max_width, if_changed))
     }
 }
 
@@ -303,7 +304,40 @@ fn make_scratch_dir() -> Result<PathBuf, String> {
 // handlers
 // ---------------------------------------------------------------------------
 
+/// Fast 64-bit FNV-1a sampled hash over encoded image bytes for Skydive-style change gating.
+fn fnv1a_frame_hash(bytes: &[u8]) -> String {
+    let mut h: u64 = 0xcbf29ce484222325;
+    // Hash length first so different-size JPEGs diverge immediately.
+    for b in (bytes.len() as u64).to_le_bytes() {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    let step = (bytes.len() / 4096).max(1);
+    let mut i = 0usize;
+    while i < bytes.len() {
+        h ^= bytes[i] as u64;
+        h = h.wrapping_mul(0x100000001b3);
+        i += step;
+    }
+    format!("{h:016x}")
+}
+
+fn check_and_store_frame_hash(key: &str, hash: &str) -> bool {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    static LAST: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
+    let map = LAST.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut guard = map.lock().unwrap_or_else(|e| e.into_inner());
+    let changed = guard.get(key).map(|prev| prev.as_str() != hash).unwrap_or(true);
+    guard.insert(key.to_string(), hash.to_string());
+    changed
+}
+
 pub(crate) fn screen_capture_result(mode: &str, max_width: i64) -> Value {
+    screen_capture_result_opts(mode, max_width, false)
+}
+
+fn screen_capture_result_opts(mode: &str, max_width: i64, if_changed: bool) -> Value {
     #[cfg(not(windows))]
     {
         let _ = (mode, max_width);
@@ -379,6 +413,21 @@ pub(crate) fn screen_capture_result(mode: &str, max_width: i64) -> Value {
                 "image/png"
             }
         });
+    let frame_hash = fnv1a_frame_hash(&bytes);
+    let cache_key = format!("screen:{mode}:{}:{}:{}:{}", rect[0], rect[1], rect[2], rect[3]);
+    let frame_changed = check_and_store_frame_hash(&cache_key, &frame_hash);
+    if if_changed && !frame_changed {
+        let _ = std::fs::remove_dir_all(&dir);
+        return json!({
+            "skipped": true,
+            "reason": "unchanged",
+            "mode": mode,
+            "rect": rect.to_vec(),
+            "window": geom.title,
+            "frame_hash": frame_hash,
+            "frame_changed": false,
+        });
+    }
     let image = crate::audio::base64_from_bytes(&bytes);
     json!({
         "skipped": false,
@@ -390,13 +439,15 @@ pub(crate) fn screen_capture_result(mode: &str, max_width: i64) -> Value {
         "width": w,
         "height": h,
         "max_width": max_width,
+        "frame_hash": frame_hash,
+        "frame_changed": frame_changed,
         "path": out_path.to_string_lossy(),
         "image": image,
     })
     }
 }
 
-fn background_window_capture_result(window_query: &str, max_width: i64) -> Value {
+fn background_window_capture_result_opts(window_query: &str, max_width: i64, if_changed: bool) -> Value {
     #[cfg(not(windows))]
     {
         let _ = (window_query, max_width);
@@ -437,6 +488,22 @@ fn background_window_capture_result(window_query: &str, max_width: i64) -> Value
                 return json!({"error": format!("Could not read window capture: {e}")});
             }
         };
+        let frame_hash = fnv1a_frame_hash(&bytes);
+        let cache_key = format!("bg:{}", target.hwnd);
+        let frame_changed = check_and_store_frame_hash(&cache_key, &frame_hash);
+        if if_changed && !frame_changed {
+            let _ = std::fs::remove_dir_all(&dir);
+            return json!({
+                "skipped": true,
+                "reason": "unchanged",
+                "mode": "window",
+                "background": true,
+                "rect": target.rect.to_vec(),
+                "window": target.title,
+                "frame_hash": frame_hash,
+                "frame_changed": false,
+            });
+        }
         let image = crate::audio::base64_from_bytes(&bytes);
         json!({
             "skipped": false,
@@ -450,6 +517,8 @@ fn background_window_capture_result(window_query: &str, max_width: i64) -> Value
             "width": w,
             "height": h,
             "max_width": max_width,
+            "frame_hash": frame_hash,
+            "frame_changed": frame_changed,
             "path": out_path.to_string_lossy(),
             "image": image,
         })
@@ -677,6 +746,19 @@ mod tests {
         std::fs::write(&probe, b"ok").expect("writable scratch dir");
         assert_eq!(std::fs::read_to_string(&probe).unwrap(), "ok");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn frame_hash_detects_identical_vs_changed_bytes() {
+        let a = fnv1a_frame_hash(b"same-frame-bytes-1234");
+        let b = fnv1a_frame_hash(b"same-frame-bytes-1234");
+        let c = fnv1a_frame_hash(b"diff-frame-bytes-1234");
+        assert_eq!(a.len(), 16);
+        assert_eq!(a, b);
+        assert_ne!(a, c);
+        assert!(check_and_store_frame_hash("unit_test_key_1", &a));
+        assert!(!check_and_store_frame_hash("unit_test_key_1", &b));
+        assert!(check_and_store_frame_hash("unit_test_key_1", &c));
     }
 
     #[cfg(windows)]
