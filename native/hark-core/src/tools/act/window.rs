@@ -197,7 +197,7 @@ pub(super) fn resolve_window_target(target: &str) -> Result<Value, Value> {
 }
 
 pub(super) fn focus_action(args: &Value) -> Value {
-    let query = first_truthy_str(args, &["target", "title", "name"])
+    let query = first_truthy_str(args, &["target", "title", "name", "window"])
         .trim()
         .to_string();
     if query.is_empty() {
@@ -742,7 +742,7 @@ pub(super) fn window_action(args: &Value) -> Result<Value, String> {
         };
         s.trim().to_lowercase()
     };
-    let target = first_truthy_str(args, &["target", "name", "title"]);
+    let target = first_truthy_str(args, &["target", "name", "title", "window"]);
     let monitor_arg = args.get("monitor").cloned().unwrap_or(Value::Null);
     let value = if let Some(v) = args.get("value") {
         v.clone()
