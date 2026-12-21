@@ -1,6 +1,7 @@
 mod app_settings;
 mod core_bridge;
 mod ghost_cursor;
+mod native_orb;
 mod orb_window;
 
 use std::path::PathBuf;
@@ -136,7 +137,12 @@ pub fn run() {
             core_bridge::dictate_stop,
             core_bridge::dictate_status,
             app_settings::set_dictate_prefs,
-            app_settings::test_safety_reviewer
+            app_settings::test_safety_reviewer,
+            native_orb::start_native_dcomp_orb,
+            native_orb::stop_native_dcomp_orb,
+            native_orb::set_display_mode,
+            native_orb::get_display_mode,
+            native_orb::native_dcomp_orb_status
         ])
         .setup(|app| {
             // Primary global shortcut: Alt+Backquote (fallback Ctrl+Alt+H) toggles the Orb Commander
@@ -241,22 +247,33 @@ pub fn run() {
                 }
             }
             let boot_cfg = app_settings::init_on_boot(app.handle());
+            let boot_mode = native_orb::DisplayMode::from_str_loose(&boot_cfg.display_mode);
+            native_orb::set_mode(boot_mode);
+            native_orb::set_stealth(boot_cfg.stealth);
             append_runtime_log(&format!(
-                "[setup] settings live_model={} vision_model={} voice={} stealth={}",
-                boot_cfg.live_model, boot_cfg.vision_model, boot_cfg.voice, boot_cfg.stealth
+                "[setup] settings live_model={} vision_model={} voice={} stealth={} display_mode={}",
+                boot_cfg.live_model,
+                boot_cfg.vision_model,
+                boot_cfg.voice,
+                boot_cfg.stealth,
+                boot_mode.as_str()
             ));
             orb_window::prepare_orb_bottom_right(app.handle());
-            let fallback_app = app.handle().clone();
-            let _ = std::thread::Builder::new()
-                .name("hark-orb-reveal-fallback".to_string())
-                .spawn(move || {
-                    std::thread::sleep(std::time::Duration::from_millis(1200));
-                    if let Some(win) = fallback_app.get_webview_window("orb") {
-                        if !win.is_visible().unwrap_or(false) {
-                            let _ = orb_window::orb_ready_show(fallback_app.clone());
+            if boot_mode != native_orb::DisplayMode::Headless {
+                let fallback_app = app.handle().clone();
+                let _ = std::thread::Builder::new()
+                    .name("hark-orb-reveal-fallback".to_string())
+                    .spawn(move || {
+                        std::thread::sleep(std::time::Duration::from_millis(1200));
+                        if let Some(win) = fallback_app.get_webview_window("orb") {
+                            if !win.is_visible().unwrap_or(false) {
+                                let _ = orb_window::orb_ready_show(fallback_app.clone());
+                            }
                         }
-                    }
-                });
+                    });
+            } else {
+                append_runtime_log("[setup] starting in headless tray mode (0% GPU orb)");
+            }
             let ev_app = app.handle().clone();
             let ev_rx = hark_core::events::subscribe();
             let _ = std::thread::Builder::new()

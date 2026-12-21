@@ -1,13 +1,14 @@
 use super::*;
 
 #[cfg(windows)]
-mod win32_input {
+pub(crate) mod win32_input {
     use std::mem::size_of;
     use std::thread;
     use std::time::Duration;
 
     const INPUT_MOUSE: u32 = 0;
     const INPUT_KEYBOARD: u32 = 1;
+    const MOUSEEVENTF_MOVE: u32 = 0x0001;
     const MOUSEEVENTF_LEFTDOWN: u32 = 0x0002;
     const MOUSEEVENTF_LEFTUP: u32 = 0x0004;
     const MOUSEEVENTF_RIGHTDOWN: u32 = 0x0008;
@@ -152,9 +153,11 @@ mod win32_input {
         }
     }
 
-    pub(super) fn click_point(x: i32, y: i32, button: &str, clicks: i64) -> Result<(), String> {
+    pub(super) fn click_point(x: i32, y: i32, button: &str, clicks: i64) -> Result<bool, String> {
         crate::human_interrupt::check_or_err()?;
         ensure_dpi();
+        let mut prev = Point::default();
+        let has_prev = unsafe { GetCursorPos(&mut prev) != 0 };
         move_cursor_verified(x, y)?;
         crate::human_interrupt::check_or_err()?;
         let (down, up) = if button == "right" {
@@ -163,14 +166,28 @@ mod win32_input {
             (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP)
         };
         let n = clicks.clamp(1, 3);
+        let mut click_res = Ok(());
         for i in 0..n {
-            crate::human_interrupt::check_or_err()?;
-            send_all(&[mouse_ev(down, 0), mouse_ev(up, 0)])?;
+            if let Err(e) = crate::human_interrupt::check_or_err() {
+                click_res = Err(e);
+                break;
+            }
+            if let Err(e) = send_all(&[mouse_ev(down, 0), mouse_ev(up, 0)]) {
+                click_res = Err(e);
+                break;
+            }
             if i + 1 < n {
                 thread::sleep(Duration::from_millis(35));
             }
         }
-        Ok(())
+        // Immediately restore the user's real cursor position so Hark doesn't hijack the mouse.
+        let mut restored = false;
+        if has_prev && ((prev.x - x).abs() > 2 || (prev.y - y).abs() > 2) {
+            thread::sleep(Duration::from_millis(12));
+            crate::human_interrupt::record_agent_cursor(prev.x, prev.y);
+            restored = unsafe { SetCursorPos(prev.x, prev.y) != 0 };
+        }
+        click_res.map(|()| restored)
     }
 
     pub(super) fn drag(x1: i32, y1: i32, x2: i32, y2: i32, duration_ms: u64) -> Result<(), String> {
@@ -198,6 +215,20 @@ mod win32_input {
             }
         }
         send_all(&[mouse_ev(MOUSEEVENTF_LEFTUP, 0)])?;
+        Ok(())
+    }
+
+    pub(crate) fn hover_point(x: i32, y: i32) -> Result<(), String> {
+        crate::human_interrupt::check_or_err()?;
+        ensure_dpi();
+        move_cursor_verified(x, y)?;
+        // Tiny 1px relative wobble ensures Chromium/JS reliably fires pointerenter/mouseenter.
+        let wobble = [
+            Input { r#type: INPUT_MOUSE, u: InputUnion { mi: MouseInput { dx: 1, dy: 0, mouse_data: 0, dw_flags: MOUSEEVENTF_MOVE, time: 0, dw_extra_info: 0 } } },
+            Input { r#type: INPUT_MOUSE, u: InputUnion { mi: MouseInput { dx: -1, dy: 0, mouse_data: 0, dw_flags: MOUSEEVENTF_MOVE, time: 0, dw_extra_info: 0 } } },
+        ];
+        let _ = send_all(&wobble);
+        thread::sleep(Duration::from_millis(280));
         Ok(())
     }
 
@@ -335,10 +366,33 @@ pub(super) fn click_action(action: &str, args: &Value) -> Value {
                 }
             }
             let t_in = std::time::Instant::now();
+            let pre_win = if btn == "left" { capture_window_snap() } else { None };
+            let bounds = super::vision::active_verify_bounds(xi, yi);
+            let pre_luma = if btn == "left" { super::vision::capture_patch_luma(xi, yi, &bounds) } else { None };
             let res = win32_input::click_point(xi as i32, yi as i32, btn, clicks);
             crate::metrics::note_input_ms(t_in.elapsed().as_millis() as u64);
             return match res {
-                Ok(()) => json!({"status": "clicked", "x": xi, "y": yi, "button": btn, "clicks": clicks}),
+                Ok(restored) => {
+                    let verified = if btn == "left" {
+                        super::vision::verify_click_change(xi, yi, &bounds, pre_win.as_ref(), pre_luma.as_deref(), 180)
+                    } else {
+                        true
+                    };
+                    let mut out = json!({
+                        "status": if verified { "clicked" } else { "unverified" },
+                        "x": xi,
+                        "y": yi,
+                        "button": btn,
+                        "clicks": clicks,
+                        "via": "send_input",
+                        "cursor_restored": restored,
+                        "verified": verified,
+                    });
+                    if !verified {
+                        out["warning"] = json!("Screen did not visually change after click. Do not repeat the same click blindly — tell the user honestly or inspect once with look()/browser(snapshot).");
+                    }
+                    out
+                }
                 Err(e) => json!({"error": e}),
             };
         }
@@ -436,16 +490,108 @@ pub(super) fn click_action(action: &str, args: &Value) -> Value {
                 "background": true,
             });
         }
+        // Non-intrusive default click ladder:
+        // 1) UIA Invoke/Select/Toggle (zero cursor movement, zero focus steal)
+        // 2) Deep PostMessageW to child HWND (zero cursor movement)
+        // 3) SendInput with instant cursor restore + verify-after-click.
+        // Capture pre-click window + UIA state BEFORE invoking so verify compares true before vs after.
+        let allow_invoke = action == "click" && type_text_arg.is_empty();
+        let active_hwnd = resolve_target_hwnd("").map(|(h, _)| h).unwrap_or(0);
+        let pre_win = capture_window_snap();
+        let pre_uia = if allow_invoke && active_hwnd != 0 {
+            crate::tools::browser::uia_state_sig(active_hwnd, 120)
+        } else {
+            None
+        };
         let t_uia = std::time::Instant::now();
-        let hit_res = crate::win_com::ui_find_control(&name, &role, &element_id);
+        let uia_res = crate::win_com::ui_invoke_control_in_hwnd(0, &name, &role, &element_id, allow_invoke);
         crate::metrics::note_uia_ms(t_uia.elapsed().as_millis() as u64);
-        if let Ok(hit) = hit_res {
-            let t_in = std::time::Instant::now();
-            let click_ok = win32_input::click_point(hit.cx, hit.cy, btn, clicks).is_ok();
-            crate::metrics::note_input_ms(t_in.elapsed().as_millis() as u64);
-            if click_ok {
+        if let Ok((hit, via)) = uia_res {
+            let bounds = super::vision::active_verify_bounds(hit.cx as i64, hit.cy as i64);
+            let verify_uia_or_win = |wait_ms: u64| -> bool {
+                let t_ver = std::time::Instant::now();
+                std::thread::sleep(Duration::from_millis(wait_ms));
+                let win_changed = capture_window_snap() != pre_win;
+                let uia_changed = pre_uia
+                    .as_ref()
+                    .and_then(|(pre_url, pre_count, pre_sig)| {
+                        crate::tools::browser::uia_state_sig(active_hwnd, 120).map(|(post_url, post_count, post_sig)| {
+                            (!pre_url.is_empty() && post_url != *pre_url)
+                                || post_count != *pre_count
+                                || post_sig != *pre_sig
+                        })
+                    })
+                    .unwrap_or(false);
+                crate::metrics::note_verify_ms(t_ver.elapsed().as_millis() as u64);
+                win_changed || uia_changed
+            };
+            if matches!(via, "background_uia_invoke" | "background_uia_select" | "background_uia_toggle") {
+                let verified = verify_uia_or_win(180);
+                let via_label = via.strip_prefix("background_").unwrap_or(via);
                 let mut res = json!({
-                    "status": "clicked",
+                    "status": if verified { "clicked" } else { "unverified" },
+                    "name": hit.name,
+                    "role": hit.role,
+                    "x": hit.cx,
+                    "y": hit.cy,
+                    "button": btn,
+                    "clicks": clicks,
+                    "via": via_label,
+                    "cursor_moved": false,
+                    "verified": verified,
+                });
+                if !verified {
+                    res["warning"] = json!("UIA invoke returned ok but window/UIA state did not change. Do not repeat blindly — report unverified honestly.");
+                }
+                return res;
+            }
+            // Try deep PostMessageW before touching the user's cursor.
+            if allow_invoke && active_hwnd != 0 {
+                let t_in = std::time::Instant::now();
+                let post_ok = crate::win32_native::post_click_window(active_hwnd, hit.cx, hit.cy, btn, clicks).is_ok();
+                crate::metrics::note_input_ms(t_in.elapsed().as_millis() as u64);
+                if post_ok && verify_uia_or_win(180) {
+                    return json!({
+                        "status": "clicked",
+                        "name": hit.name,
+                        "role": hit.role,
+                        "x": hit.cx,
+                        "y": hit.cy,
+                        "button": btn,
+                        "clicks": clicks,
+                        "via": "post_message",
+                        "cursor_moved": false,
+                        "verified": true,
+                    });
+                }
+            }
+            let pre_luma = if btn == "left" && type_text_arg.is_empty() && pre_uia.is_none() {
+                super::vision::capture_patch_luma(hit.cx as i64, hit.cy as i64, &bounds)
+            } else {
+                None
+            };
+            let t_in = std::time::Instant::now();
+            let click_res = win32_input::click_point(hit.cx, hit.cy, btn, clicks);
+            crate::metrics::note_input_ms(t_in.elapsed().as_millis() as u64);
+            if let Ok(restored) = click_res {
+                let verified = if btn == "left" && type_text_arg.is_empty() {
+                    if pre_uia.is_some() {
+                        verify_uia_or_win(180)
+                    } else {
+                        super::vision::verify_click_change(
+                            hit.cx as i64,
+                            hit.cy as i64,
+                            &bounds,
+                            pre_win.as_ref(),
+                            pre_luma.as_deref(),
+                            180,
+                        )
+                    }
+                } else {
+                    true
+                };
+                let mut res = json!({
+                    "status": if verified { "clicked" } else { "unverified" },
                     "name": hit.name,
                     "role": hit.role,
                     "x": hit.cx,
@@ -453,7 +599,12 @@ pub(super) fn click_action(action: &str, args: &Value) -> Value {
                     "button": btn,
                     "clicks": clicks,
                     "via": "com_uia",
+                    "cursor_restored": restored,
+                    "verified": verified,
                 });
+                if !verified {
+                    res["warning"] = json!("Screen did not visually change after click. Do not repeat blindly — report unverified honestly or inspect once.");
+                }
                 if !type_text_arg.is_empty() {
                     let type_res = type_text(&type_text_arg);
                     res["typed"] = json!(type_text_arg);
@@ -467,12 +618,31 @@ pub(super) fn click_action(action: &str, args: &Value) -> Value {
         // Tier 2 (Offline, Zero-Token): Native WinRT OCR on active window before calling Vision LLM.
         if !name.is_empty() {
             if let Ok(hit) = crate::win_com::ocr_find_text_in_hwnd(0, &name) {
+                let bounds = super::vision::active_verify_bounds(hit.cx as i64, hit.cy as i64);
+                let pre_win = if btn == "left" && type_text_arg.is_empty() { capture_window_snap() } else { None };
+                let pre_luma = if btn == "left" && type_text_arg.is_empty() {
+                    super::vision::capture_patch_luma(hit.cx as i64, hit.cy as i64, &bounds)
+                } else {
+                    None
+                };
                 let t_in = std::time::Instant::now();
-                let click_ok = win32_input::click_point(hit.cx, hit.cy, btn, clicks).is_ok();
+                let click_res = win32_input::click_point(hit.cx, hit.cy, btn, clicks);
                 crate::metrics::note_input_ms(t_in.elapsed().as_millis() as u64);
-                if click_ok {
+                if let Ok(restored) = click_res {
+                    let verified = if btn == "left" && type_text_arg.is_empty() {
+                        super::vision::verify_click_change(
+                            hit.cx as i64,
+                            hit.cy as i64,
+                            &bounds,
+                            pre_win.as_ref(),
+                            pre_luma.as_deref(),
+                            180,
+                        )
+                    } else {
+                        true
+                    };
                     let mut res = json!({
-                        "status": "clicked",
+                        "status": if verified { "clicked" } else { "unverified" },
                         "name": hit.name,
                         "role": hit.role,
                         "x": hit.cx,
@@ -480,7 +650,12 @@ pub(super) fn click_action(action: &str, args: &Value) -> Value {
                         "button": btn,
                         "clicks": clicks,
                         "via": "winrt_ocr",
+                        "cursor_restored": restored,
+                        "verified": verified,
                     });
+                    if !verified {
+                        res["warning"] = json!("Screen did not visually change after OCR click. Do not repeat blindly — report unverified honestly.");
+                    }
                     if !type_text_arg.is_empty() {
                         let type_res = type_text(&type_text_arg);
                         res["typed"] = json!(type_text_arg);

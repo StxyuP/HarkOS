@@ -174,13 +174,17 @@ pub fn start_live_session_with_keys(
         }
     }
 
-    // Inject compact Call Continuity from the last 3 calls into system_instruction.
+    // Inject compact local context (durable User Profile, active Pending Handoff, Call Continuity).
+    let profile_ctx = crate::tools::recall_memory::build_default_profile_context(600);
+    let handoff_ctx = crate::handoff::build_default_handoff_context();
     let continuity_ctx = crate::live::continuity::build_default_call_context(3, "native-live");
-    if !continuity_ctx.is_empty() {
-        if cfg.system_instruction.trim().is_empty() {
-            cfg.system_instruction = continuity_ctx;
-        } else {
-            cfg.system_instruction = format!("{}\n\n{}", cfg.system_instruction.trim(), continuity_ctx);
+    for block in [profile_ctx, handoff_ctx, continuity_ctx] {
+        if !block.is_empty() {
+            if cfg.system_instruction.trim().is_empty() {
+                cfg.system_instruction = block;
+            } else {
+                cfg.system_instruction = format!("{}\n\n{}", cfg.system_instruction.trim(), block);
+            }
         }
     }
 
@@ -261,6 +265,21 @@ pub fn start_live_session_with_keys(
                     }
                 }
             }
+        })
+        .ok();
+
+    let stop_watch = Arc::clone(&stop);
+    let out_tx_watch = out_tx.clone();
+    let _watch_worker = thread::Builder::new()
+        .name("hark-screen-watch".to_string())
+        .spawn(move || {
+            crate::screen_watch::run_watch_loop(
+                stop_watch,
+                crate::screen_watch::DEFAULT_DEBOUNCE,
+                |change| {
+                    let _ = out_tx_watch.send(build_silent_context_message(&change.to_context_line()).to_string());
+                },
+            );
         })
         .ok();
 

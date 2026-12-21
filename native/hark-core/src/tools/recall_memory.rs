@@ -112,6 +112,102 @@ fn read_records(path: &Path, include_superseded: bool) -> Vec<Record> {
     }
 }
 
+/// Builds a compact, secret-filtered User Profile block from active durable memories
+/// (`rule` > `preference` > `decision` > `lesson`, newest-first inside each tier).
+pub fn build_profile_context_at(path: &Path, max_chars: usize) -> String {
+    if max_chars < 48 {
+        return String::new();
+    }
+    let mut records = read_records(path, false);
+    if records.is_empty() {
+        return String::new();
+    }
+    let tier = |kind: &str| -> Option<u8> {
+        match kind.trim().to_ascii_lowercase().as_str() {
+            "rule" => Some(0),
+            "preference" => Some(1),
+            "decision" => Some(2),
+            "lesson" => Some(3),
+            _ => None,
+        }
+    };
+    records.retain(|r| tier(&r.kind).is_some() && !crate::policy::contains_secret_value(&r.text));
+    if records.is_empty() {
+        return String::new();
+    }
+    records.sort_by(|a, b| {
+        tier(&a.kind)
+            .cmp(&tier(&b.kind))
+            .then_with(|| b.ts.cmp(&a.ts))
+            .then_with(|| b.order.cmp(&a.order))
+    });
+    let header = "[User Profile — durable preferences & rules]";
+    let mut lines = vec![header.to_string()];
+    let mut used = header.chars().count();
+    for r in records {
+        let text = r.text.split_whitespace().collect::<Vec<_>>().join(" ");
+        if text.is_empty() {
+            continue;
+        }
+        let clipped = crate::cap_chars(&text, 140);
+        let line = format!("- [{}] {}", r.kind.trim().to_ascii_lowercase(), clipped);
+        let len = line.chars().count();
+        if used + len + 1 > max_chars {
+            break;
+        }
+        used += len + 1;
+        lines.push(line);
+    }
+    if lines.len() <= 1 {
+        String::new()
+    } else {
+        lines.join("\n")
+    }
+}
+
+/// Builds the default `[User Profile]` context block from `<data_dir>/memories.jsonl`.
+pub fn build_default_profile_context(max_chars: usize) -> String {
+    build_profile_context_at(&memories_path(), max_chars)
+}
+
+#[cfg(test)]
+mod profile_context_tests {
+    use super::*;
+
+    #[test]
+    fn profile_context_prioritizes_rules_skips_superseded_and_secrets_and_caps_budget() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("target")
+            .join("tmp")
+            .join(format!("hark-profile-ctx-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("memories.jsonl");
+        let lines = [
+            json!({"id": "m1", "type": "preference", "text": "Old browser pref", "ts": "2026-12-01T00:00:00Z"}),
+            json!({"id": "m2", "type": "preference", "text": "Prefers Brave browser", "ts": "2026-12-10T00:00:00Z", "supersedes": "m1"}),
+            json!({"id": "m3", "type": "note", "text": "Random ephemeral note", "ts": "2026-12-12T00:00:00Z"}),
+            json!({"id": "m4", "type": "rule", "text": "Always speak concise Thai", "ts": "2026-12-05T00:00:00Z"}),
+            json!({"id": "m5", "type": "rule", "text": "api_key=sk-shouldneverappear1234567890", "ts": "2026-12-20T00:00:00Z"}),
+        ];
+        let body: String = lines.iter().map(|v| format!("{v}\n")).collect();
+        fs::write(&path, body).unwrap();
+
+        let ctx = build_profile_context_at(&path, 600);
+        assert!(ctx.contains("Always speak concise Thai"), "{ctx}");
+        assert!(ctx.contains("Prefers Brave browser"), "{ctx}");
+        assert!(!ctx.contains("Old browser pref"), "superseded skipped: {ctx}");
+        assert!(!ctx.contains("Random ephemeral note"), "note skipped: {ctx}");
+        assert!(!ctx.contains("shouldneverappear"), "secret skipped: {ctx}");
+        assert!(
+            ctx.find("Always speak concise Thai").unwrap() < ctx.find("Prefers Brave browser").unwrap(),
+            "rules rank ahead of preferences: {ctx}"
+        );
+        assert!(build_profile_context_at(&path, 20).is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
+}
+
 /// Bidirectionally expands Thai/English phonetic aliases (`spoken <-> canonical`) before search.
 pub fn expand_phonetic_query(query: &str, pairs: &[(String, String)]) -> String {
     let base = query.trim();

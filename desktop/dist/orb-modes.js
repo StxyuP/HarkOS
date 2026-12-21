@@ -1,39 +1,98 @@
 // Pluggable Mode Registry for HarkOS Orb Commander — add new modes as single entries here.
 window.createOrbModes = function createOrbModes({ callInvoke, callCore, showPill, esc, cardTitle, cardBody, isLiveActive, restartLive, testGhost, testSafety }) {
   let renderSeq = 0;
+  function humanizeReceipt(r) {
+    const tool = r.tool || '';
+    const act = r.action || '';
+    if (tool === 'files' && act === 'write') return 'บันทึกไฟล์';
+    if (tool === 'files' && act === 'move') return 'ย้ายไฟล์';
+    if (tool === 'files' && act === 'mkdir') return 'สร้างโฟลเดอร์';
+    if (tool === 'act' && act.startsWith('system:screenshot_save')) return 'แคปหน้าจอ';
+    if (tool === 'act' && act.startsWith('system:handoff_pause')) return 'หยุดรอคำสั่งต่อ';
+    if (tool === 'act' && act.startsWith('system:handoff_clear')) return 'ล้างจุดค้าง';
+    if (tool === 'act' && act.startsWith('system:kill')) return 'ปิดโปรแกรม';
+    if (tool === 'act' && act === 'open') return 'เปิดแอป/เว็บ';
+    if (tool === 'act' && act === 'window') return 'จัดหน้าต่าง';
+    if (tool === 'shell') return 'รันคำสั่งเครื่อง';
+    return `${tool} ${act}`.trim() || 'ทำงานแล้ว';
+  }
+
   async function feed() {
     const seq = ++renderSeq;
-    cardTitle.textContent = 'Feed · Receipts';
-    cardBody.innerHTML = '<div class="muted-note">กำลังโหลดประวัติคำสั่ง...</div>';
-    const res = await callCore('receipt.recent', { limit: 8 });
+    cardTitle.textContent = 'Feed · กิจกรรม';
+    cardBody.innerHTML = '<div class="muted-note">กำลังโหลดข้อมูล...</div>';
+    const [recRes, evRes, hoRes] = await Promise.all([
+      callCore('receipt.recent', { limit: 6 }),
+      callCore('events.list', { limit: 5, unread_only: false }),
+      callCore('tool.call', { name: 'act', args: { action: 'system', op: 'handoff_status' } }),
+    ]);
     if (seq !== renderSeq) return;
-    if (!res.ok) {
-      cardBody.innerHTML = `<div class="err-note">โหลดไม่สำเร็จ: ${esc(res.error)}</div>`;
+    if (!recRes.ok && !evRes.ok) {
+      cardBody.innerHTML = `<div class="err-note">โหลดไม่สำเร็จ: ${esc(recRes.error || evRes.error)}</div>`;
       return;
     }
-    const rows = res.data?.receipts || [];
-    if (!rows.length) {
-      cardBody.innerHTML = `
-        <div class="muted-note">ยังไม่มีคำสั่งที่แก้ไขไฟล์หรือระบบในเซสชันนี้</div>
-        <button type="button" class="btn-mini" id="btnRefreshFeed">รีเฟรช</button>`;
-      document.getElementById('btnRefreshFeed').onclick = feed;
-      return;
-    }
-    cardBody.innerHTML = rows.map((r, idx) => {
-      const title = `${r.tool || ''}.${r.action || ''}`.replace(/^\.|\.$/g, '') || 'action';
-      const sub = (r.target || r.summary || r.ts || '').toString();
-      const canUndo = r.tool === 'files' && r.undo && r.target;
-      return `<div class="row">
-        <span class="dot-ok"></span>
-        <div class="row-main">
-          <div class="row-title">${esc(title)}</div>
-          <div class="row-sub">${esc(sub || 'completed')}</div>
-        </div>
-        ${canUndo ? `<button type="button" class="btn-mini" data-undo-idx="${idx}">Undo</button>` : ''}
-      </div>`;
-    }).join('') + `<button type="button" class="btn-mini" id="btnRefreshFeed">รีเฟรช</button>`;
+
+    const handoff = hoRes.ok && hoRes.data?.has_handoff ? hoRes.data.handoff : null;
+    const events = evRes.ok ? (evRes.data?.events || []) : [];
+    const rows = recRes.ok ? (recRes.data?.receipts || []) : [];
+
+    const handoffHtml = handoff
+      ? `<div class="handoff-banner">
+          <div class="row-title">รอพี่จัดการ (${esc(handoff.blocked_on || 'blocked')}) · ${esc(handoff.goal || '')}</div>
+          <div class="row-sub">${esc(handoff.blocked_detail || handoff.next_step || 'จัดการเสร็จแล้วสั่งให้ทำต่อได้เลย')}</div>
+          <div class="btn-row">
+            <button type="button" class="btn-mini on" id="btnClearHandoff">ล้างจุดค้าง</button>
+          </div>
+        </div>`
+      : '';
+
+    const eventsHtml = events.length
+      ? `<div class="sec-label">แจ้งเตือน &amp; เหตุการณ์ (${events.length})</div>` +
+        events.map((ev) => `
+          <div class="row">
+            <span class="dot-ok" style="${ev.acked ? 'opacity:0.35' : ''}"></span>
+            <div class="row-main">
+              <div class="row-title">${esc(ev.title || ev.kind || 'Event')}</div>
+              <div class="row-sub">${esc(ev.detail || ev.source || '')}</div>
+            </div>
+            ${ev.acked ? '' : `<button type="button" class="btn-mini" data-ack-id="${esc(ev.id)}">รับทราบ</button>`}
+          </div>`).join('')
+      : '';
+
+    const receiptsHtml = rows.length
+      ? `<div class="sec-label">สิ่งที่เพิ่งทำ (${rows.length})</div>` +
+        rows.map((r, idx) => {
+          const title = humanizeReceipt(r);
+          const sub = (r.target || r.summary || r.ts || '').toString();
+          const canUndo = r.tool === 'files' && r.undo && r.target;
+          return `<div class="row">
+            <span class="dot-ok"></span>
+            <div class="row-main">
+              <div class="row-title">${esc(title)}</div>
+              <div class="row-sub">${esc(sub || 'เสร็จแล้ว')}</div>
+            </div>
+            ${canUndo ? `<button type="button" class="btn-mini" data-undo-idx="${idx}">ย้อนกลับ</button>` : ''}
+          </div>`;
+        }).join('')
+      : '<div class="muted-note">ยังไม่มีรายการที่แก้ไขไฟล์หรือระบบในเซสชันนี้</div>';
+
+    cardBody.innerHTML = `${handoffHtml}${eventsHtml}${receiptsHtml}<button type="button" class="btn-mini" id="btnRefreshFeed">รีเฟรช</button>`;
 
     document.getElementById('btnRefreshFeed').onclick = feed;
+    const btnClear = document.getElementById('btnClearHandoff');
+    if (btnClear) {
+      btnClear.onclick = async () => {
+        await callCore('tool.call', { name: 'act', args: { action: 'system', op: 'handoff_clear' } });
+        showPill('ล้างจุดค้างแล้ว', 'emerald', 2200);
+        feed();
+      };
+    }
+    cardBody.querySelectorAll('[data-ack-id]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        await callCore('events.ack', { id: btn.dataset.ackId });
+        feed();
+      });
+    });
     cardBody.querySelectorAll('[data-undo-idx]').forEach((btn) => {
       btn.addEventListener('click', async () => {
         const item = rows[Number(btn.dataset.undoIdx)];
@@ -47,7 +106,7 @@ window.createOrbModes = function createOrbModes({ callInvoke, callCore, showPill
           showPill(`ย้อนกลับไฟล์แล้ว: ${item.target}`, 'amber', 2600);
           feed();
         } else {
-          showPill(`Undo ไม่สำเร็จ: ${u.data?.error || u.error}`, 'error', 3600);
+          showPill(`ย้อนกลับไม่สำเร็จ: ${u.data?.error || u.error}`, 'error', 3600);
           btn.disabled = false;
         }
       });
@@ -128,7 +187,7 @@ window.createOrbModes = function createOrbModes({ callInvoke, callCore, showPill
           <input type="checkbox" class="toggle-input" id="chkAutoType" ${(isActive ? statusRes.data?.auto_type !== false : true) ? 'checked' : ''} />
           <span class="toggle-track"></span>
         </label>
-        <div class="live-box" id="dictateLiveBox">${esc(statusRes.data?.text || (isActive ? 'กำลังฟัง… พูดได้เลยครับ' : 'วางเคอร์เซอร์ไว้ในช่องพิมพ์ แล้วกด Alt+Shift+D'))}</div>
+        <div class="live-box" id="dictateLiveBox">${esc(statusRes.data?.text || (isActive ? 'กำลังฟัง… พูดได้เลย' : 'วางเคอร์เซอร์ไว้ในช่องพิมพ์ แล้วกด Alt+Shift+D'))}</div>
       </div>
       <div class="card-section">
         <div class="sec-label">สอนคำศัพท์ใหม่ (Spoken → Canonical)</div>
@@ -199,7 +258,7 @@ window.createOrbModes = function createOrbModes({ callInvoke, callCore, showPill
       const spoken = document.getElementById('dictSpoken').value.trim();
       const canonical = document.getElementById('dictCanon').value.trim();
       if (!spoken || !canonical) {
-        showPill('กรอกทั้งคำที่พูดและคำที่ต้องการก่อนครับ', 'error', 2600);
+        showPill('กรอกทั้งคำที่พูดและคำที่ต้องการก่อน', 'error', 2600);
         return;
       }
       const add = await callCore('tool.call', {
@@ -348,8 +407,18 @@ window.createOrbModes = function createOrbModes({ callInvoke, callCore, showPill
 
     let curSearch = Boolean(cfg.google_search);
     let curStealth = Boolean(cfg.stealth);
+    let curDisplay = cfg.display_mode || 'full';
 
     cardBody.innerHTML = `
+      <div class="card-section">
+        <div class="sec-label">โหมดการแสดงผล Orb</div>
+        <div class="seg-group" id="setDisplayModeRow">
+          ${[['full', 'เต็มจอ'], ['edge_peek', 'แตะขอบ'], ['headless', 'ซ่อนใน Tray']].map(([k, lbl]) => `<button type="button" class="seg-btn ${curDisplay === k ? 'active' : ''}" data-display-mode="${k}">${lbl}</button>`).join('')}
+        </div>
+        <div class="btn-row">
+          <button type="button" class="btn-mini" id="btnNativeDcompOrb">ทดลอง Native GPU Orb</button>
+        </div>
+      </div>
       <div class="card-section">
         <div class="sec-label">โมเดลและเสียง</div>
         <div class="set-row">
@@ -373,13 +442,13 @@ window.createOrbModes = function createOrbModes({ callInvoke, callCore, showPill
         <div class="sec-label">บุคลิก / คำสั่งเริ่มต้น</div>
         <input class="field" id="setInstruction" value="${esc(cfg.system_instruction || '')}" placeholder="เช่น ตอบภาษาไทยกระชับ เป็นกันเอง" />
         <div class="btn-row">
-          <button type="button" class="btn-mini ${curSearch ? 'on' : ''}" id="btnSetSearch">Search: ${curSearch ? 'ON' : 'OFF'}</button>
-          <button type="button" class="btn-mini ${curStealth ? 'on' : ''}" id="btnSetStealth">Stealth: ${curStealth ? 'ON' : 'OFF'}</button>
+          <button type="button" class="btn-mini ${curSearch ? 'on' : ''}" id="btnSetSearch">ค้นเว็บ: ${curSearch ? 'ON' : 'OFF'}</button>
+          <button type="button" class="btn-mini ${curStealth ? 'on' : ''}" id="btnSetStealth">ซ่อนแชร์จอ: ${curStealth ? 'ON' : 'OFF'}</button>
         </div>
         <button type="button" class="btn-primary" id="btnSaveSettings">บันทึกการตั้งค่า</button>
       </div>
       <div class="card-section">
-        <div class="sec-label">สถานะฮาร์ดแวร์และระบบ</div>
+        <div class="sec-label">สถานะเครื่อง &amp; Diagnostics</div>
         <div class="kv"><span>Core</span><strong>${esc(st?.core || 'hark-core')} · ${esc(st?.tools || 13)} tools</strong></div>
         <div class="kv"><span>Gemini Keys</span><strong>${esc(keyLabel)}</strong></div>
         <div class="kv"><span>Live</span><strong>${live?.active ? `Active (${esc(live.model || cfg.live_model)})` : 'Idle'}</strong></div>
@@ -396,16 +465,46 @@ window.createOrbModes = function createOrbModes({ callInvoke, callCore, showPill
     const btnStealth = document.getElementById('btnSetStealth');
     btnSearch.onclick = () => {
       curSearch = !curSearch;
-      btnSearch.textContent = `Search: ${curSearch ? 'ON' : 'OFF'}`;
+      btnSearch.textContent = `ค้นเว็บ: ${curSearch ? 'ON' : 'OFF'}`;
       btnSearch.classList.toggle('on', curSearch);
     };
     btnStealth.onclick = () => {
       curStealth = !curStealth;
-      btnStealth.textContent = `Stealth: ${curStealth ? 'ON' : 'OFF'}`;
+      btnStealth.textContent = `ซ่อนแชร์จอ: ${curStealth ? 'ON' : 'OFF'}`;
       btnStealth.classList.toggle('on', curStealth);
     };
 
     const btnSave = document.getElementById('btnSaveSettings');
+    cardBody.querySelectorAll('[data-display-mode]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const mode = btn.dataset.displayMode;
+        await callInvoke('set_display_mode', { mode });
+        cfg.display_mode = mode;
+        showPill(mode === 'headless' ? 'ซ่อนใน Tray แล้ว (กด Alt+` เรียกกลับ)' : `เปลี่ยนโหมด Orb เป็น ${mode}`, 'amber', 2600);
+        if (seq === renderSeq) settings();
+      });
+    });
+    const btnNative = document.getElementById('btnNativeDcompOrb');
+    if (btnNative) {
+      callInvoke('native_dcomp_orb_status').then((st) => {
+        const running = Boolean(st.ok && st.data?.running);
+        btnNative.textContent = running ? 'ปิด Native GPU Orb' : 'เปิด Native GPU Orb';
+        btnNative.classList.toggle('on', running);
+      });
+      btnNative.onclick = async () => {
+        const st = await callInvoke('native_dcomp_orb_status');
+        const running = Boolean(st.ok && st.data?.running);
+        if (running) {
+          await callInvoke('stop_native_dcomp_orb');
+          showPill('ปิด Native GPU Orb แล้ว', 'default', 2200);
+        } else {
+          const r = await callInvoke('start_native_dcomp_orb');
+          if (r.ok) showPill('เปิด Native GPU Orb แล้ว (DirectComposition)', 'emerald', 2800);
+          else showPill(`เปิดไม่สำเร็จ: ${r.error}`, 'error', 3600);
+        }
+        if (seq === renderSeq) settings();
+      };
+    }
     btnSave.onclick = async () => {
       if (btnSave.disabled) return;
       btnSave.disabled = true;
@@ -417,6 +516,7 @@ window.createOrbModes = function createOrbModes({ callInvoke, callCore, showPill
           voice: document.getElementById('setVoice').value,
           google_search: curSearch,
           stealth: curStealth,
+          display_mode: cfg.display_mode || 'full',
           system_instruction: document.getElementById('setInstruction').value.trim(),
           dictate_mode: cfg.dictate_mode || 'smart',
           dictate_style: cfg.dictate_style || 'smart',

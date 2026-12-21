@@ -237,7 +237,7 @@ fn scoped_tool_descriptors() -> Vec<Value> {
         }),
         json!({
             "name": "browser_tabs",
-            "description": "List, switch (by index or keyword), open, or close browser tabs (native Win32 UIA + CDP fallback).",
+            "description": "List, switch (by index or keyword), open, or close browser tabs (native Win32 UIA).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -266,7 +266,7 @@ fn scoped_tool_descriptors() -> Vec<Value> {
         }),
         json!({
             "name": "browser_interact",
-            "description": "Interact with snapshot refs on a CDP browser page (click, fill, type, press, select, check, hover, drag, upload).",
+            "description": "Interact with snapshot refs in the active browser window via native Win32 UIA (click, fill, type, press).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -282,7 +282,7 @@ fn scoped_tool_descriptors() -> Vec<Value> {
         }),
         json!({
             "name": "browser_media",
-            "description": "Control active browser media playback via WinRT SMTC or CDP tab (status, toggle, play/pause, next/prev, seek, volume, tracks).",
+            "description": "Control active browser media playback via native WinRT SMTC (status, toggle, play/pause, next/prev, seek, volume, tracks).",
             "inputSchema": {
                 "type": "object",
                 "properties": {

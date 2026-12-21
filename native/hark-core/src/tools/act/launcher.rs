@@ -206,6 +206,82 @@ pub(super) fn should_skip_shortcut(stem: &str) -> bool {
     is_blocked_app(stem)
 }
 
+/// Compact alphanumeric key (drops spaces, `-`, `_`, `.`) so `"Anti-Gravity"` matches `"Antigravity"`.
+pub(super) fn compact_key(s: &str) -> String {
+    s.chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(|c| c.to_lowercase())
+        .collect()
+}
+
+/// Character-bigram Dice coefficient (0.0..=1.0) for lightweight offline fuzzy app matching.
+pub(super) fn dice_similarity(a: &str, b: &str) -> f64 {
+    let ca: Vec<char> = compact_key(a).chars().collect();
+    let cb: Vec<char> = compact_key(b).chars().collect();
+    if ca.is_empty() || cb.is_empty() {
+        return 0.0;
+    }
+    if ca == cb {
+        return 1.0;
+    }
+    if ca.len() < 2 || cb.len() < 2 {
+        return 0.0;
+    }
+    let ba: Vec<(char, char)> = ca.windows(2).map(|w| (w[0], w[1])).collect();
+    let mut bb: Vec<(char, char)> = cb.windows(2).map(|w| (w[0], w[1])).collect();
+    let mut hits = 0usize;
+    for pair in &ba {
+        if let Some(pos) = bb.iter().position(|x| x == pair) {
+            hits += 1;
+            bb.swap_remove(pos);
+        }
+    }
+    (2.0 * hits as f64) / ((ba.len() + cb.len() - 1) as f64)
+}
+
+/// Resolves Windows special folders & shell URIs (`Recycle Bin`, `Downloads`, `Pictures`, etc.).
+pub(super) fn resolve_known_shell_target(raw: &str) -> Option<(String, String)> {
+    let k = norm_text(raw);
+    let ck = compact_key(&k);
+    match k.as_str() {
+        "recycle bin" | "trash" | "ถังขยะ" | "ถังรีไซเคิล" | "รีไซเคิล" | "recycle" => {
+            return Some(("recycle_bin".to_string(), "shell:RecycleBinFolder".to_string()));
+        }
+        "downloads" | "download" | "ดาวน์โหลด" => {
+            let p = crate::win32_native::known_folder_path("downloads")
+                .map(|d| d.to_string_lossy().to_string())
+                .unwrap_or_else(|| "shell:DownloadsFolder".to_string());
+            return Some(("downloads".to_string(), p));
+        }
+        "desktop" | "เดสก์ท็อป" => {
+            if let Some(d) = crate::win32_native::known_folder_path("desktop") {
+                return Some(("desktop".to_string(), d.to_string_lossy().to_string()));
+            }
+        }
+        "documents" | "document" | "เอกสาร" => {
+            if let Some(d) = crate::win32_native::known_folder_path("documents") {
+                return Some(("documents".to_string(), d.to_string_lossy().to_string()));
+            }
+        }
+        "pictures" | "picture" | "gallery" | "photos" | "แกลเลอรี" | "แกลเลอรี่" | "รูปภาพ" => {
+            if let Some(d) = crate::win32_native::known_folder_path("pictures") {
+                return Some(("pictures".to_string(), d.to_string_lossy().to_string()));
+            }
+        }
+        "settings" | "windows settings" | "ตั้งค่า" => {
+            return Some(("settings".to_string(), "ms-settings:".to_string()));
+        }
+        "this pc" | "my computer" | "คอมพิวเตอร์" => {
+            return Some(("this_pc".to_string(), "shell:MyComputerFolder".to_string()));
+        }
+        _ => {}
+    }
+    if ck == "recyclebin" {
+        return Some(("recycle_bin".to_string(), "shell:RecycleBinFolder".to_string()));
+    }
+    None
+}
+
 /// app_discovery.default_start_menu_roots.
 pub(super) fn default_start_menu_roots() -> Vec<PathBuf> {
     let mut roots = Vec::new();
@@ -224,6 +300,75 @@ pub(super) fn default_start_menu_roots() -> Vec<PathBuf> {
         }
     }
     roots
+}
+
+/// Scans top-level `.lnk` / `.url` shortcuts on the real Desktop (including OneDrive redirection)
+/// and Public Desktop without recursing into user folders.
+pub(super) fn default_desktop_shortcut_roots() -> Vec<PathBuf> {
+    let mut roots: Vec<PathBuf> = Vec::new();
+    for kind in ["desktop", "public_desktop"] {
+        if let Some(dir) = crate::win32_native::known_folder_path(kind) {
+            if dir.is_dir() && !roots.iter().any(|r| r.eq_ignore_ascii_case_path(&dir)) {
+                roots.push(dir);
+            }
+        }
+    }
+    if let Some(home) = std::env::var_os("USERPROFILE") {
+        let fb = PathBuf::from(home).join("Desktop");
+        if fb.is_dir() && !roots.iter().any(|r| r.eq_ignore_ascii_case_path(&fb)) {
+            roots.push(fb);
+        }
+    }
+    roots
+}
+
+trait PathEqIgnoreCase {
+    fn eq_ignore_ascii_case_path(&self, other: &Path) -> bool;
+}
+impl PathEqIgnoreCase for PathBuf {
+    fn eq_ignore_ascii_case_path(&self, other: &Path) -> bool {
+        self.to_string_lossy().eq_ignore_ascii_case(&other.to_string_lossy())
+    }
+}
+
+pub(super) fn scan_shortcut_dir_shallow(roots: &[PathBuf], source: &str) -> Vec<AppEntry> {
+    let mut entries = Vec::new();
+    for root in roots {
+        let Ok(rd) = std::fs::read_dir(root) else { continue };
+        for ent in rd.flatten() {
+            let path = ent.path();
+            if !path.is_file() {
+                continue;
+            }
+            let fname = ent.file_name().to_string_lossy().to_string();
+            let low = fname.to_lowercase();
+            let kind = if low.ends_with(".lnk") {
+                "lnk"
+            } else if low.ends_with(".url") {
+                "url"
+            } else {
+                continue;
+            };
+            let stem = path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            if should_skip_shortcut(&stem) {
+                continue;
+            }
+            entries.push(AppEntry {
+                id: slug(&stem),
+                name: stem.clone(),
+                launch_kind: kind.to_string(),
+                target: path.to_string_lossy().to_string(),
+                source: source.to_string(),
+                aliases: build_aliases(&stem),
+            });
+        }
+    }
+    entries
 }
 
 /// app_discovery.scan_start_menu.
@@ -339,10 +484,18 @@ const APP_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(60);
 
 fn collect_app_entries_fresh() -> Vec<AppEntry> {
     let mut entries = scan_start_menu(&default_start_menu_roots());
+    for e in scan_shortcut_dir_shallow(&default_desktop_shortcut_roots(), "desktop") {
+        if !entries
+            .iter()
+            .any(|x| x.id == e.id || compact_key(&x.name) == compact_key(&e.name))
+        {
+            entries.push(e);
+        }
+    }
     for e in scan_path_builtins() {
         if !entries
             .iter()
-            .any(|x| x.id == e.id || norm_text(&x.name) == norm_text(&e.name))
+            .any(|x| x.id == e.id || compact_key(&x.name) == compact_key(&e.name))
         {
             entries.push(e);
         }
@@ -365,21 +518,33 @@ pub(super) fn collect_app_entries() -> Vec<AppEntry> {
     fresh
 }
 
-/// AppCatalog.search without the difflib fuzzy pass (substring over name + aliases).
+/// AppCatalog.search with compact-key substring + bigram fuzzy fallback.
 pub(super) fn search_apps(entries: &[AppEntry], query: &str, limit: i64) -> Vec<Value> {
     let q = norm_text(query);
+    let cq = compact_key(&q);
     let lim = if limit == 0 { 40 } else { limit };
     let cap = lim.clamp(1, 200) as usize;
     let chosen: Vec<&AppEntry> = if q.is_empty() {
         entries.iter().take(cap).collect()
     } else {
-        entries
+        let mut exact_sub: Vec<&AppEntry> = entries
             .iter()
             .filter(|e| {
-                norm_text(&e.name).contains(&q) || e.aliases.iter().any(|a| a.contains(&q))
+                norm_text(&e.name).contains(&q)
+                    || (!cq.is_empty() && compact_key(&e.name).contains(&cq))
+                    || e.aliases.iter().any(|a| a.contains(&q) || (!cq.is_empty() && compact_key(a).contains(&cq)))
             })
-            .take(cap)
-            .collect()
+            .collect();
+        if exact_sub.is_empty() && cq.len() >= 3 {
+            let mut scored: Vec<(f64, &AppEntry)> = entries
+                .iter()
+                .map(|e| (dice_similarity(&e.name, &q), e))
+                .filter(|(s, _)| *s >= 0.45)
+                .collect();
+            scored.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+            exact_sub = scored.into_iter().map(|(_, e)| e).collect();
+        }
+        exact_sub.into_iter().take(cap).collect()
     };
     chosen
         .iter()
@@ -448,8 +613,33 @@ pub(super) fn app_alias(key: &str) -> Option<&'static str> {
     })
 }
 
-/// Resolve an app name to (id, launch target): static allowlist + aliases, then the
-/// discovered Start Menu / PATH entries.
+/// Suggests top close app names when an exact/compact launch lookup misses.
+pub(super) fn suggest_apps(raw: &str, max: usize) -> Vec<String> {
+    let q = norm_text(raw);
+    if compact_key(&q).len() < 3 {
+        return Vec::new();
+    }
+    let entries = collect_app_entries();
+    let mut scored: Vec<(f64, String)> = entries
+        .into_iter()
+        .map(|e| {
+            let best_alias = e
+                .aliases
+                .iter()
+                .map(|a| dice_similarity(a, &q))
+                .fold(0.0_f64, f64::max);
+            (dice_similarity(&e.name, &q).max(best_alias), e.name)
+        })
+        .filter(|(s, _)| *s >= 0.45)
+        .collect();
+    scored.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+    scored.dedup_by(|a, b| a.1.eq_ignore_ascii_case(&b.1));
+    scored.into_iter().take(max).map(|(_, n)| n).collect()
+}
+
+/// Resolve an app name or known shell folder to `(id, launch target)`:
+/// static allowlist + aliases -> known Windows shell folders -> Start Menu / Desktop / Public Desktop / PATH
+/// (exact -> compact key ignoring spaces/hyphens -> unique high-confidence fuzzy match).
 pub(super) fn resolve_app_launch(raw: &str) -> Option<(String, String)> {
     if is_blocked_app(raw) {
         return None;
@@ -464,12 +654,46 @@ pub(super) fn resolve_app_launch(raw: &str) -> Option<(String, String)> {
             return Some((id.to_string(), cmd.to_string()));
         }
     }
+    if let Some(found) = resolve_known_shell_target(key) {
+        return Some(found);
+    }
     let entries = collect_app_entries();
     let q = norm_text(key);
-    entries
+    let cq = compact_key(&q);
+    if let Some(hit) = entries
         .iter()
         .find(|e| norm_text(&e.name) == q || e.aliases.iter().any(|a| *a == q))
-        .map(|e| (e.id.clone(), e.target.clone()))
+    {
+        return Some((hit.id.clone(), hit.target.clone()));
+    }
+    if !cq.is_empty() {
+        if let Some(hit) = entries
+            .iter()
+            .find(|e| compact_key(&e.name) == cq || e.aliases.iter().any(|a| compact_key(a) == cq))
+        {
+            return Some((hit.id.clone(), hit.target.clone()));
+        }
+    }
+    // Check unique high-confidence fuzzy match (e.g. minor voice dictation typo).
+    if cq.len() >= 5 {
+        let mut best: Option<(f64, &AppEntry)> = None;
+        let mut runner_up = 0.0_f64;
+        for e in &entries {
+            let s = dice_similarity(&e.name, &q);
+            if s > best.as_ref().map(|(b, _)| *b).unwrap_or(0.0) {
+                runner_up = best.as_ref().map(|(b, _)| *b).unwrap_or(0.0);
+                best = Some((s, e));
+            } else if s > runner_up {
+                runner_up = s;
+            }
+        }
+        if let Some((score, hit)) = best {
+            if score >= 0.80 && (score - runner_up) >= 0.08 {
+                return Some((hit.id.clone(), hit.target.clone()));
+            }
+        }
+    }
+    None
 }
 
 pub(super) fn validate_http_url(raw: &str) -> Result<String, String> {
@@ -653,10 +877,22 @@ pub(super) fn open_action(args: &Value) -> Value {
                         target, APP_CATALOG_IDS
                     )})
                 } else {
-                    json!({"error": format!(
-                        "App '{}' was not found on this machine. Use act(action='apps') to list installed apps.",
-                        target
-                    )})
+                    let suggestions = suggest_apps(&target, 3);
+                    if suggestions.is_empty() {
+                        json!({"error": format!(
+                            "App '{}' was not found on this machine. Use act(action='apps') to list installed apps.",
+                            target
+                        )})
+                    } else {
+                        json!({
+                            "error": format!(
+                                "App '{}' was not found on this machine. Did you mean: {}? Ask the user to confirm instead of calling act(apps) again.",
+                                target,
+                                suggestions.join(", ")
+                            ),
+                            "suggestions": suggestions,
+                        })
+                    }
                 }
             }
             Some((app_id, cmd)) => match launch_detached(&cmd) {

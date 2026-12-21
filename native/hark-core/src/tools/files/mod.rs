@@ -103,8 +103,8 @@ impl Tool for Files {
                     .or_else(|| nonempty_arg(args, "text"))
                     .unwrap_or_default();
                 let edits = args.get("edits").and_then(|v| v.as_array()).cloned();
-                // hark_tools.py::_files_validate — create/append without content is refused.
-                if (mode == "create" || mode == "append")
+                // Refuse create/append/overwrite without content so a missing arg never wipes a file.
+                if (mode == "create" || mode == "append" || mode == "overwrite")
                     && new.is_empty()
                     && !edits.as_ref().map(|e| !e.is_empty()).unwrap_or(false)
                 {

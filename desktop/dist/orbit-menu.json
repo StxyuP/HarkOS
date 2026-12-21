@@ -1,0 +1,51 @@
+{
+  "version": 1,
+  "root": [
+    { "id": "live", "label": "Live", "dot": "amber", "action": "toggle_live", "state": "liveActive" },
+    { "id": "dictate", "label": "Dictate", "dot": "cyan", "submenu": "dictate" },
+    { "id": "capture", "label": "Capture", "dot": "sky", "submenu": "capture" },
+    { "id": "feed", "label": "Feed", "dot": "emerald", "action": "open_card:feed", "badge": "feedUnread" },
+    { "id": "read", "label": "Read", "dot": "amber", "submenu": "read" },
+    { "id": "system", "label": "System", "dot": "default", "submenu": "system" }
+  ],
+  "submenus": {
+    "dictate": {
+      "title": "Dictate",
+      "items": [
+        { "id": "dictate_toggle", "label": "เริ่ม / หยุด", "dot": "amber", "action": "toggle_dictate" },
+        { "id": "dictate_smart", "label": "Smart", "dot": "amber", "action": "dictate_mode:smart" },
+        { "id": "dictate_verbatim", "label": "Verbatim", "dot": "sky", "action": "dictate_mode:verbatim" },
+        { "id": "dictate_translate", "label": "Translate", "dot": "cyan", "action": "dictate_mode:translate" },
+        { "id": "dictate_panel", "label": "ตั้งค่า Dictate", "dot": "emerald", "action": "open_card:dictate" }
+      ]
+    },
+    "capture": {
+      "title": "Capture",
+      "items": [
+        { "id": "cap_desktop", "label": "ทั้งจอ", "dot": "sky", "action": "capture_save:desktop" },
+        { "id": "cap_window", "label": "หน้าต่างนี้", "dot": "amber", "action": "capture_save:window" },
+        { "id": "cap_cursor", "label": "รอบเมาส์", "dot": "cyan", "action": "capture_save:cursor" },
+        { "id": "cap_read_clip", "label": "อ่านคลิปบอร์ด", "dot": "emerald", "action": "read_clipboard" }
+      ]
+    },
+    "read": {
+      "title": "Read",
+      "items": [
+        { "id": "read_clip", "label": "คลิปบอร์ด", "dot": "amber", "action": "read_clipboard" },
+        { "id": "read_next", "label": "ถัดไป", "dot": "sky", "action": "read_next" },
+        { "id": "read_prev", "label": "ก่อนหน้า", "dot": "sky", "action": "read_prev" },
+        { "id": "read_stop", "label": "หยุดอ่าน", "dot": "rose", "action": "read_stop" },
+        { "id": "read_panel", "label": "แผง Read", "dot": "emerald", "action": "open_card:read" }
+      ]
+    },
+    "system": {
+      "title": "System",
+      "items": [
+        { "id": "sys_bg", "label": "ซ่อนใน Tray", "dot": "sky", "action": "headless_hide" },
+        { "id": "sys_stealth", "label": "ซ่อนแชร์จอ", "dot": "cyan", "action": "toggle_stealth", "state": "stealthActive" },
+        { "id": "sys_settings", "label": "Settings", "dot": "default", "action": "open_card:settings" },
+        { "id": "sys_quit", "label": "Quit", "dot": "rose", "danger": true, "action": "quit" }
+      ]
+    }
+  }
+}

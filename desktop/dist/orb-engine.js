@@ -37,7 +37,9 @@ window.createOrbEngine = function createOrbEngine(canvas, stage, shell) {
   let mood = 'idle', hovered = false;
   let ptrX = 0, ptrY = 0, curX = 0, curY = 0;
   let curSpeed = 0.55, curBreatheAmp = 0.024, curAuraAlpha = 0.22, curHoverBoost = 0;
-  let shock = 0, lastFrame = 0, t = 0, rafId = 0, idleTimer = 0;
+  let shock = 0, lastFrame = 0, t = 0, rafId = 0, idleTimer = 0, paused = false;
+  const reducedMotion = typeof window.matchMedia === 'function'
+    && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   function lerpArr(cur, target, k) {
     let diff = 0;
@@ -65,21 +67,22 @@ window.createOrbEngine = function createOrbEngine(canvas, stage, shell) {
   }
 
   function scheduleNextFrame(colorDiff) {
-    if (document.hidden) return;
-    if (isActiveAnim(colorDiff)) {
+    if (document.hidden || paused) return;
+    if (isActiveAnim(colorDiff) && !reducedMotion) {
       rafId = requestAnimationFrame(drawFrame);
     } else {
-      // Smooth 30fps idle cadence (zero choppiness, minimal CPU)
+      // Never freeze the Orb into a static PNG; keep smooth 30fps (or calm 15fps if reduced motion is on).
+      const intervalMs = reducedMotion ? 66 : 33;
       idleTimer = setTimeout(() => {
         idleTimer = 0;
-        if (!document.hidden) rafId = requestAnimationFrame(drawFrame);
-      }, 33);
+        if (!document.hidden && !paused) rafId = requestAnimationFrame(drawFrame);
+      }, intervalMs);
     }
   }
 
   function drawFrame(now) {
     rafId = 0;
-    if (document.hidden) return;
+    if (document.hidden || paused) return;
     const dt = lastFrame ? Math.min(0.08, (now - lastFrame) / 1000) : 0.016;
     lastFrame = now;
 
@@ -199,16 +202,21 @@ window.createOrbEngine = function createOrbEngine(canvas, stage, shell) {
     scheduleNextFrame(colorDiff);
   }
 
+  function stopLoop() {
+    if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
+    if (idleTimer) { clearTimeout(idleTimer); idleTimer = 0; }
+    lastFrame = 0;
+  }
+
   function ensureLoop() {
+    if (paused) return;
     if (idleTimer) { clearTimeout(idleTimer); idleTimer = 0; }
     if (!rafId && !document.hidden) rafId = requestAnimationFrame(drawFrame);
   }
 
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) {
-      if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
-      if (idleTimer) { clearTimeout(idleTimer); idleTimer = 0; }
-      lastFrame = 0;
+      stopLoop();
     } else {
       ensureLoop();
     }
@@ -229,6 +237,14 @@ window.createOrbEngine = function createOrbEngine(canvas, stage, shell) {
     },
     triggerShock() {
       shock = 1.0;
+      ensureLoop();
+    },
+    pause() {
+      paused = true;
+      stopLoop();
+    },
+    resume() {
+      paused = false;
       ensureLoop();
     },
     start: ensureLoop,

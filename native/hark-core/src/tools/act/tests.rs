@@ -349,6 +349,18 @@ fn system_ops_validate_and_report_unknown_and_unported() {
     assert_eq!(screenshot_mode(" cursor "), "cursor");
     assert_eq!(screenshot_mode("desktop"), "desktop");
     assert_eq!(screenshot_mode("bogus"), "desktop");
+    let bad_shot_rect = tool
+        .call(&json!({"action": "system", "op": "screenshot_save", "rect": [10, 10, 20, 100]}))
+        .expect("screenshot_save invalid rect");
+    assert_eq!(bad_shot_rect["code"], "invalid_arg");
+    let bad_handoff = tool
+        .call(&json!({"action": "system", "op": "handoff_pause"}))
+        .expect("handoff_pause missing goal");
+    assert_eq!(bad_handoff["code"], "invalid_arg");
+    let hs = tool
+        .call(&json!({"action": "system", "op": "handoff_status"}))
+        .expect("handoff_status");
+    assert_eq!(hs["status"], "ok");
 
     // clip_history and network are local now (no live network or desktop needed)
     let clip = tool
@@ -1070,4 +1082,43 @@ fn post_verify_detects_focus_failure_and_tracks_window_transitions() {
     assert_eq!(click["verified"], true);
     assert_eq!(click["window_changed"], false);
     assert_eq!(click["observed"], true);
+}
+
+#[test]
+fn launcher_compact_key_fuzzy_and_known_shell_targets() {
+    assert_eq!(compact_key("Anti-Gravity"), compact_key("Antigravity"));
+    assert_eq!(compact_key("VS Code"), "vscode");
+    assert!(dice_similarity("Anti-Gravity", "Antigravity") > 0.99);
+    assert!(dice_similarity("RLCraft Launcher", "ArtCraft Launcher") > 0.65);
+
+    assert_eq!(
+        resolve_known_shell_target("Recycle Bin").map(|(id, target)| (id, target)),
+        Some(("recycle_bin".to_string(), "shell:RecycleBinFolder".to_string()))
+    );
+    assert_eq!(
+        resolve_known_shell_target("ถังขยะ").map(|(id, _)| id),
+        Some("recycle_bin".to_string())
+    );
+    assert_eq!(
+        resolve_known_shell_target("downloads").map(|(id, _)| id),
+        Some("downloads".to_string())
+    );
+    assert_eq!(
+        resolve_known_shell_target("ตั้งค่า").map(|(id, target)| (id, target)),
+        Some(("settings".to_string(), "ms-settings:".to_string()))
+    );
+
+    let root = std::env::temp_dir().join(format!("hark_desktop_shallow_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("nested")).unwrap();
+    std::fs::write(root.join("Antigravity.lnk"), b"").unwrap();
+    std::fs::write(root.join("Docs.url"), b"").unwrap();
+    std::fs::write(root.join("nested").join("Hidden.lnk"), b"").unwrap();
+    let found = scan_shortcut_dir_shallow(&[root.clone()], "desktop");
+    let _ = std::fs::remove_dir_all(&root);
+    let names: Vec<&str> = found.iter().map(|e| e.name.as_str()).collect();
+    assert!(names.contains(&"Antigravity"), "got {names:?}");
+    assert!(names.contains(&"Docs"), "got {names:?}");
+    assert!(!names.contains(&"Hidden"), "must not recurse into desktop subdirs: {names:?}");
+    assert!(found.iter().all(|e| e.source == "desktop"));
 }

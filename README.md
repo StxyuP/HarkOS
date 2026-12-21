@@ -25,7 +25,7 @@
 
 ---
 
-Most desktop AI assistants wrap a heavy Electron window around a Python sidecar and interrupt every action with modal approval popups. **HarkOS** compiles down to a single native Windows executable (`HarkOS.exe`) backed by Rust Win32 FFI, WASAPI audio streaming, direct Gemini Live WebSockets, and Chrome DevTools Protocol (CDP) — pairing a minimalist **Obsidian Solar-Eclipse Orb** with hands-free execution under hard-wall safety guards and an undoable receipt journal.
+Most desktop AI assistants wrap a heavy Electron window around a Python sidecar and interrupt every action with modal approval popups. **HarkOS** compiles down to a single native Windows executable (`HarkOS.exe`) backed by Rust Win32 FFI, WASAPI audio streaming, direct Gemini Live WebSockets, and native Win32 UIA / WinRT SMTC / Windows OCR — pairing a minimalist **Obsidian Solar-Eclipse Orb** with hands-free execution under hard-wall safety guards and an undoable receipt journal.
 
 ### Quick facts
 
@@ -34,13 +34,13 @@ Most desktop AI assistants wrap a heavy Electron window around a Python sidecar 
 | **What it is** | Native Windows desktop AI companion with voice commander, live dictation, and full OS/browser automation |
 | **Stack** | 100% Rust (`hark-core` + Tauri 2 `harkos-desktop`) + zero-dependency vanilla HTML/CSS/JS Orb UI |
 | **Voice engine** | Native Gemini Live WebSocket + WASAPI audio, context compression, session resume & speaker echo gate |
-| **Dictation** | 3-Mode Live Dictate (`Verbatim` / `Smart` / `Translate`) + 4 Smart Styles (`Natural` / `Formal` / `Code` / `Concise`) |
+| **Dictation** | 3-Mode Live Dictate (`Verbatim` / `Smart` / `Translate`) + 3 Smart Styles (`Smart` / `Natural` / `Formal`) |
 | **Safety model** | Hands-free execution — hard-wall `policy.rs` secret/destructive guards + append-only undoable receipt journal (`actions.jsonl`) |
 | **Delivery** | Single portable `HarkOS.exe` (~15 MB), zero console window, Medium-integrity UIA/WebView2 access |
 
 ## Why HarkOS is different
 
-1. **Zero Python, zero sidecar.** Win32 window/input automation, BitBlt JPEG screen capture, WASAPI mic/speaker I/O, Gemini Live WebSockets, and CDP browser control all run in-process inside `hark-core`.
+1. **Zero Python, zero sidecar.** Win32 window/input automation, BitBlt/DXGI JPEG screen capture, WASAPI mic/speaker I/O, Gemini Live WebSockets, and native UIA/SMTC/OCR browser control all run in-process inside `hark-core`.
 2. **Orb-as-Commander, not another chat window.** A compact floating 3D Fibonacci particle orb stays out of your way until you click, right-click for the 5-mode radial arc, or hit ``Alt + ` ``. When the AI acts on your desktop, a click-through DPI-aware **AI Ghost Cursor** shows exactly where it is clicking.
 3. **Hands-free with hard-wall safety.** No modal approval queues breaking voice flow. Destructive shell patterns and credential paths (`.env`, `keys.json`, private keys) are hard-blocked in `policy.rs`, and every state-changing action writes a redacted, undoable entry to `actions.jsonl`.
 4. **Built for bilingual Thai + English workflows.** Unicode-aware memory BM25 (handling spaceless Thai with effective document length and character 3-gram auto-supersede), Thai/English dictation dictionary bias, and multi-mode live translation.
@@ -88,7 +88,7 @@ cd HarkOS
 
 ### 3. 3-Mode Live Dictate & Selectable Smart Styles
 - **Three Core Modes:** **Verbatim** (exact speech-to-text), **Smart** (cleaned punctuation and formatting), and **Translate** (live spoken translation into a target language).
-- **Selectable Smart Styles (`#dictStyleRow`):** Choose **Natural** (`<1ms` local fast path), **Formal**, **Code**, or **Concise** — persisted across restarts in app settings.
+- **Selectable Smart Styles (`#dictStyleRow`):** Choose **Smart**, **Natural** (`<1ms` local fast path), or **Formal** — persisted across restarts in app settings.
 - **Personal Vocabulary & Reliable Delivery:** Top-30 `dictionary.json` phonetic/alias bias improves domain terms, and UIPI-safe clipboard fallback (`deliver_dictated_text`) ensures text lands even in elevated or stubborn windows.
 
 ### 4. Durable Proactive Events & Thai/EN Long-Term Memory
@@ -105,7 +105,7 @@ All tools live in `native/hark-core/src/tools/` and expose a unified schema to G
 | Tool | Capabilities | Key Engineering Details |
 | :--- | :--- | :--- |
 | **`act`** | Click, double/right-click, type, hotkey, drag, scroll, focus, window layout, workspaces, media/system controls, multi-step `chain` | Win32 foreground `WindowSnap` post-action verification, Chain Domino Guard, auto UIA + vision fallback |
-| **`browser`** | CDP tab control, interactive snapshots, click/fill/type/select, article reader, media tab control | Hybrid `Accessibility.getFullAXTree` + `@eN` refs + Shadow-DOM `DOM.resolveNode` piercing |
+| **`browser`** | Native browser tab switching, UIA snapshots, click/fill/type, OCR/UIA reader, WinRT SMTC media control | Zero-CDP Win32 UIA + WinRT SMTC + Windows OCR across real Brave/Chrome/Edge/Firefox tabs |
 | **`files`** | Read, search, write, edit, organize, and `undo` file changes | Hard-wall secret path blocks, line-numbered windowed reads, automatic backup-backed undo |
 | **`shell`** | Run PowerShell / CMD / Bash commands with bounded output and timeouts | Catastrophic command guard + credential-path guard + 12,000-char UTF-8 output cap |
 | **`screen`** | Active window, open window list, clipboard read/history, system metrics (RAM/disk/monitors/uptime), local time | Native Win32 FFI (`GlobalMemoryStatusEx`, `EnumDisplayMonitors`, clipboard reader) |
@@ -138,7 +138,7 @@ All tools live in `native/hark-core/src/tools/` and expose a unified schema to G
                         ▼
   Native Rust Core (native/hark-core/src)
   ├── live/     : Gemini Live WS, context compression, resume handle, echo gate, 3-Mode Dictate
-  ├── tools/    : 13 OS, CDP Shadow-DOM browser, file, shell, memory, timer & vision tools
+  ├── tools/    : 13 OS, native UIA/SMTC browser, file, shell, memory, timer & vision tools
   ├── policy.rs : Hard-wall secret-path, secret-value & catastrophic-shell guards
   ├── receipt.rs / events.rs : Undoable action journal (actions.jsonl) & proactive inbox (events.jsonl)
   └── win32_native.rs / audio_io.rs : Direct Win32 FFI (BitBlt, UIA, windows) & WASAPI audio

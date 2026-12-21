@@ -30,6 +30,47 @@ pub fn is_stealth() -> bool {
     STEALTH_MODE.load(Ordering::SeqCst)
 }
 
+#[cfg(windows)]
+pub fn suspend_webview(win: &tauri::WebviewWindow) {
+    let label = win.label().to_string();
+    let _ = win.with_webview(move |platform_wv| {
+        use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_3;
+        use webview2_com::TrySuspendCompletedHandler;
+        use windows::core::Interface;
+        unsafe {
+            let Ok(core) = platform_wv.controller().CoreWebView2() else { return };
+            let Ok(wv3) = core.cast::<ICoreWebView2_3>() else { return };
+            let lbl = label.clone();
+            let handler = TrySuspendCompletedHandler::create(Box::new(move |hr, ok| {
+                crate::append_runtime_log(&format!(
+                    "[wv2] TrySuspend({lbl}): hr={hr:?} ok={ok}"
+                ));
+                Ok(())
+            }));
+            let _ = wv3.TrySuspend(&handler);
+        }
+    });
+}
+
+#[cfg(not(windows))]
+pub fn suspend_webview(_win: &tauri::WebviewWindow) {}
+
+#[cfg(windows)]
+pub fn resume_webview(win: &tauri::WebviewWindow) {
+    let _ = win.with_webview(|platform_wv| {
+        use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_3;
+        use windows::core::Interface;
+        unsafe {
+            let Ok(core) = platform_wv.controller().CoreWebView2() else { return };
+            let Ok(wv3) = core.cast::<ICoreWebView2_3>() else { return };
+            let _ = wv3.Resume();
+        }
+    });
+}
+
+#[cfg(not(windows))]
+pub fn resume_webview(_win: &tauri::WebviewWindow) {}
+
 pub fn set_window_visible(
     app: &tauri::AppHandle,
     label: &str,
@@ -44,6 +85,7 @@ pub fn set_window_visible(
         None => !win.is_visible().unwrap_or(false),
     };
     if next {
+        resume_webview(&win);
         let _ = win.set_content_protected(is_stealth());
         let _ = win.unminimize();
         let _ = win.show();
@@ -52,8 +94,86 @@ pub fn set_window_visible(
         }
     } else {
         let _ = win.hide();
+        // WebView2 requires the window to be hidden before TrySuspend() succeeds.
+        suspend_webview(&win);
     }
     Ok(next)
+}
+
+#[cfg(windows)]
+mod frameless_guard {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    const SUBCLASS_ID: usize = 0x4841_524B; // "HARK"
+    const WM_ERASEBKGND: u32 = 0x0014;
+    const WM_NCCALCSIZE: u32 = 0x0083;
+    const WM_NCPAINT: u32 = 0x0085;
+    const WM_NCACTIVATE: u32 = 0x0086;
+
+    #[repr(C)]
+    struct Margins {
+        left: i32,
+        right: i32,
+        top: i32,
+        bottom: i32,
+    }
+
+    #[link(name = "comctl32")]
+    extern "system" {
+        fn SetWindowSubclass(
+            hwnd: isize,
+            pfn_subclass: unsafe extern "system" fn(isize, u32, usize, isize, usize, usize) -> isize,
+            u_id_subclass: usize,
+            dw_ref_data: usize,
+        ) -> i32;
+        fn DefSubclassProc(hwnd: isize, u_msg: u32, w_param: usize, l_param: isize) -> isize;
+    }
+
+    #[link(name = "dwmapi")]
+    extern "system" {
+        fn DwmExtendFrameIntoClientArea(hwnd: isize, margins: *const Margins) -> i32;
+    }
+
+    unsafe extern "system" fn subclass_proc(
+        hwnd: isize,
+        msg: u32,
+        wparam: usize,
+        lparam: isize,
+        _id: usize,
+        _data: usize,
+    ) -> isize {
+        match msg {
+            // Stop user32!DefWindowProcW from painting the opaque white "HarkOS Orb" caption bar
+            // when clicking outside, activating, or resizing a transparent frameless window.
+            WM_NCACTIVATE => 1,
+            // Never paint any non-client border or frame.
+            WM_NCPAINT => 0,
+            // Entire window rect is client area (zero caption offset).
+            WM_NCCALCSIZE => 0,
+            // Never erase background to white before WebView2 composites.
+            WM_ERASEBKGND => 1,
+            _ => DefSubclassProc(hwnd, msg, wparam, lparam),
+        }
+    }
+
+    static INSTALLED: AtomicBool = AtomicBool::new(false);
+
+    pub fn install(hwnd: isize) {
+        if hwnd == 0 {
+            return;
+        }
+        unsafe {
+            // Microsoft-documented way to make the entire HWND a transparent DWM composition surface.
+            let m = Margins { left: -1, right: -1, top: -1, bottom: -1 };
+            let _ = DwmExtendFrameIntoClientArea(hwnd, &m);
+            if INSTALLED
+                .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+                .is_ok()
+            {
+                let _ = SetWindowSubclass(hwnd, subclass_proc, SUBCLASS_ID, 0);
+            }
+        }
+    }
 }
 
 #[cfg(windows)]
@@ -67,23 +187,50 @@ fn clear_dwm_frame(win: &tauri::WebviewWindow) {
             cb_attribute: u32,
         ) -> i32;
     }
+    #[link(name = "user32")]
+    extern "system" {
+        fn GetWindowLongPtrW(hwnd: isize, n_index: i32) -> isize;
+        fn SetWindowLongPtrW(hwnd: isize, n_index: i32, dw_new_long: isize) -> isize;
+    }
+    const GWL_STYLE: i32 = -16;
+    const WS_CAPTION: isize = 0x00C0_0000;
+    const WS_THICKFRAME: isize = 0x0004_0000;
+    const WS_BORDER: isize = 0x0080_0000;
+    const WS_DLGFRAME: isize = 0x0040_0000;
+    const WS_SYSMENU: isize = 0x0008_0000;
+    const STRIP_FRAME: isize = WS_CAPTION | WS_THICKFRAME | WS_BORDER | WS_DLGFRAME | WS_SYSMENU;
     const DWMWA_NCRENDERING_POLICY: u32 = 2;
-    const DWMNCRP_DISABLED: u32 = 1;
+    const DWMNCRP_ENABLED: u32 = 2;
     const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
     const DWMWCP_DONOTROUND: u32 = 1;
     const DWMWA_BORDER_COLOR: u32 = 34;
     const DWMWA_COLOR_NONE: u32 = 0xFFFFFFFE;
     if let Ok(hwnd) = win.hwnd() {
         let h = hwnd.0 as isize;
-        let ncrp = DWMNCRP_DISABLED;
+        frameless_guard::install(h);
+        let ncrp = DWMNCRP_ENABLED;
         let corner = DWMWCP_DONOTROUND;
         let color = DWMWA_COLOR_NONE;
         unsafe {
+            let style = GetWindowLongPtrW(h, GWL_STYLE);
+            let clean = style & !STRIP_FRAME;
+            if clean != style {
+                let _ = SetWindowLongPtrW(h, GWL_STYLE, clean);
+            }
             let _ = DwmSetWindowAttribute(h, DWMWA_NCRENDERING_POLICY, (&ncrp as *const u32).cast(), 4);
             let _ = DwmSetWindowAttribute(h, DWMWA_WINDOW_CORNER_PREFERENCE, (&corner as *const u32).cast(), 4);
             let _ = DwmSetWindowAttribute(h, DWMWA_BORDER_COLOR, (&color as *const u32).cast(), 4);
         }
     }
+    let _ = win.with_webview(|platform_wv| {
+        use webview2_com::Microsoft::Web::WebView2::Win32::{ICoreWebView2Controller2, COREWEBVIEW2_COLOR};
+        use windows::core::Interface;
+        unsafe {
+            if let Ok(c2) = platform_wv.controller().cast::<ICoreWebView2Controller2>() {
+                let _ = c2.SetDefaultBackgroundColor(COREWEBVIEW2_COLOR { A: 0, R: 0, G: 0, B: 0 });
+            }
+        }
+    });
 }
 
 #[cfg(not(windows))]
@@ -173,6 +320,7 @@ pub fn orb_ready_show(app: tauri::AppHandle) -> Result<(), String> {
 
 pub fn apply_stealth(app: &tauri::AppHandle, enabled: bool) -> bool {
     STEALTH_MODE.store(enabled, Ordering::SeqCst);
+    crate::native_orb::set_stealth(enabled);
     crate::app_settings::set_stealth_pref(enabled);
     for label in ["orb", "ghost_cursor"] {
         if let Some(win) = app.get_webview_window(label) {
@@ -212,38 +360,126 @@ pub fn set_orb_bounds(
     let win = app
         .get_webview_window("orb")
         .ok_or_else(|| "orb window not available".to_string())?;
-    let prev_mode = ORB_MODE.swap(next_mode, Ordering::SeqCst);
-    if prev_mode == next_mode {
-        return Ok(mode_name.to_string());
-    }
+    let prev_mode = ORB_MODE.load(Ordering::SeqCst);
     let scale = win.scale_factor().unwrap_or(1.0);
-    let old_pos = win
-        .outer_position()
-        .map(|p| (p.x as f64 / scale, p.y as f64 / scale))
-        .unwrap_or((0.0, 0.0));
     let (old_w, old_h, old_cx, old_cy) = mode_geometry(prev_mode);
     let (new_w, new_h, new_cx, new_cy) = mode_geometry(next_mode);
-    let mut new_x = old_pos.0 + old_cx - new_cx;
-    let mut new_y = old_pos.1 + old_cy - new_cy;
+    let pw = (new_w * scale).round() as i32;
+    let ph = (new_h * scale).round() as i32;
 
-    if let Some(mon) = win.current_monitor().ok().flatten().or_else(|| win.primary_monitor().ok().flatten()) {
-        let m_pos = mon.position();
-        let m_size = mon.size();
-        let min_x = m_pos.x as f64 / scale + 8.0;
-        let min_y = m_pos.y as f64 / scale + 8.0;
-        let max_x = (m_pos.x + m_size.width as i32) as f64 / scale - new_w - 8.0;
-        let max_y = (m_pos.y + m_size.height as i32) as f64 / scale - new_h - 8.0;
-        new_x = new_x.clamp(min_x, max_x.max(min_x));
-        new_y = new_y.clamp(min_y, max_y.max(min_y));
+    #[cfg(windows)]
+    {
+        #[repr(C)]
+        struct WinRect { left: i32, top: i32, right: i32, bottom: i32 }
+        #[link(name = "user32")]
+        extern "system" {
+            fn GetWindowRect(hwnd: isize, rect: *mut WinRect) -> i32;
+            fn GetClientRect(hwnd: isize, rect: *mut WinRect) -> i32;
+            fn SetWindowPos(hwnd: isize, after: isize, x: i32, y: i32, cx: i32, cy: i32, flags: u32) -> i32;
+        }
+        const SWP_NOZORDER: u32 = 0x0004;
+        const SWP_NOACTIVATE: u32 = 0x0010;
+        let _ = (old_w, old_h);
+
+        let h = win.hwnd().map(|hw| hw.0 as isize).unwrap_or(0);
+        if h == 0 {
+            return Err("orb hwnd not available".to_string());
+        }
+
+        let mut cur_client = WinRect { left: 0, top: 0, right: 0, bottom: 0 };
+        let has_client = unsafe { GetClientRect(h, &mut cur_client) != 0 };
+        let cur_cw = cur_client.right - cur_client.left;
+        let cur_ch = cur_client.bottom - cur_client.top;
+        let size_matches = has_client && (cur_cw - pw).abs() <= 2 && (cur_ch - ph).abs() <= 2;
+
+        if prev_mode == next_mode && size_matches {
+            return Ok(mode_name.to_string());
+        }
+
+        let mut cur_win = WinRect { left: 0, top: 0, right: 0, bottom: 0 };
+        let (old_px, old_py) = if unsafe { GetWindowRect(h, &mut cur_win) != 0 } {
+            (cur_win.left, cur_win.top)
+        } else {
+            win.outer_position().map(|p| (p.x, p.y)).unwrap_or((0, 0))
+        };
+
+        let mut px = old_px + ((old_cx - new_cx) * scale).round() as i32;
+        let mut py = old_py + ((old_cy - new_cy) * scale).round() as i32;
+
+        if let Some(mon) = win.current_monitor().ok().flatten().or_else(|| win.primary_monitor().ok().flatten()) {
+            let m_pos = mon.position();
+            let m_size = mon.size();
+            let pad = (8.0 * scale).round() as i32;
+            let min_x = m_pos.x + pad;
+            let min_y = m_pos.y + pad;
+            let max_x = m_pos.x + m_size.width as i32 - pw - pad;
+            let max_y = m_pos.y + m_size.height as i32 - ph - pad;
+            px = px.clamp(min_x, max_x.max(min_x));
+            py = py.clamp(min_y, max_y.max(min_y));
+        }
+
+        ORB_MODE.store(next_mode, Ordering::SeqCst);
+        let swp_ok = unsafe {
+            SetWindowPos(h, 0, px, py, pw, ph, SWP_NOZORDER | SWP_NOACTIVATE) != 0
+        };
+        let mut after_client = WinRect { left: 0, top: 0, right: 0, bottom: 0 };
+        let _ = unsafe { GetClientRect(h, &mut after_client) };
+        let actual_cw = after_client.right - after_client.left;
+        let actual_ch = after_client.bottom - after_client.top;
+        let cw = if actual_cw > 0 { actual_cw } else { pw };
+        let ch = if actual_ch > 0 { actual_ch } else { ph };
+
+        // Synchronously push new client bounds to WebView2 (don't wait for async WM_SIZE / SWP_ASYNCWINDOWPOS).
+        let _ = win.with_webview(move |platform_wv| {
+            use windows::Win32::Foundation::{HWND, RECT};
+            unsafe {
+                let ctrl = platform_wv.controller();
+                let hr = ctrl.SetBounds(RECT { left: 0, top: 0, right: cw, bottom: ch });
+                let mut child = HWND::default();
+                if ctrl.ParentWindow(&mut child).is_ok() && !child.0.is_null() {
+                    let _ = SetWindowPos(child.0 as isize, 0, 0, 0, cw, ch, SWP_NOZORDER | SWP_NOACTIVATE);
+                }
+                let prev_name = match prev_mode {
+                    MODE_ORBIT => "orbit",
+                    MODE_CARD => "card",
+                    _ => "compact",
+                };
+                crate::append_runtime_log(&format!(
+                    "[bounds] {prev_name}->{mode_name} scale={scale:.2} req={pw}x{ph}@({px},{py}) swp={swp_ok} client={cw}x{ch} wv={hr:?}"
+                ));
+            }
+        });
     }
-
-    let growing = (new_w * new_h) >= (old_w * old_h);
-    if growing {
-        let _ = win.set_position(LogicalPosition::new(new_x, new_y));
-        let _ = win.set_size(LogicalSize::new(new_w, new_h));
-    } else {
-        let _ = win.set_size(LogicalSize::new(new_w, new_h));
-        let _ = win.set_position(LogicalPosition::new(new_x, new_y));
+    #[cfg(not(windows))]
+    {
+        if prev_mode == next_mode {
+            return Ok(mode_name.to_string());
+        }
+        ORB_MODE.store(next_mode, Ordering::SeqCst);
+        let old_pos = win
+            .outer_position()
+            .map(|p| (p.x as f64 / scale, p.y as f64 / scale))
+            .unwrap_or((0.0, 0.0));
+        let mut new_x = old_pos.0 + old_cx - new_cx;
+        let mut new_y = old_pos.1 + old_cy - new_cy;
+        if let Some(mon) = win.current_monitor().ok().flatten().or_else(|| win.primary_monitor().ok().flatten()) {
+            let m_pos = mon.position();
+            let m_size = mon.size();
+            let min_x = m_pos.x as f64 / scale + 8.0;
+            let min_y = m_pos.y as f64 / scale + 8.0;
+            let max_x = (m_pos.x + m_size.width as i32) as f64 / scale - new_w - 8.0;
+            let max_y = (m_pos.y + m_size.height as i32) as f64 / scale - new_h - 8.0;
+            new_x = new_x.clamp(min_x, max_x.max(min_x));
+            new_y = new_y.clamp(min_y, max_y.max(min_y));
+        }
+        let growing = (new_w * new_h) >= (old_w * old_h);
+        if growing {
+            let _ = win.set_position(LogicalPosition::new(new_x, new_y));
+            let _ = win.set_size(LogicalSize::new(new_w, new_h));
+        } else {
+            let _ = win.set_size(LogicalSize::new(new_w, new_h));
+            let _ = win.set_position(LogicalPosition::new(new_x, new_y));
+        }
     }
     // Keep WS_EX_NOACTIVATE enabled in compact & 360° orbit modes so clicking the Orb or
     // radial buttons never steals focus from the user's active typing app; allow focus only in card mode.
@@ -277,11 +513,25 @@ pub fn move_orb_by(app: tauri::AppHandle, dx: i32, dy: i32) -> Result<(), String
             let mut rect = Rect { left: 0, top: 0, right: 0, bottom: 0 };
             unsafe {
                 if GetWindowRect(hwnd.0 as isize, &mut rect) != 0 {
+                    let w = rect.right - rect.left;
+                    let h = rect.bottom - rect.top;
+                    let mut nx = rect.left + dx;
+                    let mut ny = rect.top + dy;
+                    if let Ok(Some(mon)) = win.current_monitor().or_else(|_| win.primary_monitor()) {
+                        let mp = mon.position();
+                        let ms = mon.size();
+                        let min_x = mp.x - w / 3;
+                        let min_y = mp.y;
+                        let max_x = mp.x + ms.width as i32 - (w * 2) / 3;
+                        let max_y = mp.y + ms.height as i32 - h / 2;
+                        nx = nx.clamp(min_x, max_x.max(min_x));
+                        ny = ny.clamp(min_y, max_y.max(min_y));
+                    }
                     let _ = SetWindowPos(
                         hwnd.0 as isize,
                         0,
-                        rect.left + dx,
-                        rect.top + dy,
+                        nx,
+                        ny,
                         0,
                         0,
                         SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,

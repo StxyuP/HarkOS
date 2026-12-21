@@ -71,12 +71,14 @@ mod imp {
     };
     use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
     use windows::Win32::Media::Audio::{
-        eMultimedia, eRender, IAudioSessionControl2, IAudioSessionManager2, IMMDevice,
-        IMMDeviceEnumerator, ISimpleAudioVolume, MMDeviceEnumerator,
+        eConsole, eMultimedia, eRender, IAudioCaptureClient, IAudioClient, IAudioSessionControl2,
+        IAudioSessionManager2, IMMDevice, IMMDeviceEnumerator, ISimpleAudioVolume,
+        MMDeviceEnumerator, AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_SHAREMODE_SHARED,
+        AUDCLNT_STREAMFLAGS_LOOPBACK, WAVEFORMATEX,
     };
     use windows::Win32::System::Com::{
-        CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_APARTMENTTHREADED,
-        COINIT_MULTITHREADED,
+        CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_ALL,
+        COINIT_APARTMENTTHREADED, COINIT_MULTITHREADED,
     };
     use windows::Win32::System::Registry::{
         RegCloseKey, RegCreateKeyExW, RegQueryValueExW, RegSetValueExW, HKEY, HKEY_CURRENT_USER,
@@ -88,10 +90,11 @@ mod imp {
         IUIAutomationInvokePattern, IUIAutomationSelectionItemPattern, IUIAutomationTogglePattern,
         IUIAutomationValuePattern, TreeScope_Descendants, UIA_ButtonControlTypeId,
         UIA_CheckBoxControlTypeId, UIA_ComboBoxControlTypeId, UIA_ControlTypePropertyId,
-        UIA_DocumentControlTypeId, UIA_EditControlTypeId, UIA_HyperlinkControlTypeId,
-        UIA_InvokePatternId, UIA_ListItemControlTypeId, UIA_MenuItemControlTypeId,
-        UIA_RadioButtonControlTypeId, UIA_SelectionItemPatternId, UIA_TabItemControlTypeId,
-        UIA_TextControlTypeId, UIA_TogglePatternId, UIA_ValuePatternId, UIA_CONTROLTYPE_ID,
+        UIA_DocumentControlTypeId, UIA_EditControlTypeId, UIA_GroupControlTypeId,
+        UIA_HyperlinkControlTypeId, UIA_InvokePatternId, UIA_ListItemControlTypeId,
+        UIA_MenuItemControlTypeId, UIA_RadioButtonControlTypeId, UIA_SelectionItemPatternId,
+        UIA_SliderControlTypeId, UIA_TabItemControlTypeId, UIA_TextControlTypeId,
+        UIA_TogglePatternId, UIA_TreeItemControlTypeId, UIA_ValuePatternId, UIA_CONTROLTYPE_ID,
     };
     use windows::Win32::UI::Shell::ShellExecuteW;
     use windows::Win32::UI::WindowsAndMessaging::{
@@ -266,6 +269,7 @@ mod imp {
             UIA_MenuItemControlTypeId => Some("MenuItem"),
             UIA_HyperlinkControlTypeId => Some("Hyperlink"),
             UIA_ListItemControlTypeId => Some("ListItem"),
+            UIA_TreeItemControlTypeId => Some("TreeItem"),
             UIA_DocumentControlTypeId => Some("Document"),
             _ => None,
         }
@@ -363,17 +367,54 @@ mod imp {
         }
     }
 
+    /// Normalizes UIA role names across `browser_snapshot_hwnd` (`tab`/`link`/`input`) and `control_type_name` (`TabItem`/`Hyperlink`/`Edit`).
+    fn role_matches(want_role: &str, actual_ct: &str) -> bool {
+        let w = want_role.trim().to_lowercase();
+        if w.is_empty() {
+            return true;
+        }
+        let a = actual_ct.trim().to_lowercase();
+        if w == a {
+            return true;
+        }
+        matches!(
+            (w.as_str(), a.as_str()),
+            ("tab", "tabitem")
+                | ("tabitem", "tab")
+                | ("link", "hyperlink")
+                | ("hyperlink", "link")
+                | ("input", "edit")
+                | ("edit", "input")
+                | ("select", "combobox")
+                | ("combobox", "select")
+                | ("region", "group")
+                | ("group", "region")
+        )
+    }
+
     pub fn ui_find_control(name: &str, role: &str, element_id: &str) -> Result<UiHit, String> {
         ui_invoke_control_in_hwnd(0, name, role, element_id, false).map(|(hit, _)| hit)
     }
 
-    /// Background-safe UIA control lookup + invoke ladder (`InvokePattern` -> `TogglePattern` -> rect-only)
+    /// Background-safe UIA control lookup + invoke ladder (`InvokePattern` -> `Select` -> `Toggle`)
     /// targeting any HWND (including occluded background windows) without stealing focus or moving the mouse.
     pub fn ui_invoke_control_in_hwnd(
         hwnd_raw: i64,
         name: &str,
         role: &str,
         element_id: &str,
+        invoke_pattern: bool,
+    ) -> Result<(UiHit, &'static str), String> {
+        ui_invoke_control_in_hwnd_at(hwnd_raw, name, role, element_id, None, invoke_pattern)
+    }
+
+    /// Same as `ui_invoke_control_in_hwnd`, optionally preferring the exact element matching `target_rect`.
+    pub fn ui_invoke_control_in_hwnd_at(
+        hwnd_raw: i64,
+        name: &str,
+        role: &str,
+        element_id: &str,
+        target_rect: Option<[i32; 4]>,
         invoke_pattern: bool,
     ) -> Result<(UiHit, &'static str), String> {
         let _com = ComGuard::init();
@@ -406,7 +447,7 @@ mod imp {
                 .map_err(|e| format!("UIA FindAll failed: {e}"))?;
             let len = all.Length().unwrap_or(0);
 
-            let mut best: Option<(u8, UiHit, IUIAutomationElement)> = None;
+            let mut best: Option<((u8, u8, u8), UiHit, IUIAutomationElement)> = None;
             for i in 0..len {
                 let Ok(el) = all.GetElement(i) else { continue };
                 if el.CurrentIsPassword().map(|b| b.as_bool()).unwrap_or(false) {
@@ -421,7 +462,7 @@ mod imp {
                     .ok()
                     .and_then(control_type_name)
                     .unwrap_or("Control");
-                if !want_role.is_empty() && ct.to_lowercase() != want_role {
+                if !role_matches(&want_role, ct) {
                     continue;
                 }
                 let el_id = el
@@ -433,7 +474,7 @@ mod imp {
                     .map(|b| collapse_ws_cap(&b.to_string(), 120))
                     .unwrap_or_default();
 
-                let score: u8 = if !want_id.is_empty() && el_id.to_lowercase() == want_id {
+                let name_score: u8 = if !want_id.is_empty() && el_id.to_lowercase() == want_id {
                     3
                 } else if !want_name.is_empty() && el_name.to_lowercase() == want_name {
                     2
@@ -442,7 +483,7 @@ mod imp {
                 } else {
                     0
                 };
-                if score == 0 {
+                if name_score == 0 {
                     continue;
                 }
                 let Ok(rc) = el.CurrentBoundingRectangle() else {
@@ -451,14 +492,42 @@ mod imp {
                 if rc.right <= rc.left || rc.bottom <= rc.top {
                     continue;
                 }
+                let cx = rc.left + (rc.right - rc.left) / 2;
+                let cy = rc.top + (rc.bottom - rc.top) / 2;
+                // When snapshot provided an exact target rect, pin tightly to the same control center.
+                let rect_score: u8 = if let Some([tl, tt, tr, tb]) = target_rect {
+                    let tcx = (tl + tr) / 2;
+                    let tcy = (tt + tb) / 2;
+                    if (cx - tcx).abs() <= 10 && (cy - tcy).abs() <= 10 {
+                        2
+                    } else if (cx - tcx).abs() <= 32 && (cy - tcy).abs() <= 24 {
+                        1
+                    } else {
+                        0
+                    }
+                } else {
+                    0
+                };
+                // Prefer directly interactive roles (TabItem/Button/Hyperlink/MenuItem) over plain Text on ties.
+                let role_prio: u8 = match ct {
+                    "TabItem" | "Button" | "Hyperlink" | "MenuItem" => 3,
+                    "RadioButton" | "CheckBox" | "ListItem" | "Edit" | "ComboBox" => 2,
+                    "Text" => 0,
+                    _ => 1,
+                };
+                let score = (rect_score, name_score, role_prio);
                 let hit = UiHit {
-                    cx: rc.left + (rc.right - rc.left) / 2,
-                    cy: rc.top + (rc.bottom - rc.top) / 2,
+                    cx,
+                    cy,
                     name: el_name,
                     role: ct.to_string(),
                     id: el_id,
                 };
-                if score == 3 {
+                if rect_score == 2 && name_score >= 2 {
+                    best = Some((score, hit, el));
+                    break;
+                }
+                if target_rect.is_none() && name_score == 3 {
                     best = Some((score, hit, el));
                     break;
                 }
@@ -476,6 +545,11 @@ mod imp {
                         return Ok((hit, "background_uia_invoke"));
                     }
                 }
+                if let Ok(sel) = el.GetCurrentPatternAs::<IUIAutomationSelectionItemPattern>(UIA_SelectionItemPatternId) {
+                    if sel.Select().is_ok() {
+                        return Ok((hit, "background_uia_select"));
+                    }
+                }
                 if let Ok(tog) = el.GetCurrentPatternAs::<IUIAutomationTogglePattern>(UIA_TogglePatternId) {
                     if tog.Toggle().is_ok() {
                         return Ok((hit, "background_uia_toggle"));
@@ -486,94 +560,10 @@ mod imp {
         }
     }
 
-    /// Zero-clipboard page/window text scraper (Windows-Use style): walks the active window's
-    /// `IUIAutomation` `Document` subtree (or root) and formats visible text, links, and list
-    /// items into deduplicated Markdown without touching the clipboard or flashing `Ctrl+A`.
+    /// Zero-clipboard semantic screen reader: delegates directly to the unified `browser_read_hwnd`
+    /// Spatial Reader on the foreground window (zero duplicate scraping logic).
     pub fn ui_scrape_active_markdown(max_chars: usize) -> Result<String, String> {
-        let _com = ComGuard::init();
-        let budget = max_chars.clamp(200, 16_000);
-        unsafe {
-            let hwnd = GetForegroundWindow();
-            if hwnd.0.is_null() {
-                return Err("No active window.".to_string());
-            }
-            let uia: IUIAutomation = CoCreateInstance(&CUIAutomation, None, CLSCTX_ALL)
-                .map_err(|e| format!("CUIAutomation failed: {e}"))?;
-            let win_root = uia
-                .ElementFromHandle(hwnd)
-                .map_err(|e| format!("ElementFromHandle failed: {e}"))?;
-            let true_cond = uia
-                .CreateTrueCondition()
-                .map_err(|e| format!("CreateTrueCondition failed: {e}"))?;
-            let all = win_root
-                .FindAll(TreeScope_Descendants, &true_cond)
-                .map_err(|e| format!("UIA FindAll failed: {e}"))?;
-            let total = all.Length().unwrap_or(0).min(1500);
-
-            // Prefer scraping inside the first Document node (browser web content) if present.
-            let mut doc_el: Option<IUIAutomationElement> = None;
-            for i in 0..total {
-                if let Ok(el) = all.GetElement(i) {
-                    if el.CurrentControlType().ok() == Some(UIA_DocumentControlTypeId) {
-                        doc_el = Some(el);
-                        break;
-                    }
-                }
-            }
-            let nodes = if let Some(ref doc) = doc_el {
-                doc.FindAll(TreeScope_Descendants, &true_cond).unwrap_or(all)
-            } else {
-                all
-            };
-            let len = nodes.Length().unwrap_or(0).min(1500);
-
-            let mut lines: Vec<String> = Vec::new();
-            let mut total_chars: usize = 0;
-            let mut last_norm = String::new();
-
-            for i in 0..len {
-                if total_chars >= budget {
-                    break;
-                }
-                let Ok(el) = nodes.GetElement(i) else { continue };
-                if el.CurrentIsOffscreen().map(|b| b.as_bool()).unwrap_or(true) {
-                    continue;
-                }
-                if el.CurrentIsPassword().map(|b| b.as_bool()).unwrap_or(false) {
-                    continue;
-                }
-                let Ok(ct) = el.CurrentControlType() else { continue };
-                #[allow(non_upper_case_globals)]
-                let prefix = match ct {
-                    UIA_TextControlTypeId => "",
-                    UIA_HyperlinkControlTypeId => "[link] ",
-                    UIA_ListItemControlTypeId => "- ",
-                    UIA_DocumentControlTypeId => "",
-                    _ => continue,
-                };
-                let raw = el.CurrentName().map(|b| b.to_string()).unwrap_or_default();
-                let text = collapse_ws_cap(&raw, 400);
-                if text.len() < 2 {
-                    continue;
-                }
-                let norm = text.to_lowercase();
-                if norm == last_norm {
-                    continue;
-                }
-                last_norm = norm;
-                let line = if prefix.is_empty() {
-                    text
-                } else {
-                    format!("{prefix}{text}")
-                };
-                total_chars += line.chars().count() + 1;
-                lines.push(line);
-            }
-
-            let joined = lines.join("\n");
-            let capped: String = joined.chars().take(budget).collect();
-            Ok(capped)
-        }
+        browser_read_hwnd(0, max_chars).map(|(_, md)| md)
     }
 
     // -----------------------------------------------------------------------
@@ -1160,9 +1150,41 @@ mod imp {
     ) -> Result<(String, Vec<BrowserUiNode>), String> {
         let _com = ComGuard::init();
         if let Ok((uia, root)) = uia_root_for_hwnd(hwnd_raw) {
+            let mut url = String::new();
+            // Grab URL from the top-level browser address bar first.
+            if let Ok(edits) = uia_find_by_control_types(&uia, &root, &[UIA_EditControlTypeId]) {
+                unsafe {
+                    for el in edits {
+                        let name = collapse_ws_cap(&el.CurrentName().map(|b| b.to_string()).unwrap_or_default(), 120);
+                        let val = el
+                            .GetCurrentPattern(UIA_ValuePatternId)
+                            .ok()
+                            .and_then(|p| p.cast::<IUIAutomationValuePattern>().ok())
+                            .and_then(|vp| vp.CurrentValue().ok())
+                            .map(|b| collapse_ws_cap(&b.to_string(), 240))
+                            .unwrap_or_default();
+                        let nl = name.to_lowercase();
+                        if nl.contains("address") || nl.contains("search bar") || nl.contains("ที่อยู่") || val.starts_with("http") {
+                            url = val;
+                            break;
+                        }
+                    }
+                }
+            }
+            // Prefer the webpage Document subtree so toolbar/bookmarks chrome never crowds out real DOM refs.
+            let scan_root = uia_find_by_control_types(&uia, &root, &[UIA_DocumentControlTypeId])
+                .ok()
+                .and_then(|docs| {
+                    docs.into_iter().find(|d| unsafe {
+                        d.CurrentBoundingRectangle()
+                            .map(|r| (r.right - r.left) >= 200 && (r.bottom - r.top) >= 150)
+                            .unwrap_or(false)
+                    })
+                })
+                .unwrap_or(root);
             if let Ok(elems) = uia_find_by_control_types(
                 &uia,
-                &root,
+                &scan_root,
                 &[
                     UIA_TabItemControlTypeId,
                     UIA_EditControlTypeId,
@@ -1172,11 +1194,14 @@ mod imp {
                     UIA_CheckBoxControlTypeId,
                     UIA_RadioButtonControlTypeId,
                     UIA_MenuItemControlTypeId,
+                    UIA_ListItemControlTypeId,
+                    UIA_TreeItemControlTypeId,
+                    UIA_SliderControlTypeId,
+                    UIA_GroupControlTypeId,
                 ],
             ) {
                 unsafe {
-                    let mut url = String::new();
-                    let mut nodes = Vec::with_capacity(limit.min(120));
+                    let mut nodes = Vec::with_capacity(limit.min(300));
                     for el in elems {
                         if el.CurrentIsPassword().map(|b| b.as_bool()).unwrap_or(false) {
                             continue;
@@ -1199,7 +1224,9 @@ mod imp {
                         if nodes.len() >= limit {
                             continue;
                         }
-                        if hwnd_raw == 0 && el.CurrentIsOffscreen().map(|b| b.as_bool()).unwrap_or(true) {
+                        // Cull off-screen controls when the window is visible so scrolled pages show real viewport targets first.
+                        let skip_offscreen = hwnd_raw == 0 || !crate::win32_native::is_window_minimized(hwnd_raw);
+                        if skip_offscreen && el.CurrentIsOffscreen().map(|b| b.as_bool()).unwrap_or(false) {
                             continue;
                         }
                         let role = if ct == UIA_ButtonControlTypeId {
@@ -1216,8 +1243,19 @@ mod imp {
                             "radio"
                         } else if ct == UIA_MenuItemControlTypeId {
                             "menuitem"
+                        } else if ct == UIA_ListItemControlTypeId {
+                            "listitem"
+                        } else if ct == UIA_TreeItemControlTypeId {
+                            "treeitem"
                         } else if ct == UIA_TabItemControlTypeId {
                             "tab"
+                        } else if ct == UIA_SliderControlTypeId {
+                            "slider"
+                        } else if ct == UIA_GroupControlTypeId {
+                            if name.is_empty() {
+                                continue;
+                            }
+                            "region"
                         } else {
                             continue;
                         };
@@ -1226,6 +1264,21 @@ mod imp {
                         }
                         let Ok(r) = el.CurrentBoundingRectangle() else { continue };
                         if r.right <= r.left || r.bottom <= r.top {
+                            continue;
+                        }
+                        // Deduplicate nested identical controls (e.g. YouTube sidebar double-wrapped <a> tags),
+                        // keeping whichever node carries a non-empty value/URL.
+                        if let Some(prev) = nodes.iter_mut().find(|prev: &&mut BrowserUiNode| {
+                            prev.role == role
+                                && prev.name == name
+                                && (prev.rect[0] - r.left).abs() <= 4
+                                && (prev.rect[1] - r.top).abs() <= 4
+                                && (prev.rect[2] - r.right).abs() <= 4
+                                && (prev.rect[3] - r.bottom).abs() <= 4
+                        }) {
+                            if prev.value.is_empty() && !val.is_empty() {
+                                prev.value = val;
+                            }
                             continue;
                         }
                         nodes.push(BrowserUiNode {
@@ -1244,60 +1297,202 @@ mod imp {
         msaa_snapshot_hwnd(hwnd_raw, limit)
     }
 
+    /// Unified Semantic Spatial Reader (Windows-Use + Playwright ariaSnapshot + OpenAdapt style):
+    /// Document-first scoping, viewport culling, semantic roles & live states (`[tab*]`, `[btn]`,
+    /// `[on]/[off]`, `[input=...]`), `HashSet` deduplication, and top-to-bottom/left-to-right row grouping.
+    #[allow(non_upper_case_globals)]
     pub fn browser_read_hwnd(hwnd_raw: i64, max_chars: usize) -> Result<(String, String), String> {
         let _com = ComGuard::init();
+        let budget = max_chars.clamp(200, 16_000);
         let mut best_url = String::new();
         if let Ok((uia, root)) = uia_root_for_hwnd(hwnd_raw) {
+            // Grab URL from the top-level browser address bar first.
+            if let Ok(edits) = uia_find_by_control_types(&uia, &root, &[UIA_EditControlTypeId]) {
+                unsafe {
+                    for el in edits {
+                        let name = collapse_ws_cap(&el.CurrentName().map(|b| b.to_string()).unwrap_or_default(), 120);
+                        let val = el
+                            .GetCurrentPattern(UIA_ValuePatternId)
+                            .ok()
+                            .and_then(|p| p.cast::<IUIAutomationValuePattern>().ok())
+                            .and_then(|vp| vp.CurrentValue().ok())
+                            .map(|b| collapse_ws_cap(&b.to_string(), 240))
+                            .unwrap_or_default();
+                        let nl = name.to_lowercase();
+                        if nl.contains("address") || nl.contains("search bar") || nl.contains("ที่อยู่") || val.starts_with("http") {
+                            best_url = val;
+                            break;
+                        }
+                    }
+                }
+            }
+            // Prefer the webpage Document subtree so browser chrome never crowds out real content.
+            let scan_root = uia_find_by_control_types(&uia, &root, &[UIA_DocumentControlTypeId])
+                .ok()
+                .and_then(|docs| {
+                    docs.into_iter().find(|d| unsafe {
+                        d.CurrentBoundingRectangle()
+                            .map(|r| (r.right - r.left) >= 200 && (r.bottom - r.top) >= 150)
+                            .unwrap_or(false)
+                    })
+                })
+                .unwrap_or(root);
+            let skip_offscreen = hwnd_raw == 0 || !crate::win32_native::is_window_minimized(hwnd_raw);
             if let Ok(elems) = uia_find_by_control_types(
                 &uia,
-                &root,
+                &scan_root,
                 &[
-                    UIA_EditControlTypeId,
                     UIA_TextControlTypeId,
                     UIA_HyperlinkControlTypeId,
-                    UIA_DocumentControlTypeId,
+                    UIA_ButtonControlTypeId,
+                    UIA_TabItemControlTypeId,
+                    UIA_EditControlTypeId,
+                    UIA_ComboBoxControlTypeId,
+                    UIA_CheckBoxControlTypeId,
+                    UIA_RadioButtonControlTypeId,
+                    UIA_MenuItemControlTypeId,
+                    UIA_ListItemControlTypeId,
+                    UIA_SliderControlTypeId,
                 ],
             ) {
                 unsafe {
-                    let mut lines: Vec<String> = Vec::new();
-                    let mut total_chars = 0usize;
-                    let mut last = String::new();
-                    for el in elems {
+                    use std::collections::HashMap;
+                    let mut items: Vec<(i32, i32, u8, String)> = Vec::with_capacity(128);
+                    // Spatial+name dedup: collapses double-wrapped <a> tags and plain Text duplicating sibling links/buttons,
+                    // always keeping the richer interactive role (tab/btn/link/input > plain text).
+                    let mut seen: HashMap<(String, i32, i32), usize> = HashMap::new();
+                    for el in elems.into_iter().take(1200) {
                         if el.CurrentIsPassword().map(|b| b.as_bool()).unwrap_or(false) {
                             continue;
                         }
+                        if skip_offscreen && el.CurrentIsOffscreen().map(|b| b.as_bool()).unwrap_or(false) {
+                            continue;
+                        }
+                        let Ok(r) = el.CurrentBoundingRectangle() else { continue };
+                        if r.right <= r.left || r.bottom <= r.top {
+                            continue;
+                        }
                         let Ok(ct) = el.CurrentControlType() else { continue };
-                        let name = collapse_ws_cap(&el.CurrentName().map(|b| b.to_string()).unwrap_or_default(), 300);
+                        let name = collapse_ws_cap(&el.CurrentName().map(|b| b.to_string()).unwrap_or_default(), 260);
+                        let val = el
+                            .GetCurrentPattern(UIA_ValuePatternId)
+                            .ok()
+                            .and_then(|p| p.cast::<IUIAutomationValuePattern>().ok())
+                            .and_then(|vp| vp.CurrentValue().ok())
+                            .map(|b| collapse_ws_cap(&b.to_string(), 140))
+                            .unwrap_or_default();
                         if best_url.is_empty() && ct == UIA_EditControlTypeId {
                             let nl = name.to_lowercase();
-                            if let Ok(vp) = el
-                                .GetCurrentPattern(UIA_ValuePatternId)
-                                .and_then(|p| p.cast::<IUIAutomationValuePattern>())
-                            {
-                                let val = collapse_ws_cap(&vp.CurrentValue().map(|b| b.to_string()).unwrap_or_default(), 240);
-                                if nl.contains("address") || nl.contains("search bar") || nl.contains("ที่อยู่") || val.starts_with("http") {
-                                    best_url = val;
-                                }
+                            if nl.contains("address") || nl.contains("search bar") || nl.contains("ที่อยู่") || val.starts_with("http") {
+                                best_url = val.clone();
+                                continue;
+                            }
+                        }
+                        if name.is_empty() && val.is_empty() {
+                            continue;
+                        }
+                        let selected = el
+                            .GetCurrentPatternAs::<IUIAutomationSelectionItemPattern>(UIA_SelectionItemPatternId)
+                            .ok()
+                            .and_then(|s| s.CurrentIsSelected().ok())
+                            .map(|b| b.as_bool())
+                            .unwrap_or(false);
+                        let toggle = el
+                            .GetCurrentPatternAs::<IUIAutomationTogglePattern>(UIA_TogglePatternId)
+                            .ok()
+                            .and_then(|t| t.CurrentToggleState().ok())
+                            .map(|st| st.0);
+                        let (prio, formatted): (u8, String) = match ct {
+                            UIA_TextControlTypeId => (1, name.clone()),
+                            UIA_HyperlinkControlTypeId => (3, format!("[link] {name}")),
+                            UIA_ButtonControlTypeId => {
+                                let state = match toggle {
+                                    Some(1) => ":on",
+                                    Some(0) => ":off",
+                                    _ => "",
+                                };
+                                (3, format!("[btn{state}] {name}"))
+                            }
+                            UIA_TabItemControlTypeId => (
+                                4,
+                                if selected { format!("[tab*] {name}") } else { format!("[tab] {name}") },
+                            ),
+                            UIA_EditControlTypeId => (
+                                4,
+                                if !val.is_empty() { format!("[input={val}] {name}") } else { format!("[input] {name}") },
+                            ),
+                            UIA_ComboBoxControlTypeId => (
+                                4,
+                                if !val.is_empty() { format!("[select={val}] {name}") } else { format!("[select] {name}") },
+                            ),
+                            UIA_CheckBoxControlTypeId => {
+                                let state = if toggle == Some(1) { ":on" } else { ":off" };
+                                (4, format!("[check{state}] {name}"))
+                            }
+                            UIA_RadioButtonControlTypeId => (
+                                4,
+                                if selected { format!("[radio*] {name}") } else { format!("[radio] {name}") },
+                            ),
+                            UIA_MenuItemControlTypeId => (4, format!("[menu] {name}")),
+                            UIA_ListItemControlTypeId => (
+                                2,
+                                if selected { format!("- [*] {name}") } else { format!("- {name}") },
+                            ),
+                            UIA_SliderControlTypeId => (
+                                4,
+                                if !val.is_empty() { format!("[slider={val}] {name}") } else { format!("[slider] {name}") },
+                            ),
+                            _ => continue,
+                        };
+                        let label_key = if !name.is_empty() {
+                            name.to_lowercase()
+                        } else {
+                            val.to_lowercase()
+                        };
+                        let key = (label_key, r.top / 12, r.left / 16);
+                        if let Some(&idx) = seen.get(&key) {
+                            if prio > items[idx].2 {
+                                items[idx] = (r.top, r.left, prio, formatted);
                             }
                             continue;
                         }
-                        if total_chars >= max_chars {
-                            continue;
-                        }
-                        if name.is_empty() || name == last {
-                            continue;
-                        }
-                        let entry = if ct == UIA_HyperlinkControlTypeId {
-                            format!("[{name}]")
-                        } else {
-                            name.clone()
-                        };
-                        total_chars += entry.chars().count() + 1;
-                        last = name;
-                        lines.push(entry);
+                        seen.insert(key, items.len());
+                        items.push((r.top, r.left, prio, formatted));
                     }
-                    let joined = lines.join("\n");
-                    if joined.chars().count() >= 40 {
+                    // Sort spatially: top-to-bottom (16px row band), then left-to-right.
+                    items.sort_by_key(|(top, left, _, _)| (top / 16, *left));
+                    // Compact short items sitting on the same visual row with ` | ` to mirror screen layout.
+                    let mut rows: Vec<String> = Vec::new();
+                    let mut total_chars = 0usize;
+                    let mut cur_y: Option<i32> = None;
+                    let mut cur_row: Vec<String> = Vec::new();
+                    let flush = |rows: &mut Vec<String>, cur_row: &mut Vec<String>, total_chars: &mut usize| {
+                        if !cur_row.is_empty() {
+                            let line = cur_row.join(" | ");
+                            *total_chars += line.chars().count() + 1;
+                            rows.push(line);
+                            cur_row.clear();
+                        }
+                    };
+                    for (top, _left, _prio, text) in items {
+                        if total_chars >= budget {
+                            break;
+                        }
+                        let row_len: usize = cur_row.iter().map(|s| s.chars().count() + 3).sum();
+                        let same_row = cur_y.map(|y| (top - y).abs() <= 14).unwrap_or(false)
+                            && text.chars().count() <= 45
+                            && row_len + text.chars().count() <= 140;
+                        if same_row {
+                            cur_row.push(text);
+                        } else {
+                            flush(&mut rows, &mut cur_row, &mut total_chars);
+                            cur_y = Some(top);
+                            cur_row.push(text);
+                        }
+                    }
+                    flush(&mut rows, &mut cur_row, &mut total_chars);
+                    let joined: String = rows.join("\n").chars().take(budget).collect();
+                    if joined.chars().count() >= 20 {
                         return Ok((best_url, joined));
                     }
                 }
@@ -1771,6 +1966,145 @@ mod imp {
         Ok(out)
     }
 
+    /// Captures live system audio output via native WASAPI loopback (`AUDCLNT_STREAMFLAGS_LOOPBACK`),
+    /// resamples to 16 kHz mono PCM16, and writes a standard WAV file (zero `ffmpeg` / zero Stereo Mix).
+    pub fn capture_system_audio_wasapi_wav(
+        duration_secs: f64,
+        out_path: &std::path::Path,
+    ) -> Result<u64, String> {
+        let dur = duration_secs.clamp(0.5, 60.0);
+        let _hr = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+        unsafe {
+            let enumerator: IMMDeviceEnumerator =
+                CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)
+                    .map_err(|e| format!("WASAPI MMDeviceEnumerator failed: {e}"))?;
+            let device: IMMDevice = enumerator
+                .GetDefaultAudioEndpoint(eRender, eConsole)
+                .map_err(|e| format!("No default audio render device: {e}"))?;
+            let audio_client: IAudioClient = device
+                .Activate(CLSCTX_ALL, None)
+                .map_err(|e| format!("IAudioClient activate failed: {e}"))?;
+            let fmt_ptr: *mut WAVEFORMATEX = audio_client
+                .GetMixFormat()
+                .map_err(|e| format!("GetMixFormat failed: {e}"))?;
+            if fmt_ptr.is_null() {
+                return Err("GetMixFormat returned null.".to_string());
+            }
+            let fmt = *fmt_ptr;
+            let channels = fmt.nChannels.max(1) as usize;
+            let src_rate = fmt.nSamplesPerSec.max(8_000);
+            let bits = fmt.wBitsPerSample;
+            let block_align = (fmt.nBlockAlign as usize).max(channels * (bits as usize / 8).max(1));
+            // WAVE_FORMAT_IEEE_FLOAT = 3, WAVE_FORMAT_PCM = 1, WAVE_FORMAT_EXTENSIBLE = 0xFFFE
+            let is_float = if fmt.wFormatTag == 3 {
+                true
+            } else if fmt.wFormatTag == 0xFFFE && fmt.cbSize >= 22 {
+                let raw = fmt_ptr as *const u8;
+                // SubFormat GUID starts at offset 24 (sizeof(WAVEFORMATEX)=18 + samples(2) + channelMask(4))
+                let sub_tag = u32::from_le_bytes([
+                    *raw.add(24),
+                    *raw.add(25),
+                    *raw.add(26),
+                    *raw.add(27),
+                ]);
+                sub_tag == 3
+            } else {
+                false
+            };
+
+            let init_res = audio_client.Initialize(
+                AUDCLNT_SHAREMODE_SHARED,
+                AUDCLNT_STREAMFLAGS_LOOPBACK,
+                10_000_000,
+                0,
+                fmt_ptr,
+                None,
+            );
+            CoTaskMemFree(Some(fmt_ptr as *const c_void));
+            init_res.map_err(|e| format!("WASAPI loopback Initialize failed: {e}"))?;
+
+            let capture: IAudioCaptureClient = audio_client
+                .GetService()
+                .map_err(|e| format!("IAudioCaptureClient GetService failed: {e}"))?;
+            audio_client
+                .Start()
+                .map_err(|e| format!("WASAPI loopback Start failed: {e}"))?;
+
+            let target_src_frames = ((src_rate as f64) * dur).ceil() as usize;
+            let mut mono_f32: Vec<f32> = Vec::with_capacity(target_src_frames);
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs_f64(dur + 0.25);
+
+            while std::time::Instant::now() < deadline && mono_f32.len() < target_src_frames {
+                let mut pkt_len = capture.GetNextPacketSize().unwrap_or(0);
+                if pkt_len == 0 {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                    continue;
+                }
+                while pkt_len > 0 && mono_f32.len() < target_src_frames {
+                    let mut data_ptr: *mut u8 = std::ptr::null_mut();
+                    let mut frames_read: u32 = 0;
+                    let mut flags: u32 = 0;
+                    if capture
+                        .GetBuffer(&mut data_ptr, &mut frames_read, &mut flags, None, None)
+                        .is_err()
+                    {
+                        break;
+                    }
+                    let silent = (flags & (AUDCLNT_BUFFERFLAGS_SILENT.0 as u32)) != 0 || data_ptr.is_null();
+                    let take = (frames_read as usize).min(target_src_frames - mono_f32.len());
+                    if silent {
+                        mono_f32.resize(mono_f32.len() + take, 0.0);
+                    } else {
+                        for f in 0..take {
+                            let base = data_ptr.add(f * block_align);
+                            let mut sum = 0.0f32;
+                            for c in 0..channels {
+                                let sample = if is_float && bits == 32 {
+                                    let b = std::slice::from_raw_parts(base.add(c * 4), 4);
+                                    f32::from_le_bytes([b[0], b[1], b[2], b[3]])
+                                } else if bits == 16 {
+                                    let b = std::slice::from_raw_parts(base.add(c * 2), 2);
+                                    i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0
+                                } else {
+                                    0.0
+                                };
+                                sum += sample;
+                            }
+                            mono_f32.push((sum / channels as f32).clamp(-1.0, 1.0));
+                        }
+                    }
+                    let _ = capture.ReleaseBuffer(frames_read);
+                    pkt_len = capture.GetNextPacketSize().unwrap_or(0);
+                }
+            }
+            let _ = audio_client.Stop();
+
+            if mono_f32.is_empty() {
+                // Shared WASAPI loopback emits no packets when the render endpoint is completely idle.
+                mono_f32.resize(((src_rate as f64) * dur.min(1.0)).ceil() as usize, 0.0);
+            }
+
+            // Linear resample to 16 kHz mono PCM16.
+            let out_rate: u32 = 16_000;
+            let out_len = ((mono_f32.len() as f64) * (out_rate as f64) / (src_rate as f64)).round() as usize;
+            let mut pcm16 = Vec::with_capacity(out_len.max(1));
+            for i in 0..out_len.max(1) {
+                let pos = (i as f64) * (src_rate as f64) / (out_rate as f64);
+                let idx = (pos.floor() as usize).min(mono_f32.len() - 1);
+                let next = (idx + 1).min(mono_f32.len() - 1);
+                let frac = (pos - idx as f64) as f32;
+                let s = mono_f32[idx] * (1.0 - frac) + mono_f32[next] * frac;
+                pcm16.push((s.clamp(-1.0, 1.0) * 32767.0).round() as i16);
+            }
+            let wav = crate::audio_io::encode_wav_pcm16(&pcm16, out_rate, 1);
+            if let Some(parent) = out_path.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            std::fs::write(out_path, &wav).map_err(|e| format!("Failed to write WAV: {e}"))?;
+            Ok(wav.len() as u64)
+        }
+    }
+
     pub fn ocr_find_text_in_hwnd(hwnd_raw: i64, query: &str) -> Result<UiHit, String> {
         let q = query.trim().to_lowercase();
         if q.is_empty() {
@@ -1937,6 +2271,16 @@ mod imp {
     ) -> Result<(UiHit, &'static str), String> {
         Err("Windows COM unavailable".to_string())
     }
+    pub fn ui_invoke_control_in_hwnd_at(
+        _hwnd_raw: i64,
+        _name: &str,
+        _role: &str,
+        _element_id: &str,
+        _target_rect: Option<[i32; 4]>,
+        _invoke_pattern: bool,
+    ) -> Result<(UiHit, &'static str), String> {
+        Err("Windows COM unavailable".to_string())
+    }
     pub fn ui_scrape_active_markdown(_max_chars: usize) -> Result<String, String> {
         Err("Windows COM unavailable".to_string())
     }
@@ -1981,6 +2325,12 @@ mod imp {
     }
     pub fn ocr_window_hwnd(_hwnd_raw: i64) -> Result<Vec<OcrLine>, String> {
         Err("Windows WinRT OCR unavailable".to_string())
+    }
+    pub fn capture_system_audio_wasapi_wav(
+        _duration_secs: f64,
+        _out_path: &std::path::Path,
+    ) -> Result<u64, String> {
+        Err("Windows WASAPI loopback unavailable".to_string())
     }
     pub fn ocr_find_text_in_hwnd(_hwnd_raw: i64, _query: &str) -> Result<UiHit, String> {
         Err("Windows WinRT OCR unavailable".to_string())
@@ -2062,6 +2412,17 @@ pub fn ui_invoke_control_in_hwnd(
     imp::ui_invoke_control_in_hwnd(hwnd_raw, name, role, element_id, invoke_pattern)
 }
 
+pub fn ui_invoke_control_in_hwnd_at(
+    hwnd_raw: i64,
+    name: &str,
+    role: &str,
+    element_id: &str,
+    target_rect: Option<[i32; 4]>,
+    invoke_pattern: bool,
+) -> Result<(UiHit, &'static str), String> {
+    imp::ui_invoke_control_in_hwnd_at(hwnd_raw, name, role, element_id, target_rect, invoke_pattern)
+}
+
 pub fn ui_scrape_active_markdown(max_chars: usize) -> Result<String, String> {
     imp::ui_scrape_active_markdown(max_chars)
 }
@@ -2107,6 +2468,13 @@ pub fn ocr_profile_language() -> String {
     imp::ocr_profile_language()
 }
 
+pub fn capture_system_audio_wasapi_wav(
+    duration_secs: f64,
+    out_path: &std::path::Path,
+) -> Result<u64, String> {
+    imp::capture_system_audio_wasapi_wav(duration_secs, out_path)
+}
+
 pub fn ocr_window_hwnd(hwnd_raw: i64) -> Result<Vec<OcrLine>, String> {
     imp::ocr_window_hwnd(hwnd_raw)
 }
@@ -2141,5 +2509,23 @@ mod tests {
     fn dxgi_rejects_invalid_rect_gracefully_for_gdi_fallback() {
         assert!(capture_rect_dxgi_bgra(-10, 0, 100, 100).is_err());
         assert!(capture_rect_dxgi_bgra(0, 0, 0, 100).is_err());
+    }
+
+    #[test]
+    #[ignore = "needs a live Windows audio render device"]
+    fn wasapi_loopback_live_writes_valid_wav() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("target")
+            .join("tmp")
+            .join(format!("wasapi-loopback-live-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let out = dir.join("loop.wav");
+        let bytes = capture_system_audio_wasapi_wav(0.6, &out).expect("wasapi loopback wav");
+        let data = std::fs::read(&out).expect("read wav");
+        assert_eq!(bytes, data.len() as u64);
+        assert!(data.len() > 1000, "wav too small: {}", data.len());
+        assert_eq!(&data[0..4], b"RIFF");
+        assert_eq!(&data[8..12], b"WAVE");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

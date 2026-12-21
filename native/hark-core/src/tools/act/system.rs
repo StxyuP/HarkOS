@@ -25,9 +25,12 @@ pub(super) const SYSTEM_OPS: &[&str] = &[
     "capture",
     "brief",
     "region_ocr",
+    "handoff_pause",
+    "handoff_status",
+    "handoff_clear",
 ];
 
-pub(super) const SYSTEM_OPS_SORTED: &str = "battery, brief, brightness, capture, clip_history, copy, dark_mode, dnd, empty_trash, kill, listen_audio, lock, mute, network, notify, paste, region_ocr, reveal, screenshot_save, sleep, toggle_mute, transform_selection, unmute, volume";
+pub(super) const SYSTEM_OPS_SORTED: &str = "battery, brief, brightness, capture, clip_history, copy, dark_mode, dnd, empty_trash, handoff_clear, handoff_pause, handoff_status, kill, listen_audio, lock, mute, network, notify, paste, region_ocr, reveal, screenshot_save, sleep, toggle_mute, transform_selection, unmute, volume";
 
 pub(super) const PROTECTED_PROCESSES: &[&str] = &[
     "system",
@@ -228,45 +231,16 @@ pub(super) fn kill_result(value: &Value, target: &str) -> Value {
         return json!({"error": "Invalid process name or PID."});
     }
     let is_pid = raw_t.chars().all(|c| c.is_ascii_digit());
-    let mut cmd = Command::new("taskkill");
-    if is_pid {
-        cmd.args(["/F", "/PID", &raw_t]);
-    } else {
-        let im = if raw_t.to_lowercase().ends_with(".exe") {
-            raw_t.clone()
-        } else {
-            format!("{}.exe", raw_t)
-        };
-        cmd.args(["/F", "/IM", &im]);
-    }
-    cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000);
-    }
-    match cmd.output() {
-        Err(e) => json!({"error": format!("taskkill failed: {}", e)}),
-        Ok(o) => {
-            let stdout = String::from_utf8_lossy(&o.stdout).trim().to_string();
-            let stderr = String::from_utf8_lossy(&o.stderr).trim().to_string();
-            if !o.status.success() {
-                let detail = if !stderr.is_empty() {
-                    stderr
-                } else if !stdout.is_empty() {
-                    stdout
-                } else {
-                    format!("taskkill failed ({})", o.status.code().unwrap_or(-1))
-                };
-                return json!({"error": detail});
-            }
-            let detail = if stdout.is_empty() {
-                "terminated".to_string()
-            } else {
-                stdout
-            };
-            json!({"status": "ok", "op": "kill", "target": raw_t, "detail": detail})
-        }
+    match crate::win32_native::terminate_process(&raw_t, is_pid) {
+        Ok(killed) => json!({
+            "status": "ok",
+            "op": "kill",
+            "target": raw_t,
+            "terminated": killed,
+            "via": "win32_native",
+            "detail": format!("terminated {killed} process(es)"),
+        }),
+        Err(e) => json!({"error": e}),
     }
 }
 
@@ -422,6 +396,7 @@ pub(super) fn lock_sleep_result(op: &str) -> Value {
     }
 }
 
+#[cfg(test)]
 pub(super) fn parse_netsh_wlan(out: &str) -> (String, String) {
     let mut ssid = String::new();
     let mut signal = String::new();
@@ -454,26 +429,7 @@ pub(super) fn network_result() -> Value {
             }
         }
     }
-    let mut ssid = String::new();
-    let mut signal = String::new();
-    let mut cmd = Command::new("netsh");
-    cmd.args(["wlan", "show", "interfaces"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000);
-    }
-    if let Ok(out) = cmd.output() {
-        if out.status.success() {
-            let text = String::from_utf8_lossy(&out.stdout);
-            let (s, g) = parse_netsh_wlan(&text);
-            ssid = s;
-            signal = g;
-        }
-    }
+    let (ssid, signal) = crate::win32_native::wifi_connection_info();
     json!({
         "status": "ok",
         "op": "network",
@@ -481,6 +437,7 @@ pub(super) fn network_result() -> Value {
         "local_ip": local_ip,
         "ssid": ssid,
         "signal": signal,
+        "via": "wlanapi_native",
     })
 }
 
@@ -555,9 +512,19 @@ pub(super) fn system_action(args: &Value) -> Result<Value, String> {
             } else {
                 "desktop".to_string()
             };
-            Ok(screenshot_save_result(
+            let rect = match args.get("rect") {
+                Some(v) if !v.is_null() => match super::look::parse_rect_arg(v) {
+                    Ok(r) => Some(r),
+                    Err(msg) => return Ok(json!({"error": msg, "code": "invalid_arg"})),
+                },
+                _ => None,
+            };
+            let open_after = args.get("open").and_then(Value::as_bool).unwrap_or(false);
+            Ok(screenshot_save_result_opts(
                 &raw,
                 &super::screen::home_dir().join("Pictures").join("HarkOS"),
+                rect,
+                open_after,
             ))
         }
         "transform_selection" => {
@@ -578,6 +545,35 @@ pub(super) fn system_action(args: &Value) -> Result<Value, String> {
                 Err(e) => Ok(e),
             }
         }
+        "handoff_pause" => {
+            let spec = if !value.is_null() { py_str(&value) } else { String::new() };
+            let mut parts = spec.splitn(3, '|').map(str::trim);
+            let blocker = parts.next().unwrap_or("error");
+            let detail = parts.next().unwrap_or("");
+            let next_step = parts.next().unwrap_or("");
+            let win_title = crate::win32_native::active_window()
+                .ok()
+                .map(|w| w.title)
+                .filter(|t| !t.is_empty() && !crate::privacy_mask::is_window_title_excluded(t))
+                .unwrap_or_default();
+            match crate::handoff::build_handoff(&target, blocker, detail, &win_title, next_step, Vec::new()) {
+                Ok(h) => match crate::handoff::save(&h) {
+                    Ok(()) => Ok(json!({
+                        "status": "paused",
+                        "op": "handoff_pause",
+                        "handoff": h,
+                    })),
+                    Err(e) => Ok(json!({"error": e})),
+                },
+                Err(e) => Ok(json!({"error": e, "code": "invalid_arg"})),
+            }
+        }
+        "handoff_status" => Ok(crate::handoff::to_status_json(crate::handoff::load_active().as_ref())),
+        "handoff_clear" => Ok(json!({
+            "status": "ok",
+            "op": "handoff_clear",
+            "cleared": crate::handoff::clear(),
+        })),
         "listen_audio" => Ok(listen_audio_result(&value, &target)),
         "battery" => Ok(battery_result()),
         "reveal" => Ok(reveal_result(&value, &target)),

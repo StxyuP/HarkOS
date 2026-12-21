@@ -299,13 +299,12 @@ pub fn build_recovery_hint(name: &str, args: &Value, output: &Value) -> &'static
             "Do not repeat the same act call. Switch to a shortcut, focus the target window first, or inform the user."
         }
         "browser" => {
-            if err.contains("cdp")
-                || err.contains("connect")
-                || err.contains("refused")
-                || err.contains("port")
+            if err.contains("not supported in native")
+                || err.contains("not focused")
+                || err.contains("no open browser")
                 || err.contains("unavailable")
             {
-                return "Browser CDP automation is not connected. Use act(open/click/type/hotkey) on the desktop browser instead of retrying browser.";
+                return "Native UIA browser action unavailable on this control. Use act(open/click/type/hotkey) on the visible browser window instead of retrying browser.";
             }
             "Browser step failed. Do not repeat the same call; try act() or explain the blocker to the user."
         }
@@ -421,11 +420,11 @@ mod tests {
     }
 
     #[test]
-    fn recovery_hint_routes_browser_cdp_errors_to_act() {
+    fn recovery_hint_routes_browser_native_errors_to_act() {
         let hint = build_recovery_hint(
             "browser",
-            &json!({"action": "snapshot"}),
-            &json!({"error": "CDP connection refused on port 9222"}),
+            &json!({"action": "upload"}),
+            &json!({"error": "not supported in native Win32 UIA mode"}),
         );
         assert!(hint.contains("act("), "got: {hint}");
     }

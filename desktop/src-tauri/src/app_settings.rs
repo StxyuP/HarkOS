@@ -13,6 +13,7 @@ pub struct AppSettings {
     pub voice: String,
     pub google_search: bool,
     pub stealth: bool,
+    pub display_mode: String,
     pub system_instruction: String,
     pub dictate_mode: String,
     pub dictate_style: String,
@@ -28,6 +29,7 @@ impl Default for AppSettings {
             voice: "Aoede".to_string(),
             google_search: true,
             stealth: false,
+            display_mode: "full".to_string(),
             system_instruction: "ตอบเป็นภาษาไทยธรรมชาติ กระชับ ชัดเจน และตรงประเด็น".to_string(),
             dictate_mode: "smart".to_string(),
             dictate_style: "smart".to_string(),
@@ -61,6 +63,9 @@ impl AppSettings {
         if self.dictate_mode.is_empty() { self.dictate_mode = fallback.dictate_mode.clone(); }
         if self.dictate_style.is_empty() { self.dictate_style = fallback.dictate_style.clone(); }
         if self.dictate_target_lang.is_empty() { self.dictate_target_lang = fallback.dictate_target_lang.clone(); }
+        self.display_mode = crate::native_orb::DisplayMode::from_str_loose(&self.display_mode)
+            .as_str()
+            .to_string();
     }
 }
 
@@ -148,6 +153,23 @@ pub fn set_stealth_pref(enabled: bool) {
             return;
         }
         g.stealth = enabled;
+        g.clone()
+    } else {
+        return;
+    };
+    let _ = save_to_disk(&updated);
+}
+
+pub fn save_display_mode(mode: &str) {
+    let norm = crate::native_orb::DisplayMode::from_str_loose(mode)
+        .as_str()
+        .to_string();
+    let lock = SETTINGS_CACHE.get_or_init(|| Mutex::new(load_from_disk()));
+    let updated = if let Ok(mut g) = lock.lock() {
+        if g.display_mode == norm {
+            return;
+        }
+        g.display_mode = norm;
         g.clone()
     } else {
         return;

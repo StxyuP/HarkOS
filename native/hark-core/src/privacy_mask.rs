@@ -164,10 +164,12 @@ pub fn is_window_title_excluded(title: &str) -> bool {
     is_title_blocked(title, &extra, &allow)
 }
 
-/// Pure geometry mapper: converts excluded window bounds into scaled destination bitmap rectangles.
+/// Pure geometry mapper: converts blocked window bounds (denylist + optional Private Mode allowlist)
+/// into scaled destination bitmap rectangles.
 pub fn compute_redaction_rects(
     windows: &[WindowInfo],
     extra_patterns: &[String],
+    allow_patterns: &[String],
     cap_left: i32,
     cap_top: i32,
     src_w: i32,
@@ -187,7 +189,7 @@ pub fn compute_redaction_rects(
 
     let mut rects = Vec::new();
     for w in windows {
-        if !is_title_excluded(&w.title, extra_patterns) {
+        if !is_title_blocked(&w.title, extra_patterns, allow_patterns) {
             continue;
         }
         let [wl, wt, wr, wb] = w.rect;
@@ -238,9 +240,11 @@ pub fn active_redaction_rects(
         return Vec::new();
     };
     let user_patterns = load_user_patterns();
+    let allow_patterns = load_allow_patterns();
     compute_redaction_rects(
         &windows,
         &user_patterns,
+        &allow_patterns,
         cap_left,
         cap_top,
         src_w,
@@ -310,7 +314,7 @@ mod tests {
             win("KeePass", [-32000, -32000, -31840, -31972]),
         ];
         // Capture full 1920x1080 downscaled 2x to 960x540
-        let rects = compute_redaction_rects(&wins, &[], 0, 0, 1920, 1080, 960, 540);
+        let rects = compute_redaction_rects(&wins, &[], &[], 0, 0, 1920, 1080, 960, 540);
         assert_eq!(
             rects,
             vec![RedactRect {
@@ -319,6 +323,25 @@ mod tests {
                 w: 200,
                 h: 200
             }]
+        );
+    }
+
+    #[test]
+    fn redaction_rects_enforce_private_allowlist() {
+        let wins = vec![
+            win("Code - main.rs", [0, 0, 960, 1080]),
+            win("YouTube - Brave", [960, 0, 1920, 1080]),
+            win("Bitwarden - Code", [100, 100, 300, 300]),
+        ];
+        let allow = parse_patterns("Code");
+        let rects = compute_redaction_rects(&wins, &[], &allow, 0, 0, 1920, 1080, 1920, 1080);
+        // Both non-allowlisted Brave and denylisted Bitwarden-in-Code must be redacted.
+        assert_eq!(
+            rects,
+            vec![
+                RedactRect { x: 960, y: 0, w: 960, h: 1080 },
+                RedactRect { x: 100, y: 100, w: 200, h: 200 },
+            ]
         );
     }
 

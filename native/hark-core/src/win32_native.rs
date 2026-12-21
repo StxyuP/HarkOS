@@ -173,6 +173,29 @@ mod imp {
             rop: u32,
         ) -> i32;
         fn PatBlt(hdc: isize, x: i32, y: i32, w: i32, h: i32, rop: u32) -> i32;
+        fn SetBkMode(hdc: isize, mode: i32) -> i32;
+        fn SetTextColor(hdc: isize, color: u32) -> u32;
+        fn CreatePen(style: i32, width: i32, color: u32) -> isize;
+        fn CreateSolidBrush(color: u32) -> isize;
+        fn GetStockObject(i: i32) -> isize;
+        fn Rectangle(hdc: isize, left: i32, top: i32, right: i32, bottom: i32) -> i32;
+        fn CreateFontW(
+            c_height: i32,
+            c_width: i32,
+            c_escapement: i32,
+            c_orientation: i32,
+            c_weight: i32,
+            b_italic: u32,
+            b_underline: u32,
+            b_strike_out: u32,
+            i_char_set: u32,
+            i_out_precision: u32,
+            i_clip_precision: u32,
+            i_quality: u32,
+            i_pitch_and_family: u32,
+            psz_face_name: *const u16,
+        ) -> isize;
+        fn TextOutW(hdc: isize, x: i32, y: i32, lp_string: *const u16, c: i32) -> i32;
         fn CreateDIBSection(
             hdc: isize,
             pbmi: *const BitmapInfoHeader,
@@ -747,6 +770,76 @@ mod imp {
         save_gp_bitmap_jpeg(gp_bmp, out_path)
     }
 
+    /// Captures a clean 5×5 inset-interior RGB sample grid inside `rect` (skipping edge `:focus` rings).
+    /// Uses a single `BitBlt` + `GetDIBits` call (zero temp files, <0.2ms, catches chromatic hue shifts).
+    pub fn capture_interior_rgb_samples(rect: [i32; 4]) -> Result<Vec<[u8; 3]>, String> {
+        let [l, t, r, b] = rect;
+        let rw = r - l;
+        let rh = b - t;
+        if rw < 6 || rh < 6 {
+            return Err("Control rect too small for interior sampling".to_string());
+        }
+        let ix = if rw > 12 { 4 } else { 2 };
+        let iy = if rh > 12 { 4 } else { 2 };
+        let il = l + ix;
+        let it = t + iy;
+        let w = (rw - ix * 2).max(1);
+        let h = (rh - iy * 2).max(1);
+        // SAFETY: All GDI handles are owned by RAII Drop guards and checked for 0.
+        unsafe {
+            ensure_per_monitor_dpi();
+            let screen_dc = GetDC(0);
+            if screen_dc == 0 {
+                return Err("GetDC(0) returned null".to_string());
+            }
+            let _screen_dc = ScreenDcGuard(screen_dc);
+            let mem_dc = CreateCompatibleDC(screen_dc);
+            if mem_dc == 0 {
+                return Err("CreateCompatibleDC failed".to_string());
+            }
+            let _mem_dc = MemDcGuard(mem_dc);
+            let mut bits: *mut c_void = std::ptr::null_mut();
+            let bmi = BitmapInfoHeader {
+                bi_size: std::mem::size_of::<BitmapInfoHeader>() as u32,
+                bi_width: w,
+                bi_height: -h, // top-down DIB
+                bi_planes: 1,
+                bi_bit_count: 32,
+                bi_compression: 0,
+                bi_size_image: 0,
+                bi_x_pels_per_meter: 0,
+                bi_y_pels_per_meter: 0,
+                bi_clr_used: 0,
+                bi_clr_important: 0,
+            };
+            let hbm = CreateDIBSection(mem_dc, &bmi, 0, &mut bits, 0, 0);
+            if hbm == 0 || bits.is_null() {
+                return Err("CreateDIBSection failed for interior sample".to_string());
+            }
+            let _hbm = GdiObjGuard(hbm);
+            let old_obj = SelectObject(mem_dc, hbm);
+            let ok = BitBlt(mem_dc, 0, 0, w, h, screen_dc, il, it, SRCCOPY);
+            SelectObject(mem_dc, old_obj);
+            if ok == 0 {
+                return Err("BitBlt failed for interior sample".to_string());
+            }
+            let buf = std::slice::from_raw_parts(bits as *const u8, (w as usize) * (h as usize) * 4);
+            let mut out = Vec::with_capacity(25);
+            for yi in 0..5 {
+                let y = ((((yi as f64) + 0.5) * h as f64) / 5.0).floor() as usize;
+                let y = y.min((h - 1) as usize);
+                for xi in 0..5 {
+                    let x = ((((xi as f64) + 0.5) * w as f64) / 5.0).floor() as usize;
+                    let x = x.min((w - 1) as usize);
+                    let idx = (y * (w as usize) + x) * 4;
+                    // BGRA -> RGB
+                    out.push([buf[idx + 2], buf[idx + 1], buf[idx]]);
+                }
+            }
+            Ok(out)
+        }
+    }
+
     /// Captures a screen rectangle via pure Win32 `BitBlt`/`StretchBlt` and encodes JPEG (quality 82)
     /// directly via in-process `gdiplus.dll` (zero subprocess spawns).
     pub fn capture_rect_jpeg(
@@ -755,6 +848,20 @@ mod imp {
         width: i32,
         height: i32,
         max_width: i32,
+        out_path: &std::path::Path,
+    ) -> Result<(u32, u32), String> {
+        capture_rect_jpeg_annotated(left, top, width, height, max_width, &[], out_path)
+    }
+
+    /// Captures a screen rectangle and optionally overlays Set-of-Mark (`SoM`) numbered badges
+    /// directly on the memory DC after privacy redaction (zero external crates, zero re-encode loss).
+    pub fn capture_rect_jpeg_annotated(
+        left: i32,
+        top: i32,
+        width: i32,
+        height: i32,
+        max_width: i32,
+        marks: &[super::SomBox],
         out_path: &std::path::Path,
     ) -> Result<(u32, u32), String> {
         ensure_per_monitor_dpi();
@@ -774,10 +881,8 @@ mod imp {
         // Compute private-window redaction rectangles once for both DXGI and GDI capture paths.
         let redact_rects = crate::privacy_mask::active_redaction_rects(left, top, src_w, src_h, dst_w, dst_h);
 
-        // Optional GPU-accelerated DXGI Desktop Duplication fast-path for 1:1 primary-monitor
-        // captures. Automatically and silently falls back to Win32 GDI BitBlt on CPU-only,
-        // iGPU, RDP, or idle-frame hosts.
-        if dst_w == src_w && dst_h == src_h {
+        // Optional GPU-accelerated DXGI Desktop Duplication fast-path for 1:1 unannotated captures.
+        if marks.is_empty() && dst_w == src_w && dst_h == src_h {
             if let Ok(mut bgra) = crate::win_com::capture_rect_dxgi_bgra(left, top, src_w, src_h) {
                 crate::privacy_mask::redact_bgra_buffer(
                     &mut bgra,
@@ -860,6 +965,9 @@ mod imp {
                 for r in &redact_rects {
                     let _ = PatBlt(mem_dc, r.x, r.y, r.w, r.h, BLACKNESS);
                 }
+                if !marks.is_empty() {
+                    draw_som_marks(mem_dc, left, top, src_w, src_h, dst_w, dst_h, marks, &redact_rects);
+                }
             }
             // Always unselect bitmap from DC before GDI+ reads it.
             SelectObject(mem_dc, old_obj);
@@ -870,6 +978,89 @@ mod imp {
 
             save_hbitmap_jpeg(hbm, out_path)?;
             Ok((dst_w as u32, dst_h as u32))
+        }
+    }
+
+    /// Draws high-contrast Set-of-Mark (`SoM`) boxes and numbered pill tags directly onto `mem_dc`.
+    /// Skips any mark whose center lies inside a `privacy_mask` redaction rectangle.
+    unsafe fn draw_som_marks(
+        mem_dc: isize,
+        left: i32,
+        top: i32,
+        src_w: i32,
+        src_h: i32,
+        dst_w: i32,
+        dst_h: i32,
+        marks: &[super::SomBox],
+        redact_rects: &[crate::privacy_mask::RedactRect],
+    ) {
+        const PS_SOLID: i32 = 0;
+        const HOLLOW_BRUSH: i32 = 5;
+        const TRANSPARENT: i32 = 1;
+        const FW_BOLD: i32 = 700;
+        // COLORREF = 0x00BBGGRR (crimson, royal blue, teal, amber)
+        const PALETTE: [u32; 4] = [0x0035_39E5, 0x00E5_881E, 0x007B_8900, 0x0000_8CFB];
+        let sx = dst_w as f64 / src_w.max(1) as f64;
+        let sy = dst_h as f64 / src_h.max(1) as f64;
+        let mut face: Vec<u16> = "Segoe UI".encode_utf16().collect();
+        face.push(0);
+        let font = CreateFontW(-13, 0, 0, 0, FW_BOLD, 0, 0, 0, 1, 0, 0, 5, 0, face.as_ptr());
+        let _font_guard = (font != 0).then(|| GdiObjGuard(font));
+        let prev_font = if font != 0 { SelectObject(mem_dc, font) } else { 0 };
+        let prev_bk = SetBkMode(mem_dc, TRANSPARENT);
+        let prev_tc = SetTextColor(mem_dc, 0x00FF_FFFF);
+        let hollow = GetStockObject(HOLLOW_BRUSH);
+
+        for m in marks {
+            let x1 = (((m.rect[0] - left) as f64) * sx).round() as i32;
+            let y1 = (((m.rect[1] - top) as f64) * sy).round() as i32;
+            let x2 = (((m.rect[2] - left) as f64) * sx).round() as i32;
+            let y2 = (((m.rect[3] - top) as f64) * sy).round() as i32;
+            let l = x1.clamp(0, (dst_w - 2).max(0));
+            let t = y1.clamp(0, (dst_h - 2).max(0));
+            let r = x2.clamp(l + 2, dst_w.max(l + 2));
+            let b = y2.clamp(t + 2, dst_h.max(t + 2));
+            let cx = (l + r) / 2;
+            let cy = (t + b) / 2;
+            if redact_rects
+                .iter()
+                .any(|rr| cx >= rr.x && cx <= rr.x + rr.w && cy >= rr.y && cy <= rr.y + rr.h)
+            {
+                continue;
+            }
+            let color = PALETTE[(m.id as usize) % PALETTE.len()];
+            let pen = CreatePen(PS_SOLID, 2, color);
+            let brush = CreateSolidBrush(color);
+            if pen != 0 {
+                let _pg = GdiObjGuard(pen);
+                let old_p = SelectObject(mem_dc, pen);
+                let old_b = SelectObject(mem_dc, hollow);
+                let _ = Rectangle(mem_dc, l, t, r, b);
+                SelectObject(mem_dc, old_b);
+                SelectObject(mem_dc, old_p);
+            }
+            if brush != 0 {
+                let _bg = GdiObjGuard(brush);
+                let label = m.id.to_string();
+                let tag_w = (label.len() as i32 * 8 + 8).max(18);
+                let tag_h = 16;
+                let tl = l.clamp(0, (dst_w - tag_w).max(0));
+                // Place badge just above the box border when headroom allows so button text stays readable.
+                let tt = if t >= tag_h { t - tag_h } else { (t + 1).clamp(0, (dst_h - tag_h).max(0)) };
+                let old_p = SelectObject(mem_dc, pen);
+                let old_b = SelectObject(mem_dc, brush);
+                let _ = Rectangle(mem_dc, tl, tt, (tl + tag_w).min(dst_w), (tt + tag_h).min(dst_h));
+                SelectObject(mem_dc, old_b);
+                SelectObject(mem_dc, old_p);
+                let wide: Vec<u16> = label.encode_utf16().collect();
+                let tx = tl + ((tag_w - label.len() as i32 * 7).max(2) / 2);
+                let _ = TextOutW(mem_dc, tx, tt + 1, wide.as_ptr(), wide.len() as i32);
+            }
+        }
+        SetTextColor(mem_dc, prev_tc);
+        SetBkMode(mem_dc, prev_bk);
+        if prev_font != 0 {
+            SelectObject(mem_dc, prev_font);
         }
     }
 
@@ -918,9 +1109,37 @@ mod imp {
         ensure_per_monitor_dpi();
         let hwnd = hwnd_raw as isize;
         let mut pt = Point { x: screen_x, y: screen_y };
+        let mut target_hwnd = hwnd;
+        // Walk down to the deepest enabled/visible child HWND at the screen point (e.g. Chromium render host).
         unsafe {
-            if ScreenToClient(hwnd, &mut pt) == 0 {
-                return Err("ScreenToClient failed for target window.".to_string());
+            #[link(name = "user32")]
+            extern "system" {
+                fn ChildWindowFromPointEx(parent: isize, pt: Point, flags: u32) -> isize;
+            }
+            const CWP_SKIPINVISIBLE: u32 = 0x0001;
+            const CWP_SKIPDISABLED: u32 = 0x0002;
+            const CWP_SKIPTRANSPARENT: u32 = 0x0004;
+            for _ in 0..8 {
+                let mut child_pt = Point { x: screen_x, y: screen_y };
+                if ScreenToClient(target_hwnd, &mut child_pt) == 0 {
+                    break;
+                }
+                let child = ChildWindowFromPointEx(
+                    target_hwnd,
+                    child_pt,
+                    CWP_SKIPINVISIBLE | CWP_SKIPDISABLED | CWP_SKIPTRANSPARENT,
+                );
+                if child == 0 || child == target_hwnd {
+                    break;
+                }
+                target_hwnd = child;
+            }
+            if ScreenToClient(target_hwnd, &mut pt) == 0 {
+                target_hwnd = hwnd;
+                pt = Point { x: screen_x, y: screen_y };
+                if ScreenToClient(hwnd, &mut pt) == 0 {
+                    return Err("ScreenToClient failed for target window.".to_string());
+                }
             }
         }
         let lparam = (((pt.y as u32 & 0xFFFF) << 16) | (pt.x as u32 & 0xFFFF)) as isize;
@@ -946,11 +1165,11 @@ mod imp {
                 down_msg
             };
             unsafe {
-                if PostMessageW(hwnd, msg_down, wparam, lparam) == 0 {
+                if PostMessageW(target_hwnd, msg_down, wparam, lparam) == 0 {
                     return Err("PostMessageW down failed (window may be elevated/UIPI protected).".to_string());
                 }
                 thread::sleep(Duration::from_millis(12));
-                let _ = PostMessageW(hwnd, up_msg, 0, lparam);
+                let _ = PostMessageW(target_hwnd, up_msg, 0, lparam);
             }
             if i + 1 < n {
                 thread::sleep(Duration::from_millis(35));
@@ -1350,6 +1569,22 @@ mod imp {
         Err("Win32 BitBlt capture unavailable on this OS.".to_string())
     }
 
+    pub fn capture_interior_rgb_samples(_rect: [i32; 4]) -> Result<Vec<[u8; 3]>, String> {
+        Err("Interior RGB capture unavailable on this OS.".to_string())
+    }
+
+    pub fn capture_rect_jpeg_annotated(
+        _left: i32,
+        _top: i32,
+        _width: i32,
+        _height: i32,
+        _max_width: i32,
+        _marks: &[super::SomBox],
+        _out_path: &std::path::Path,
+    ) -> Result<(u32, u32), String> {
+        Err("Win32 BitBlt capture unavailable on this OS.".to_string())
+    }
+
     pub fn post_click_window(
         _hwnd_raw: i64,
         _screen_x: i32,
@@ -1390,6 +1625,10 @@ mod imp {
 
     pub fn capture_clipboard_jpeg(_out_path: &std::path::Path) -> Result<(u32, u32), String> {
         Err("Clipboard image capture unavailable on this OS.".to_string())
+    }
+
+    pub fn capture_interior_rgb_samples(_rect: [i32; 4]) -> Result<Vec<[u8; 3]>, String> {
+        Err("Interior RGB capture unavailable on this OS.".to_string())
     }
 
     pub fn display_brightness(_set_pct: Option<u8>) -> Result<u8, String> {
@@ -1483,6 +1722,13 @@ pub fn capture_clipboard_jpeg(out_path: &std::path::Path) -> Result<(u32, u32), 
     imp::capture_clipboard_jpeg(out_path)
 }
 
+/// Screen-space box used by Set-of-Mark (`SoM`) GDI overlay annotation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SomBox {
+    pub id: u32,
+    pub rect: [i32; 4],
+}
+
 /// Captures a screen rectangle via pure Win32 `BitBlt`/`StretchBlt` + `gdiplus` JPEG (quality 82).
 pub fn capture_rect_jpeg(
     left: i32,
@@ -1493,6 +1739,55 @@ pub fn capture_rect_jpeg(
     out_path: &std::path::Path,
 ) -> Result<(u32, u32), String> {
     imp::capture_rect_jpeg(left, top, width, height, max_width, out_path)
+}
+
+/// Captures a clean 5×5 inset-interior RGB grid inside `rect` (ignores edge `:focus` outlines).
+pub fn capture_interior_rgb_samples(rect: [i32; 4]) -> Result<Vec<[u8; 3]>, String> {
+    imp::capture_interior_rgb_samples(rect)
+}
+
+/// Returns `(changed, changed_pts_pct)` for two inset-interior RGB grids.
+/// Uses both mean Manhattan RGB delta (>=12.0) and per-sample agreement (>=50% changed by >=18)
+/// so `:focus` rings and hover jitter report `false` while real color/fill toggles report `true`.
+pub fn interior_fill_changed(pre: &[[u8; 3]], post: &[[u8; 3]]) -> (bool, f64) {
+    let n = pre.len().min(post.len());
+    if n == 0 {
+        return (false, 0.0);
+    }
+    let (mut sr1, mut sg1, mut sb1) = (0.0f64, 0.0f64, 0.0f64);
+    let (mut sr2, mut sg2, mut sb2) = (0.0f64, 0.0f64, 0.0f64);
+    let mut changed = 0usize;
+    for i in 0..n {
+        sr1 += pre[i][0] as f64;
+        sg1 += pre[i][1] as f64;
+        sb1 += pre[i][2] as f64;
+        sr2 += post[i][0] as f64;
+        sg2 += post[i][1] as f64;
+        sb2 += post[i][2] as f64;
+        let d = (pre[i][0] as i32 - post[i][0] as i32).abs()
+            + (pre[i][1] as i32 - post[i][1] as i32).abs()
+            + (pre[i][2] as i32 - post[i][2] as i32).abs();
+        if d >= 18 {
+            changed += 1;
+        }
+    }
+    let nf = n as f64;
+    let mean_delta = ((sr1 - sr2).abs() + (sg1 - sg2).abs() + (sb1 - sb2).abs()) / nf;
+    let pct = (changed as f64 * 100.0) / nf;
+    (mean_delta >= 12.0 && pct >= 50.0, pct)
+}
+
+/// Captures a screen rectangle with Set-of-Mark (`SoM`) numbered overlays drawn on the memory DC.
+pub fn capture_rect_jpeg_annotated(
+    left: i32,
+    top: i32,
+    width: i32,
+    height: i32,
+    max_width: i32,
+    marks: &[SomBox],
+    out_path: &std::path::Path,
+) -> Result<(u32, u32), String> {
+    imp::capture_rect_jpeg_annotated(left, top, width, height, max_width, marks, out_path)
 }
 
 /// Delivers a background mouse click to `hwnd` via `PostMessageW` without moving the physical cursor or stealing focus.
@@ -1523,6 +1818,535 @@ pub fn capture_window_jpeg(
 /// Captures a window into top-down 32-bit BGRA bytes `(left, top, width, height, bgra)` for WinRT OCR.
 pub fn capture_window_bgra(hwnd: i64) -> Result<(i32, i32, i32, i32, Vec<u8>), String> {
     imp::capture_window_bgra(hwnd)
+}
+
+/// Terminates a process by PID or case-insensitive image name (`foo.exe`) using pure Win32
+/// (`OpenProcess` + `TerminateProcess` + `CreateToolhelp32Snapshot`). Never spawns `taskkill`.
+#[cfg(windows)]
+pub fn terminate_process(target: &str, is_pid: bool) -> Result<usize, String> {
+    use std::ffi::c_void;
+
+    const PROCESS_TERMINATE: u32 = 0x0001;
+    const TH32CS_SNAPPROCESS: u32 = 0x0000_0002;
+    const INVALID_HANDLE_VALUE: isize = -1;
+    const MAX_PATH: usize = 260;
+
+    #[repr(C)]
+    struct ProcessEntry32W {
+        dw_size: u32,
+        cnt_usage: u32,
+        th32_process_id: u32,
+        th32_default_heap_id: usize,
+        th32_module_id: u32,
+        cnt_threads: u32,
+        th32_parent_process_id: u32,
+        pc_pri_class_base: i32,
+        dw_flags: u32,
+        sz_exe_file: [u16; MAX_PATH],
+    }
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetCurrentProcessId() -> u32;
+        fn OpenProcess(access: u32, inherit: i32, pid: u32) -> isize;
+        fn TerminateProcess(process: isize, exit_code: u32) -> i32;
+        fn CloseHandle(handle: isize) -> i32;
+        fn CreateToolhelp32Snapshot(flags: u32, pid: u32) -> isize;
+        fn Process32FirstW(snapshot: isize, entry: *mut ProcessEntry32W) -> i32;
+        fn Process32NextW(snapshot: isize, entry: *mut ProcessEntry32W) -> i32;
+        fn GetLastError() -> u32;
+    }
+
+    let my_pid = unsafe { GetCurrentProcessId() };
+    if is_pid {
+        let pid: u32 = target
+            .trim()
+            .parse()
+            .map_err(|_| format!("Invalid PID: '{target}'"))?;
+        if pid == 0 || pid == my_pid {
+            return Err("Refused to terminate system idle or host process.".to_string());
+        }
+        let h = unsafe { OpenProcess(PROCESS_TERMINATE, 0, pid) };
+        if h == 0 {
+            let err = unsafe { GetLastError() };
+            return Err(format!("OpenProcess failed for PID {pid} (error {err})."));
+        }
+        let ok = unsafe { TerminateProcess(h, 1) };
+        let err = if ok == 0 { unsafe { GetLastError() } } else { 0 };
+        unsafe { CloseHandle(h) };
+        if ok == 0 {
+            return Err(format!("TerminateProcess failed for PID {pid} (error {err})."));
+        }
+        return Ok(1);
+    }
+
+    let want_im = {
+        let lo = target.trim().to_ascii_lowercase();
+        if lo.ends_with(".exe") {
+            lo
+        } else {
+            format!("{lo}.exe")
+        }
+    };
+    let snap = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
+    if snap == 0 || snap == INVALID_HANDLE_VALUE {
+        let err = unsafe { GetLastError() };
+        return Err(format!("CreateToolhelp32Snapshot failed (error {err})."));
+    }
+    let mut entry: ProcessEntry32W = unsafe { std::mem::zeroed() };
+    entry.dw_size = std::mem::size_of::<ProcessEntry32W>() as u32;
+    let mut killed = 0usize;
+    let mut matched = 0usize;
+    let mut last_err = 0u32;
+    if unsafe { Process32FirstW(snap, &mut entry) } != 0 {
+        loop {
+            let name = decode_utf16_z(&entry.sz_exe_file).to_ascii_lowercase();
+            if name == want_im && entry.th32_process_id != my_pid && entry.th32_process_id != 0 {
+                matched += 1;
+                let h = unsafe { OpenProcess(PROCESS_TERMINATE, 0, entry.th32_process_id) };
+                if h != 0 {
+                    let ok = unsafe { TerminateProcess(h, 1) };
+                    if ok != 0 {
+                        killed += 1;
+                    } else {
+                        last_err = unsafe { GetLastError() };
+                    }
+                    unsafe { CloseHandle(h) };
+                } else {
+                    last_err = unsafe { GetLastError() };
+                }
+            }
+            if unsafe { Process32NextW(snap, &mut entry) } == 0 {
+                break;
+            }
+        }
+    }
+    let _ = std::ptr::null::<c_void>();
+    unsafe { CloseHandle(snap) };
+    if matched == 0 {
+        return Err(format!("Process '{want_im}' not found."));
+    }
+    if killed == 0 {
+        return Err(format!("Could not terminate '{want_im}' (error {last_err})."));
+    }
+    Ok(killed)
+}
+
+#[cfg(not(windows))]
+pub fn terminate_process(_target: &str, _is_pid: bool) -> Result<usize, String> {
+    Err("Native process termination is only available on Windows.".to_string())
+}
+
+/// Queries active Wi-Fi `(ssid, signal_pct_str)` via native `wlanapi.dll` (zero `netsh` spawn).
+/// Returns `(String::new(), String::new())` cleanly when on Ethernet, disconnected, or Wi-Fi disabled.
+#[cfg(windows)]
+pub fn wifi_connection_info() -> (String, String) {
+    use std::ffi::c_void;
+
+    const WLAN_INTERFACE_STATE_CONNECTED: u32 = 1;
+    const WLAN_INTF_OPCODE_CURRENT_CONNECTION: u32 = 7;
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct Guid {
+        data1: u32,
+        data2: u16,
+        data3: u16,
+        data4: [u8; 8],
+    }
+
+    #[repr(C)]
+    struct WlanInterfaceInfo {
+        guid: Guid,
+        description: [u16; 256],
+        state: u32,
+    }
+
+    #[repr(C)]
+    struct WlanInterfaceInfoList {
+        num_items: u32,
+        index: u32,
+        items: [WlanInterfaceInfo; 1],
+    }
+
+    #[repr(C)]
+    struct Dot11Ssid {
+        len: u32,
+        ssid: [u8; 32],
+    }
+
+    #[repr(C)]
+    struct WlanAssociationAttributes {
+        dot11_ssid: Dot11Ssid,
+        dot11_bss_type: u32,
+        dot11_bssid: [u8; 6],
+        _pad: [u8; 2],
+        dot11_phy_type: u32,
+        phy_index: u32,
+        wlan_signal_quality: u32,
+        rx_rate: u32,
+        tx_rate: u32,
+    }
+
+    #[repr(C)]
+    struct WlanConnectionAttributes {
+        state: u32,
+        connection_mode: u32,
+        profile_name: [u16; 256],
+        association: WlanAssociationAttributes,
+    }
+
+    #[link(name = "wlanapi")]
+    unsafe extern "system" {
+        fn WlanOpenHandle(
+            client_version: u32,
+            reserved: *mut c_void,
+            negotiated_version: *mut u32,
+            client_handle: *mut isize,
+        ) -> u32;
+        fn WlanCloseHandle(client_handle: isize, reserved: *mut c_void) -> u32;
+        fn WlanEnumInterfaces(
+            client_handle: isize,
+            reserved: *mut c_void,
+            interface_list: *mut *mut WlanInterfaceInfoList,
+        ) -> u32;
+        fn WlanQueryInterface(
+            client_handle: isize,
+            interface_guid: *const Guid,
+            op_code: u32,
+            reserved: *mut c_void,
+            data_size: *mut u32,
+            data: *mut *mut c_void,
+            value_type: *mut u32,
+        ) -> u32;
+        fn WlanFreeMemory(memory: *mut c_void);
+    }
+
+    unsafe {
+        let mut negotiated: u32 = 0;
+        let mut handle: isize = 0;
+        if WlanOpenHandle(2, std::ptr::null_mut(), &mut negotiated, &mut handle) != 0 || handle == 0 {
+            return (String::new(), String::new());
+        }
+        let mut list_ptr: *mut WlanInterfaceInfoList = std::ptr::null_mut();
+        let rc = WlanEnumInterfaces(handle, std::ptr::null_mut(), &mut list_ptr);
+        if rc != 0 || list_ptr.is_null() {
+            let _ = WlanCloseHandle(handle, std::ptr::null_mut());
+            return (String::new(), String::new());
+        }
+        let count = (*list_ptr).num_items as usize;
+        let items_base = (*list_ptr).items.as_ptr();
+        let mut out = (String::new(), String::new());
+        for i in 0..count {
+            let iface = &*items_base.add(i);
+            if iface.state != WLAN_INTERFACE_STATE_CONNECTED {
+                continue;
+            }
+            let mut data_size: u32 = 0;
+            let mut data_ptr: *mut c_void = std::ptr::null_mut();
+            let qrc = WlanQueryInterface(
+                handle,
+                &iface.guid,
+                WLAN_INTF_OPCODE_CURRENT_CONNECTION,
+                std::ptr::null_mut(),
+                &mut data_size,
+                &mut data_ptr,
+                std::ptr::null_mut(),
+            );
+            if qrc == 0 && !data_ptr.is_null() && data_size as usize >= std::mem::size_of::<WlanConnectionAttributes>() {
+                let conn = &*(data_ptr as *const WlanConnectionAttributes);
+                let slen = (conn.association.dot11_ssid.len as usize).min(32);
+                let ssid = String::from_utf8_lossy(&conn.association.dot11_ssid.ssid[..slen])
+                    .trim()
+                    .to_string();
+                let signal = format!("{}%", conn.association.wlan_signal_quality.min(100));
+                WlanFreeMemory(data_ptr);
+                if !ssid.is_empty() {
+                    out = (ssid, signal);
+                    break;
+                }
+            } else if !data_ptr.is_null() {
+                WlanFreeMemory(data_ptr);
+            }
+        }
+        WlanFreeMemory(list_ptr as *mut c_void);
+        let _ = WlanCloseHandle(handle, std::ptr::null_mut());
+        out
+    }
+}
+
+#[cfg(not(windows))]
+pub fn wifi_connection_info() -> (String, String) {
+    (String::new(), String::new())
+}
+
+/// Resolves a Windows Known Folder (`desktop`, `public_desktop`, `downloads`, `documents`,
+/// `pictures`, `videos`, `music`) using `SHGetKnownFolderPath`, handling OneDrive redirection.
+#[cfg(windows)]
+pub fn known_folder_path(kind: &str) -> Option<std::path::PathBuf> {
+    use std::ffi::c_void;
+    use std::path::PathBuf;
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct Guid {
+        data1: u32,
+        data2: u16,
+        data3: u16,
+        data4: [u8; 8],
+    }
+
+    #[link(name = "shell32")]
+    unsafe extern "system" {
+        fn SHGetKnownFolderPath(
+            rfid: *const Guid,
+            dw_flags: u32,
+            h_token: isize,
+            ppsz_path: *mut *mut u16,
+        ) -> i32;
+    }
+
+    #[link(name = "ole32")]
+    unsafe extern "system" {
+        fn CoTaskMemFree(pv: *mut c_void);
+    }
+
+    let guid = match kind.trim().to_ascii_lowercase().as_str() {
+        "desktop" => Guid { data1: 0xB4BF_CC3A, data2: 0xDB2C, data3: 0x424C, data4: [0xB0, 0x29, 0x7F, 0xE9, 0x9A, 0x87, 0xC6, 0x41] },
+        "public_desktop" => Guid { data1: 0xC4AA_340D, data2: 0xF20F, data3: 0x4863, data4: [0xAF, 0xEF, 0xF8, 0x7E, 0xF2, 0xE6, 0xBA, 0x25] },
+        "downloads" => Guid { data1: 0x374D_E290, data2: 0x123F, data3: 0x4565, data4: [0x91, 0x64, 0x39, 0xC4, 0x92, 0x5E, 0x46, 0x7B] },
+        "documents" => Guid { data1: 0xFDD3_9AD0, data2: 0x238F, data3: 0x46AF, data4: [0xAD, 0xB4, 0x6C, 0x85, 0x48, 0x03, 0x69, 0xC7] },
+        "pictures" => Guid { data1: 0x33E2_8130, data2: 0x4E1E, data3: 0x4676, data4: [0x83, 0x5A, 0x98, 0x39, 0x5C, 0x3B, 0xC3, 0xBB] },
+        "videos" => Guid { data1: 0x1898_9B1D, data2: 0x99B5, data3: 0x455B, data4: [0x84, 0x1C, 0xAB, 0x7C, 0x74, 0xE4, 0xDD, 0xFC] },
+        "music" => Guid { data1: 0x4BD8_D571, data2: 0x6D19, data3: 0x48D3, data4: [0xBE, 0x97, 0x42, 0x22, 0x20, 0x08, 0x0E, 0x43] },
+        _ => return None,
+    };
+
+    unsafe {
+        let mut ptr: *mut u16 = std::ptr::null_mut();
+        let hr = SHGetKnownFolderPath(&guid, 0, 0, &mut ptr);
+        if hr != 0 || ptr.is_null() {
+            return None;
+        }
+        let mut len = 0usize;
+        while *ptr.add(len) != 0 && len < 1024 {
+            len += 1;
+        }
+        let slice = std::slice::from_raw_parts(ptr, len);
+        let s = String::from_utf16_lossy(slice);
+        CoTaskMemFree(ptr as *mut c_void);
+        if s.trim().is_empty() {
+            None
+        } else {
+            Some(PathBuf::from(s))
+        }
+    }
+}
+
+#[cfg(not(windows))]
+pub fn known_folder_path(_kind: &str) -> Option<std::path::PathBuf> {
+    None
+}
+
+/// Computes the percentage (0..=100) of pixels in two equal-length luma grids
+/// whose intensity differs by at least `threshold` (ignores 1px focus rings & JPEG noise).
+pub fn luma_diff_pct(a: &[u8], b: &[u8], threshold: u8) -> f64 {
+    let n = a.len().min(b.len());
+    if n == 0 {
+        return 0.0;
+    }
+    let changed = a
+        .iter()
+        .zip(b.iter())
+        .filter(|(&x, &y)| x.abs_diff(y) >= threshold)
+        .count();
+    (changed as f64) * 100.0 / (n as f64)
+}
+
+/// Captures a tiny in-memory grayscale grid (`grid_w × grid_h`) straight from GDI BitBlt/StretchBlt
+/// (zero temp files, zero JPEG encode/noise) for perceptual post-action verification.
+#[cfg(windows)]
+pub fn capture_rect_luma_grid(
+    left: i32,
+    top: i32,
+    width: i32,
+    height: i32,
+    grid_w: i32,
+    grid_h: i32,
+) -> Result<Vec<u8>, String> {
+    use std::ffi::c_void;
+    const SRCCOPY: u32 = 0x00CC_0020;
+    const CAPTUREBLT: u32 = 0x4000_0000;
+    const HALFTONE: i32 = 4;
+
+    #[repr(C)]
+    struct BitmapInfoHeader {
+        bi_size: u32,
+        bi_width: i32,
+        bi_height: i32,
+        bi_planes: u16,
+        bi_bit_count: u16,
+        bi_compression: u32,
+        bi_size_image: u32,
+        bi_x_pels_per_meter: i32,
+        bi_y_pels_per_meter: i32,
+        bi_clr_used: u32,
+        bi_clr_important: u32,
+    }
+    #[repr(C)]
+    struct BitmapInfo {
+        bmi_header: BitmapInfoHeader,
+        bmi_colors: [u32; 1],
+    }
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn GetDC(hwnd: isize) -> isize;
+        fn ReleaseDC(hwnd: isize, hdc: isize) -> i32;
+    }
+    #[link(name = "gdi32")]
+    unsafe extern "system" {
+        fn CreateCompatibleDC(hdc: isize) -> isize;
+        fn DeleteDC(hdc: isize) -> i32;
+        fn CreateCompatibleBitmap(hdc: isize, cx: i32, cy: i32) -> isize;
+        fn DeleteObject(ho: isize) -> i32;
+        fn SelectObject(hdc: isize, h: isize) -> isize;
+        fn SetStretchBltMode(hdc: isize, mode: i32) -> i32;
+        fn StretchBlt(
+            hdc_dest: isize,
+            x_dest: i32,
+            y_dest: i32,
+            w_dest: i32,
+            h_dest: i32,
+            hdc_src: isize,
+            x_src: i32,
+            y_src: i32,
+            w_src: i32,
+            h_src: i32,
+            rop: u32,
+        ) -> i32;
+        fn GetDIBits(
+            hdc: isize,
+            hbm: isize,
+            start: u32,
+            lines: u32,
+            bits: *mut c_void,
+            bmi: *mut BitmapInfo,
+            usage: u32,
+        ) -> i32;
+    }
+    struct DcGuard(isize);
+    impl Drop for DcGuard {
+        fn drop(&mut self) {
+            if self.0 != 0 {
+                unsafe { let _ = ReleaseDC(0, self.0); }
+            }
+        }
+    }
+    struct MemGuard(isize);
+    impl Drop for MemGuard {
+        fn drop(&mut self) {
+            if self.0 != 0 {
+                unsafe { let _ = DeleteDC(self.0); }
+            }
+        }
+    }
+    struct ObjGuard(isize);
+    impl Drop for ObjGuard {
+        fn drop(&mut self) {
+            if self.0 != 0 {
+                unsafe { let _ = DeleteObject(self.0); }
+            }
+        }
+    }
+    let gw = grid_w.clamp(8, 128);
+    let gh = grid_h.clamp(8, 128);
+    let src_w = width.max(1);
+    let src_h = height.max(1);
+    ensure_per_monitor_dpi();
+    unsafe {
+        let screen_dc = GetDC(0);
+        if screen_dc == 0 {
+            return Err("GetDC(0) returned null".to_string());
+        }
+        let _screen_dc = DcGuard(screen_dc);
+        let mem_dc = CreateCompatibleDC(screen_dc);
+        if mem_dc == 0 {
+            return Err("CreateCompatibleDC failed".to_string());
+        }
+        let _mem_dc = MemGuard(mem_dc);
+        let hbm = CreateCompatibleBitmap(screen_dc, gw, gh);
+        if hbm == 0 {
+            return Err("CreateCompatibleBitmap failed".to_string());
+        }
+        let _hbm = ObjGuard(hbm);
+        let old_obj = SelectObject(mem_dc, hbm);
+        SetStretchBltMode(mem_dc, HALFTONE);
+        let ok = StretchBlt(
+            mem_dc,
+            0,
+            0,
+            gw,
+            gh,
+            screen_dc,
+            left,
+            top,
+            src_w,
+            src_h,
+            SRCCOPY | CAPTUREBLT,
+        );
+        SelectObject(mem_dc, old_obj);
+        if ok == 0 {
+            return Err("StretchBlt failed for luma grid".to_string());
+        }
+        let mut bi = BitmapInfo {
+            bmi_header: BitmapInfoHeader {
+                bi_size: std::mem::size_of::<BitmapInfoHeader>() as u32,
+                bi_width: gw,
+                bi_height: -gh, // top-down
+                bi_planes: 1,
+                bi_bit_count: 32,
+                bi_compression: 0, // BI_RGB
+                bi_size_image: 0,
+                bi_x_pels_per_meter: 0,
+                bi_y_pels_per_meter: 0,
+                bi_clr_used: 0,
+                bi_clr_important: 0,
+            },
+            bmi_colors: [0],
+        };
+        let mut bgra = vec![0u8; (gw * gh * 4) as usize];
+        let lines = GetDIBits(
+            mem_dc,
+            hbm,
+            0,
+            gh as u32,
+            bgra.as_mut_ptr() as *mut c_void,
+            &mut bi,
+            0, // DIB_RGB_COLORS
+        );
+        if lines == 0 {
+            return Err("GetDIBits failed".to_string());
+        }
+        let mut luma = Vec::with_capacity((gw * gh) as usize);
+        for px in bgra.chunks_exact(4) {
+            // Fast integer Rec.601 luma from BGRA
+            let y = ((px[2] as u32 * 77 + px[1] as u32 * 150 + px[0] as u32 * 29) >> 8) as u8;
+            luma.push(y);
+        }
+        Ok(luma)
+    }
+}
+
+#[cfg(not(windows))]
+pub fn capture_rect_luma_grid(
+    _left: i32,
+    _top: i32,
+    _width: i32,
+    _height: i32,
+    _grid_w: i32,
+    _grid_h: i32,
+) -> Result<Vec<u8>, String> {
+    Err("GDI luma grid unavailable on this OS.".to_string())
 }
 
 /// Returns the current Windows process Mandatory Integrity Level (`Untrusted`, `Low`,
@@ -1612,6 +2436,39 @@ pub fn process_integrity_level() -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn interior_fill_ignores_zero_or_tiny_jitter_and_catches_hue_or_fill_toggles() {
+        let base = vec![[50, 60, 75]; 25];
+        assert!(!interior_fill_changed(&base, &base).0);
+        // Subtle 1-point anti-aliasing jitter on a few cells must stay false.
+        let mut jitter = base.clone();
+        jitter[0] = [70, 80, 95];
+        jitter[1] = [52, 62, 77];
+        assert!(!interior_fill_changed(&base, &jitter).0);
+        // Real fill shift (grey -> green like .hit) must return true.
+        let green = vec![[31, 67, 53]; 25];
+        let (ok, pct) = interior_fill_changed(&base, &green);
+        assert!(ok && pct == 100.0, "ok={ok} pct={pct}");
+        // Equal-luminance chromatic toggle (e.g. neutral icon -> red heart) must also return true.
+        let neutral = vec![[120, 120, 120]; 25];
+        let red_same_luma = vec![[220, 80, 80]; 25];
+        assert!(interior_fill_changed(&neutral, &red_same_luma).0);
+    }
+
+    #[test]
+    fn luma_diff_pct_ignores_tiny_focus_noise_and_detects_real_change() {
+        let base = vec![100u8; 100];
+        let mut focus_ring = base.clone();
+        focus_ring[0] = 220; // 1% changed pixel
+        assert!(luma_diff_pct(&base, &focus_ring, 14) < 2.5);
+        let mut real_change = base.clone();
+        for p in &mut real_change[..12] {
+            *p = 180; // 12% changed pixels
+        }
+        assert!((luma_diff_pct(&base, &real_change, 14) - 12.0).abs() < 0.01);
+        assert_eq!(luma_diff_pct(&[], &[], 14), 0.0);
+    }
 
     #[test]
     fn decode_utf16_z_stops_at_nul_and_preserves_thai_and_emoji() {

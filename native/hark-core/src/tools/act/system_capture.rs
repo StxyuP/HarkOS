@@ -425,74 +425,19 @@ pub(super) fn capture_system_audio(seconds: &Value, target: &Path) -> Value {
     if !cfg!(windows) {
         return json!({"error": "System audio loopback is only supported on Windows."});
     }
-    for dev_name in ["virtual-audio-capturer", "Stereo Mix (Realtek(R) Audio)"] {
-        let _ = std::fs::remove_file(target);
-        let mut cmd = Command::new("ffmpeg");
-        cmd.args([
-            "-y",
-            "-f",
-            "dshow",
-            "-i",
-            &format!("audio={dev_name}"),
-            "-t",
-            &format!("{dur:.1}"),
-            "-ar",
-            "16000",
-            "-ac",
-            "1",
-        ])
-        .arg(target)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            cmd.creation_flags(0x0800_0000);
-        }
-        let mut child = match cmd.spawn() {
-            Ok(c) => c,
-            Err(_) => continue,
-        };
-        let deadline = std::time::Instant::now() + Duration::from_secs_f64(dur + 10.0);
-        let mut timed_out = false;
-        let mut status_ok = false;
-        loop {
-            match child.try_wait() {
-                Ok(Some(st)) => {
-                    status_ok = st.success();
-                    break;
-                }
-                Ok(None) => {
-                    if std::time::Instant::now() >= deadline {
-                        timed_out = true;
-                        let _ = child.kill();
-                        let _ = child.wait();
-                        break;
-                    }
-                    std::thread::sleep(Duration::from_millis(20));
-                }
-                Err(_) => break,
-            }
-        }
-        if timed_out {
-            continue;
-        }
-        let size = std::fs::metadata(target).map(|m| m.len()).unwrap_or(0);
-        if status_ok && size > 100 {
-            return json!({
-                "status": "ok",
-                "path": target.display().to_string(),
-                "seconds": dur,
-                "backend": format!("ffmpeg:{dev_name}"),
-                "bytes": size,
-            });
-        }
+    let _ = std::fs::remove_file(target);
+    match crate::win_com::capture_system_audio_wasapi_wav(dur, target) {
+        Ok(bytes) => json!({
+            "status": "ok",
+            "path": target.display().to_string(),
+            "seconds": dur,
+            "backend": "wasapi_loopback_native",
+            "bytes": bytes,
+        }),
+        Err(e) => json!({
+            "error": format!("Native WASAPI loopback capture failed: {e}"),
+        }),
     }
-    json!({
-        "error": "No Windows WASAPI loopback backend available.",
-        "hint": "Install 'pip install sounddevice numpy' (WASAPI loopback) or enable Stereo Mix with ffmpeg.",
-    })
 }
 
 pub(super) fn summarize_system_audio(wav_path: &str, prompt: &str) -> Value {
@@ -575,9 +520,26 @@ pub(super) fn screenshot_mode(raw: &str) -> &'static str {
     }
 }
 
+#[cfg(test)]
 pub(super) fn screenshot_save_result(mode: &str, out_dir: &Path) -> Value {
-    let norm_mode = screenshot_mode(mode);
-    let cap = super::look::screen_capture_result(norm_mode, 1280);
+    screenshot_save_result_opts(mode, out_dir, None, false)
+}
+
+pub(super) fn screenshot_save_result_opts(
+    mode: &str,
+    out_dir: &Path,
+    rect: Option<[i64; 4]>,
+    open_after: bool,
+) -> Value {
+    let norm_mode = if rect.is_some() {
+        "region"
+    } else {
+        screenshot_mode(mode)
+    };
+    let cap = match rect {
+        Some(r) => super::look::screen_capture_rect_result(r, 1280),
+        None => super::look::screen_capture_result(norm_mode, 1280),
+    };
     if let Some(err) = cap.get("error") {
         let msg = err.as_str().map(|s| s.to_string()).unwrap_or_else(|| err.to_string());
         return json!({"error": msg});
@@ -606,11 +568,25 @@ pub(super) fn screenshot_save_result(mode: &str, out_dir: &Path) -> Value {
         return json!({"error": format!("Could not save screenshot JPEG: {e}")});
     }
     let bytes = std::fs::metadata(&dest).map(|m| m.len()).unwrap_or(0);
-    json!({
+    let dest_str = dest.to_string_lossy().to_string();
+    let mut out = json!({
         "status": "ok",
         "op": "screenshot_save",
-        "path": dest.to_string_lossy(),
+        "path": dest_str,
         "bytes": bytes,
         "mode": norm_mode,
-    })
+    });
+    if let Some(r) = rect {
+        out["rect"] = json!(r.to_vec());
+    }
+    if open_after {
+        match crate::win_com::shell_execute_open(&dest_str) {
+            Ok(()) => out["opened"] = json!(true),
+            Err(e) => {
+                out["opened"] = json!(false);
+                out["open_error"] = json!(e);
+            }
+        }
+    }
+    out
 }

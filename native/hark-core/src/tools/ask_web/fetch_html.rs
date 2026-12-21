@@ -265,7 +265,10 @@ pub(super) fn http_fetch_native(
     timeout_secs: i64,
     max_bytes: usize,
 ) -> Result<(String, String, Vec<u8>), String> {
+    let tls = native_tls::TlsConnector::new()
+        .map_err(|e| format!("TLS init failed: {e}"))?;
     let agent = ureq::AgentBuilder::new()
+        .tls_connector(std::sync::Arc::new(tls))
         .timeout(Duration::from_secs(timeout_secs.max(1) as u64))
         .build();
     let req = agent.request(method, url).set("User-Agent", user_agent);

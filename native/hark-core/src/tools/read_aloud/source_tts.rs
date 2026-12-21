@@ -185,7 +185,10 @@ pub(super) fn fetch_url_text(url: &str) -> Result<(String, String), String> {
     use std::io::Read;
     let url = crate::tools::ask_web::url_guard::validate_public_fetch_url(url)?;
     let url = url.as_str();
+    let tls = native_tls::TlsConnector::new()
+        .map_err(|e| format!("Could not initialize TLS: {e}"))?;
     let agent = ureq::AgentBuilder::new()
+        .tls_connector(std::sync::Arc::new(tls))
         .timeout(std::time::Duration::from_secs(15))
         .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) HarkOS/1.0")
         .build();

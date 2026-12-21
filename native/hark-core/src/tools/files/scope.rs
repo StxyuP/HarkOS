@@ -60,12 +60,47 @@ pub(super) fn bool_arg(args: &Value, key: &str, default: bool) -> bool {
 
 pub(super) use crate::home_dir;
 
+/// Maps common folder aliases (`desktop`, `downloads`, `documents`, `pictures`, Thai variants)
+/// to real Win32 Known Folder paths (handling OneDrive Desktop redirection automatically).
+pub(super) fn resolve_known_folder_alias(raw: &str) -> Option<PathBuf> {
+    let trimmed = raw.trim().replace('\\', "/");
+    let (head, rest) = match trimmed.split_once('/') {
+        Some((h, r)) => (h.trim(), r.trim_start_matches('/')),
+        None => (trimmed.as_str(), ""),
+    };
+    let kind = match head.to_lowercase().as_str() {
+        "desktop" | "เดสก์ท็อป" => "desktop",
+        "downloads" | "download" | "ดาวน์โหลด" => "downloads",
+        "documents" | "document" | "เอกสาร" => "documents",
+        "pictures" | "picture" | "รูปภาพ" => "pictures",
+        _ => return None,
+    };
+    let base = crate::win32_native::known_folder_path(kind)?;
+    if rest.is_empty() {
+        Some(base)
+    } else {
+        Some(base.join(rest))
+    }
+}
+
 pub(super) fn expand_user(raw: &str) -> String {
     if raw == "~" {
         return home_dir().to_string_lossy().to_string();
     }
     if let Some(rest) = raw.strip_prefix("~/").or_else(|| raw.strip_prefix("~\\")) {
+        let lower_rest = rest.to_lowercase();
+        if lower_rest == "desktop" || lower_rest.starts_with("desktop/") || lower_rest.starts_with("desktop\\") {
+            let direct = home_dir().join(rest);
+            if !direct.exists() {
+                if let Some(real_dt) = resolve_known_folder_alias(rest) {
+                    return real_dt.to_string_lossy().to_string();
+                }
+            }
+        }
         return home_dir().join(rest).to_string_lossy().to_string();
+    }
+    if let Some(alias_path) = resolve_known_folder_alias(raw) {
+        return alias_path.to_string_lossy().to_string();
     }
     raw.to_string()
 }
@@ -132,6 +167,14 @@ pub(super) fn allowed_roots(base: &Path) -> Vec<PathBuf> {
     for r in [normalize_path(&home_dir()), normalize_path(base)] {
         if !out.iter().any(|o| path_key(o) == path_key(&r)) {
             out.push(r);
+        }
+    }
+    for kind in ["desktop", "downloads", "documents", "pictures"] {
+        if let Some(p) = crate::win32_native::known_folder_path(kind) {
+            let np = normalize_path(&p);
+            if !out.iter().any(|o| path_key(o) == path_key(&np)) {
+                out.push(np);
+            }
         }
     }
     if out.is_empty() {

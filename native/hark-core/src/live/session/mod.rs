@@ -183,7 +183,7 @@ pub(crate) fn attach_recovery_hint(name: &str, args: &Value, output: &mut Value)
     {
         Some("Do not retry or work around this refusal. Explain briefly to the user that it is blocked by safety policy.")
     } else if name == "browser" {
-        if err_lower.contains("not supported without cdp")
+        if err_lower.contains("not supported in native")
             || err_lower.contains("not focused")
             || err_lower.contains("no open browser window")
         {

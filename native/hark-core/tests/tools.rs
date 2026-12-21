@@ -22,8 +22,9 @@ fn look_declaration_exposes_native_window_and_change_gate_params() {
     let props = got["parameters"]["properties"].as_object().expect("properties");
     assert_eq!(
         props["mode"],
-        json!({"type": "STRING", "enum": ["window", "cursor", "desktop", "clipboard"]})
+        json!({"type": "STRING", "enum": ["window", "cursor", "desktop", "clipboard", "region"]})
     );
+    assert_eq!(props["rect"]["type"], "ARRAY");
     assert_eq!(props["window"]["type"], "STRING");
     assert_eq!(props["if_changed"]["type"], "BOOLEAN");
     assert_eq!(got["parameters"]["required"], json!([]));

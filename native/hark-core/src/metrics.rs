@@ -101,6 +101,10 @@ pub struct ToolMetric {
     pub output_chars: usize,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clocks: Option<SixClocks>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verified: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub via: Option<String>,
 }
 
 /// Run `f` with this thread's metrics file pinned to `path` (restored on exit).
@@ -169,6 +173,11 @@ pub fn record(
         .to_string();
     let output_chars = serde_json::to_string(output).map(|s| s.chars().count()).unwrap_or(0);
     let error_kind = if ok { None } else { extract_error_kind(output) };
+    let verified = output.get("verified").and_then(|v| v.as_bool());
+    let via = output
+        .get("via")
+        .and_then(|v| v.as_str())
+        .map(|s| crate::cap_chars(s, 40));
     let entry = ToolMetric {
         ts: crate::now_iso_utc(),
         tool: tool.to_string(),
@@ -179,6 +188,8 @@ pub fn record(
         error_kind,
         output_chars,
         clocks: take_clocks(duration_ms),
+        verified,
+        via,
     };
     let path = metrics_path();
     let _ = append_at(&path, &entry);
@@ -260,9 +271,11 @@ pub fn summarize_rows(rows: &[ToolMetric]) -> Value {
             ms.sort_unstable();
             let count = items.len();
             let errs = items.iter().filter(|i| !i.ok).count();
+            let verified_checks = items.iter().filter(|i| i.verified.is_some()).count();
+            let verified_true = items.iter().filter(|i| i.verified == Some(true)).count();
             let avg_ms = ms.iter().sum::<u64>() / (count as u64).max(1);
             let avg_chars = items.iter().map(|i| i.output_chars).sum::<usize>() / count.max(1);
-            json!({
+            let mut row = json!({
                 "tool": name,
                 "calls": count,
                 "errors": errs,
@@ -270,7 +283,14 @@ pub fn summarize_rows(rows: &[ToolMetric]) -> Value {
                 "p95_ms": percentile(&ms, 0.95),
                 "avg_ms": avg_ms,
                 "avg_output_chars": avg_chars,
-            })
+            });
+            if verified_checks > 0 {
+                if let Some(obj) = row.as_object_mut() {
+                    obj.insert("verified_checks".to_string(), json!(verified_checks));
+                    obj.insert("verified_true".to_string(), json!(verified_true));
+                }
+            }
+            row
         })
         .collect();
     by_tool.sort_by(|a, b| {
@@ -279,7 +299,14 @@ pub fn summarize_rows(rows: &[ToolMetric]) -> Value {
             .cmp(&a.get("p95_ms").and_then(|v| v.as_u64()))
     });
 
-    json!({
+    let verified_checks = rows.iter().filter(|r| r.verified.is_some()).count();
+    let verified_true = rows.iter().filter(|r| r.verified == Some(true)).count();
+    let verified_rate_pct = if verified_checks == 0 {
+        None
+    } else {
+        Some(((verified_true as f64) * 1000.0 / (verified_checks as f64)).round() / 10.0)
+    };
+    let mut summary = json!({
         "path": metrics_path().display().to_string(),
         "total_calls": total,
         "ok_calls": ok_calls,
@@ -289,7 +316,15 @@ pub fn summarize_rows(rows: &[ToolMetric]) -> Value {
         "p95_ms": percentile(&all_ms, 0.95),
         "max_ms": all_ms.last().copied().unwrap_or(0),
         "by_tool": by_tool,
-    })
+    });
+    if let Some(rate) = verified_rate_pct {
+        if let Some(obj) = summary.as_object_mut() {
+            obj.insert("verified_checks".to_string(), json!(verified_checks));
+            obj.insert("verified_true".to_string(), json!(verified_true));
+            obj.insert("verified_rate_pct".to_string(), json!(rate));
+        }
+    }
+    summary
 }
 
 #[cfg(test)]
@@ -311,17 +346,23 @@ mod tests {
             record("screen", &json!({"action": "time"}), "live", 5, true, &json!({"time": "17:00"}));
             record("screen", &json!({"action": "time"}), "live", 15, true, &json!({"time": "17:01"}));
             record("act", &json!({"action": "click"}), "live", 120, false, &json!({"error": "target not found"}));
-            record("act", &json!({"action": "click"}), "live", 40, true, &json!({"status": "clicked"}));
+            record("act", &json!({"action": "click"}), "live", 40, true, &json!({"status": "clicked", "verified": false, "via": "send_input"}));
+            record("act", &json!({"action": "click"}), "live", 25, true, &json!({"status": "clicked", "verified": true, "via": "uia_invoke"}));
 
             let s = summarize(50);
-            assert_eq!(s["total_calls"], 4);
-            assert_eq!(s["ok_calls"], 3);
+            assert_eq!(s["total_calls"], 5);
+            assert_eq!(s["ok_calls"], 4);
             assert_eq!(s["error_calls"], 1);
-            assert_eq!(s["error_rate_pct"], 25.0);
+            assert_eq!(s["error_rate_pct"], 20.0);
+            assert_eq!(s["verified_checks"], 2);
+            assert_eq!(s["verified_true"], 1);
+            assert_eq!(s["verified_rate_pct"], 50.0);
             assert_eq!(s["max_ms"], 120);
             let tools = s["by_tool"].as_array().expect("by_tool array");
             assert_eq!(tools[0]["tool"], "act.click");
             assert_eq!(tools[0]["errors"], 1);
+            assert_eq!(tools[0]["verified_checks"], 2);
+            assert_eq!(tools[0]["verified_true"], 1);
             assert_eq!(tools[1]["tool"], "screen.time");
         });
         let _ = fs::remove_file(&path);
@@ -353,6 +394,8 @@ mod tests {
                         error_kind: None,
                         output_chars: 42,
                         clocks: None,
+                        verified: Some(true),
+                        via: Some("uia_invoke".to_string()),
                     };
                     append_at(&p, &entry).expect("append ok");
                 }

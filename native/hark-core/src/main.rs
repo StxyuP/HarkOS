@@ -167,6 +167,8 @@ fn run_bench_tools(runs: usize) {
                 error_kind,
                 output_chars,
                 clocks: None,
+                verified: output.get("verified").and_then(|v| v.as_bool()),
+                via: output.get("via").and_then(|v| v.as_str()).map(|s| hark_core::cap_chars(s, 40)),
             });
         }
     }

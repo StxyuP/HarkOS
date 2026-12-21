@@ -42,11 +42,14 @@ fn resolved_model_ladder() -> Vec<String> {
     list
 }
 
-const BBOX_PROMPT: &str = "You are a precise desktop UI vision grounder. Locate the clickable UI element, video thumbnail, link, button, or input box described as: '{target}'.\n\
-Understand both Thai and English spatial/semantic cues (e.g. 'คลิปแรก'/'วิดีโอแรก'/'first video' = top-left main video thumbnail/title in the feed; 'ช่องแชท'/'ช่องค้นหา' = chat or search input box; 'ปุ่มเล่น' = play button).\n\
+const BBOX_PROMPT: &str = "You are a precise desktop UI vision grounder. Locate the clickable UI element described as: '{target}'.\n\
+Distinguish navigation tabs/buttons carefully from media thumbnails:\n\
+- If '{target}' names a tab or section (e.g. 'วิดีโอ'/'Videos' tab next to 'หน้าแรก'/'Home', 'แท็บ', 'Shorts', 'Live', 'Playlists', 'Posts'), locate the SMALL TEXT TAB in the horizontal navigation bar — NOT a video thumbnail below it.\n\
+- Only pick a video thumbnail when '{target}' explicitly asks for a clip/video item (e.g. 'คลิปแรก'/'วิดีโอแรก'/'first video' or a specific video title).\n\
+- For 'ช่องแชท'/'ช่องค้นหา', locate the text input box. For 'ปุ่มเล่น', locate the play button.\n\
 Return ONLY a JSON object with keys: \
 {{\"found\": true, \"box_2d\": [ymin, xmin, ymax, xmax], \"label\": \"short label\"}} \
-where coordinates are integers normalized to 0..1000 relative to the image, tightly framing the clickable target.\n\
+where coordinates are integers normalized to 0..1000 relative to the image, tightly framing the exact clickable target.\n\
 If the element is genuinely not visible in the image, return {{\"found\": false, \"reason\": \"not visible\"}}.";
 
 fn py_truthy(v: Option<&Value>) -> bool {
@@ -393,6 +396,209 @@ pub fn generate_multimodal(
     json!({"error": if last_error.is_empty() { "Gemini call failed".to_string() } else { last_error }})
 }
 
+const SOM_PROMPT: &str = "You are a precise desktop UI grounder using Set-of-Mark (SoM) overlays.\n\
+Interactive UI controls in the screenshot are outlined with numbered badges [1], [2], [3]...\n\
+Badge legend:\n{legend}\n\n\
+Target to locate: '{target}'\n\
+Rules:\n\
+- PREFER picking the matching numbered badge: {{\"found\": true, \"mark\": <number>, \"label\": \"short label\"}}\n\
+- Distinguish navigation tabs/buttons carefully from thumbnails (e.g. 'วิดีโอ'/'Videos' tab is the small tab in the nav bar, NOT a video thumbnail).\n\
+- ONLY if the target is NOT covered by any numbered badge (e.g. pure canvas/image/unlabelled icon), return {{\"found\": true, \"box_2d\": [ymin, xmin, ymax, xmax], \"label\": \"short label\"}} normalized to 0..1000.\n\
+- If the target is genuinely not visible, return {{\"found\": false, \"reason\": \"not visible\"}}.\n\
+Return ONLY the JSON object.";
+
+/// One Set-of-Mark (`SoM`) interactive UIA mark clipped to a capture rectangle.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SomMark {
+    pub id: u32,
+    pub role: String,
+    pub name: String,
+    pub rect: [i32; 4],
+}
+
+fn som_role_priority(role: &str) -> u8 {
+    match role {
+        // Open popup/context menu items MUST always beat background sidebar links under the mark cap.
+        "menuitem" => 4,
+        "tab" | "button" | "link" => 3,
+        "input" | "select" | "checkbox" | "radio" | "slider" | "listitem" | "treeitem" => 2,
+        _ => 1,
+    }
+}
+
+/// Filters raw UIA nodes into clean, non-overlapping Set-of-Mark (`SoM`) badges inside `crop_rect`.
+pub fn filter_som_marks(
+    nodes: &[crate::win_com::BrowserUiNode],
+    crop_rect: [i64; 4],
+    max_marks: usize,
+) -> Vec<SomMark> {
+    let [cl, ct, cr, cb] = crop_rect;
+    let crop_area = ((cr - cl).max(1) as f64) * ((cb - ct).max(1) as f64);
+    let mut cands: Vec<(u8, &crate::win_com::BrowserUiNode)> = nodes
+        .iter()
+        .filter_map(|n| {
+            // Skip passive Group/region wrappers in SoM so badges go strictly to interactive controls.
+            if n.role == "region" {
+                return None;
+            }
+            let [l, t, r, b] = [n.rect[0] as i64, n.rect[1] as i64, n.rect[2] as i64, n.rect[3] as i64];
+            let w = r - l;
+            let h = b - t;
+            if w < 8 || h < 8 {
+                return None;
+            }
+            let cx = (l + r) / 2;
+            let cy = (t + b) / 2;
+            if cx < cl || cx > cr || cy < ct || cy > cb {
+                return None;
+            }
+            let area = (w as f64) * (h as f64);
+            // Skip oversized wrapper containers so real clickable buttons remain legible.
+            if area > crop_area * 0.65 {
+                return None;
+            }
+            Some((som_role_priority(&n.role), n))
+        })
+        .collect();
+    cands.sort_by(|a, b| b.0.cmp(&a.0));
+    let mut kept: Vec<SomMark> = Vec::with_capacity(max_marks.min(cands.len()));
+    for (_, n) in cands {
+        if kept.len() >= max_marks {
+            break;
+        }
+        let cx = (n.rect[0] + n.rect[2]) / 2;
+        let cy = (n.rect[1] + n.rect[3]) / 2;
+        if kept.iter().any(|k| {
+            let kx = (k.rect[0] + k.rect[2]) / 2;
+            let ky = (k.rect[1] + k.rect[3]) / 2;
+            (cx - kx).abs() <= 6 && (cy - ky).abs() <= 6
+        }) {
+            continue;
+        }
+        kept.push(SomMark {
+            id: (kept.len() + 1) as u32,
+            role: n.role.clone(),
+            name: n.name.clone(),
+            rect: n.rect,
+        });
+    }
+    kept
+}
+
+/// Collects universal Set-of-Mark (`SoM`) badges from any visible HWND via native UIA.
+pub fn collect_som_marks(hwnd: i64, crop_rect: [i64; 4], max_marks: usize) -> Vec<SomMark> {
+    if hwnd == 0 || max_marks == 0 {
+        return Vec::new();
+    }
+    let Ok((_, nodes)) = crate::win_com::browser_snapshot_hwnd(hwnd, 120) else {
+        return Vec::new();
+    };
+    filter_som_marks(&nodes, crop_rect, max_marks)
+}
+
+pub fn format_som_legend(marks: &[SomMark]) -> String {
+    marks
+        .iter()
+        .map(|m| format!("{}: {} \"{}\"", m.id, m.role, cap_chars(&m.name.replace('"', "'"), 48)))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Parses either a `{"found": true, "mark": N}` SoM selection or a fallback `box_2d` response.
+pub fn parse_som_or_bbox_response(text: &str, max_mark_id: u32) -> Option<Value> {
+    let raw = text.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    let fenced = bbox_fence_re()
+        .captures(raw)
+        .ok()
+        .flatten()
+        .and_then(|c| c.get(1).map(|m| m.as_str().to_string()));
+    let mut candidate = fenced.unwrap_or_else(|| raw.to_string());
+    if !candidate.starts_with('{') {
+        let found = bbox_obj_re()
+            .find(&candidate)
+            .ok()
+            .flatten()
+            .map(|m| m.as_str().to_string());
+        candidate = found?;
+    }
+    if let Ok(data) = serde_json::from_str::<Value>(&candidate) {
+        if data.is_object() && py_truthy(data.get("found")) {
+            let mark_id = data.get("mark").and_then(|v| match v {
+                Value::Number(n) => n.as_u64(),
+                Value::String(s) => s.trim().parse::<u64>().ok(),
+                _ => None,
+            });
+            if let Some(mid) = mark_id {
+                if mid >= 1 && mid <= max_mark_id as u64 {
+                    let label = data
+                        .get("label")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    return Some(json!({
+                        "found": true,
+                        "mark": mid as u32,
+                        "label": cap_chars(&label, 80),
+                    }));
+                }
+            }
+        }
+    }
+    parse_bbox_response(text)
+}
+
+/// Asks Gemini to pick a numbered SoM badge (preferred) or fall back to normalized `box_2d`.
+pub fn locate_target_som_or_bbox(
+    image_b64: &str,
+    mime: &str,
+    target: &str,
+    marks: &[SomMark],
+    timeout_s: u64,
+) -> Value {
+    if marks.is_empty() {
+        return locate_target_bbox(image_b64, mime, target, timeout_s);
+    }
+    let prompt = SOM_PROMPT
+        .replace("{legend}", &format_som_legend(marks))
+        .replace("{target}", &target.replace('\'', "\\'"));
+    let mime_type = if mime.trim().is_empty() { "image/jpeg" } else { mime };
+    let resp = generate_multimodal(
+        vec![
+            json!({"inlineData": {"mimeType": mime_type, "data": image_b64}}),
+            json!({"text": prompt}),
+        ],
+        0.0,
+        128,
+        "application/json",
+        timeout_s,
+    );
+    if resp.get("error").is_some() {
+        return resp;
+    }
+    let model = resp.get("model").and_then(|v| v.as_str()).unwrap_or("gemini");
+    let text = resp.get("text").and_then(|v| v.as_str()).unwrap_or("");
+    match parse_som_or_bbox_response(text, marks.len() as u32) {
+        Some(parsed) => {
+            let mut out = json!({"model": model});
+            if let Value::Object(obj) = parsed {
+                for (k, v) in obj {
+                    out[&k] = v;
+                }
+            }
+            out
+        }
+        None => json!({
+            "error": format!(
+                "Could not parse SoM/bbox response from {model}: {}",
+                cap_chars(text, 120)
+            )
+        }),
+    }
+}
+
 /// Ask Gemini for the normalized box of `target`; retries the model ladder and keys.
 pub fn locate_target_bbox(image_b64: &str, mime: &str, target: &str, timeout_s: u64) -> Value {
     let prompt = BBOX_PROMPT.replace("{target}", &target.replace('\'', "\\'"));
@@ -518,5 +724,37 @@ mod tests {
         }
         let err = out["error"].as_str().unwrap_or("");
         assert!(err.contains("No Gemini API key configured"), "{err}");
+    }
+
+    #[test]
+    fn som_parser_accepts_valid_mark_rejects_out_of_range_and_falls_back_to_bbox() {
+        let m = parse_som_or_bbox_response(r#"{"found": true, "mark": 3, "label": "Videos"}"#, 10)
+            .expect("valid mark");
+        assert_eq!(m["mark"], 3);
+        assert_eq!(m["label"], "Videos");
+
+        // Hallucinated mark beyond max_mark_id must not pass as a mark.
+        assert!(parse_som_or_bbox_response(r#"{"found": true, "mark": 99}"#, 10).is_none());
+
+        // Fallback box_2d still works seamlessly inside the SoM parser.
+        let b = parse_som_or_bbox_response(r#"{"found": true, "box_2d": [10, 20, 30, 40], "label": "icon"}"#, 10)
+            .expect("fallback bbox");
+        assert_eq!(b["box_2d"], json!([10, 20, 30, 40]));
+    }
+
+    #[test]
+    fn som_filter_prioritizes_controls_skips_containers_and_dedups_centers() {
+        let nodes = vec![
+            crate::win_com::BrowserUiNode { role: "region".into(), name: "Page".into(), value: String::new(), rect: [0, 0, 1000, 800] },
+            crate::win_com::BrowserUiNode { role: "region".into(), name: "Card".into(), value: String::new(), rect: [100, 100, 160, 140] },
+            crate::win_com::BrowserUiNode { role: "button".into(), name: "Save".into(), value: String::new(), rect: [102, 102, 158, 138] },
+            crate::win_com::BrowserUiNode { role: "tab".into(), name: "Videos".into(), value: String::new(), rect: [200, 20, 280, 50] },
+            crate::win_com::BrowserUiNode { role: "button".into(), name: "Tiny".into(), value: String::new(), rect: [10, 10, 14, 14] },
+        ];
+        let marks = filter_som_marks(&nodes, [0, 0, 1000, 800], 20);
+        let names: Vec<&str> = marks.iter().map(|m| m.name.as_str()).collect();
+        assert_eq!(names, vec!["Save", "Videos"]);
+        assert_eq!(marks[0].id, 1);
+        assert_eq!(marks[1].id, 2);
     }
 }

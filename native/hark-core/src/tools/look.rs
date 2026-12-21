@@ -9,7 +9,7 @@ use std::path::PathBuf;
 
 pub struct Look;
 
-const VALID_MODES: [&str; 4] = ["window", "cursor", "desktop", "clipboard"];
+const VALID_MODES: [&str; 5] = ["window", "cursor", "desktop", "clipboard", "region"];
 const DEFAULT_MAX_WIDTH: i64 = 1280;
 const CURSOR_BOX: (i64, i64) = (800, 600);
 
@@ -19,7 +19,7 @@ impl Tool for Look {
     }
 
     fn declaration(&self) -> Value {
-        serde_json::from_str(r#"{"name": "look", "description": "See the screen or clipboard image (mode=window|cursor|desktop|clipboard). Pass optional window title substring to capture an occluded/background window without focusing it, or if_changed=true to skip unchanged frames. Pixels only: to click or type use act, for window/clipboard text use screen.", "parameters": {"type": "OBJECT", "properties": {"mode": {"type": "STRING", "enum": ["window", "cursor", "desktop", "clipboard"]}, "window": {"type": "STRING", "description": "Optional window title substring to capture directly via PrintWindow even when occluded in the background."}, "if_changed": {"type": "BOOLEAN", "description": "If true, skips returning base64 pixels when frame_hash matches the previous capture for the same target."}}, "required": []}}"#).expect("static declaration")
+        serde_json::from_str(r#"{"name": "look", "description": "See the screen or clipboard image (mode=window|cursor|desktop|clipboard|region). Pass optional rect:[l,t,r,b] to crop any region, window title substring for background capture, if_changed=true to skip unchanged frames, or annotate=true for numbered Set-of-Mark UIA badges.", "parameters": {"type": "OBJECT", "properties": {"mode": {"type": "STRING", "enum": ["window", "cursor", "desktop", "clipboard", "region"]}, "rect": {"type": "ARRAY", "items": {"type": "INTEGER"}, "description": "Optional [left, top, right, bottom] screen region crop."}, "window": {"type": "STRING", "description": "Optional window title substring to capture directly via PrintWindow even when occluded in the background."}, "if_changed": {"type": "BOOLEAN", "description": "If true, skips returning base64 pixels when frame_hash matches the previous capture for the same target."}, "annotate": {"type": "BOOLEAN", "description": "Draw numbered Set-of-Mark UIA badges and return marks[]."}}, "required": []}}"#).expect("static declaration")
     }
 
     fn routing_hint(&self) -> &'static str {
@@ -29,17 +29,34 @@ impl Tool for Look {
     fn call(&self, args: &Value) -> Result<Value, String> {
         let mode = normalize_mode(args);
         if !VALID_MODES.contains(&mode.as_str()) {
-            return Ok(json!({"error": "mode must be window, cursor, desktop, or clipboard."}));
+            return Ok(json!({"error": "mode must be window, cursor, desktop, clipboard, or region."}));
         }
         let max_width = max_width_arg(args);
         let if_changed = args.get("if_changed").and_then(Value::as_bool).unwrap_or(false);
-        if mode == "clipboard" {
+        let annotate = args.get("annotate").and_then(Value::as_bool).unwrap_or(false);
+        let custom_rect = match args.get("rect") {
+            Some(v) if !v.is_null() => match parse_rect_arg(v) {
+                Ok(r) => Some(r),
+                Err(msg) => return Ok(json!({"error": msg, "code": "invalid_arg"})),
+            },
+            _ => None,
+        };
+        if mode == "region" && custom_rect.is_none() {
+            return Ok(json!({
+                "error": "look mode='region' requires rect: [left, top, right, bottom].",
+                "code": "missing_arg"
+            }));
+        }
+        if mode == "clipboard" && custom_rect.is_none() {
             return Ok(clipboard_image_result(max_width));
+        }
+        if let Some(rect) = custom_rect {
+            return Ok(screen_capture_result_full("region", max_width, if_changed, Some(rect), annotate));
         }
         if let Some(win_q) = args.get("window").and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty()) {
             return Ok(background_window_capture_result_opts(win_q, max_width, if_changed));
         }
-        Ok(screen_capture_result_opts(&mode, max_width, if_changed))
+        Ok(screen_capture_result_full(&mode, max_width, if_changed, None, annotate))
     }
 }
 
@@ -105,6 +122,67 @@ fn clipboard_limit(max_width: i64) -> i64 {
 // ---------------------------------------------------------------------------
 // crop geometry (port of hark/tools/vision.py compute_crop_rect)
 // ---------------------------------------------------------------------------
+
+/// Parses a `[left, top, right, bottom]` screen rectangle from a JSON array or comma-separated string.
+/// Normalizes reversed corners and rejects degenerate rects (< 16x16 px).
+pub(crate) fn parse_rect_arg(val: &Value) -> Result<[i64; 4], String> {
+    let parse_i64 = |v: &Value| -> Option<i64> {
+        match v {
+            Value::Number(n) => n.as_i64().or_else(|| n.as_f64().map(|f| f.trunc() as i64)),
+            Value::String(s) => s.trim().parse::<i64>().ok(),
+            _ => None,
+        }
+    };
+    let coords: Vec<i64> = match val {
+        Value::Array(items) if items.len() >= 4 => {
+            let mut out = Vec::with_capacity(4);
+            for item in items.iter().take(4) {
+                match parse_i64(item) {
+                    Some(n) => out.push(n),
+                    None => return Err("rect must be [left, top, right, bottom] integers.".to_string()),
+                }
+            }
+            out
+        }
+        Value::String(s) => {
+            let parts: Vec<&str> = s.split(',').map(str::trim).filter(|p| !p.is_empty()).collect();
+            if parts.len() != 4 {
+                return Err("rect must be [left, top, right, bottom] integers.".to_string());
+            }
+            let mut out = Vec::with_capacity(4);
+            for p in parts {
+                match p.parse::<i64>() {
+                    Ok(n) => out.push(n),
+                    Err(_) => return Err("rect must be [left, top, right, bottom] integers.".to_string()),
+                }
+            }
+            out
+        }
+        _ => return Err("rect must be [left, top, right, bottom] integers.".to_string()),
+    };
+    let l = coords[0].min(coords[2]);
+    let t = coords[1].min(coords[3]);
+    let r = coords[0].max(coords[2]);
+    let b = coords[1].max(coords[3]);
+    if r - l < 16 || b - t < 16 {
+        return Err("rect is too small (minimum 16x16 pixels).".to_string());
+    }
+    Ok([l, t, r, b])
+}
+
+/// Clamps a user-supplied region rectangle into virtual screen bounds.
+fn clamp_region_rect(rect: [i64; 4], screen_rect: [i64; 4]) -> [i64; 4] {
+    let [sl, st, sr, sb] = screen_rect;
+    let l = sl.max(rect[0].min(sr));
+    let t = st.max(rect[1].min(sb));
+    let r = l.max(rect[2].min(sr));
+    let b = t.max(rect[3].min(sb));
+    if r - l < 16 || b - t < 16 {
+        [sl, st, sr, sb]
+    } else {
+        [l, t, r, b]
+    }
+}
 
 /// Compute clamped screen crop geometry `[left, top, right, bottom]` for
 /// `window`, `cursor`, or `desktop` mode.
@@ -325,13 +403,27 @@ fn check_and_store_frame_hash(key: &str, hash: &str) -> bool {
 }
 
 pub(crate) fn screen_capture_result(mode: &str, max_width: i64) -> Value {
-    screen_capture_result_opts(mode, max_width, false)
+    screen_capture_result_full(mode, max_width, false, None, false)
 }
 
-fn screen_capture_result_opts(mode: &str, max_width: i64, if_changed: bool) -> Value {
+pub(crate) fn screen_capture_result_annotated(mode: &str, max_width: i64) -> Value {
+    screen_capture_result_full(mode, max_width, false, None, true)
+}
+
+pub(crate) fn screen_capture_rect_result(rect: [i64; 4], max_width: i64) -> Value {
+    screen_capture_result_full("region", max_width, false, Some(rect), false)
+}
+
+fn screen_capture_result_full(
+    mode: &str,
+    max_width: i64,
+    if_changed: bool,
+    custom_rect: Option<[i64; 4]>,
+    annotate: bool,
+) -> Value {
     #[cfg(not(windows))]
     {
-        let _ = (mode, max_width);
+        let _ = (mode, max_width, if_changed, custom_rect, annotate);
         return json!({"error": "Screen capture is only available on Windows."});
     }
     #[cfg(windows)]
@@ -341,26 +433,52 @@ fn screen_capture_result_opts(mode: &str, max_width: i64, if_changed: bool) -> V
         Err(e) => return json!({"error": format!("Could not capture the screen: {e}")}),
     };
     let geom = read_geometry_native();
-    let rect = compute_crop_rect(
-        mode,
-        Some(geom.window_rect),
-        Some(geom.cursor),
-        Some(geom.screen),
-        CURSOR_BOX,
-    );
+    let rect = match custom_rect {
+        Some(r) => clamp_region_rect(r, geom.screen),
+        None => compute_crop_rect(
+            mode,
+            Some(geom.window_rect),
+            Some(geom.cursor),
+            Some(geom.screen),
+            CURSOR_BOX,
+        ),
+    };
     let width = (rect[2] - rect[0]).max(1);
     let height = (rect[3] - rect[1]).max(1);
     let out_path = dir.join("shot.jpg");
 
+    let som_marks = if annotate {
+        let target_hwnd = crate::win32_native::active_window().map(|w| w.hwnd).unwrap_or(0);
+        super::vision_grounding::collect_som_marks(target_hwnd, rect, 48)
+    } else {
+        Vec::new()
+    };
+    let som_boxes: Vec<crate::win32_native::SomBox> = som_marks
+        .iter()
+        .map(|m| crate::win32_native::SomBox { id: m.id, rect: m.rect })
+        .collect();
+
     let cap_t = std::time::Instant::now();
-    let native_capture = crate::win32_native::capture_rect_jpeg(
-        rect[0] as i32,
-        rect[1] as i32,
-        width as i32,
-        height as i32,
-        max_width as i32,
-        &out_path,
-    );
+    let native_capture = if !som_boxes.is_empty() {
+        crate::win32_native::capture_rect_jpeg_annotated(
+            rect[0] as i32,
+            rect[1] as i32,
+            width as i32,
+            height as i32,
+            max_width as i32,
+            &som_boxes,
+            &out_path,
+        )
+    } else {
+        crate::win32_native::capture_rect_jpeg(
+            rect[0] as i32,
+            rect[1] as i32,
+            width as i32,
+            height as i32,
+            max_width as i32,
+            &out_path,
+        )
+    };
     crate::metrics::note_capture_ms(cap_t.elapsed().as_millis() as u64);
 
     let raw = match native_capture {
@@ -420,7 +538,7 @@ fn screen_capture_result_opts(mode: &str, max_width: i64, if_changed: bool) -> V
         });
     }
     let image = crate::audio::base64_from_bytes(&bytes);
-    json!({
+    let mut out = json!({
         "skipped": false,
         "mode": mode,
         "rect": rect.to_vec(),
@@ -434,7 +552,19 @@ fn screen_capture_result_opts(mode: &str, max_width: i64, if_changed: bool) -> V
         "frame_changed": frame_changed,
         "path": out_path.to_string_lossy(),
         "image": image,
-    })
+    });
+    if !som_marks.is_empty() {
+        out["som"] = json!(true);
+        out["marks"] = json!(som_marks
+            .iter()
+            .map(|m| json!({"id": m.id, "role": m.role, "name": m.name, "rect": m.rect}))
+            .collect::<Vec<_>>());
+    }
+    if let Some(ch) = crate::screen_watch::latest_change() {
+        out["last_change"] = json!(ch.to_context_line());
+        out["last_change_rect"] = json!(ch.union_rect);
+    }
+    out
     }
 }
 
@@ -569,9 +699,9 @@ mod tests {
         assert_eq!(normalize_mode(&json!({"mode": "clipboard"})), "clipboard");
 
         let bad = Look.call(&json!({"mode": "screen"})).expect("invalid returns value");
-        assert_eq!(bad["error"], "mode must be window, cursor, desktop, or clipboard.");
+        assert_eq!(bad["error"], "mode must be window, cursor, desktop, clipboard, or region.");
         let bad_num = Look.call(&json!({"mode": 7})).expect("invalid returns value");
-        assert_eq!(bad_num["error"], "mode must be window, cursor, desktop, or clipboard.");
+        assert_eq!(bad_num["error"], "mode must be window, cursor, desktop, clipboard, or region.");
     }
 
     #[test]
@@ -652,6 +782,29 @@ mod tests {
             compute_crop_rect("", Some([100, 100, 700, 500]), None, screen, CURSOR_BOX),
             [100, 100, 700, 500]
         );
+    }
+
+    #[test]
+    fn parse_and_clamp_region_rect_handles_arrays_strings_and_edges() {
+        assert_eq!(parse_rect_arg(&json!([10, 20, 310, 220])).unwrap(), [10, 20, 310, 220]);
+        assert_eq!(parse_rect_arg(&json!([300, 400, 100, 200])).unwrap(), [100, 200, 300, 400]);
+        assert_eq!(parse_rect_arg(&json!("0, 10, 500, 300")).unwrap(), [0, 10, 500, 300]);
+        assert!(parse_rect_arg(&json!([10, 10, 20, 100])).is_err());
+        assert!(parse_rect_arg(&json!([1, 2, 3])).is_err());
+        assert!(parse_rect_arg(&json!(["a", 2, 300, 400])).is_err());
+
+        assert_eq!(
+            clamp_region_rect([-50, -20, 400, 300], [0, 0, 1920, 1080]),
+            [0, 0, 400, 300]
+        );
+        // Tiny off-screen slice falls back to full screen.
+        assert_eq!(
+            clamp_region_rect([5000, 5000, 5200, 5200], [0, 0, 1920, 1080]),
+            [0, 0, 1920, 1080]
+        );
+        // look(mode='region') without rect fails cleanly.
+        let err = Look.call(&json!({"mode": "region"})).unwrap();
+        assert_eq!(err["code"], "missing_arg");
     }
 
     #[test]
@@ -755,17 +908,17 @@ mod tests {
     #[cfg(windows)]
     #[test]
     #[ignore = "needs a live desktop session"]
-    fn look_live_captures_desktop_png() {
+    fn look_live_captures_desktop_jpeg() {
         let out = Look.call(&json!({"mode": "desktop"})).expect("desktop capture");
         assert!(out.get("error").is_none(), "{out}");
         assert_eq!(out["skipped"], false);
         assert_eq!(out["mode"], "desktop");
-        assert_eq!(out["mime"], "image/png");
+        assert_eq!(out["mime"], "image/jpeg");
         assert_eq!(out["rect"].as_array().expect("rect").len(), 4);
         let bytes = out["bytes"].as_u64().expect("bytes");
-        assert!(bytes > 100, "png too small: {bytes}");
+        assert!(bytes > 100, "jpeg too small: {bytes}");
         let image = out["image"].as_str().expect("image");
-        assert!(image.starts_with("iVBORw0KGgo"), "png base64 prefix");
+        assert!(image.starts_with("/9j/"), "jpeg base64 prefix");
         assert_eq!(out["width"].as_u64().expect("width") > 0, true);
         assert_eq!(out["height"].as_u64().expect("height") > 0, true);
         let path = out["path"].as_str().expect("path");
@@ -776,12 +929,12 @@ mod tests {
     #[cfg(windows)]
     #[test]
     #[ignore = "needs a live desktop session"]
-    fn look_live_window_and_cursor_modes_return_png() {
+    fn look_live_window_and_cursor_modes_return_jpeg() {
         for mode in ["window", "cursor"] {
             let out = Look.call(&json!({"mode": mode})).expect("capture");
             assert!(out.get("error").is_none(), "{mode}: {out}");
             assert_eq!(out["mode"], mode);
-            assert_eq!(out["mime"], "image/png");
+            assert_eq!(out["mime"], "image/jpeg");
             assert_eq!(out["skipped"], false);
             let rect = out["rect"].as_array().expect("rect");
             assert_eq!(rect.len(), 4);
@@ -789,7 +942,7 @@ mod tests {
             let h = out["height"].as_u64().expect("height");
             assert!(w > 0 && h > 0, "{mode}: {w}x{h}");
             assert!(out["bytes"].as_u64().unwrap_or(0) > 100, "{mode}");
-            assert!(out["image"].as_str().unwrap_or("").starts_with("iVBORw0KGgo"));
+            assert!(out["image"].as_str().unwrap_or("").starts_with("/9j/"));
             assert!(out["window"].is_string());
             let path = out["path"].as_str().expect("path");
             assert!(Path::new(path).is_file(), "{path}");

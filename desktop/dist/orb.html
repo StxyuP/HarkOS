@@ -4,22 +4,31 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <title>HarkOS Orb Commander</title>
+  <link rel="stylesheet" href="tokens.css" />
   <link rel="stylesheet" href="orb.css" />
 </head>
 <body>
   <div class="stage" id="stage" data-mood="idle">
-    <div class="pill-bar" id="pillBar">Ready</div>
+    <div class="activity-capsule" id="pillBar" role="status" aria-live="polite">
+      <span class="cap-pip" id="capPip"></span>
+      <div class="cap-body">
+        <div class="cap-verb" id="capVerb">พร้อมใช้งาน</div>
+        <div class="cap-detail" id="capDetail"></div>
+      </div>
+      <button type="button" class="cap-action" id="capAction" hidden></button>
+    </div>
 
-    <div class="mode-card" id="modeCard">
+    <div class="mode-card" id="modeCard" role="dialog" aria-modal="false">
       <div class="card-head">
         <div class="card-title"><span class="pip" id="cardPip"></span><span id="cardTitle">Feed</span></div>
-        <button type="button" class="card-close" id="cardClose">×</button>
+        <button type="button" class="card-close" id="cardClose" aria-label="ปิดหน้าต่าง">×</button>
       </div>
       <div class="card-body" id="cardBody"></div>
     </div>
 
     <div class="orbit-ring" id="orbitRing"></div>
-    <div class="arc-menu" id="arcMenu"></div>
+    <div class="orbit-crumb" id="orbitCrumb" aria-hidden="true"></div>
+    <div class="arc-menu" id="arcMenu" role="menu"></div>
 
     <div class="orb-shell" id="orbShell">
       <canvas id="orbCanvas"></canvas>

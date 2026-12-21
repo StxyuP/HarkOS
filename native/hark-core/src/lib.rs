@@ -9,6 +9,8 @@ pub mod contracts;
 pub mod decisions;
 #[cfg(feature = "json-support")]
 pub mod events;
+#[cfg(feature = "json-support")]
+pub mod handoff;
 pub mod human_interrupt;
 #[cfg(feature = "json-support")]
 pub mod live;
@@ -22,6 +24,7 @@ pub mod policy;
 pub mod privacy_mask;
 #[cfg(feature = "json-support")]
 pub mod receipt;
+pub mod screen_watch;
 #[cfg(feature = "json-support")]
 pub mod tools;
 pub mod win32_native;

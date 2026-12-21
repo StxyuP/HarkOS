@@ -650,3 +650,23 @@ use std::time::{SystemTime, UNIX_EPOCH};
         assert_eq!(stamp.chars().nth(15), Some('-'));
         assert!(stamp.chars().enumerate().all(|(i, c)| i == 8 || i == 15 || c.is_ascii_digit()), "{stamp}");
     }
+
+    #[test]
+    fn write_overwrite_without_content_is_refused_and_preserves_file() {
+        let dir = std::env::temp_dir().join(format!("hark_overwrite_guard_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("important.txt");
+        let original = "KEEP ME SAFE 123\n";
+        std::fs::write(&target, original).unwrap();
+        let res = Files
+            .call(&json!({
+                "action": "write",
+                "mode": "overwrite",
+                "path": target.to_string_lossy().to_string()
+            }))
+            .expect("call ok");
+        assert_eq!(res["code"], "invalid_arg", "{res}");
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), original);
+        let _ = std::fs::remove_dir_all(&dir);
+    }

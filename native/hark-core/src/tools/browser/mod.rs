@@ -15,7 +15,7 @@ impl Tool for Browser {
     }
 
     fn declaration(&self) -> Value {
-        serde_json::from_str(r#"{"name": "browser", "description": "Browser tabs, pages & web forms: open, read, snapshot (interactive refs), click/fill/type/press/select, scroll, tabs/switch_tab/close_tab/new_tab, media_tab, close.", "parameters": {"type": "OBJECT", "properties": {"action": {"type": "STRING", "enum": ["back", "check", "click", "close", "close_tab", "drag", "fill", "forward", "hover", "media_tab", "new_tab", "open", "press", "read", "reload", "scroll", "select", "snapshot", "switch_tab", "tabs", "type", "upload"]}, "url": {"type": "STRING"}, "tab": {"type": "STRING"}, "browser": {"type": "STRING"}, "ref": {"type": "INTEGER"}, "target_ref": {"type": "INTEGER"}, "key": {"type": "STRING"}, "text": {"type": "STRING"}, "direction": {"type": "STRING", "enum": ["up", "down", "top", "bottom"]}, "amount": {"type": "INTEGER"}, "media_action": {"type": "STRING", "enum": ["list_tracks", "mute", "next", "pause", "pick_track", "play", "previous", "search_in_tab", "seek", "status", "toggle", "unmute", "volume_down", "volume_up"]}, "seek": {"type": "STRING"}, "query": {"type": "STRING"}, "index": {"type": "INTEGER"}, "site": {"type": "STRING", "enum": ["youtube", "spotify", "auto"]}, "limit": {"type": "INTEGER"}}, "required": ["action"]}}"#).expect("static declaration")
+        serde_json::from_str(r#"{"name": "browser", "description": "Browser tabs, pages & web forms: open, read (since_last=true for delta), snapshot (interactive refs), click/fill/type/press/select/hover, scroll, tabs/switch_tab/close_tab/new_tab, media_tab, close.", "parameters": {"type": "OBJECT", "properties": {"action": {"type": "STRING", "enum": ["back", "check", "click", "close", "close_tab", "drag", "fill", "forward", "hover", "media_tab", "new_tab", "open", "press", "read", "reload", "scroll", "select", "snapshot", "switch_tab", "tabs", "type", "upload"]}, "url": {"type": "STRING"}, "tab": {"type": "STRING"}, "browser": {"type": "STRING"}, "ref": {"type": "INTEGER"}, "target_ref": {"type": "INTEGER"}, "key": {"type": "STRING"}, "text": {"type": "STRING"}, "direction": {"type": "STRING", "enum": ["up", "down", "top", "bottom"]}, "amount": {"type": "INTEGER"}, "since_last": {"type": "BOOLEAN"}, "media_action": {"type": "STRING", "enum": ["list_tracks", "mute", "next", "pause", "pick_track", "play", "previous", "search_in_tab", "seek", "status", "toggle", "unmute", "volume_down", "volume_up"]}, "seek": {"type": "STRING"}, "query": {"type": "STRING"}, "index": {"type": "INTEGER"}, "site": {"type": "STRING", "enum": ["youtube", "spotify", "auto"]}, "limit": {"type": "INTEGER"}}, "required": ["action"]}}"#).expect("static declaration")
     }
 
     fn routing_hint(&self) -> &'static str {
@@ -101,7 +101,8 @@ impl Tool for Browser {
                     Ok(v) => v,
                     Err(e) => return Ok(e),
                 };
-                Ok(native_read_page(lim))
+                let since_last = args.get("since_last").and_then(Value::as_bool).unwrap_or(false);
+                Ok(native_read_page(lim, since_last))
             }
             "scroll" => {
                 let amt = match optional_int(args, "amount", 600, "amount") {
@@ -109,13 +110,49 @@ impl Tool for Browser {
                     Err(e) => return Ok(e),
                 };
                 let d = or_empty(args, "direction").trim().to_lowercase();
+                let center_pos = find_browser_hwnd().and_then(|(bhwnd, _)| {
+                    crate::win32_native::list_windows(false).ok().and_then(|wins| {
+                        wins.into_iter().find(|w| w.hwnd == bhwnd && w.rect.len() == 4).map(|w| {
+                            ((w.rect[0] + w.rect[2]) / 2, (w.rect[1] + w.rect[3]) / 2)
+                        })
+                    })
+                });
                 let act_args = match d.as_str() {
-                    "top" => json!({"action": "hotkey", "keys": "home"}),
-                    "bottom" => json!({"action": "hotkey", "keys": "end"}),
-                    "up" => json!({"action": "scroll", "direction": "up", "amount": (amt / 120).clamp(2, 12)}),
-                    _ => json!({"action": "scroll", "direction": "down", "amount": (amt / 120).clamp(2, 12)}),
+                    // Use wheel scroll at window center (not Home/End hotkeys, which hijack focused sliders/inputs).
+                    "top" => {
+                        let mut a = json!({"action": "scroll", "direction": "up", "amount": 30});
+                        if let Some((cx, cy)) = center_pos { a["x"] = json!(cx); a["y"] = json!(cy); }
+                        a
+                    }
+                    "bottom" => {
+                        let mut a = json!({"action": "scroll", "direction": "down", "amount": 30});
+                        if let Some((cx, cy)) = center_pos { a["x"] = json!(cx); a["y"] = json!(cy); }
+                        a
+                    }
+                    "up" => {
+                        let mut a = json!({"action": "scroll", "direction": "up", "amount": (amt / 120).clamp(2, 12)});
+                        if let Some((cx, cy)) = center_pos { a["x"] = json!(cx); a["y"] = json!(cy); }
+                        a
+                    }
+                    _ => {
+                        let mut a = json!({"action": "scroll", "direction": "down", "amount": (amt / 120).clamp(2, 12)});
+                        if let Some((cx, cy)) = center_pos { a["x"] = json!(cx); a["y"] = json!(cy); }
+                        a
+                    }
                 };
-                Ok(browser_os_action("scroll", act_args))
+                let mut res = browser_os_action("scroll", act_args);
+                if res.get("error").is_none() {
+                    if let Some((hwnd, _)) = find_browser_hwnd() {
+                        std::thread::sleep(Duration::from_millis(90));
+                        let refs = compact_browser_refs(hwnd, 15);
+                        if !refs.is_empty() {
+                            if let Some(obj) = res.as_object_mut() {
+                                obj.insert("elements".to_string(), json!(refs));
+                            }
+                        }
+                    }
+                }
+                Ok(res)
             }
             "snapshot" => {
                 let lim = match optional_int(args, "limit", 60, "limit") {
@@ -146,7 +183,11 @@ impl Tool for Browser {
                         } else {
                             text_arg.trim().to_string()
                         };
-                        return Ok(browser_os_action("click", json!({"action": "click", "target": target})));
+                        let mut act_args = json!({"action": "click", "target": target});
+                        if let Some(role) = args.get("role").and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty()) {
+                            act_args["role"] = json!(role.trim());
+                        }
+                        return Ok(browser_os_action("click", act_args));
                     }
                     if matches!(action.as_str(), "type" | "fill") && !text_arg.is_empty() {
                         let act_args = if !visual_target.is_empty() {
@@ -170,8 +211,18 @@ impl Tool for Browser {
                 }
                 Ok(browser_os_action("press", json!({"action": "hotkey", "keys": key})))
             }
-            "select" | "check" | "upload" | "hover" | "drag" => Ok(json!({
-                "error": format!("browser '{action}' is not supported without CDP DOM mode; use act(click/drag/type) or browser(snapshot) + browser(click/fill/type)."),
+            "hover" => {
+                let ref_raw = args
+                    .get("ref")
+                    .filter(|v| !v.is_null())
+                    .or_else(|| args.get("target_ref").filter(|v| !v.is_null()));
+                let Some(ref_index) = ref_arg(ref_raw) else {
+                    return Ok(missing_ref_error("hover"));
+                };
+                Ok(native_uia_hover(ref_index))
+            }
+            "select" | "check" | "upload" | "drag" => Ok(json!({
+                "error": format!("browser '{action}' is not supported in native Win32 UIA mode; use act(click/drag/type) or browser(snapshot) + browser(click/fill/type)."),
                 "driver": "win32_uia",
             })),
             // Detach only: clear cached UIA snapshot; never close the user's browser.
@@ -179,6 +230,8 @@ impl Tool for Browser {
                 let mut st = lock_state();
                 st.uia_hwnd = None;
                 st.uia_nodes.clear();
+                st.last_read_url.clear();
+                st.last_read_lines.clear();
                 Ok(json!({"status": "closed", "driver": "win32_uia"}))
             }
             _ => unreachable!("validated above"),
@@ -398,7 +451,7 @@ fn native_switch_tab(target: &str) -> Value {
 }
 
 fn native_snapshot(limit: i64) -> Value {
-    let lim = limit.clamp(5, 120) as usize;
+    let lim = limit.clamp(5, 300) as usize;
     let Some((hwnd, win_title)) = find_browser_hwnd() else {
         return json!({
             "error": "No open browser window found for native UIA snapshot.",
@@ -407,8 +460,9 @@ fn native_snapshot(limit: i64) -> Value {
     };
     let (mut url, mut nodes) = crate::win_com::browser_snapshot_hwnd(hwnd, lim).unwrap_or_default();
     let mut used_ocr = false;
+    // Only fall back to WinRT OCR when UIA returned zero controls so browser chrome OCR noise never pollutes DOM snapshots.
     #[cfg(windows)]
-    if nodes.len() < lim {
+    if nodes.is_empty() {
         if let Ok(ocr_lines) = crate::win_com::ocr_window_hwnd(hwnd) {
             for line in ocr_lines {
                 if nodes.len() >= lim {
@@ -483,6 +537,92 @@ fn native_snapshot(limit: i64) -> Value {
     })
 }
 
+fn compact_browser_refs(hwnd: i64, limit: usize) -> Vec<Value> {
+    let lim = limit.clamp(5, 25);
+    let Ok((_, nodes)) = crate::win_com::browser_snapshot_hwnd(hwnd, lim) else {
+        return Vec::new();
+    };
+    if nodes.is_empty() {
+        return Vec::new();
+    }
+    let items: Vec<Value> = nodes
+        .iter()
+        .enumerate()
+        .map(|(i, n)| json!({"ref": i + 1, "role": n.role, "name": n.name}))
+        .collect();
+    {
+        let mut st = lock_state();
+        st.uia_hwnd = Some(hwnd);
+        st.uia_nodes = nodes;
+    }
+    items
+}
+
+/// Captures a deterministic UIA structural snapshot signature for dual-channel click verification.
+/// Shared by both `browser(click)` and `act(visual_click)` so `:focus` rings never spoof `verified=true`.
+pub(crate) fn uia_state_sig(hwnd: i64, limit: usize) -> Option<(String, usize, Vec<(String, String, String)>)> {
+    let (url, nodes) = crate::win_com::browser_snapshot_hwnd(hwnd, limit).ok()?;
+    let count = nodes.len();
+    let sig = nodes
+        .into_iter()
+        .map(|el| (el.role, el.name, el.value))
+        .collect();
+    Some((url, count, sig))
+}
+
+fn native_uia_hover(ref_index: i64) -> Value {
+    let (hwnd, node) = {
+        let st = lock_state();
+        let idx = if ref_index >= 1 { (ref_index - 1) as usize } else { usize::MAX };
+        (st.uia_hwnd, st.uia_nodes.get(idx).cloned())
+    };
+    let (Some(hwnd), Some(node)) = (hwnd, node) else {
+        return json!({
+            "error": format!("browser hover failed: no UIA snapshot ref {ref_index}. Call browser(snapshot) first."),
+            "driver": "win32_uia",
+        });
+    };
+    let _ = crate::win32_native::focus_window(hwnd);
+    let cx = (node.rect[0] + node.rect[2]) / 2;
+    let cy = (node.rect[1] + node.rect[3]) / 2;
+    let pre_keys: std::collections::HashSet<(String, String)> = crate::win_com::browser_snapshot_hwnd(hwnd, 150)
+        .map(|(_, ns)| ns.into_iter().map(|n| (n.role, n.name)).collect())
+        .unwrap_or_default();
+    #[cfg(windows)]
+    {
+        if let Err(e) = super::act::input::win32_input::hover_point(cx, cy) {
+            return json!({"error": format!("browser hover failed: {e}"), "driver": "win32_uia"});
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (cx, cy);
+        return json!({"error": "browser hover is only available on Windows.", "driver": "win32_uia"});
+    }
+    let post_nodes = crate::win_com::browser_snapshot_hwnd(hwnd, 150).map(|(_, ns)| ns).unwrap_or_default();
+    let revealed: Vec<Value> = post_nodes
+        .iter()
+        .enumerate()
+        .filter(|(_, n)| !pre_keys.contains(&(n.role.clone(), n.name.clone())))
+        .map(|(i, n)| json!({"ref": i + 1, "role": n.role, "name": n.name, "rect": n.rect}))
+        .collect();
+    if !post_nodes.is_empty() {
+        let mut st = lock_state();
+        st.uia_hwnd = Some(hwnd);
+        st.uia_nodes = post_nodes;
+    }
+    json!({
+        "status": "hovered",
+        "driver": "win32_uia",
+        "ref": ref_index,
+        "name": node.name,
+        "x": cx,
+        "y": cy,
+        "revealed_count": revealed.len(),
+        "revealed": revealed,
+    })
+}
+
 fn native_uia_ref_action(action: &str, ref_index: i64, text: &str) -> Value {
     let (hwnd, node) = {
         let st = lock_state();
@@ -494,13 +634,74 @@ fn native_uia_ref_action(action: &str, ref_index: i64, text: &str) -> Value {
         (st.uia_hwnd, st.uia_nodes.get(idx).cloned())
     };
     let (Some(hwnd), Some(node)) = (hwnd, node) else {
-        return json!({
-            "error": format!("browser {action} failed: no UIA snapshot ref {ref_index}. Call browser(action='snapshot') first."),
+        let mut err = json!({
+            "error": format!("browser {action} failed: no UIA snapshot ref {ref_index}. Pick a ref from elements below."),
             "driver": "win32_uia",
         });
+        if let Some((bhwnd, _)) = find_browser_hwnd() {
+            let refs = compact_browser_refs(bhwnd, 15);
+            if !refs.is_empty() {
+                err["elements"] = json!(refs);
+            }
+        }
+        return err;
     };
     let cx = (node.rect[0] + node.rect[2]) / 2;
     let cy = (node.rect[1] + node.rect[3]) / 2;
+    // Dual-Channel CUA-style verify:
+    // A) UIA Structural State Delta (title, url, element count, target name/value)
+    // B) Perceptual raw luma pixel delta (>=2.5% of 32x24 patch changed by >=14/255 — ignores 1px focus rings & JPEG noise).
+    if action == "click" && !node.name.is_empty() {
+        let verify_lim = (ref_index.max(0) as usize).saturating_add(40).clamp(120, 300);
+        let pre_title = crate::win32_native::active_window().map(|w| w.title).unwrap_or_default();
+        let (pre_url, pre_count, pre_sig) = uia_state_sig(hwnd, verify_lim).unwrap_or_default();
+        let pre_interior = crate::win32_native::capture_interior_rgb_samples(node.rect).ok();
+        if let Ok((hit, via)) = crate::win_com::ui_invoke_control_in_hwnd_at(
+            hwnd,
+            &node.name,
+            &node.role,
+            "",
+            Some(node.rect),
+            true,
+        ) {
+            if matches!(via, "background_uia_invoke" | "background_uia_select" | "background_uia_toggle") {
+                std::thread::sleep(Duration::from_millis(180));
+                let post_title = crate::win32_native::active_window().map(|w| w.title).unwrap_or_default();
+                let (post_url, post_count, post_sig) = uia_state_sig(hwnd, verify_lim).unwrap_or_default();
+                let title_changed = post_title != pre_title;
+                let url_changed = !pre_url.is_empty() && post_url != pre_url;
+                let state_delta = post_count != pre_count || post_sig != pre_sig;
+                let (interior_changed, interior_pct) = pre_interior
+                    .as_deref()
+                    .zip(crate::win32_native::capture_interior_rgb_samples(node.rect).ok().as_deref())
+                    .map(|(a, b)| crate::win32_native::interior_fill_changed(a, b))
+                    .unwrap_or((false, 0.0));
+                // Triple-channel verify: UIA/DOM state delta OR inset-interior RGB fill shift (immune to :focus rings).
+                let verified = title_changed || url_changed || state_delta || interior_changed;
+                let via_label = via.strip_prefix("background_").unwrap_or(via);
+                let mut out = json!({
+                    "status": if verified { "clicked" } else { "unverified" },
+                    "driver": "win32_uia",
+                    "ref": ref_index,
+                    "name": hit.name,
+                    "role": hit.role,
+                    "x": hit.cx,
+                    "y": hit.cy,
+                    "via": via_label,
+                    "cursor_moved": false,
+                    "verified": verified,
+                    "window_changed": title_changed,
+                    "state_delta": state_delta,
+                    "interior_changed": interior_changed,
+                    "interior_diff_pct": (interior_pct * 10.0).round() / 10.0,
+                });
+                if !verified {
+                    out["warning"] = json!("No DOM/UIA state delta or interior fill change after click. Do not repeat blindly — report unverified honestly.");
+                }
+                return out;
+            }
+        }
+    }
     let _ = crate::win32_native::focus_window(hwnd);
     let act_args = match action {
         "click" => json!({"action": "click", "x": cx, "y": cy}),
@@ -525,7 +726,38 @@ fn native_uia_ref_action(action: &str, ref_index: i64, text: &str) -> Value {
     out
 }
 
-fn native_read_page(limit: i64) -> Value {
+fn extract_read_items(lines: &[String]) -> Vec<String> {
+    lines
+        .iter()
+        .flat_map(|line| line.split(" | "))
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+        .collect()
+}
+
+fn compute_read_delta(prev_lines: &[String], cur_lines: &[String]) -> (Vec<String>, usize) {
+    use std::collections::HashSet;
+    // Diff individual ` | `-separated UI items rather than packed rows so scrolling past a sticky
+    // header or sidebar never makes unchanged chrome re-appear as "new".
+    let prev_items = extract_read_items(prev_lines);
+    let cur_items = extract_read_items(cur_lines);
+    let prev_set: HashSet<&str> = prev_items.iter().map(String::as_str).collect();
+    let cur_set: HashSet<&str> = cur_items.iter().map(String::as_str).collect();
+    let mut emitted: HashSet<&str> = HashSet::new();
+    let added: Vec<String> = cur_items
+        .iter()
+        .filter(|item| !prev_set.contains(item.as_str()) && emitted.insert(item.as_str()))
+        .cloned()
+        .collect();
+    let removed_count = prev_items
+        .iter()
+        .filter(|item| !cur_set.contains(item.as_str()))
+        .count();
+    (added, removed_count)
+}
+
+fn native_read_page(limit: i64, since_last: bool) -> Value {
     let max_chars = limit.clamp(200, 12000) as usize;
     let active_win = crate::win32_native::active_window().ok();
     let active_title = active_win.as_ref().map(|w| w.title.clone()).unwrap_or_default();
@@ -540,9 +772,60 @@ fn native_read_page(limit: i64) -> Value {
             best_url = url;
             let trimmed_md = md.trim();
             if trimmed_md.chars().count() >= 40 {
+                let cur_lines: Vec<String> = trimmed_md
+                    .lines()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(String::from)
+                    .collect();
+                let (prev_url, prev_lines) = {
+                    let mut st = lock_state();
+                    let out = (st.last_read_url.clone(), st.last_read_lines.clone());
+                    st.last_read_url = best_url.clone();
+                    st.last_read_lines = cur_lines.clone();
+                    out
+                };
+                if since_last && !prev_lines.is_empty() && prev_url == best_url {
+                    let (added, removed_count) = compute_read_delta(&prev_lines, &cur_lines);
+                    let delta_text = added.join("\n");
+                    let mut out = if delta_text.is_empty() {
+                        json!({
+                            "status": "read",
+                            "driver": "win32_uia",
+                            "window": win_title,
+                            "mode": "delta",
+                            "changed": removed_count > 0,
+                            "added_lines": 0,
+                            "removed_lines": removed_count,
+                            "chars": 0,
+                            "text": "",
+                            "note": if removed_count > 0 { "No new lines appeared; some previous lines scrolled out." } else { "Unchanged since last read." },
+                        })
+                    } else {
+                        let mut o = finalize_read_text(&delta_text, "win32_uia", &win_title, max_chars);
+                        if let Some(obj) = o.as_object_mut() {
+                            obj.insert("mode".to_string(), json!("delta"));
+                            obj.insert("changed".to_string(), json!(true));
+                            obj.insert("added_lines".to_string(), json!(added.len()));
+                            obj.insert("removed_lines".to_string(), json!(removed_count));
+                            obj.insert("full_chars".to_string(), json!(trimmed_md.chars().count()));
+                        }
+                        o
+                    };
+                    if !best_url.is_empty() {
+                        if let Some(obj) = out.as_object_mut() {
+                            obj.insert("url".to_string(), json!(best_url));
+                        }
+                    }
+                    return out;
+                }
                 let mut out = finalize_read_text(trimmed_md, "win32_uia", &win_title, max_chars);
-                if !best_url.is_empty() {
-                    if let Some(obj) = out.as_object_mut() {
+                if let Some(obj) = out.as_object_mut() {
+                    obj.insert("mode".to_string(), json!("full"));
+                    if since_last {
+                        obj.insert("note".to_string(), json!("No previous read for this URL; returned full read."));
+                    }
+                    if !best_url.is_empty() {
                         obj.insert("url".to_string(), json!(best_url));
                     }
                 }
@@ -865,6 +1148,8 @@ fn open_instead(raw: &str) -> String {
 struct SessionState {
     uia_hwnd: Option<i64>,
     uia_nodes: Vec<crate::win_com::BrowserUiNode>,
+    last_read_url: String,
+    last_read_lines: Vec<String>,
 }
 
 fn state() -> &'static Mutex<SessionState> {
@@ -906,10 +1191,19 @@ mod tests {
     }
 
     #[test]
-    fn unsupported_dom_actions_fail_honestly_without_cdp() {
+    fn unsupported_dom_actions_fail_honestly_in_native_mode() {
         let out = Browser.call(&json!({"action": "upload", "ref": 1})).expect("ok");
-        assert!(out["error"].as_str().unwrap_or("").contains("CDP DOM"));
+        assert!(out["error"].as_str().unwrap_or("").contains("Win32 UIA"));
         assert_eq!(out["driver"], "win32_uia");
+    }
+
+    #[test]
+    fn read_delta_reports_only_new_lines_and_removed_count() {
+        let prev = vec!["header | row1".into(), "row2".into()];
+        let cur = vec!["header | row2 | row3".into(), "row3 | row4".into()];
+        let (added, removed) = compute_read_delta(&prev, &cur);
+        assert_eq!(added, vec!["row3", "row4"]);
+        assert_eq!(removed, 1);
     }
 
     #[test]

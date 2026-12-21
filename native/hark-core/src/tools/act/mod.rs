@@ -1,21 +1,11 @@
-//! `act` — Desktop input: open/apps/focus/click/double_click/right_click/drag/scroll/type/hotkey/medi
+//! `act` — Universal desktop & OS control (native Win32/COM/UIA/SMTC/vision).
 //!
-//! Declaration generated from the Python catalog by scripts/gen_rust_tool_modules.py;
-//! keep the two byte-equal (scripts/rust_catalog_parity.py is the gate).
-//!
-//! Ported actions (Windows PowerShell bridge mirroring `hark/tools/desktop_input.py`
-//! `_ps_file`, with scripts copied from desktop_input.py, desktop.py, win_windows.py,
-//! win_system.py, desktop_launcher.py):
-//!   open (static app allowlist / http(s) url / search / spotify + youtube-search
-//!   fallback), apps (Start Menu .lnk scan + PATH builtins), focus, click /
-//!   double_click / right_click (screen point or UIA control by name), drag, scroll,
-//!   type (clipboard paste), hotkey, media, windows, window (snap/center/max/min/
-//!   restore/pin/unpin/move_monitor/close/opacity/tile_pair/desktop_left|right|new/
-//!   list/save_workspace/load_workspace/list_workspaces), system (volume/mute/unmute/toggle_mute,
-//!   brightness, dark_mode, dnd, lock, sleep, kill, copy, paste, notify, reveal, battery,
-//!   clip_history, network, empty_trash, capture, brief, screenshot_save, listen_audio,
-//!   transform_selection, region_ocr), visual_click / visual_point (capture + Gemini
-//!   bbox grounding in `vision_grounding`), chain. Every enum action is handled.
+//! Actions: open, apps, focus, click/double_click/right_click, drag, scroll, type,
+//! hotkey, media, windows, window (snap/center/max/min/restore/pin/opacity/tile_pair/
+//! move_monitor/desktop_*/workspace_*), system (volume/mute/brightness/dark_mode/dnd/
+//! lock/sleep/kill/copy/paste/notify/reveal/battery/network/clip_history/empty_trash/
+//! capture/brief/screenshot_save/transform_selection/region_ocr/listen_audio),
+//! visual_click, visual_point, and chain.
 
 use super::Tool;
 use super::{look, screen, vision_grounding};
@@ -52,11 +42,11 @@ impl Tool for Act {
     }
 
     fn declaration(&self) -> Value {
-        serde_json::from_str(r#"{"name": "act", "description": "Desktop & OS control: open, apps, focus, click/double_click/right_click (auto UIA+vision, supports background:true / window:'...' without stealing focus), drag, visual_point (Guide mode: shape=highlight|circle|arrow|point), scroll, type, hotkey, media, window, system, chain (2+ steps in actions:[...]).", "parameters": {"type": "OBJECT", "properties": {"action": {"type": "STRING", "enum": ["open", "apps", "focus", "click", "double_click", "right_click", "drag", "scroll", "type", "hotkey", "media", "window", "system", "visual_point", "chain"]}, "actions": {"type": "ARRAY", "items": {"type": "OBJECT"}}, "op": {"type": "STRING"}, "target": {"type": "STRING"}, "value": {"type": "STRING"}, "monitor": {"type": "INTEGER"}, "browser": {"type": "STRING"}, "window": {"type": "STRING"}, "background": {"type": "BOOLEAN"}, "shape": {"type": "STRING", "enum": ["highlight", "circle", "arrow", "point"]}, "duration_ms": {"type": "INTEGER"}, "kind": {"type": "STRING", "enum": ["auto", "app", "music", "url", "search"]}, "site": {"type": "STRING", "enum": ["youtube", "spotify", "google", "web"]}, "media_action": {"type": "STRING", "enum": ["mute", "next", "play_pause", "previous", "stop", "volume_down", "volume_up"]}, "steps": {"type": "INTEGER"}, "name": {"type": "STRING"}, "id": {"type": "STRING"}, "text": {"type": "STRING"}, "keys": {"type": "STRING"}, "direction": {"type": "STRING", "enum": ["up", "down", "left", "right"]}, "amount": {"type": "INTEGER"}, "x": {"type": "INTEGER"}, "y": {"type": "INTEGER"}, "x1": {"type": "INTEGER"}, "y1": {"type": "INTEGER"}, "x2": {"type": "INTEGER"}, "y2": {"type": "INTEGER"}}, "required": ["action"]}}"#).expect("static declaration")
+        serde_json::from_str(r#"{"name": "act", "description": "Desktop & OS control: open, apps, focus, click/double_click/right_click (auto UIA+vision, supports background:true / window:'...' without stealing focus), drag, visual_point (Guide mode: shape=highlight|circle|arrow|point), scroll, type, hotkey, media, window, system, chain (2+ steps in actions:[...]).", "parameters": {"type": "OBJECT", "properties": {"action": {"type": "STRING", "enum": ["open", "apps", "focus", "click", "double_click", "right_click", "drag", "scroll", "type", "hotkey", "media", "window", "system", "visual_point", "chain"]}, "actions": {"type": "ARRAY", "items": {"type": "OBJECT"}}, "op": {"type": "STRING", "description": "window: snap_left/right/top/bottom, center, max, min, restore, pin, unpin, opacity, tile_pair, move_monitor, desktop_left/right/new, save/load/list_workspaces, close. system: volume, mute, brightness, dark_mode, dnd, lock, sleep, kill, copy, paste, notify, reveal, battery, network, clip_history, empty_trash, capture, brief, screenshot_save, transform_selection, region_ocr, listen_audio, handoff_pause/status/clear."}, "target": {"type": "STRING"}, "value": {"type": "STRING"}, "rect": {"type": "ARRAY", "items": {"type": "INTEGER"}, "description": "Optional [left,top,right,bottom] for screenshot_save."}, "open": {"type": "BOOLEAN", "description": "If true on screenshot_save, opens the saved image immediately."}, "monitor": {"type": "INTEGER"}, "browser": {"type": "STRING"}, "window": {"type": "STRING"}, "background": {"type": "BOOLEAN"}, "shape": {"type": "STRING", "enum": ["highlight", "circle", "arrow", "point"]}, "duration_ms": {"type": "INTEGER"}, "kind": {"type": "STRING", "enum": ["auto", "app", "music", "url", "search"]}, "site": {"type": "STRING", "enum": ["youtube", "spotify", "google", "web"]}, "media_action": {"type": "STRING", "enum": ["mute", "next", "play_pause", "previous", "stop", "volume_down", "volume_up"]}, "steps": {"type": "INTEGER"}, "name": {"type": "STRING"}, "id": {"type": "STRING"}, "text": {"type": "STRING"}, "keys": {"type": "STRING"}, "direction": {"type": "STRING", "enum": ["up", "down", "left", "right"]}, "amount": {"type": "INTEGER"}, "x": {"type": "INTEGER"}, "y": {"type": "INTEGER"}, "x1": {"type": "INTEGER"}, "y1": {"type": "INTEGER"}, "x2": {"type": "INTEGER"}, "y2": {"type": "INTEGER"}}, "required": ["action"]}}"#).expect("static declaration")
     }
 
     fn routing_hint(&self) -> &'static str {
-        "Desktop & OS control (open, focus, apps, window, system, media, type, click/drag, visual_point, chain for 2+ steps)."
+        "Desktop & OS control: apps (list/check installed apps), open, focus, window, system, media, type, click/drag, visual_point, chain for 2+ steps."
     }
 
     fn call(&self, args: &Value) -> Result<Value, String> {
@@ -527,6 +517,17 @@ fn dispatch_action(action: &str, args: &Value) -> Result<Value, String> {
                     "warning".to_string(),
                     json!("UIA invoke activated target window (focus changed)."),
                 );
+            }
+        }
+        // Never let outer window-level post_verify contradict an inner tool's honest `unverified` verdict.
+        if res.get("verified").and_then(Value::as_bool) == Some(false)
+            || res.get("status").and_then(Value::as_str) == Some("unverified")
+        {
+            if let Some(vo) = verify.as_object_mut() {
+                vo.insert("verified".to_string(), json!(false));
+                if let Some(w) = res.get("warning").cloned() {
+                    vo.insert("warning".to_string(), w);
+                }
             }
         }
         if let Some(obj) = res.as_object_mut() {
