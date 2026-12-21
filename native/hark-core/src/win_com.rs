@@ -1690,6 +1690,17 @@ mod imp {
     // 8c. Native WinRT OCR (`Windows.Media.Ocr` — offline, Thai + English)
     // -----------------------------------------------------------------------
 
+    /// Returns the active WinRT OCR recognizer language tag (e.g. `"en-US"`), or empty if unavailable.
+    pub fn ocr_profile_language() -> String {
+        use windows::Media::Ocr::OcrEngine;
+        let _com = ComGuard::init();
+        OcrEngine::TryCreateFromUserProfileLanguages()
+            .and_then(|e| e.RecognizerLanguage())
+            .and_then(|l| l.LanguageTag())
+            .map(|s| s.to_string())
+            .unwrap_or_default()
+    }
+
     pub fn ocr_window_hwnd(hwnd_raw: i64) -> Result<Vec<OcrLine>, String> {
         use windows::Graphics::Imaging::{BitmapPixelFormat, SoftwareBitmap};
         use windows::Media::Ocr::OcrEngine;
@@ -1965,6 +1976,9 @@ mod imp {
     pub fn smtc_media_action(_media_action: &str, _seek_secs: Option<i64>) -> Result<SmtcStatus, String> {
         Err("Windows SMTC unavailable".to_string())
     }
+    pub fn ocr_profile_language() -> String {
+        String::new()
+    }
     pub fn ocr_window_hwnd(_hwnd_raw: i64) -> Result<Vec<OcrLine>, String> {
         Err("Windows WinRT OCR unavailable".to_string())
     }
@@ -2087,6 +2101,10 @@ pub fn browser_read_hwnd(hwnd_raw: i64, max_chars: usize) -> Result<(String, Str
 
 pub fn smtc_media_action(media_action: &str, seek_secs: Option<i64>) -> Result<SmtcStatus, String> {
     imp::smtc_media_action(media_action, seek_secs)
+}
+
+pub fn ocr_profile_language() -> String {
+    imp::ocr_profile_language()
 }
 
 pub fn ocr_window_hwnd(hwnd_raw: i64) -> Result<Vec<OcrLine>, String> {

@@ -387,13 +387,31 @@ pub(super) fn ui_result(limit: Option<i64>) -> Value {
     crate::metrics::note_uia_ms(t_uia.elapsed().as_millis() as u64);
     match res {
         Ok(native_items) => {
+            let used_ocr = !native_items.is_empty()
+                && native_items.iter().all(|el| el.role == "OcrText");
             let rows: Vec<Value> = native_items
                 .into_iter()
                 .map(|el| json!({"role": el.role, "name": el.name, "id": el.id}))
                 .collect();
             let clean = clean_tree(&Value::Array(rows), limit);
             let count = clean.len();
-            json!({"status": "ok", "window": window, "elements": clean, "count": count})
+            let mut out = json!({"status": "ok", "window": window, "elements": clean, "count": count});
+            if used_ocr {
+                let lang = crate::win_com::ocr_profile_language();
+                if let Some(obj) = out.as_object_mut() {
+                    obj.insert("source".to_string(), json!("ocr_fallback"));
+                    if !lang.is_empty() {
+                        obj.insert("ocr_language".to_string(), json!(lang));
+                        if !lang.to_lowercase().starts_with("th") {
+                            obj.insert(
+                                "ocr_note".to_string(),
+                                json!("Thai OCR language pack is not installed; non-Latin text may be inaccurate."),
+                            );
+                        }
+                    }
+                }
+            }
+            out
         }
         Err(err) => json!({"status": "ok", "window": window, "elements": [], "error": err}),
     }

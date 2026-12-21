@@ -438,6 +438,13 @@ fn should_post_verify(action: &str) -> bool {
 fn dispatch_action(action: &str, args: &Value) -> Result<Value, String> {
     let verify_on = should_post_verify(action);
     let before = if verify_on { capture_window_snap() } else { None };
+    let pre_hwnds: Option<std::collections::HashSet<i64>> = if verify_on && action == "open" {
+        crate::win32_native::list_windows(false)
+            .ok()
+            .map(|ws| ws.into_iter().map(|w| w.hwnd).collect())
+    } else {
+        None
+    };
     let mut res = match action {
         "open" => open_action(args),
         "media" => media_action(args),
@@ -466,7 +473,64 @@ fn dispatch_action(action: &str, args: &Value) -> Result<Value, String> {
     if verify_on && res.get("error").is_none() {
         std::thread::sleep(Duration::from_millis(35));
         let after = capture_window_snap();
-        let verify = evaluate_post_verify(action, args, before.as_ref(), after.as_ref());
+        let mut verify = evaluate_post_verify(action, args, before.as_ref(), after.as_ref());
+        // If `open(kind=app)` didn't steal foreground focus, check whether a matching new window spawned.
+        if action == "open"
+            && verify.get("verified").and_then(|v| v.as_bool()) == Some(false)
+            && res.get("kind").and_then(|v| v.as_str()) == Some("app")
+        {
+            if let Some(pre) = &pre_hwnds {
+                let app_hint = res
+                    .get("app")
+                    .or_else(|| res.get("target"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .trim()
+                    .to_lowercase();
+                for _ in 0..4 {
+                    if let Ok(ws) = crate::win32_native::list_windows(false) {
+                        if let Some(new_win) = ws.into_iter().find(|w| {
+                            !pre.contains(&w.hwnd)
+                                && (app_hint.is_empty()
+                                    || w.title.to_lowercase().contains(&app_hint)
+                                    || u32::try_from(w.pid)
+                                        .ok()
+                                        .map(|pid| {
+                                            crate::win32_native::process_name_for_pid(pid)
+                                                .to_lowercase()
+                                                .contains(&app_hint)
+                                        })
+                                        .unwrap_or(false))
+                        }) {
+                            if let Some(vo) = verify.as_object_mut() {
+                                vo.insert("verified".to_string(), json!(true));
+                                vo.insert("launched_in_background".to_string(), json!(true));
+                                vo.insert("new_window".to_string(), json!(cap_chars(&new_win.title, 120)));
+                                vo.insert("new_pid".to_string(), json!(new_win.pid));
+                                vo.remove("warning");
+                            }
+                            break;
+                        }
+                    }
+                    std::thread::sleep(Duration::from_millis(120));
+                }
+            }
+        }
+        // Surface honest focus status when a `background: true` UIA invoke activates its window.
+        let is_bg_invoke = res.get("background").and_then(|v| v.as_bool()) == Some(true)
+            && matches!(
+                res.get("via").and_then(|v| v.as_str()),
+                Some("background_uia_invoke" | "background_uia_toggle")
+            );
+        if is_bg_invoke && verify.get("window_changed").and_then(|v| v.as_bool()) == Some(true) {
+            if let Some(vo) = verify.as_object_mut() {
+                vo.insert("focus_preserved".to_string(), json!(false));
+                vo.insert(
+                    "warning".to_string(),
+                    json!("UIA invoke activated target window (focus changed)."),
+                );
+            }
+        }
         if let Some(obj) = res.as_object_mut() {
             obj.insert("verify".to_string(), verify);
         }

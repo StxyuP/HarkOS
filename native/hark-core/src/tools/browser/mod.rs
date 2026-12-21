@@ -649,14 +649,25 @@ fn universal_snapshot_fallback(limit: i64) -> Value {
             st.uia_hwnd = Some(hwnd);
             st.uia_nodes = nodes;
         }
-        return json!({
+        let minimized = crate::win32_native::is_window_minimized(hwnd);
+        let mut out = json!({
             "status": "snapshot",
             "driver": if used_ocr { "win32_msaa_ocr" } else { "win32_uia" },
             "window": win_title,
             "url": url,
+            "window_minimized": minimized,
             "count": items.len(),
             "elements": items,
         });
+        if minimized {
+            if let Some(obj) = out.as_object_mut() {
+                obj.insert(
+                    "note".to_string(),
+                    json!("Browser window is minimized; off-screen UIA rects (e.g. -32000) are not clickable until restored."),
+                );
+            }
+        }
+        return out;
     }
     json!({
         "status": "snapshot",

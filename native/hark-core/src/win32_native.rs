@@ -959,6 +959,13 @@ mod imp {
         Ok(())
     }
 
+    pub fn is_window_minimized(hwnd_raw: i64) -> bool {
+        if hwnd_raw == 0 {
+            return false;
+        }
+        unsafe { IsIconic(hwnd_raw as isize) != 0 }
+    }
+
     /// Captures a specific window (even when occluded in the background) via Win32 `PrintWindow(PW_RENDERFULLCONTENT)`.
     pub fn capture_window_jpeg(
         hwnd_raw: i64,
@@ -974,6 +981,11 @@ mod imp {
         let title = read_window_title(hwnd);
         if crate::privacy_mask::is_window_title_excluded(&title) {
             return Err(format!("Target window '{title}' is excluded by privacy_mask."));
+        }
+        if unsafe { IsIconic(hwnd) } != 0 {
+            return Err(format!(
+                "Target window '{title}' is minimized; restore or focus it before capturing."
+            ));
         }
         let mut r = Rect::default();
         if unsafe { GetWindowRect(hwnd, &mut r) } == 0 {
@@ -1064,6 +1076,11 @@ mod imp {
         let title = read_window_title(hwnd);
         if crate::privacy_mask::is_window_title_excluded(&title) {
             return Err(format!("Target window '{title}' is excluded by privacy_mask."));
+        }
+        if unsafe { IsIconic(hwnd) } != 0 {
+            return Err(format!(
+                "Target window '{title}' is minimized; restore or focus it before capturing."
+            ));
         }
         let mut r = Rect::default();
         if unsafe { GetWindowRect(hwnd, &mut r) } == 0 {
@@ -1343,6 +1360,10 @@ mod imp {
         Err("Win32 background click unavailable on this OS.".to_string())
     }
 
+    pub fn is_window_minimized(_hwnd_raw: i64) -> bool {
+        false
+    }
+
     pub fn capture_window_jpeg(
         _hwnd_raw: i64,
         _max_width: i32,
@@ -1483,6 +1504,11 @@ pub fn post_click_window(
     clicks: i64,
 ) -> Result<(), String> {
     imp::post_click_window(hwnd, screen_x, screen_y, button, clicks)
+}
+
+/// Returns true when the given Win32 window handle is currently minimized (`IsIconic`).
+pub fn is_window_minimized(hwnd: i64) -> bool {
+    imp::is_window_minimized(hwnd)
 }
 
 /// Captures an occluded/background window by HWND via `PrintWindow(PW_RENDERFULLCONTENT)` + JPEG.
