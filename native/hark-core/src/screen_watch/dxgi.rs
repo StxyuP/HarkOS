@@ -1,0 +1,338 @@
+//! Windows DXGI Desktop Duplication loop and privacy-masked JPEG staging encoder.
+
+use super::gate::{
+    downscale_bgra, frame_hash_fnv1a, LatestFrameSlot, PendingScreenFrame, ScreenActivityTracker,
+    ScreenStreamConfig, ScreenStreamGate, ScreenStreamMode, ScreenStreamTelemetry,
+    DEFAULT_STREAM_JPEG_QUALITY,
+};
+use super::{store_change, summarize_dirty_rects, ScreenChange};
+use std::sync::atomic::Ordering;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+/// Optional streaming handles attached to the DXGI watcher loop for passive live frames.
+pub struct WatchStreamContext {
+    pub cfg: ScreenStreamConfig,
+    pub initial_window: String,
+    pub slot: Arc<LatestFrameSlot>,
+    pub activity: Arc<ScreenActivityTracker>,
+    pub telemetry: Arc<ScreenStreamTelemetry>,
+}
+
+/// Maps a cached DXGI staging texture, downscales, applies fail-closed privacy redaction, and encodes JPEG.
+#[cfg(windows)]
+unsafe fn encode_staged_frame(
+    ctx: &windows::Win32::Graphics::Direct3D11::ID3D11DeviceContext,
+    staging: &windows::Win32::Graphics::Direct3D11::ID3D11Texture2D,
+    src_w: usize,
+    src_h: usize,
+    max_width: usize,
+    last_hash: &mut Option<u64>,
+    telemetry: &ScreenStreamTelemetry,
+) -> Option<(Vec<u8>, u64)> {
+    use windows::Win32::Graphics::Direct3D11::{D3D11_MAPPED_SUBRESOURCE, D3D11_MAP_READ};
+
+    let privacy_on = crate::privacy_mask::is_enabled();
+    let windows_list = if privacy_on {
+        match crate::win32_native::list_windows(false) {
+            Ok(w) => w,
+            // Fail closed: never send pixels if we cannot verify which private windows are visible.
+            Err(_) => {
+                telemetry
+                    .frames_skipped_privacy
+                    .fetch_add(1, Ordering::Relaxed);
+                return None;
+            }
+        }
+    } else {
+        Vec::new()
+    };
+
+    let t0 = Instant::now();
+    let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+    if ctx
+        .Map(staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped))
+        .is_err()
+        || mapped.pData.is_null()
+    {
+        return None;
+    }
+    let pitch = mapped.RowPitch as usize;
+    let row_bytes = src_w.saturating_mul(4);
+    if pitch < row_bytes {
+        ctx.Unmap(staging, 0);
+        return None;
+    }
+    let src_ptr = mapped.pData as *const u8;
+    let mut full_bgra = vec![0u8; row_bytes.saturating_mul(src_h)];
+    for row in 0..src_h {
+        let src_slice = std::slice::from_raw_parts(src_ptr.add(row * pitch), row_bytes);
+        let dst_off = row * row_bytes;
+        full_bgra[dst_off..dst_off + row_bytes].copy_from_slice(src_slice);
+    }
+    ctx.Unmap(staging, 0);
+
+    let (dst_w, dst_h, mut scaled) = downscale_bgra(&full_bgra, src_w, src_h, max_width);
+    if dst_w == 0 || dst_h == 0 {
+        return None;
+    }
+    if privacy_on {
+        let extra = crate::privacy_mask::load_user_patterns();
+        let allow = crate::privacy_mask::load_allow_patterns();
+        let rects = crate::privacy_mask::compute_redaction_rects(
+            &windows_list,
+            &extra,
+            &allow,
+            0,
+            0,
+            src_w as i32,
+            src_h as i32,
+            dst_w as i32,
+            dst_h as i32,
+        );
+        crate::privacy_mask::redact_bgra_buffer(&mut scaled, dst_w, dst_h, &rects);
+    }
+
+    let hash = frame_hash_fnv1a(&scaled);
+    if *last_hash == Some(hash) {
+        telemetry
+            .frames_skipped_hash
+            .fetch_add(1, Ordering::Relaxed);
+        return None;
+    }
+    let jpeg = crate::win32_native::encode_bgra_jpeg_bytes(
+        &mut scaled,
+        dst_w as i32,
+        dst_h as i32,
+        DEFAULT_STREAM_JPEG_QUALITY,
+    )
+    .ok()?;
+    *last_hash = Some(hash);
+    telemetry
+        .last_encode_ms
+        .store(t0.elapsed().as_millis() as u64, Ordering::Relaxed);
+    Some((jpeg, hash))
+}
+
+/// Runs the DXGI dirty-rect watcher loop, optionally pushing privacy-masked settled JPEG frames.
+#[cfg(windows)]
+pub fn run_watch_loop(
+    stop: Arc<std::sync::atomic::AtomicBool>,
+    debounce: Duration,
+    mut stream: Option<WatchStreamContext>,
+    mut on_change: impl FnMut(ScreenChange),
+) {
+    use windows::core::Interface;
+    use windows::Win32::Foundation::RECT;
+    use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_HARDWARE;
+    use windows::Win32::Graphics::Direct3D11::{
+        D3D11CreateDevice, ID3D11Texture2D, D3D11_CPU_ACCESS_READ,
+        D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_SDK_VERSION, D3D11_TEXTURE2D_DESC,
+        D3D11_USAGE_STAGING,
+    };
+    use windows::Win32::Graphics::Dxgi::{IDXGIDevice, IDXGIOutput1, DXGI_OUTDUPL_FRAME_INFO};
+
+    unsafe {
+        let mut device = None;
+        let mut ctx = None;
+        let ok = D3D11CreateDevice(
+            None,
+            D3D_DRIVER_TYPE_HARDWARE,
+            windows::Win32::Foundation::HMODULE::default(),
+            D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+            None,
+            D3D11_SDK_VERSION,
+            Some(&mut device),
+            None,
+            Some(&mut ctx),
+        );
+        if ok.is_err() {
+            return;
+        }
+        let Some(dev) = device else { return };
+        let Some(d3d_ctx) = ctx else { return };
+        let Ok(dxgi_dev) = dev.cast::<IDXGIDevice>() else { return };
+        let Ok(adapter) = dxgi_dev.GetAdapter() else { return };
+        let Ok(output) = adapter.EnumOutputs(0) else { return };
+        #[link(name = "user32")]
+        extern "system" {
+            fn GetSystemMetrics(n_index: i32) -> i32;
+        }
+        crate::win32_native::ensure_per_monitor_dpi();
+        let sw = GetSystemMetrics(0).max(1);
+        let sh = GetSystemMetrics(1).max(1);
+        let Ok(output1) = output.cast::<IDXGIOutput1>() else { return };
+        let Ok(dupl) = output1.DuplicateOutput(&dev) else { return };
+
+        let mut last_emit = Instant::now() - debounce;
+        let mut dirty_buf: Vec<RECT> = vec![RECT::default(); 64];
+        let mut staging: Option<(ID3D11Texture2D, usize, usize)> = None;
+        let mut staging_ready = false;
+        let mut last_hash: Option<u64> = None;
+        let mut pending_change: Option<ScreenChange> = None;
+        let mut gate = stream.as_ref().map(|s| {
+            let mut g = ScreenStreamGate::new(s.cfg.clone());
+            g.telemetry = Arc::clone(&s.telemetry);
+            if !s.initial_window.trim().is_empty() {
+                g.mark_window_emitted(&s.initial_window);
+            }
+            g
+        });
+
+        while !stop.load(Ordering::Relaxed) {
+            let mut info = DXGI_OUTDUPL_FRAME_INFO::default();
+            let mut res = None;
+            let hr = dupl.AcquireNextFrame(250, &mut info, &mut res);
+            let mut acquired = false;
+            if hr.is_err() {
+                let code = hr.unwrap_err().code().0 as u32;
+                if code != 0x887A_0027 {
+                    break;
+                }
+            } else {
+                acquired = true;
+            }
+
+            if acquired && info.TotalMetadataBufferSize > 0 {
+                let mut needed_bytes: u32 = 0;
+                let byte_cap = (dirty_buf.len() * std::mem::size_of::<RECT>()) as u32;
+                if dupl
+                    .GetFrameDirtyRects(byte_cap, dirty_buf.as_mut_ptr(), &mut needed_bytes)
+                    .is_ok()
+                {
+                    let n = (needed_bytes as usize / std::mem::size_of::<RECT>()).min(dirty_buf.len());
+                    if n > 0 {
+                        let win_title = crate::win32_native::active_window()
+                            .map(|w| w.title)
+                            .unwrap_or_default();
+                        if !win_title.to_lowercase().contains("harkos")
+                            && !crate::privacy_mask::is_window_title_excluded(&win_title)
+                        {
+                            let raw_rects: Vec<[i32; 4]> = dirty_buf[..n]
+                                .iter()
+                                .map(|r| [r.left, r.top, r.right, r.bottom])
+                                .collect();
+                            if let Some(change) = summarize_dirty_rects(&raw_rects, sw, sh, &win_title) {
+                                let now = Instant::now();
+                                if let Some(ref mut g) = gate {
+                                    if g.cfg.mode != ScreenStreamMode::Off {
+                                        g.record_dirty(now, &change.window);
+                                        pending_change = Some(change.clone());
+                                        // Copy GPU texture now while acquired so trailing-edge settle encodes the final frame.
+                                        if let Some(ref frame_res) = res {
+                                            if let Ok(tex) = frame_res.cast::<ID3D11Texture2D>() {
+                                                let mut desc = D3D11_TEXTURE2D_DESC::default();
+                                                tex.GetDesc(&mut desc);
+                                                if desc.Format.0 == 87 {
+                                                    let fw = desc.Width as usize;
+                                                    let fh = desc.Height as usize;
+                                                    let need_new = staging
+                                                        .as_ref()
+                                                        .is_none_or(|(_, pw, ph)| *pw != fw || *ph != fh);
+                                                    if need_new {
+                                                        let mut sdesc = desc;
+                                                        sdesc.Usage = D3D11_USAGE_STAGING;
+                                                        sdesc.BindFlags = 0;
+                                                        sdesc.CPUAccessFlags = D3D11_CPU_ACCESS_READ.0 as u32;
+                                                        sdesc.MiscFlags = 0;
+                                                        let mut st_tex: Option<ID3D11Texture2D> = None;
+                                                        if dev
+                                                            .CreateTexture2D(&sdesc, None, Some(&mut st_tex))
+                                                            .is_ok()
+                                                        {
+                                                            if let Some(t) = st_tex {
+                                                                staging = Some((t, fw, fh));
+                                                            }
+                                                        }
+                                                    }
+                                                    if let Some((ref st_tex, _, _)) = staging {
+                                                        d3d_ctx.CopyResource(st_tex, &tex);
+                                                        staging_ready = true;
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                if last_emit.elapsed() >= debounce {
+                                    last_emit = now;
+                                    store_change(change.clone());
+                                    on_change(change);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if acquired {
+                let _ = dupl.ReleaseFrame();
+            }
+
+            if let (Some(ref mut s), Some(ref mut g)) = (&mut stream, &mut gate) {
+                if staging_ready {
+                    let now = Instant::now();
+                    if s.activity.is_user_active(g.cfg.active_user_window) {
+                        g.note_user_activity(now);
+                    }
+                    if s.activity.is_tool_active(g.cfg.active_tool_window) {
+                        g.note_tool_activity(now);
+                    }
+                    let win_label = pending_change
+                        .as_ref()
+                        .map(|c| c.window.as_str())
+                        .unwrap_or("");
+                    if g.should_capture(now, win_label) {
+                        staging_ready = false;
+                        if let Some((ref st_tex, fw, fh)) = staging {
+                            if let Some((jpeg, hash)) = encode_staged_frame(
+                                &d3d_ctx,
+                                st_tex,
+                                fw,
+                                fh,
+                                s.cfg.max_width as usize,
+                                &mut last_hash,
+                                &s.telemetry,
+                            ) {
+                                let ctx_line = pending_change
+                                    .as_ref()
+                                    .map(|c| {
+                                        let [l, t, r, b] = c.union_rect;
+                                        format!(
+                                            "[Passive screen frame: {:.0}% {} [{l},{t},{r},{b}] in '{}']",
+                                            c.pct.round(),
+                                            c.region,
+                                            c.window
+                                        )
+                                    })
+                                    .unwrap_or_default();
+                                s.slot.publish(PendingScreenFrame {
+                                    jpeg,
+                                    context_line: ctx_line,
+                                    frame_hash: hash,
+                                });
+                                g.mark_frame_emitted(now);
+                                g.mark_window_emitted(win_label);
+                            } else {
+                                g.clear_pending();
+                            }
+                        }
+                    }
+                }
+            }
+
+            if acquired {
+                std::thread::sleep(Duration::from_millis(120));
+            }
+        }
+    }
+}
+
+#[cfg(not(windows))]
+pub fn run_watch_loop(
+    _stop: Arc<std::sync::atomic::AtomicBool>,
+    _debounce: Duration,
+    _stream: Option<WatchStreamContext>,
+    _on_change: impl FnMut(ScreenChange),
+) {
+}
+
