@@ -209,8 +209,11 @@ impl Tool for Browser {
                         }
                         return Ok(browser_os_action("click", act_args));
                     }
-                    if matches!(action.as_str(), "type" | "fill") && !text_arg.is_empty() {
-                        let act_args = if !visual_target.is_empty() {
+                    if matches!(action.as_str(), "type" | "fill") && (!text_arg.is_empty() || (action == "type" && !visual_target.is_empty())) {
+                        let act_args = if text_arg.is_empty() {
+                            // Treat `browser.type(target="query")` with no `text` as typing directly into the focused field.
+                            json!({"action": "type", "text": visual_target})
+                        } else if !visual_target.is_empty() {
                             json!({"action": "click", "target": visual_target, "text": text_arg})
                         } else {
                             json!({"action": "type", "text": text_arg})

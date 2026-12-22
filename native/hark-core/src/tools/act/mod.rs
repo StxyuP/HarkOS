@@ -104,6 +104,7 @@ fn action_alias(raw: &str) -> Option<&'static str> {
         "n" | "visualclick" | "click_visual" => "visual_click",
         "point" | "guide" | "highlight" | "circle" | "arrow" => "visual_point",
         "snap" => "window",
+        "press" | "key" => "hotkey",
         _ => return None,
     })
 }
@@ -158,6 +159,15 @@ fn normalize_act_args(args: &Value) -> Result<Value, Value> {
         action = action_alias(&raw_action)
             .unwrap_or(raw_action.as_str())
             .to_string();
+        if action == "hotkey" {
+            if let Some(obj) = out.as_object_mut() {
+                if !obj.contains_key("keys") {
+                    if let Some(k) = obj.get("key").or_else(|| obj.get("value")).cloned() {
+                        obj.insert("keys".to_string(), k);
+                    }
+                }
+            }
+        }
         if action != raw_action {
             if let Some(obj) = out.as_object_mut() {
                 obj.insert("action".to_string(), json!(action));
@@ -191,7 +201,7 @@ fn normalize_act_args(args: &Value) -> Result<Value, Value> {
             }
         }
     }
-    if action == "hotkey" && first_truthy_str(args, &["keys", "target"]).trim().is_empty() {
+    if action == "hotkey" && first_truthy_str(&out, &["keys", "target"]).trim().is_empty() {
         return Err(invalid_arg("Hotkey string is empty."));
     }
     if action == "type" {

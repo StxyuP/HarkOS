@@ -1032,6 +1032,13 @@ fn open_action_accepts_name_alias_past_missing_target_check() {
 }
 
 #[test]
+fn press_action_aliases_to_hotkey_and_maps_key_to_keys() {
+    let norm = normalize_act_args(&json!({"action": "press", "key": "Enter"})).expect("normalized");
+    assert_eq!(norm["action"], "hotkey");
+    assert_eq!(norm["keys"], "Enter");
+}
+
+#[test]
 #[ignore = "needs a live desktop session"]
 fn windows_live_lists_visible_windows_with_process() {
     let out = Act.call(&json!({"action": "windows"})).expect("windows");

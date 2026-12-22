@@ -71,9 +71,10 @@ impl ResponseScheduling {
 
 /// Returns true for tools that may take >50ms and should run NON_BLOCKING so voice never stalls.
 pub fn is_non_blocking_tool(name: &str) -> bool {
+    // `set_timer` completes in 1-2ms and must preserve set->list->cancel ordering inside a batch.
     matches!(
         name,
-        "ask_web" | "browser" | "shell" | "look" | "read_aloud" | "set_timer" | "act"
+        "ask_web" | "browser" | "shell" | "look" | "read_aloud" | "act"
     )
 }
 
