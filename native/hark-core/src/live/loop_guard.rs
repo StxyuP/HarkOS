@@ -4,6 +4,7 @@ use crate::win32_native;
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 /// Default maximum tool calls allowed in a single user turn.
 pub const DEFAULT_MAX_CALLS_PER_TURN: usize = 5;
@@ -11,6 +12,10 @@ pub const DEFAULT_MAX_CALLS_PER_TURN: usize = 5;
 pub const DEFAULT_MAX_CONSECUTIVE_ERRORS: usize = 2;
 /// Default maximum `look` captures allowed per user turn.
 pub const DEFAULT_MAX_LOOK_PER_TURN: usize = 1;
+/// How long a `look` or `browser.snapshot` remains valid for raw `(x, y)` clicks.
+pub const GROUNDING_TTL: Duration = Duration::from_secs(30);
+/// Consecutive unverified raw `(x, y)` clicks allowed before forcing re-grounding.
+pub const MAX_UNVERIFIED_RAW_CLICKS: usize = 2;
 
 /// Decision returned by [`LoopGuard::check_before_call`].
 #[derive(Debug, Clone, PartialEq)]
@@ -26,6 +31,7 @@ struct TurnState {
     turn_calls: usize,
     consecutive_errors: usize,
     look_calls: usize,
+    unverified_raw_clicks: usize,
     seen_calls: HashMap<String, Value>,
 }
 
@@ -35,6 +41,7 @@ pub struct LoopGuard {
     max_consecutive_errors: usize,
     max_look_per_turn: usize,
     state: Mutex<TurnState>,
+    last_grounding_at: Mutex<Option<Instant>>,
 }
 
 impl Default for LoopGuard {
@@ -58,6 +65,7 @@ impl LoopGuard {
             max_consecutive_errors: max_consecutive_errors.max(1),
             max_look_per_turn: max_look_per_turn.max(1),
             state: Mutex::new(TurnState::default()),
+            last_grounding_at: Mutex::new(None),
         }
     }
 
@@ -133,6 +141,35 @@ impl LoopGuard {
             };
         }
 
+        if is_raw_xy_click(name, args) {
+            if st.unverified_raw_clicks >= MAX_UNVERIFIED_RAW_CLICKS {
+                return GuardDecision::ShortCircuit {
+                    reason: "unverified_click_streak".to_string(),
+                    output: json!({
+                        "error": format!("Paused after {} unverified raw (x,y) clicks.", st.unverified_raw_clicks),
+                        "stop_loop": true,
+                        "recovery_hint": "Pass target='...' for UIA/vision grounding, or call browser(action='snapshot') / look() before clicking again."
+                    }),
+                };
+            }
+            let grounded_recently = self
+                .last_grounding_at
+                .lock()
+                .ok()
+                .and_then(|g| *g)
+                .is_some_and(|t| t.elapsed() <= GROUNDING_TTL);
+            if !grounded_recently {
+                return GuardDecision::ShortCircuit {
+                    reason: "blind_raw_click".to_string(),
+                    output: json!({
+                        "error": "Refusing blind raw (x,y) click without recent grounding.",
+                        "blind_raw_click": true,
+                        "recovery_hint": "Pass target='...' for automatic UIA/vision grounding, or call look() / browser(action='snapshot') first."
+                    }),
+                };
+            }
+        }
+
         st.turn_calls += 1;
         if name == "look" {
             st.look_calls += 1;
@@ -180,6 +217,31 @@ impl LoopGuard {
             }
         }
 
+        let is_grounding = ok
+            && (name == "look"
+                || (name == "browser"
+                    && args
+                        .get("action")
+                        .and_then(|v| v.as_str())
+                        .is_some_and(|a| a.eq_ignore_ascii_case("snapshot"))));
+        if is_grounding {
+            if let Ok(mut g) = self.last_grounding_at.lock() {
+                *g = Some(Instant::now());
+            }
+        }
+        let raw_click_verified = if is_raw_xy_click(name, args) {
+            output.get("verified").and_then(|v| v.as_bool())
+        } else {
+            None
+        };
+        if raw_click_verified == Some(false) {
+            if let Some(obj) = output.as_object_mut() {
+                obj.entry("recovery_hint".to_string()).or_insert_with(|| {
+                    json!("Click could not be verified. Pass target='...' for UIA/vision grounding or call look() / browser(action='snapshot') instead of guessing raw (x,y).")
+                });
+            }
+        }
+
         let compact = compact_for_cache(output);
         if let Ok(mut st) = self.state.lock() {
             if ok {
@@ -187,9 +249,38 @@ impl LoopGuard {
             } else {
                 st.consecutive_errors += 1;
             }
+            if is_grounding || raw_click_verified == Some(true) {
+                st.unverified_raw_clicks = 0;
+            } else if raw_click_verified == Some(false) {
+                st.unverified_raw_clicks += 1;
+            }
             st.seen_calls.insert(sig, compact);
         }
     }
+}
+
+/// Returns true for `act` click/double_click/right_click calls supplying raw `(x, y)` with no semantic target.
+pub fn is_raw_xy_click(name: &str, args: &Value) -> bool {
+    if name != "act" {
+        return false;
+    }
+    let action = args
+        .get("action")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    if !matches!(action.as_str(), "click" | "double_click" | "right_click") {
+        return false;
+    }
+    let has_xy = args.get("x").and_then(|v| v.as_f64()).is_some()
+        && args.get("y").and_then(|v| v.as_f64()).is_some();
+    if !has_xy {
+        return false;
+    }
+    !["target", "id", "name", "text"]
+        .iter()
+        .any(|k| args.get(k).and_then(|v| v.as_str()).is_some_and(|s| !s.trim().is_empty()))
 }
 
 /// Returns true if a tool mutates or depends on sequential OS/browser state.
@@ -427,5 +518,51 @@ mod tests {
             &json!({"error": "not supported in native Win32 UIA mode"}),
         );
         assert!(hint.contains("act("), "got: {hint}");
+    }
+
+    #[test]
+    fn blocks_blind_raw_xy_click_without_recent_grounding_and_allows_targeted_click() {
+        let guard = LoopGuard::default();
+        match guard.check_before_call("act", &json!({"action": "click", "x": 400, "y": 300})) {
+            GuardDecision::ShortCircuit { reason, output } => {
+                assert_eq!(reason, "blind_raw_click");
+                assert_eq!(output["blind_raw_click"], true);
+            }
+            other => panic!("expected blind_raw_click, got {other:?}"),
+        }
+        assert!(matches!(
+            guard.check_before_call("act", &json!({"action": "click", "target": "คลิปแรก"})),
+            GuardDecision::Allow { .. }
+        ));
+    }
+
+    #[test]
+    fn blocks_raw_xy_click_after_two_unverified_misses_until_regrounded() {
+        let guard = LoopGuard::new(6, 2, 2);
+        let snap_args = json!({"action": "snapshot"});
+        let mut snap_out = json!({"status": "ok"});
+        guard.check_before_call("browser", &snap_args);
+        guard.record_outcome("browser", &snap_args, &mut snap_out, true, 5);
+
+        for (i, (x, y)) in [(100, 100), (200, 200)].into_iter().enumerate() {
+            let c = json!({"action": "click", "x": x, "y": y});
+            assert!(matches!(guard.check_before_call("act", &c), GuardDecision::Allow { .. }));
+            let mut out = json!({"status": "ok", "verified": false});
+            guard.record_outcome("act", &c, &mut out, true, 4 - i);
+            assert!(out["recovery_hint"].as_str().unwrap().contains("target"));
+        }
+
+        match guard.check_before_call("act", &json!({"action": "click", "x": 300, "y": 300})) {
+            GuardDecision::ShortCircuit { reason, .. } => assert_eq!(reason, "unverified_click_streak"),
+            other => panic!("expected unverified_click_streak, got {other:?}"),
+        }
+
+        // Fresh grounding resets the streak and permits a grounded retry.
+        guard.check_before_call("look", &json!({"mode": "desktop"}));
+        guard.record_outcome("look", &json!({"mode": "desktop"}), &mut json!({"status": "ok"}), true, 1);
+        assert!(matches!(
+            guard.check_before_call("act", &json!({"action": "click", "x": 320, "y": 320})),
+            GuardDecision::Allow { .. }
+        ));
     }
 }
