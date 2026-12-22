@@ -44,19 +44,26 @@ pub fn contracts_dir() -> std::path::PathBuf {
 
 /// Resolves HarkOS's writable state directory (`$HARK_HOME`, `%LOCALAPPDATA%/Hark`, or temp).
 pub fn data_dir() -> std::path::PathBuf {
-    for (var, sub) in [("HARK_HOME", None), ("LOCALAPPDATA", Some("Hark"))] {
-        if let Ok(val) = std::env::var(var) {
-            let trimmed = val.trim();
-            if !trimmed.is_empty() {
-                let p = std::path::PathBuf::from(trimmed);
-                return match sub {
-                    Some(s) => p.join(s),
-                    None => p,
-                };
-            }
+    if let Ok(val) = std::env::var("HARK_HOME") {
+        let trimmed = val.trim();
+        if !trimmed.is_empty() {
+            return std::path::PathBuf::from(trimmed);
         }
     }
-    std::env::temp_dir().join("hark")
+    #[cfg(test)]
+    {
+        return std::env::temp_dir().join(format!("hark-test-{}", std::process::id()));
+    }
+    #[cfg(not(test))]
+    {
+        if let Ok(val) = std::env::var("LOCALAPPDATA") {
+            let trimmed = val.trim();
+            if !trimmed.is_empty() {
+                return std::path::PathBuf::from(trimmed).join("Hark");
+            }
+        }
+        std::env::temp_dir().join("hark")
+    }
 }
 
 /// Resolves the tool state directory: `$HARK_HOME`, else `%LOCALAPPDATA%/Hark`, else `<temp>/hark`.
@@ -116,4 +123,22 @@ pub fn now_iso_utc() -> String {
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0);
     iso_from_unix(secs)
+}
+
+#[cfg(test)]
+mod data_dir_tests {
+    #[test]
+    fn test_data_dir_isolates_from_local_appdata_when_hark_home_unset() {
+        let prev = std::env::var_os("HARK_HOME");
+        std::env::remove_var("HARK_HOME");
+        let dir = super::data_dir();
+        if let Some(v) = prev {
+            std::env::set_var("HARK_HOME", v);
+        }
+        let dir_str = dir.to_string_lossy().to_lowercase();
+        assert!(
+            dir_str.contains("hark-test-"),
+            "tests must not write to real user data dir: {dir_str}"
+        );
+    }
 }
