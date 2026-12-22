@@ -485,7 +485,18 @@ impl LiveSessionManager {
         if let Ok(mut guard) = self.active.lock() {
             if let Some(mut h) = guard.take() {
                 h.stop();
-                return json!({"stopped": true});
+                let st = h.screen_telemetry.snapshot();
+                return json!({
+                    "stopped": true,
+                    "screen_stream": {
+                        "mode": h.screen_stream_mode.as_str(),
+                        "frames_sent": st.frames_sent,
+                        "frames_skipped_hash": st.frames_skipped_hash,
+                        "frames_skipped_idle": st.frames_skipped_idle,
+                        "frames_skipped_privacy": st.frames_skipped_privacy,
+                        "last_encode_ms": st.last_encode_ms,
+                    }
+                });
             }
         }
         json!({"stopped": false})

@@ -5,7 +5,10 @@ use super::gate::{
     ScreenStreamConfig, ScreenStreamGate, ScreenStreamMode, ScreenStreamTelemetry,
     DEFAULT_STREAM_JPEG_QUALITY,
 };
-use super::{store_change, summarize_dirty_rects, ScreenChange};
+use super::{
+    store_change, summarize_dirty_rects_with_min, ScreenChange, MIN_CHANGE_PCT,
+    MIN_CHANGE_PCT_ACTIVE,
+};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -212,7 +215,18 @@ pub fn run_watch_loop(
                                 .iter()
                                 .map(|r| [r.left, r.top, r.right, r.bottom])
                                 .collect();
-                            if let Some(change) = summarize_dirty_rects(&raw_rects, sw, sh, &win_title) {
+                            let min_pct = match stream.as_ref() {
+                                Some(s)
+                                    if s.activity.is_user_active(s.cfg.active_user_window)
+                                        || s.activity.is_tool_active(s.cfg.active_tool_window) =>
+                                {
+                                    MIN_CHANGE_PCT_ACTIVE
+                                }
+                                _ => MIN_CHANGE_PCT,
+                            };
+                            if let Some(change) =
+                                summarize_dirty_rects_with_min(&raw_rects, sw, sh, &win_title, min_pct)
+                            {
                                 let now = Instant::now();
                                 if let Some(ref mut g) = gate {
                                     if g.cfg.mode != ScreenStreamMode::Off {

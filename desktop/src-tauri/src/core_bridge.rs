@@ -204,6 +204,9 @@ fn start_native_live_with_ui(
 
 fn stop_native_live_with_ui(app: &tauri::AppHandle) -> serde_json::Value {
     let out = hark_core::live::session::global_manager().stop();
+    if let Some(ss) = out.get("screen_stream") {
+        crate::append_runtime_log(&format!("[live] screen_stream_summary={ss}"));
+    }
     emit_core_event(
         app,
         &serde_json::json!({

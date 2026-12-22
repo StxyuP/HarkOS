@@ -5,9 +5,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// Default JPEG max width for passive live screen-context frames.
-pub const DEFAULT_STREAM_MAX_WIDTH: u32 = 768;
+pub const DEFAULT_STREAM_MAX_WIDTH: u32 = 1024;
 /// Default JPEG quality for passive live screen-context frames.
-pub const DEFAULT_STREAM_JPEG_QUALITY: u32 = 68;
+pub const DEFAULT_STREAM_JPEG_QUALITY: u32 = 75;
 /// Default minimum cooldown between passive live screen frames (1 FPS ceiling).
 pub const DEFAULT_STREAM_COOLDOWN: Duration = Duration::from_millis(1000);
 

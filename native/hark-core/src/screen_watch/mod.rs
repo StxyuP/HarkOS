@@ -9,6 +9,8 @@ use std::time::{Duration, Instant};
 
 /// Minimum fraction of the primary screen that must change to emit a context note.
 pub const MIN_CHANGE_PCT: f64 = 1.5;
+/// Lower change threshold while user speech or UI tool activity is recent (catches single-line typing).
+pub const MIN_CHANGE_PCT_ACTIVE: f64 = 0.4;
 /// Minimum cooldown between emitted screen-change context notes.
 pub const DEFAULT_DEBOUNCE: Duration = Duration::from_millis(2000);
 /// Minimum width or height (px) for a single dirty rect to count as meaningful UI movement.
@@ -106,6 +108,17 @@ pub fn summarize_dirty_rects(
     screen_h: i32,
     window: &str,
 ) -> Option<ScreenChange> {
+    summarize_dirty_rects_with_min(rects, screen_w, screen_h, window, MIN_CHANGE_PCT)
+}
+
+/// Summarizes GPU dirty rects using an explicit minimum changed-area percentage `min_pct`.
+pub fn summarize_dirty_rects_with_min(
+    rects: &[[i32; 4]],
+    screen_w: i32,
+    screen_h: i32,
+    window: &str,
+    min_pct: f64,
+) -> Option<ScreenChange> {
     if rects.is_empty() || screen_w <= 0 || screen_h <= 0 {
         return None;
     }
@@ -138,7 +151,7 @@ pub fn summarize_dirty_rects(
         return None;
     }
     let pct = ((area_sum as f64) * 100.0 / (screen_area as f64)).min(100.0);
-    if pct < MIN_CHANGE_PCT {
+    if pct < min_pct {
         return None;
     }
     let union_rect = [u_l, u_t, u_r, u_b];
@@ -182,6 +195,22 @@ mod tests {
         assert_eq!(classify_region([0, 0, 1900, 1000], 1920, 1080), "full-screen");
         assert_eq!(classify_region([10, 10, 400, 250], 1920, 1080), "top-left");
         assert!(summarize_dirty_rects(&[], 1920, 1080, "App").is_none());
+    }
+
+    #[test]
+    fn active_threshold_catches_single_line_typing_that_idle_ignores() {
+        // 420x32 typed chat line on 1920x1080 (~0.65% of screen area).
+        let chat_line = [[600, 900, 1020, 932]];
+        assert!(summarize_dirty_rects(&chat_line, 1920, 1080, "Antigravity").is_none());
+        let ch = summarize_dirty_rects_with_min(
+            &chat_line,
+            1920,
+            1080,
+            "Antigravity",
+            MIN_CHANGE_PCT_ACTIVE,
+        )
+        .expect("active threshold catches typed line");
+        assert!(ch.pct > 0.4 && ch.pct < 1.5, "pct={}", ch.pct);
     }
 
     #[test]
