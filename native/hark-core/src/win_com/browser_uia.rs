@@ -1,0 +1,536 @@
+//! Native Win32/UIA browser tab, snapshot, and spatial reader helpers.
+
+use super::*;
+
+    // -----------------------------------------------------------------------
+    // 8. Native Win32/UIA Browser Control (tabs, snapshot, read, zero CDP)
+    // -----------------------------------------------------------------------
+
+    pub(super) fn uia_root_for_hwnd(hwnd_raw: i64) -> Result<(IUIAutomation, IUIAutomationElement), String> {
+        unsafe {
+            let hwnd = if hwnd_raw != 0 {
+                HWND(hwnd_raw as *mut c_void)
+            } else {
+                GetForegroundWindow()
+            };
+            if hwnd.0.is_null() {
+                return Err("Target browser window handle is null.".to_string());
+            }
+            let uia: IUIAutomation = CoCreateInstance(&CUIAutomation, None, CLSCTX_ALL)
+                .map_err(|e| format!("CUIAutomation failed: {e}"))?;
+            let root = uia
+                .ElementFromHandle(hwnd)
+                .map_err(|e| format!("ElementFromHandle failed: {e}"))?;
+            Ok((uia, root))
+        }
+    }
+
+    fn uia_find_by_control_types(
+        uia: &IUIAutomation,
+        root: &IUIAutomationElement,
+        types: &[UIA_CONTROLTYPE_ID],
+    ) -> Result<Vec<IUIAutomationElement>, String> {
+        unsafe {
+            let mut conds: Vec<IUIAutomationCondition> = Vec::with_capacity(types.len());
+            for &ct in types {
+                let c = uia
+                    .CreatePropertyCondition(UIA_ControlTypePropertyId, &VARIANT::from(ct.0 as i32))
+                    .map_err(|e| format!("CreatePropertyCondition failed: {e}"))?;
+                conds.push(c);
+            }
+            let combined = match conds.len() {
+                0 => return Ok(Vec::new()),
+                1 => conds.remove(0),
+                _ => {
+                    let mut acc = conds.remove(0);
+                    for next in conds {
+                        acc = uia
+                            .CreateOrCondition(&acc, &next)
+                            .map_err(|e| format!("CreateOrCondition failed: {e}"))?;
+                    }
+                    acc
+                }
+            };
+            let arr = root
+                .FindAll(TreeScope_Descendants, &combined)
+                .map_err(|e| format!("UIA FindAll(ControlType) failed: {e}"))?;
+            let len = arr.Length().unwrap_or(0);
+            let mut out = Vec::with_capacity(len.max(0) as usize);
+            for i in 0..len {
+                if let Ok(el) = arr.GetElement(i) {
+                    out.push(el);
+                }
+            }
+            Ok(out)
+        }
+    }
+
+    pub fn browser_list_tabs(hwnd_raw: i64) -> Result<Vec<BrowserTabInfo>, String> {
+        let _com = ComGuard::init();
+        if let Ok((uia, root)) = uia_root_for_hwnd(hwnd_raw) {
+            if let Ok(elems) = uia_find_by_control_types(&uia, &root, &[UIA_TabItemControlTypeId]) {
+                unsafe {
+                    let mut tabs = Vec::new();
+                    for el in elems {
+                        let raw_name = el.CurrentName().map(|b| b.to_string()).unwrap_or_default();
+                        let title = collapse_ws_cap(&raw_name, 160);
+                        if title.is_empty() {
+                            continue;
+                        }
+                        let selected = el
+                            .GetCurrentPattern(UIA_SelectionItemPatternId)
+                            .ok()
+                            .and_then(|p| p.cast::<IUIAutomationSelectionItemPattern>().ok())
+                            .and_then(|sel| sel.CurrentIsSelected().ok())
+                            .map(|b| b.as_bool())
+                            .unwrap_or(false);
+                        tabs.push(BrowserTabInfo {
+                            index: tabs.len(),
+                            title,
+                            selected,
+                        });
+                    }
+                    if !tabs.is_empty() {
+                        return Ok(tabs);
+                    }
+                }
+            }
+        }
+        // Fallback to Win32 MSAA (oleacc.dll): Chromium/Brave without --force-renderer-accessibility
+        // often exposes only 2 nodes to UIA 3.0 but exposes full TabItems + Address Bar via MSAA.
+        msaa_list_tabs(hwnd_raw)
+    }
+
+    pub fn browser_select_tab(hwnd_raw: i64, query: &str) -> Result<String, String> {
+        let _com = ComGuard::init();
+        if let Ok((uia, root)) = uia_root_for_hwnd(hwnd_raw) {
+            if let Ok(elems) = uia_find_by_control_types(&uia, &root, &[UIA_TabItemControlTypeId]) {
+                unsafe {
+                    let mut items: Vec<(String, bool, IUIAutomationElement)> = Vec::new();
+                    for el in elems {
+                        let title = collapse_ws_cap(&el.CurrentName().map(|b| b.to_string()).unwrap_or_default(), 160);
+                        if title.is_empty() {
+                            continue;
+                        }
+                        let selected = el
+                            .GetCurrentPattern(UIA_SelectionItemPatternId)
+                            .ok()
+                            .and_then(|p| p.cast::<IUIAutomationSelectionItemPattern>().ok())
+                            .and_then(|sel| sel.CurrentIsSelected().ok())
+                            .map(|b| b.as_bool())
+                            .unwrap_or(false);
+                        items.push((title, selected, el));
+                    }
+                    if !items.is_empty() {
+                        let target_idx = resolve_tab_query(&items, query, |x| (&x.0, x.1))?;
+                        let (title, _, el) = &items[target_idx];
+                        if let Ok(pat) = el.GetCurrentPattern(UIA_SelectionItemPatternId) {
+                            if let Ok(sel) = pat.cast::<IUIAutomationSelectionItemPattern>() {
+                                if sel.Select().is_ok() {
+                                    return Ok(title.clone());
+                                }
+                            }
+                        }
+                        if let Ok(pat) = el.GetCurrentPattern(UIA_InvokePatternId) {
+                            if let Ok(inv) = pat.cast::<IUIAutomationInvokePattern>() {
+                                if inv.Invoke().is_ok() {
+                                    return Ok(title.clone());
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        msaa_select_tab(hwnd_raw, query)
+    }
+
+    pub(super) fn resolve_tab_query<T, F>(items: &[T], query: &str, f: F) -> Result<usize, String>
+    where
+        F: Fn(&T) -> (&str, bool),
+    {
+        if items.is_empty() {
+            return Err("No browser tab controls found.".to_string());
+        }
+        let q = query.trim();
+        let lo = q.to_lowercase();
+        let cur_idx = items.iter().position(|x| f(x).1).unwrap_or(0);
+        if lo.is_empty() || lo == "next" {
+            Ok((cur_idx + 1) % items.len())
+        } else if lo == "prev" || lo == "previous" {
+            Ok(if cur_idx == 0 { items.len() - 1 } else { cur_idx - 1 })
+        } else if let Ok(n) = q.parse::<usize>() {
+            if n < items.len() {
+                Ok(n)
+            } else if n > 0 && n - 1 < items.len() {
+                Ok(n - 1)
+            } else {
+                Err(format!("Tab index {n} out of range (0..{}).", items.len()))
+            }
+        } else {
+            items
+                .iter()
+                .position(|x| f(x).0.to_lowercase().contains(&lo))
+                .ok_or_else(|| format!("No browser tab matched '{q}'."))
+        }
+    }
+
+    pub fn browser_snapshot_hwnd(
+        hwnd_raw: i64,
+        limit: usize,
+    ) -> Result<(String, Vec<BrowserUiNode>), String> {
+        let _com = ComGuard::init();
+        if let Ok((uia, root)) = uia_root_for_hwnd(hwnd_raw) {
+            let mut url = String::new();
+            // Grab URL from the top-level browser address bar first.
+            if let Ok(edits) = uia_find_by_control_types(&uia, &root, &[UIA_EditControlTypeId]) {
+                unsafe {
+                    for el in edits {
+                        let name = collapse_ws_cap(&el.CurrentName().map(|b| b.to_string()).unwrap_or_default(), 120);
+                        let val = el
+                            .GetCurrentPattern(UIA_ValuePatternId)
+                            .ok()
+                            .and_then(|p| p.cast::<IUIAutomationValuePattern>().ok())
+                            .and_then(|vp| vp.CurrentValue().ok())
+                            .map(|b| collapse_ws_cap(&b.to_string(), 240))
+                            .unwrap_or_default();
+                        let nl = name.to_lowercase();
+                        if nl.contains("address") || nl.contains("search bar") || nl.contains("ที่อยู่") || val.starts_with("http") {
+                            url = val;
+                            break;
+                        }
+                    }
+                }
+            }
+            // Prefer the webpage Document subtree so toolbar/bookmarks chrome never crowds out real DOM refs.
+            let scan_root = uia_find_by_control_types(&uia, &root, &[UIA_DocumentControlTypeId])
+                .ok()
+                .and_then(|docs| {
+                    docs.into_iter().find(|d| unsafe {
+                        d.CurrentBoundingRectangle()
+                            .map(|r| (r.right - r.left) >= 200 && (r.bottom - r.top) >= 150)
+                            .unwrap_or(false)
+                    })
+                })
+                .unwrap_or(root);
+            if let Ok(elems) = uia_find_by_control_types(
+                &uia,
+                &scan_root,
+                &[
+                    UIA_TabItemControlTypeId,
+                    UIA_EditControlTypeId,
+                    UIA_ButtonControlTypeId,
+                    UIA_HyperlinkControlTypeId,
+                    UIA_ComboBoxControlTypeId,
+                    UIA_CheckBoxControlTypeId,
+                    UIA_RadioButtonControlTypeId,
+                    UIA_MenuItemControlTypeId,
+                    UIA_ListItemControlTypeId,
+                    UIA_TreeItemControlTypeId,
+                    UIA_SliderControlTypeId,
+                    UIA_GroupControlTypeId,
+                ],
+            ) {
+                unsafe {
+                    let mut nodes = Vec::with_capacity(limit.min(300));
+                    for el in elems {
+                        if el.CurrentIsPassword().map(|b| b.as_bool()).unwrap_or(false) {
+                            continue;
+                        }
+                        let Ok(ct) = el.CurrentControlType() else { continue };
+                        let name = collapse_ws_cap(&el.CurrentName().map(|b| b.to_string()).unwrap_or_default(), 120);
+                        let val = el
+                            .GetCurrentPattern(UIA_ValuePatternId)
+                            .ok()
+                            .and_then(|p| p.cast::<IUIAutomationValuePattern>().ok())
+                            .and_then(|vp| vp.CurrentValue().ok())
+                            .map(|b| collapse_ws_cap(&b.to_string(), 240))
+                            .unwrap_or_default();
+                        if url.is_empty() && ct == UIA_EditControlTypeId {
+                            let nl = name.to_lowercase();
+                            if nl.contains("address") || nl.contains("search bar") || nl.contains("ที่อยู่") || val.starts_with("http") {
+                                url = val.clone();
+                            }
+                        }
+                        if nodes.len() >= limit {
+                            continue;
+                        }
+                        // Cull off-screen controls when the window is visible so scrolled pages show real viewport targets first.
+                        let skip_offscreen = hwnd_raw == 0 || !crate::win32_native::is_window_minimized(hwnd_raw);
+                        if skip_offscreen && el.CurrentIsOffscreen().map(|b| b.as_bool()).unwrap_or(false) {
+                            continue;
+                        }
+                        let role = if ct == UIA_ButtonControlTypeId {
+                            "button"
+                        } else if ct == UIA_HyperlinkControlTypeId {
+                            "link"
+                        } else if ct == UIA_EditControlTypeId {
+                            "input"
+                        } else if ct == UIA_ComboBoxControlTypeId {
+                            "select"
+                        } else if ct == UIA_CheckBoxControlTypeId {
+                            "checkbox"
+                        } else if ct == UIA_RadioButtonControlTypeId {
+                            "radio"
+                        } else if ct == UIA_MenuItemControlTypeId {
+                            "menuitem"
+                        } else if ct == UIA_ListItemControlTypeId {
+                            "listitem"
+                        } else if ct == UIA_TreeItemControlTypeId {
+                            "treeitem"
+                        } else if ct == UIA_TabItemControlTypeId {
+                            "tab"
+                        } else if ct == UIA_SliderControlTypeId {
+                            "slider"
+                        } else if ct == UIA_GroupControlTypeId {
+                            if name.is_empty() {
+                                continue;
+                            }
+                            "region"
+                        } else {
+                            continue;
+                        };
+                        if name.is_empty() && val.is_empty() {
+                            continue;
+                        }
+                        let Ok(r) = el.CurrentBoundingRectangle() else { continue };
+                        if r.right <= r.left || r.bottom <= r.top {
+                            continue;
+                        }
+                        // Deduplicate nested identical controls (e.g. YouTube sidebar double-wrapped <a> tags),
+                        // keeping whichever node carries a non-empty value/URL.
+                        if let Some(prev) = nodes.iter_mut().find(|prev: &&mut BrowserUiNode| {
+                            prev.role == role
+                                && prev.name == name
+                                && (prev.rect[0] - r.left).abs() <= 4
+                                && (prev.rect[1] - r.top).abs() <= 4
+                                && (prev.rect[2] - r.right).abs() <= 4
+                                && (prev.rect[3] - r.bottom).abs() <= 4
+                        }) {
+                            if prev.value.is_empty() && !val.is_empty() {
+                                prev.value = val;
+                            }
+                            continue;
+                        }
+                        nodes.push(BrowserUiNode {
+                            role: role.to_string(),
+                            name,
+                            value: val,
+                            rect: [r.left, r.top, r.right, r.bottom],
+                        });
+                    }
+                    if !nodes.is_empty() {
+                        return Ok((url, nodes));
+                    }
+                }
+            }
+        }
+        msaa_snapshot_hwnd(hwnd_raw, limit)
+    }
+
+    /// Unified Semantic Spatial Reader (Windows-Use + Playwright ariaSnapshot + OpenAdapt style):
+    /// Document-first scoping, viewport culling, semantic roles & live states (`[tab*]`, `[btn]`,
+    /// `[on]/[off]`, `[input=...]`), `HashSet` deduplication, and top-to-bottom/left-to-right row grouping.
+    #[allow(non_upper_case_globals)]
+    pub fn browser_read_hwnd(hwnd_raw: i64, max_chars: usize) -> Result<(String, String), String> {
+        let _com = ComGuard::init();
+        let budget = max_chars.clamp(200, 16_000);
+        let mut best_url = String::new();
+        if let Ok((uia, root)) = uia_root_for_hwnd(hwnd_raw) {
+            // Grab URL from the top-level browser address bar first.
+            if let Ok(edits) = uia_find_by_control_types(&uia, &root, &[UIA_EditControlTypeId]) {
+                unsafe {
+                    for el in edits {
+                        let name = collapse_ws_cap(&el.CurrentName().map(|b| b.to_string()).unwrap_or_default(), 120);
+                        let val = el
+                            .GetCurrentPattern(UIA_ValuePatternId)
+                            .ok()
+                            .and_then(|p| p.cast::<IUIAutomationValuePattern>().ok())
+                            .and_then(|vp| vp.CurrentValue().ok())
+                            .map(|b| collapse_ws_cap(&b.to_string(), 240))
+                            .unwrap_or_default();
+                        let nl = name.to_lowercase();
+                        if nl.contains("address") || nl.contains("search bar") || nl.contains("ที่อยู่") || val.starts_with("http") {
+                            best_url = val;
+                            break;
+                        }
+                    }
+                }
+            }
+            // Prefer the webpage Document subtree so browser chrome never crowds out real content.
+            let scan_root = uia_find_by_control_types(&uia, &root, &[UIA_DocumentControlTypeId])
+                .ok()
+                .and_then(|docs| {
+                    docs.into_iter().find(|d| unsafe {
+                        d.CurrentBoundingRectangle()
+                            .map(|r| (r.right - r.left) >= 200 && (r.bottom - r.top) >= 150)
+                            .unwrap_or(false)
+                    })
+                })
+                .unwrap_or(root);
+            let skip_offscreen = hwnd_raw == 0 || !crate::win32_native::is_window_minimized(hwnd_raw);
+            if let Ok(elems) = uia_find_by_control_types(
+                &uia,
+                &scan_root,
+                &[
+                    UIA_TextControlTypeId,
+                    UIA_HyperlinkControlTypeId,
+                    UIA_ButtonControlTypeId,
+                    UIA_TabItemControlTypeId,
+                    UIA_EditControlTypeId,
+                    UIA_ComboBoxControlTypeId,
+                    UIA_CheckBoxControlTypeId,
+                    UIA_RadioButtonControlTypeId,
+                    UIA_MenuItemControlTypeId,
+                    UIA_ListItemControlTypeId,
+                    UIA_SliderControlTypeId,
+                ],
+            ) {
+                unsafe {
+                    use std::collections::HashMap;
+                    let mut items: Vec<(i32, i32, u8, String)> = Vec::with_capacity(128);
+                    // Spatial+name dedup: collapses double-wrapped <a> tags and plain Text duplicating sibling links/buttons,
+                    // always keeping the richer interactive role (tab/btn/link/input > plain text).
+                    let mut seen: HashMap<(String, i32, i32), usize> = HashMap::new();
+                    for el in elems.into_iter().take(1200) {
+                        if el.CurrentIsPassword().map(|b| b.as_bool()).unwrap_or(false) {
+                            continue;
+                        }
+                        if skip_offscreen && el.CurrentIsOffscreen().map(|b| b.as_bool()).unwrap_or(false) {
+                            continue;
+                        }
+                        let Ok(r) = el.CurrentBoundingRectangle() else { continue };
+                        if r.right <= r.left || r.bottom <= r.top {
+                            continue;
+                        }
+                        let Ok(ct) = el.CurrentControlType() else { continue };
+                        let name = collapse_ws_cap(&el.CurrentName().map(|b| b.to_string()).unwrap_or_default(), 260);
+                        let val = el
+                            .GetCurrentPattern(UIA_ValuePatternId)
+                            .ok()
+                            .and_then(|p| p.cast::<IUIAutomationValuePattern>().ok())
+                            .and_then(|vp| vp.CurrentValue().ok())
+                            .map(|b| collapse_ws_cap(&b.to_string(), 140))
+                            .unwrap_or_default();
+                        if best_url.is_empty() && ct == UIA_EditControlTypeId {
+                            let nl = name.to_lowercase();
+                            if nl.contains("address") || nl.contains("search bar") || nl.contains("ที่อยู่") || val.starts_with("http") {
+                                best_url = val.clone();
+                                continue;
+                            }
+                        }
+                        if name.is_empty() && val.is_empty() {
+                            continue;
+                        }
+                        let selected = el
+                            .GetCurrentPatternAs::<IUIAutomationSelectionItemPattern>(UIA_SelectionItemPatternId)
+                            .ok()
+                            .and_then(|s| s.CurrentIsSelected().ok())
+                            .map(|b| b.as_bool())
+                            .unwrap_or(false);
+                        let toggle = el
+                            .GetCurrentPatternAs::<IUIAutomationTogglePattern>(UIA_TogglePatternId)
+                            .ok()
+                            .and_then(|t| t.CurrentToggleState().ok())
+                            .map(|st| st.0);
+                        let (prio, formatted): (u8, String) = match ct {
+                            UIA_TextControlTypeId => (1, name.clone()),
+                            UIA_HyperlinkControlTypeId => (3, format!("[link] {name}")),
+                            UIA_ButtonControlTypeId => {
+                                let state = match toggle {
+                                    Some(1) => ":on",
+                                    Some(0) => ":off",
+                                    _ => "",
+                                };
+                                (3, format!("[btn{state}] {name}"))
+                            }
+                            UIA_TabItemControlTypeId => (
+                                4,
+                                if selected { format!("[tab*] {name}") } else { format!("[tab] {name}") },
+                            ),
+                            UIA_EditControlTypeId => (
+                                4,
+                                if !val.is_empty() { format!("[input={val}] {name}") } else { format!("[input] {name}") },
+                            ),
+                            UIA_ComboBoxControlTypeId => (
+                                4,
+                                if !val.is_empty() { format!("[select={val}] {name}") } else { format!("[select] {name}") },
+                            ),
+                            UIA_CheckBoxControlTypeId => {
+                                let state = if toggle == Some(1) { ":on" } else { ":off" };
+                                (4, format!("[check{state}] {name}"))
+                            }
+                            UIA_RadioButtonControlTypeId => (
+                                4,
+                                if selected { format!("[radio*] {name}") } else { format!("[radio] {name}") },
+                            ),
+                            UIA_MenuItemControlTypeId => (4, format!("[menu] {name}")),
+                            UIA_ListItemControlTypeId => (
+                                2,
+                                if selected { format!("- [*] {name}") } else { format!("- {name}") },
+                            ),
+                            UIA_SliderControlTypeId => (
+                                4,
+                                if !val.is_empty() { format!("[slider={val}] {name}") } else { format!("[slider] {name}") },
+                            ),
+                            _ => continue,
+                        };
+                        let label_key = if !name.is_empty() {
+                            name.to_lowercase()
+                        } else {
+                            val.to_lowercase()
+                        };
+                        let key = (label_key, r.top / 12, r.left / 16);
+                        if let Some(&idx) = seen.get(&key) {
+                            if prio > items[idx].2 {
+                                items[idx] = (r.top, r.left, prio, formatted);
+                            }
+                            continue;
+                        }
+                        seen.insert(key, items.len());
+                        items.push((r.top, r.left, prio, formatted));
+                    }
+                    // Sort spatially: top-to-bottom (16px row band), then left-to-right.
+                    items.sort_by_key(|(top, left, _, _)| (top / 16, *left));
+                    // Compact short items sitting on the same visual row with ` | ` to mirror screen layout.
+                    let mut rows: Vec<String> = Vec::new();
+                    let mut total_chars = 0usize;
+                    let mut cur_y: Option<i32> = None;
+                    let mut cur_row: Vec<String> = Vec::new();
+                    let flush = |rows: &mut Vec<String>, cur_row: &mut Vec<String>, total_chars: &mut usize| {
+                        if !cur_row.is_empty() {
+                            let line = cur_row.join(" | ");
+                            *total_chars += line.chars().count() + 1;
+                            rows.push(line);
+                            cur_row.clear();
+                        }
+                    };
+                    for (top, _left, _prio, text) in items {
+                        if total_chars >= budget {
+                            break;
+                        }
+                        let row_len: usize = cur_row.iter().map(|s| s.chars().count() + 3).sum();
+                        let same_row = cur_y.map(|y| (top - y).abs() <= 14).unwrap_or(false)
+                            && text.chars().count() <= 45
+                            && row_len + text.chars().count() <= 140;
+                        if same_row {
+                            cur_row.push(text);
+                        } else {
+                            flush(&mut rows, &mut cur_row, &mut total_chars);
+                            cur_y = Some(top);
+                            cur_row.push(text);
+                        }
+                    }
+                    flush(&mut rows, &mut cur_row, &mut total_chars);
+                    let joined: String = rows.join("\n").chars().take(budget).collect();
+                    if joined.chars().count() >= 20 {
+                        return Ok((best_url, joined));
+                    }
+                }
+            }
+        }
+        let (msaa_url, msaa_text) = msaa_read_hwnd(hwnd_raw, max_chars).unwrap_or_default();
+        let url = if !best_url.is_empty() { best_url } else { msaa_url };
+        Ok((url, msaa_text))
+    }
+

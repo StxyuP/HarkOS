@@ -152,6 +152,7 @@ pub fn summarize_dirty_rects(
 }
 
 
+#[cfg(test)]
 mod tests {
     use super::*;
 
