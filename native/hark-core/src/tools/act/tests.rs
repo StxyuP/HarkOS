@@ -1143,3 +1143,13 @@ fn launcher_compact_key_fuzzy_and_known_shell_targets() {
     assert!(!names.contains(&"Hidden"), "must not recurse into desktop subdirs: {names:?}");
     assert!(found.iter().all(|e| e.source == "desktop"));
 }
+
+#[test]
+fn native_snap_hotkey_maps_horizontal_snaps_only() {
+    assert_eq!(native_snap_hotkey("snap_left"), Some("win+left"));
+    assert_eq!(native_snap_hotkey("snap_right"), Some("win+right"));
+    assert_eq!(native_snap_hotkey("SNAP_LEFT"), Some("win+left"));
+    assert_eq!(native_snap_hotkey("snap_top"), None);
+    assert_eq!(native_snap_hotkey("snap_bottom"), None);
+    assert_eq!(native_snap_hotkey("center"), None);
+}

@@ -683,6 +683,38 @@ pub(super) fn parse_monitor_arg(monitor: &Value, monitors: &[Monitor]) -> Result
     Ok(idx)
 }
 
+/// Returns the native Windows 11 snap hotkey for horizontal half-snaps (`None` for vertical/center).
+pub(super) fn native_snap_hotkey(op: &str) -> Option<&'static str> {
+    match op.trim().to_lowercase().as_str() {
+        "snap_left" => Some("win+left"),
+        "snap_right" => Some("win+right"),
+        _ => None,
+    }
+}
+
+/// Focuses `hwnd` and triggers Windows 11 native snap (`Win+Left`/`Win+Right`).
+/// Returns `Ok(Some(actual_rect))` when snapped, `Ok(None)` when caller should fall back to `MoveWindow`.
+fn try_native_snap(hwnd: i64, norm_op: &str) -> Option<[i64; 4]> {
+    let hk = native_snap_hotkey(norm_op)?;
+    if crate::win32_native::focus_window(hwnd).is_err() {
+        return None;
+    }
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    // Guard against snapping the wrong window if Windows denied foreground focus.
+    if crate::win32_native::active_window().map(|w| w.hwnd).ok() != Some(hwnd) {
+        return None;
+    }
+    let res = hotkey_send(hk);
+    if res.get("error").is_some() {
+        return None;
+    }
+    std::thread::sleep(std::time::Duration::from_millis(75));
+    crate::win32_native::list_windows(false)
+        .ok()
+        .and_then(|wins| wins.into_iter().find(|w| w.hwnd == hwnd))
+        .map(|w| w.rect)
+}
+
 pub(super) fn tile_pair_action(target: &str, monitor_arg: &Value) -> Result<Value, String> {
     let normalized = target
         .replace(" and ", ",")
@@ -723,19 +755,40 @@ pub(super) fn tile_pair_action(target: &str, monitor_arg: &Value) -> Result<Valu
         1
     };
     let work = monitors[(target_mon_idx - 1) as usize].work;
-    let l_rect = compute_window_rect("snap_left", work).expect("snap_left rect");
-    let r_rect = compute_window_rect("snap_right", work).expect("snap_right rect");
     let lh = w_left.get("hwnd").and_then(|v| v.as_i64()).unwrap_or(0);
     let rh = w_right.get("hwnd").and_then(|v| v.as_i64()).unwrap_or(0);
-    if let Err(e) = winop("move", lh, l_rect[0], l_rect[1], l_rect[2], l_rect[3], 0) {
-        return Ok(json!({"error": e}));
-    }
-    if let Err(e) = winop("move", rh, r_rect[0], r_rect[1], r_rect[2], r_rect[3], 0) {
-        return Ok(json!({"error": e}));
-    }
+    let (l_rect, r_rect, driver) = if monitor_arg.is_null() {
+        if let (Some(lr), Some(rr)) = (
+            try_native_snap(lh, "snap_left"),
+            try_native_snap(rh, "snap_right"),
+        ) {
+            (lr, rr, "win32_snap")
+        } else {
+            let l_rect = compute_window_rect("snap_left", work).expect("snap_left rect");
+            let r_rect = compute_window_rect("snap_right", work).expect("snap_right rect");
+            if let Err(e) = winop("move", lh, l_rect[0], l_rect[1], l_rect[2], l_rect[3], 0) {
+                return Ok(json!({"error": e}));
+            }
+            if let Err(e) = winop("move", rh, r_rect[0], r_rect[1], r_rect[2], r_rect[3], 0) {
+                return Ok(json!({"error": e}));
+            }
+            (l_rect, r_rect, "move_window")
+        }
+    } else {
+        let l_rect = compute_window_rect("snap_left", work).expect("snap_left rect");
+        let r_rect = compute_window_rect("snap_right", work).expect("snap_right rect");
+        if let Err(e) = winop("move", lh, l_rect[0], l_rect[1], l_rect[2], l_rect[3], 0) {
+            return Ok(json!({"error": e}));
+        }
+        if let Err(e) = winop("move", rh, r_rect[0], r_rect[1], r_rect[2], r_rect[3], 0) {
+            return Ok(json!({"error": e}));
+        }
+        (l_rect, r_rect, "move_window")
+    };
     Ok(json!({
         "status": "ok",
         "op": "tile_pair",
+        "driver": driver,
         "monitor": target_mon_idx,
         "left": {"hwnd": lh, "title": py_or_empty(w_left.get("title")), "rect": l_rect.to_vec()},
         "right": {"hwnd": rh, "title": py_or_empty(w_right.get("title")), "rect": r_rect.to_vec()},
@@ -876,17 +929,27 @@ pub(super) fn window_action(args: &Value) -> Result<Value, String> {
     }
     let work = monitors[(target_mon_idx - 1) as usize].work;
     let mut out_rect: Option<[i64; 4]> = None;
+    let mut snap_driver: Option<&'static str> = None;
 
     match norm.as_str() {
         "snap_left" | "snap_right" | "snap_top" | "snap_bottom" | "center" => {
-            let rect = match compute_window_rect(&norm, work) {
-                Some(r) => r,
-                None => return Ok(json!({"error": format!("Cannot compute rect for '{}'.", norm)})),
-            };
-            if let Err(e) = winop("move", hwnd, rect[0], rect[1], rect[2], rect[3], 0) {
-                return Ok(json!({"error": e}));
+            if target_mon_idx == cur_idx {
+                if let Some(actual) = try_native_snap(hwnd, &norm) {
+                    out_rect = Some(actual);
+                    snap_driver = Some("win32_snap");
+                }
             }
-            out_rect = Some(rect);
+            if out_rect.is_none() {
+                let rect = match compute_window_rect(&norm, work) {
+                    Some(r) => r,
+                    None => return Ok(json!({"error": format!("Cannot compute rect for '{}'.", norm)})),
+                };
+                if let Err(e) = winop("move", hwnd, rect[0], rect[1], rect[2], rect[3], 0) {
+                    return Ok(json!({"error": e}));
+                }
+                out_rect = Some(rect);
+                snap_driver = Some("move_window");
+            }
         }
         "max" | "min" | "restore" | "pin" | "unpin" | "close" => {
             if let Err(e) = winop(&norm, hwnd, 0, 0, 0, 0, 0) {
@@ -946,6 +1009,9 @@ pub(super) fn window_action(args: &Value) -> Result<Value, String> {
     });
     if let Some(r) = out_rect {
         out["rect"] = json!(r.to_vec());
+    }
+    if let Some(d) = snap_driver {
+        out["driver"] = json!(d);
     }
     Ok(out)
 }
