@@ -94,26 +94,7 @@ pub(super) fn decode_entity(rest: &str) -> Option<(String, usize)> {
     Some((named.to_string(), consumed))
 }
 
-pub(super) fn collapse_ws(s: &str) -> String {
-    s.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
-pub(super) fn collapse_spaces_tabs(line: &str) -> String {
-    let mut out = String::new();
-    let mut prev_space = false;
-    for ch in line.chars() {
-        if ch == ' ' || ch == '\t' {
-            if !prev_space {
-                out.push(' ');
-            }
-            prev_space = true;
-        } else {
-            out.push(ch);
-            prev_space = false;
-        }
-    }
-    out.trim().to_string()
-}
+pub(super) use crate::tools::args::{collapse_spaces_tabs, collapse_ws};
 
 /// Strip scripts/styles/tags into clean speech-ready paragraphs, capturing the
 /// document title (mirrors Python's `_TextExtractor` / `_strip_html`).

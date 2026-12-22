@@ -84,7 +84,7 @@ pub fn parse_patterns(raw: &str) -> Vec<String> {
 
 /// Loads user-configured patterns from `HARK_EXCLUDE_APPS` and `<data_dir>/privacy_exclude.txt`
 /// (cached for 2 seconds so edits apply hot without restarting HarkOS).
-fn load_user_patterns() -> Vec<String> {
+pub(crate) fn load_user_patterns() -> Vec<String> {
     let cache = USER_PATTERNS_CACHE.get_or_init(|| Mutex::new(None));
     if let Ok(guard) = cache.lock() {
         if let Some(ref entry) = *guard {

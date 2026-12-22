@@ -9,14 +9,7 @@ use std::sync::OnceLock;
 // argument helpers (Python `_safe_int` / truthiness)
 // ---------------------------------------------------------------------------
 
-pub(super) fn str_arg(args: &Value, key: &str) -> String {
-    match args.get(key) {
-        Some(Value::String(s)) => s.clone(),
-        Some(Value::Number(n)) => n.to_string(),
-        Some(Value::Bool(b)) => b.to_string(),
-        _ => String::new(),
-    }
-}
+pub(super) use crate::tools::args::str_arg;
 
 /// Python `str(args.get(key) or "")` for a string-ish value: empty is absent.
 pub(super) fn nonempty_arg(args: &Value, key: &str) -> Option<String> {

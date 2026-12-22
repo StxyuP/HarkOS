@@ -288,14 +288,7 @@ pub(super) fn query_arg(args: &Value) -> String {
         .collect()
 }
 
-pub(super) fn str_arg(args: &Value, key: &str) -> String {
-    match args.get(key) {
-        Some(Value::String(s)) => s.clone(),
-        Some(Value::Number(n)) => n.to_string(),
-        Some(Value::Bool(b)) => b.to_string(),
-        _ => String::new(),
-    }
-}
+pub(super) use crate::tools::args::str_arg;
 
 pub(super) use crate::cap_chars;
 

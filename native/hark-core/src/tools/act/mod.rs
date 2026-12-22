@@ -222,16 +222,7 @@ fn normalize_act_args(args: &Value) -> Result<Value, Value> {
 // argument helpers (Python truthiness / `str(x or "")` / `int()` / `float()`)
 // ---------------------------------------------------------------------------
 
-fn truthy(val: Option<&Value>) -> bool {
-    match val {
-        None | Some(Value::Null) => false,
-        Some(Value::Bool(b)) => *b,
-        Some(Value::Number(n)) => n.as_f64().map(|f| f != 0.0).unwrap_or(false),
-        Some(Value::String(s)) => !s.is_empty(),
-        Some(Value::Array(a)) => !a.is_empty(),
-        Some(Value::Object(o)) => !o.is_empty(),
-    }
-}
+use crate::tools::args::{py_round, truthy};
 
 /// Python `str(value or "")` for the scalar shapes tool arguments carry.
 fn py_or_empty(val: Option<&Value>) -> String {
@@ -313,22 +304,6 @@ fn py_float(v: &Value) -> Option<f64> {
         Value::Bool(b) => Some(if *b { 1.0 } else { 0.0 }),
         Value::String(s) => s.trim().parse::<f64>().ok(),
         _ => None,
-    }
-}
-
-/// Python `round()` (ties to even).
-fn py_round(x: f64) -> i64 {
-    let floor = x.floor();
-    let diff = x - floor;
-    if (diff - 0.5).abs() < 1e-12 {
-        let f = floor as i64;
-        if f % 2 == 0 {
-            f
-        } else {
-            f + 1
-        }
-    } else {
-        x.round() as i64
     }
 }
 

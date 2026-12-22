@@ -101,14 +101,7 @@ impl Tool for Screen {
 // argument helpers (Python `_safe_int` / truthiness / `str(x or "")`)
 // ---------------------------------------------------------------------------
 
-fn str_arg(args: &Value, key: &str) -> String {
-    match args.get(key) {
-        Some(Value::String(s)) => s.clone(),
-        Some(Value::Number(n)) => n.to_string(),
-        Some(Value::Bool(b)) => b.to_string(),
-        _ => String::new(),
-    }
-}
+use crate::tools::args::{str_arg, truthy};
 
 /// Python `_safe_int`: None / bool / "" / unparseable strings fall back to the default;
 /// numbers truncate toward zero. `int("12.5")` raises in Python, so strings only parse as ints.
@@ -122,18 +115,6 @@ fn safe_int(val: Option<&Value>, default: i64) -> i64 {
             .unwrap_or(default),
         Some(Value::String(s)) => s.trim().parse::<i64>().unwrap_or(default),
         _ => default,
-    }
-}
-
-/// Python truthiness for `bool(args.get("include_empty", False))`.
-fn truthy(val: Option<&Value>) -> bool {
-    match val {
-        None | Some(Value::Null) => false,
-        Some(Value::Bool(b)) => *b,
-        Some(Value::Number(n)) => n.as_f64().map(|f| f != 0.0).unwrap_or(false),
-        Some(Value::String(s)) => !s.is_empty(),
-        Some(Value::Array(a)) => !a.is_empty(),
-        Some(Value::Object(o)) => !o.is_empty(),
     }
 }
 

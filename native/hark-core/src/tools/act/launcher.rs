@@ -10,9 +10,7 @@ pub(super) struct AppEntry {
     pub(super) aliases: Vec<String>,
 }
 
-pub(super) fn collapse_ws(s: &str) -> String {
-    s.split_whitespace().collect::<Vec<_>>().join(" ")
-}
+pub(super) use crate::tools::args::collapse_ws;
 
 /// app_discovery._norm.
 pub(super) fn norm_text(s: &str) -> String {

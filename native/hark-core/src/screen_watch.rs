@@ -569,13 +569,7 @@ unsafe fn encode_staged_frame(
         return None;
     }
     if privacy_on {
-        let mut extra = Vec::new();
-        if let Ok(env_raw) = std::env::var("HARK_EXCLUDE_APPS") {
-            extra.extend(crate::privacy_mask::parse_patterns(&env_raw));
-        }
-        if let Ok(file_raw) = std::fs::read_to_string(crate::data_dir().join("privacy_exclude.txt")) {
-            extra.extend(crate::privacy_mask::parse_patterns(&file_raw));
-        }
+        let extra = crate::privacy_mask::load_user_patterns();
         let allow = crate::privacy_mask::load_allow_patterns();
         let rects = crate::privacy_mask::compute_redaction_rects(
             &windows_list,
