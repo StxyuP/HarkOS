@@ -804,7 +804,7 @@ pub(super) fn launch_detached(target: &str) -> Result<(), String> {
 }
 
 pub(super) fn open_action(args: &Value) -> Value {
-    let target = first_truthy_str(args, &["target", "url", "query", "app"])
+    let target = first_truthy_str(args, &["target", "url", "query", "app", "name", "path"])
         .trim()
         .to_string();
     let mut kind = {

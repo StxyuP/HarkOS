@@ -757,6 +757,10 @@ pub(super) fn window_action(args: &Value) -> Result<Value, String> {
         }
         return Ok(json!({"status": "ok", "windows": lw["windows"], "count": lw["count"]}));
     }
+    // Route common model aliases cleanly to focus_action instead of failing with invalid_arg.
+    if matches!(op_raw.as_str(), "focus" | "activate" | "bring_to_front") {
+        return Ok(focus_action(args));
+    }
     let norm = win_op_alias(&op_raw)
         .unwrap_or(op_raw.as_str())
         .to_string();

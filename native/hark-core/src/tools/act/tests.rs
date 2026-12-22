@@ -1018,6 +1018,20 @@ fn helper_coercions_mirror_python() {
 }
 
 #[test]
+fn window_op_focus_routes_instead_of_returning_unknown_op() {
+    let res = window_action(&json!({"op": "focus", "target": ""})).unwrap();
+    let err = res["error"].as_str().unwrap_or("");
+    assert!(!err.contains("Unknown window op"), "unexpected error: {err}");
+}
+
+#[test]
+fn open_action_accepts_name_alias_past_missing_target_check() {
+    let res = open_action(&json!({"name": "file:///C:/nonexistent_hark_xyz.nope"}));
+    let err = res["error"].as_str().unwrap_or("");
+    assert!(!err.contains("target is required"), "unexpected error: {err}");
+}
+
+#[test]
 #[ignore = "needs a live desktop session"]
 fn windows_live_lists_visible_windows_with_process() {
     let out = Act.call(&json!({"action": "windows"})).expect("windows");

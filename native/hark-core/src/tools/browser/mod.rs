@@ -72,6 +72,12 @@ impl Tool for Browser {
                 }
                 let (url, uerr) = normalize_http_url(&raw);
                 let Some(url) = url else {
+                    if is_plain_app_or_site_target(&raw) {
+                        return super::act::Act.call(&json!({
+                            "action": "open",
+                            "target": raw.as_str(),
+                        }));
+                    }
                     let msg = uerr.unwrap_or_else(|| "open needs an http(s) url.".to_string());
                     return Ok(json!({"error": format!("{msg} {}", open_instead(&raw))}));
                 };
@@ -258,6 +264,12 @@ impl Tool for Browser {
 // In-memory UIA snapshot cache
 // ---------------------------------------------------------------------------
 
+/// Returns true for plain app/site names without a URL scheme (safe to delegate to `act.open`).
+fn is_plain_app_or_site_target(raw: &str) -> bool {
+    let t = raw.trim();
+    !t.is_empty() && !t.contains(':') && !t.starts_with('/') && !t.starts_with('\\')
+}
+
 #[derive(Default)]
 struct SessionState {
     uia_hwnd: Option<i64>,
@@ -318,6 +330,16 @@ mod tests {
         let (added, removed) = compute_read_delta(&prev, &cur);
         assert_eq!(added, vec!["row3", "row4"]);
         assert_eq!(removed, 1);
+    }
+
+    #[test]
+    fn plain_app_fallback_allows_names_and_blocks_schemes_or_paths() {
+        assert!(is_plain_app_or_site_target("YouTube"));
+        assert!(is_plain_app_or_site_target("Notepad"));
+        assert!(!is_plain_app_or_site_target("javascript:alert(1)"));
+        assert!(!is_plain_app_or_site_target("file:///etc/passwd"));
+        assert!(!is_plain_app_or_site_target("C:\\Windows\\System32\\cmd.exe"));
+        assert!(!is_plain_app_or_site_target(""));
     }
 
     #[test]
