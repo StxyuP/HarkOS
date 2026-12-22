@@ -15,7 +15,7 @@ use crate::{receipt, tools, win32_native};
 use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::io::{Read, Write};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -409,6 +409,22 @@ pub(super) fn is_zero_pcm_glitch(pcm: &[u8]) -> bool {
     pcm.len() <= 4 && pcm.iter().all(|&b| b == 0)
 }
 
+/// RAII guard tracking active tool batches so mid-turn `TurnComplete` never resets `LoopGuard`.
+struct InFlightToolGuard(Arc<AtomicUsize>);
+
+impl InFlightToolGuard {
+    fn enter(counter: Arc<AtomicUsize>) -> Self {
+        counter.fetch_add(1, Ordering::AcqRel);
+        Self(counter)
+    }
+}
+
+impl Drop for InFlightToolGuard {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
 /// Event-driven core that processes parsed `ServerEvent`s, dispatches tools, handles barge-in & cancellation.
 pub struct LiveEventProcessor<S: SpeakerSink + 'static> {
     speaker: Arc<S>,
@@ -418,6 +434,7 @@ pub struct LiveEventProcessor<S: SpeakerSink + 'static> {
     resume_handle: Arc<Mutex<Option<String>>>,
     collector: Arc<super::continuity::CallTranscriptCollector>,
     loop_guard: Arc<super::loop_guard::LoopGuard>,
+    in_flight_tools: Arc<AtomicUsize>,
     screen_frame_slot: Arc<crate::screen_watch::LatestFrameSlot>,
     screen_activity: Arc<crate::screen_watch::ScreenActivityTracker>,
     screen_telemetry: Arc<crate::screen_watch::ScreenStreamTelemetry>,
@@ -441,6 +458,7 @@ impl<S: SpeakerSink + 'static> LiveEventProcessor<S> {
             resume_handle: Arc::new(Mutex::new(None)),
             collector: Arc::new(super::continuity::CallTranscriptCollector::new("native-live")),
             loop_guard: Arc::new(super::loop_guard::LoopGuard::default()),
+            in_flight_tools: Arc::new(AtomicUsize::new(0)),
             screen_frame_slot: Arc::new(crate::screen_watch::LatestFrameSlot::new()),
             screen_activity: Arc::new(crate::screen_watch::ScreenActivityTracker::new()),
             screen_telemetry: Arc::new(crate::screen_watch::ScreenStreamTelemetry::default()),
@@ -600,7 +618,9 @@ impl<S: SpeakerSink + 'static> LiveEventProcessor<S> {
             ServerEvent::InputTranscript(t) => {
                 crate::human_interrupt::clear();
                 self.screen_activity.note_user_activity();
-                self.loop_guard.reset_if_active();
+                if self.in_flight_tools.load(Ordering::Acquire) == 0 {
+                    self.loop_guard.reset_if_active();
+                }
                 self.collector.push_user_text(&t);
                 self.try_intercept_quick_command(&t);
                 self.emit(LiveEvent::InputTranscript(t));
@@ -619,7 +639,10 @@ impl<S: SpeakerSink + 'static> LiveEventProcessor<S> {
             ServerEvent::TurnComplete => {
                 crate::human_interrupt::clear();
                 self.collector.complete_turn();
-                self.loop_guard.reset_turn();
+                // Intermediate TurnComplete while tools are still running must not wipe loop budgets.
+                if self.in_flight_tools.load(Ordering::Acquire) == 0 {
+                    self.loop_guard.reset_turn();
+                }
                 self.clear_quick_cmd_buf();
                 self.emit(LiveEvent::TurnComplete);
                 false
@@ -678,8 +701,10 @@ impl<S: SpeakerSink + 'static> LiveEventProcessor<S> {
         let cancelled = Arc::clone(&self.cancelled);
         let loop_guard = Arc::clone(&self.loop_guard);
         let screen_activity = Arc::clone(&self.screen_activity);
+        let in_flight_guard = InFlightToolGuard::enter(Arc::clone(&self.in_flight_tools));
 
         let run_batch = move || {
+            let _in_flight = in_flight_guard;
             let _interrupt_guard = if watch_human_interrupt {
                 Some(crate::human_interrupt::arm_scope())
             } else {

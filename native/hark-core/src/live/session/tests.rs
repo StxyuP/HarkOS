@@ -398,3 +398,40 @@ fn attach_recovery_hint_adds_actionable_guidance_without_overwriting() {
     attach_recovery_hint("files", &json!({"action": "read"}), &mut preserved);
     assert!(preserved.get("recovery_hint").is_none());
 }
+
+#[test]
+fn turn_complete_does_not_reset_loop_guard_while_tools_in_flight() {
+    let speaker = Arc::new(MockSpeaker::new());
+    let (out_tx, _out_rx) = mpsc::channel::<String>();
+    let proc = LiveEventProcessor::new(Arc::clone(&speaker), out_tx, None, true);
+
+    // Record one completed `look` in the current turn.
+    let mut look_out = json!({"status": "ok"});
+    match proc.loop_guard.check_before_call("look", &json!({"question": "a"})) {
+        super::super::loop_guard::GuardDecision::Allow { remaining_budget } => {
+            proc.loop_guard.record_outcome("look", &json!({"question": "a"}), &mut look_out, true, remaining_budget);
+        }
+        other => panic!("expected Allow, got {other:?}"),
+    }
+
+    // While a tool batch is in flight, intermediate TurnComplete must preserve loop budget.
+    {
+        let _guard = InFlightToolGuard::enter(Arc::clone(&proc.in_flight_tools));
+        proc.handle_event(ServerEvent::TurnComplete);
+        proc.handle_event(ServerEvent::InputTranscript("continue".to_string()));
+        match proc.loop_guard.check_before_call("look", &json!({"question": "b"})) {
+            super::super::loop_guard::GuardDecision::ShortCircuit { reason, .. } => {
+                assert_eq!(reason, "duplicate_look");
+            }
+            other => panic!("expected duplicate_look while in-flight, got {other:?}"),
+        }
+    }
+
+    // Once all tools settle (in_flight == 0), TurnComplete resets cleanly.
+    assert_eq!(proc.in_flight_tools.load(Ordering::Acquire), 0);
+    proc.handle_event(ServerEvent::TurnComplete);
+    assert!(matches!(
+        proc.loop_guard.check_before_call("look", &json!({"question": "c"})),
+        super::super::loop_guard::GuardDecision::Allow { .. }
+    ));
+}
