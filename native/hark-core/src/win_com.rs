@@ -560,12 +560,6 @@ mod imp {
         }
     }
 
-    /// Zero-clipboard semantic screen reader: delegates directly to the unified `browser_read_hwnd`
-    /// Spatial Reader on the foreground window (zero duplicate scraping logic).
-    pub fn ui_scrape_active_markdown(max_chars: usize) -> Result<String, String> {
-        browser_read_hwnd(0, max_chars).map(|(_, md)| md)
-    }
-
     // -----------------------------------------------------------------------
     // 3. Win32 Registry Toggle (Dark Mode / DND) + WM_SETTINGCHANGE
     // -----------------------------------------------------------------------
@@ -2281,9 +2275,6 @@ mod imp {
     ) -> Result<(UiHit, &'static str), String> {
         Err("Windows COM unavailable".to_string())
     }
-    pub fn ui_scrape_active_markdown(_max_chars: usize) -> Result<String, String> {
-        Err("Windows COM unavailable".to_string())
-    }
     pub fn registry_toggle(
         _subkey: &str,
         _names: &[&str],
@@ -2421,10 +2412,6 @@ pub fn ui_invoke_control_in_hwnd_at(
     invoke_pattern: bool,
 ) -> Result<(UiHit, &'static str), String> {
     imp::ui_invoke_control_in_hwnd_at(hwnd_raw, name, role, element_id, target_rect, invoke_pattern)
-}
-
-pub fn ui_scrape_active_markdown(max_chars: usize) -> Result<String, String> {
-    imp::ui_scrape_active_markdown(max_chars)
 }
 
 pub fn registry_toggle(
