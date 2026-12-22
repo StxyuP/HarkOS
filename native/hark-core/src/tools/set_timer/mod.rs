@@ -203,17 +203,39 @@ pub(super) fn handle(args: &Value, path: &Path, table: &mut Table) -> Result<Val
     }
 
     if action == "cancel" {
-        let tid = text_arg(args, "timer_id").trim().to_string();
+        let tid = {
+            let primary = text_arg(args, "timer_id").trim().to_string();
+            if primary.is_empty() {
+                text_arg(args, "id").trim().to_string()
+            } else {
+                primary
+            }
+        };
+        let label_q = {
+            let l = text_arg(args, "label").trim().to_lowercase();
+            if l.is_empty() {
+                text_arg(args, "target").trim().to_lowercase()
+            } else {
+                l
+            }
+        };
         let watch_path = watchers_file(path);
         if tid.starts_with("w-") {
             return Ok(cancel_watcher_at(&watch_path, &tid)
                 .unwrap_or_else(|| json!({"error": "No matching watcher to cancel."})));
         }
         let removed = if !tid.is_empty() {
-            match table.timers.iter().position(|t| t.id == tid) {
-                Some(idx) => Some(table.timers.remove(idx)),
-                None => None,
-            }
+            table
+                .timers
+                .iter()
+                .position(|t| t.id == tid)
+                .map(|idx| table.timers.remove(idx))
+        } else if !label_q.is_empty() {
+            table
+                .timers
+                .iter()
+                .position(|t| t.label.to_lowercase().contains(&label_q) || label_q.contains(&t.label.to_lowercase()))
+                .map(|idx| table.timers.remove(idx))
         } else if table.timers.len() == 1 {
             table.timers.pop()
         } else {

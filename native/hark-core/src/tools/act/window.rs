@@ -684,11 +684,21 @@ pub(super) fn parse_monitor_arg(monitor: &Value, monitors: &[Monitor]) -> Result
 }
 
 pub(super) fn tile_pair_action(target: &str, monitor_arg: &Value) -> Result<Value, String> {
-    let parts: Vec<&str> = target
-        .split(|c| c == ',' || c == '+' || c == '|')
+    let normalized = target
+        .replace(" and ", ",")
+        .replace(" และ ", ",")
+        .replace(" กับ ", ",");
+    let mut parts: Vec<&str> = normalized
+        .split(|c| c == ',' || c == '+' || c == '|' || c == '/')
         .map(|s| s.trim())
         .filter(|s| !s.is_empty())
         .collect();
+    if parts.len() == 1 {
+        let ws_parts: Vec<&str> = parts[0].split_whitespace().collect();
+        if ws_parts.len() == 2 {
+            parts = ws_parts;
+        }
+    }
     if parts.len() < 2 {
         return Ok(json!({"error": "tile_pair requires two window targets separated by a comma, e.g. 'Brave, Code'."}));
     }
