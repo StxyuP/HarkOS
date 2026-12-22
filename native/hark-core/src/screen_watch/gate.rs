@@ -319,7 +319,7 @@ pub fn frame_hash_fnv1a(bytes: &[u8]) -> u64 {
     hash
 }
 
-/// Box-downscales a tightly packed 32-bpp BGRA buffer to fit `max_width` with opaque alpha.
+/// Fast nearest-center downscales a tightly packed 32-bpp BGRA buffer to fit `max_width` with opaque alpha.
 pub fn downscale_bgra(src: &[u8], src_w: usize, src_h: usize, max_width: usize) -> (usize, usize, Vec<u8>) {
     if src_w == 0 || src_h == 0 || src.len() < src_w.saturating_mul(src_h).saturating_mul(4) {
         return (0, 0, Vec::new());
@@ -334,31 +334,16 @@ pub fn downscale_bgra(src: &[u8], src_w: usize, src_h: usize, max_width: usize) 
     };
     let mut out = vec![0u8; dst_w.saturating_mul(dst_h).saturating_mul(4)];
     for dy in 0..dst_h {
-        let sy0 = (dy * src_h) / dst_h;
-        let sy1 = (((dy + 1) * src_h) / dst_h).max(sy0 + 1).min(src_h);
+        let sy = ((dy * src_h) / dst_h).min(src_h - 1);
+        let src_row = sy * src_w * 4;
+        let dst_row = dy * dst_w * 4;
         for dx in 0..dst_w {
-            let sx0 = (dx * src_w) / dst_w;
-            let sx1 = (((dx + 1) * src_w) / dst_w).max(sx0 + 1).min(src_w);
-            let mut sb: u32 = 0;
-            let mut sg: u32 = 0;
-            let mut sr: u32 = 0;
-            let mut count: u32 = 0;
-            for sy in sy0..sy1 {
-                let row = sy * src_w * 4;
-                for sx in sx0..sx1 {
-                    let i = row + sx * 4;
-                    sb += src[i] as u32;
-                    sg += src[i + 1] as u32;
-                    sr += src[i + 2] as u32;
-                    count += 1;
-                }
-            }
-            let di = (dy * dst_w + dx) * 4;
-            if count > 0 {
-                out[di] = (sb / count) as u8;
-                out[di + 1] = (sg / count) as u8;
-                out[di + 2] = (sr / count) as u8;
-            }
+            let sx = ((dx * src_w) / dst_w).min(src_w - 1);
+            let si = src_row + sx * 4;
+            let di = dst_row + dx * 4;
+            out[di] = src[si];
+            out[di + 1] = src[si + 1];
+            out[di + 2] = src[si + 2];
             out[di + 3] = 255;
         }
     }

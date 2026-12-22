@@ -165,6 +165,37 @@ impl<S: Read + Write> WsTransport<S> {
         self.send_frame(0x8, &1000u16.to_be_bytes())
     }
 
+    /// Reads `buf.len()` bytes once a frame has started, retrying short 40ms socket timeouts up to 8s.
+    fn read_exact_frame_bytes(&mut self, buf: &mut [u8], label: &str) -> Result<(), String> {
+        let mut off = 0usize;
+        let deadline = std::time::Instant::now() + Duration::from_secs(8);
+        while off < buf.len() {
+            match self.stream.read(&mut buf[off..]) {
+                Ok(0) => {
+                    return Err(format!("{label}: unexpected EOF"));
+                }
+                Ok(n) => {
+                    off += n;
+                }
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        std::io::ErrorKind::WouldBlock
+                            | std::io::ErrorKind::TimedOut
+                            | std::io::ErrorKind::Interrupted
+                    ) =>
+                {
+                    if std::time::Instant::now() >= deadline {
+                        return Err(format!("{label}: timed out mid-frame after 8s"));
+                    }
+                    continue;
+                }
+                Err(e) => return Err(format!("{label}: {e}")),
+            }
+        }
+        Ok(())
+    }
+
     /// Reads the next complete WebSocket message, reassembling fragments and auto-replying to Pings.
     pub fn recv_message(&mut self) -> Result<Option<WsMessage>, String> {
         let mut msg_opcode: Option<u8> = None;
@@ -172,8 +203,10 @@ impl<S: Read + Write> WsTransport<S> {
 
         loop {
             let mut hdr = [0u8; 2];
-            match self.stream.read_exact(&mut hdr) {
-                Ok(()) => {}
+            match self.stream.read(&mut hdr[..1]) {
+                Ok(0) => return Ok(None),
+                Ok(1) => {}
+                Ok(_) => unreachable!(),
                 Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => return Ok(None),
                 Err(e)
                     if assembled.is_empty()
@@ -186,6 +219,7 @@ impl<S: Read + Write> WsTransport<S> {
                 }
                 Err(e) => return Err(format!("ws read header: {e}")),
             }
+            self.read_exact_frame_bytes(&mut hdr[1..2], "ws read header2")?;
 
             let fin = (hdr[0] & 0x80) != 0;
             let opcode = hdr[0] & 0x0F;
@@ -196,15 +230,11 @@ impl<S: Read + Write> WsTransport<S> {
                 len7 as usize
             } else if len7 == 126 {
                 let mut ext = [0u8; 2];
-                self.stream
-                    .read_exact(&mut ext)
-                    .map_err(|e| format!("ws read len16: {e}"))?;
+                self.read_exact_frame_bytes(&mut ext, "ws read len16")?;
                 u16::from_be_bytes(ext) as usize
             } else {
                 let mut ext = [0u8; 8];
-                self.stream
-                    .read_exact(&mut ext)
-                    .map_err(|e| format!("ws read len64: {e}"))?;
+                self.read_exact_frame_bytes(&mut ext, "ws read len64")?;
                 let n = u64::from_be_bytes(ext);
                 if n > MAX_MESSAGE_BYTES as u64 {
                     return Err(format!("ws frame too large: {n} bytes"));
@@ -218,9 +248,7 @@ impl<S: Read + Write> WsTransport<S> {
 
             let mask_key = if masked {
                 let mut m = [0u8; 4];
-                self.stream
-                    .read_exact(&mut m)
-                    .map_err(|e| format!("ws read mask: {e}"))?;
+                self.read_exact_frame_bytes(&mut m, "ws read mask")?;
                 Some(m)
             } else {
                 None
@@ -228,9 +256,7 @@ impl<S: Read + Write> WsTransport<S> {
 
             let mut payload = vec![0u8; payload_len];
             if payload_len > 0 {
-                self.stream
-                    .read_exact(&mut payload)
-                    .map_err(|e| format!("ws read payload: {e}"))?;
+                self.read_exact_frame_bytes(&mut payload, "ws read payload")?;
             }
             if let Some(m) = mask_key {
                 for (i, b) in payload.iter_mut().enumerate() {
@@ -464,6 +490,43 @@ mod tests {
         fn flush(&mut self) -> std::io::Result<()> {
             Ok(())
         }
+    }
+
+    #[test]
+    fn ws_transport_retries_timed_out_reads_mid_payload() {
+        struct SplitTimeoutStream {
+            data: Vec<u8>,
+            pos: usize,
+            timeout_once: bool,
+        }
+        impl Read for SplitTimeoutStream {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                if self.pos == 2 && self.timeout_once {
+                    self.timeout_once = false;
+                    return Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "split packet"));
+                }
+                let rem = self.data.len().saturating_sub(self.pos);
+                let n = rem.min(buf.len()).min(3);
+                buf[..n].copy_from_slice(&self.data[self.pos..self.pos + n]);
+                self.pos += n;
+                Ok(n)
+            }
+        }
+        impl Write for SplitTimeoutStream {
+            fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> { Ok(buf.len()) }
+            fn flush(&mut self) -> std::io::Result<()> { Ok(()) }
+        }
+
+        let wire = server_frame(true, 0x1, b"hello-after-timeout");
+        let mut ws = WsTransport::new(SplitTimeoutStream {
+            data: wire,
+            pos: 0,
+            timeout_once: true,
+        });
+        assert_eq!(
+            ws.recv_message().expect("must retry mid-payload"),
+            Some(WsMessage::Text("hello-after-timeout".to_string()))
+        );
     }
 
     #[test]
