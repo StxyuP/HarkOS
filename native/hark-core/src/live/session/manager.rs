@@ -82,6 +82,8 @@ pub struct LiveSessionHandle {
     stop: Arc<AtomicBool>,
     model: String,
     voice: String,
+    screen_stream_mode: crate::screen_watch::ScreenStreamMode,
+    screen_telemetry: Arc<crate::screen_watch::ScreenStreamTelemetry>,
     resume_handle: Arc<Mutex<Option<String>>>,
     mic_worker: Option<thread::JoinHandle<()>>,
     worker: Option<thread::JoinHandle<()>>,
@@ -201,6 +203,19 @@ pub fn start_live_session_with_keys(
     let resume_slot = Arc::clone(&processor.resume_handle);
     let collector_mic = processor.collector();
     let collector_ws = processor.collector();
+    let screen_slot = processor.screen_frame_slot();
+    let screen_activity = processor.screen_activity();
+    let screen_telemetry = processor.screen_telemetry();
+    let effective_stream_mode = match std::env::var("HARK_SCREEN_STREAM_MODE") {
+        Ok(raw) if !raw.trim().is_empty() => crate::screen_watch::ScreenStreamMode::parse(&raw)?,
+        _ => cfg.screen_stream_mode,
+    };
+    cfg.screen_stream_mode = effective_stream_mode;
+    let stream_cfg = crate::screen_watch::ScreenStreamConfig::from_settings(
+        effective_stream_mode,
+        cfg.screen_stream_max_width,
+        cfg.screen_stream_cooldown_ms,
+    );
     if let Some(ref w) = cfg.active_window {
         collector_mic.note_window(w);
     }
@@ -270,12 +285,21 @@ pub fn start_live_session_with_keys(
 
     let stop_watch = Arc::clone(&stop);
     let out_tx_watch = out_tx.clone();
+    let watch_initial_win = cfg.active_window.clone().unwrap_or_default();
+    let stream_ctx = Some(crate::screen_watch::WatchStreamContext {
+        cfg: stream_cfg,
+        initial_window: watch_initial_win,
+        slot: screen_slot,
+        activity: screen_activity,
+        telemetry: Arc::clone(&screen_telemetry),
+    });
     let _watch_worker = thread::Builder::new()
         .name("hark-screen-watch".to_string())
         .spawn(move || {
             crate::screen_watch::run_watch_loop(
                 stop_watch,
                 crate::screen_watch::DEFAULT_DEBOUNCE,
+                stream_ctx,
                 |change| {
                     let _ = out_tx_watch.send(build_silent_context_message(&change.to_context_line()).to_string());
                 },
@@ -365,6 +389,8 @@ pub fn start_live_session_with_keys(
         stop,
         model,
         voice,
+        screen_stream_mode: effective_stream_mode,
+        screen_telemetry,
         resume_handle: resume_slot,
         mic_worker,
         worker: Some(worker),
@@ -387,14 +413,25 @@ impl LiveSessionManager {
         let guard = self.active.lock().ok();
         let active_ref = guard.as_ref().and_then(|g| g.as_ref());
         match active_ref {
-            Some(h) if h.is_running() => json!({
-                "active": true,
-                "model": h.model(),
-                "voice": h.voice(),
-                "resume_handle_present": h.has_resume_handle(),
-                "input_rate": GEMINI_INPUT_RATE,
-                "output_rate": GEMINI_OUTPUT_RATE,
-            }),
+            Some(h) if h.is_running() => {
+                let st = h.screen_telemetry.snapshot();
+                json!({
+                    "active": true,
+                    "model": h.model(),
+                    "voice": h.voice(),
+                    "resume_handle_present": h.has_resume_handle(),
+                    "input_rate": GEMINI_INPUT_RATE,
+                    "output_rate": GEMINI_OUTPUT_RATE,
+                    "screen_stream": {
+                        "mode": h.screen_stream_mode.as_str(),
+                        "frames_sent": st.frames_sent,
+                        "frames_skipped_hash": st.frames_skipped_hash,
+                        "frames_skipped_idle": st.frames_skipped_idle,
+                        "frames_skipped_privacy": st.frames_skipped_privacy,
+                        "last_encode_ms": st.last_encode_ms,
+                    },
+                })
+            }
             _ => json!({
                 "active": false,
                 "input_rate": GEMINI_INPUT_RATE,

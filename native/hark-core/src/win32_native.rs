@@ -247,6 +247,12 @@ mod imp {
             clsid_encoder: *const Guid,
             encoder_params: *const EncoderParameters,
         ) -> i32;
+        fn GdipSaveImageToStream(
+            image: *mut c_void,
+            stream: *mut c_void,
+            clsid_encoder: *const Guid,
+            encoder_params: *const EncoderParameters,
+        ) -> i32;
         fn GdipGetImageWidth(image: *mut c_void, width: *mut u32) -> i32;
         fn GdipGetImageHeight(image: *mut c_void, height: *mut u32) -> i32;
         fn GdipDisposeImage(image: *mut c_void) -> i32;
@@ -725,22 +731,23 @@ mod imp {
         }
     }
 
+    const JPEG_CLSID: Guid = Guid {
+        data1: 0x557C_F401,
+        data2: 0x1A04,
+        data3: 0x11D3,
+        data4: [0x9A, 0x73, 0x00, 0x00, 0xF8, 0x1E, 0xF3, 0x2E],
+    };
+    const ENCODER_QUALITY: Guid = Guid {
+        data1: 0x1D5B_E4B5,
+        data2: 0xFA4A,
+        data3: 0x452D,
+        data4: [0x9C, 0xDD, 0x5D, 0xB3, 0x51, 0x05, 0xE7, 0xEB],
+    };
+
     unsafe fn save_gp_bitmap_jpeg(
         gp_bmp: *mut c_void,
         out_path: &std::path::Path,
     ) -> Result<(), String> {
-        const JPEG_CLSID: Guid = Guid {
-            data1: 0x557C_F401,
-            data2: 0x1A04,
-            data3: 0x11D3,
-            data4: [0x9A, 0x73, 0x00, 0x00, 0xF8, 0x1E, 0xF3, 0x2E],
-        };
-        const ENCODER_QUALITY: Guid = Guid {
-            data1: 0x1D5B_E4B5,
-            data2: 0xFA4A,
-            data3: 0x452D,
-            data4: [0x9C, 0xDD, 0x5D, 0xB3, 0x51, 0x05, 0xE7, 0xEB],
-        };
         let quality: u32 = 82;
         let params = EncoderParameters {
             count: 1,
@@ -758,6 +765,84 @@ mod imp {
             return Err(format!("GdipSaveImageToFile failed (status {save_status})"));
         }
         Ok(())
+    }
+
+    pub fn encode_bgra_jpeg_bytes(
+        bgra: &mut [u8],
+        width: i32,
+        height: i32,
+        quality: u32,
+    ) -> Result<Vec<u8>, String> {
+        if width <= 0 || height <= 0 {
+            return Err("invalid image dimensions for JPEG encode".to_string());
+        }
+        let expected = (width as usize)
+            .saturating_mul(height as usize)
+            .saturating_mul(4);
+        if bgra.len() < expected {
+            return Err("BGRA buffer shorter than width * height * 4".to_string());
+        }
+        ensure_gdiplus()?;
+        let q = quality.clamp(10, 100);
+        unsafe {
+            use windows::core::Interface;
+            use windows::Win32::Foundation::HGLOBAL;
+            use windows::Win32::System::Com::StructuredStorage::{
+                CreateStreamOnHGlobal, GetHGlobalFromStream,
+            };
+            use windows::Win32::System::Com::{STATFLAG_NONAME, STATSTG};
+
+            const PIXEL_FORMAT_32BPP_ARGB: i32 = 0x0026_200A;
+            let mut gp_bmp: *mut c_void = std::ptr::null_mut();
+            let st = GdipCreateBitmapFromScan0(
+                width,
+                height,
+                width * 4,
+                PIXEL_FORMAT_32BPP_ARGB,
+                bgra.as_mut_ptr(),
+                &mut gp_bmp,
+            );
+            if st != 0 || gp_bmp.is_null() {
+                return Err(format!("GdipCreateBitmapFromScan0 failed (status {st})"));
+            }
+            let _gp_bmp = GpImageGuard(gp_bmp);
+
+            let stream = CreateStreamOnHGlobal(HGLOBAL::default(), true)
+                .map_err(|e| format!("CreateStreamOnHGlobal failed: {e}"))?;
+            let params = EncoderParameters {
+                count: 1,
+                parameter: [EncoderParameter {
+                    guid: ENCODER_QUALITY,
+                    number_of_values: 1,
+                    value_type: 4, // EncoderParameterValueTypeLong
+                    value: (&q as *const u32).cast::<c_void>(),
+                }],
+            };
+            let save_status = GdipSaveImageToStream(
+                gp_bmp,
+                stream.as_raw(),
+                &JPEG_CLSID,
+                &params,
+            );
+            if save_status != 0 {
+                return Err(format!("GdipSaveImageToStream failed (status {save_status})"));
+            }
+
+            let mut stat = STATSTG::default();
+            stream
+                .Stat(&mut stat, STATFLAG_NONAME)
+                .map_err(|e| format!("IStream::Stat failed: {e}"))?;
+            let len = stat.cbSize as usize;
+            let hglobal = GetHGlobalFromStream(&stream)
+                .map_err(|e| format!("GetHGlobalFromStream failed: {e}"))?;
+            let ptr = GlobalLock(hglobal.0) as *const u8;
+            if ptr.is_null() {
+                return Err("GlobalLock failed on JPEG stream".to_string());
+            }
+            let bytes = std::slice::from_raw_parts(ptr, len).to_vec();
+            let _ = GlobalUnlock(hglobal.0);
+            Ok(bytes)
+        }
     }
 
     unsafe fn save_hbitmap_jpeg(hbm: isize, out_path: &std::path::Path) -> Result<(), String> {
@@ -1569,6 +1654,15 @@ mod imp {
         Err("Win32 BitBlt capture unavailable on this OS.".to_string())
     }
 
+    pub fn encode_bgra_jpeg_bytes(
+        _bgra: &mut [u8],
+        _width: i32,
+        _height: i32,
+        _quality: u32,
+    ) -> Result<Vec<u8>, String> {
+        Err("GDI+ in-memory JPEG encoding unavailable on this OS.".to_string())
+    }
+
     pub fn capture_interior_rgb_samples(_rect: [i32; 4]) -> Result<Vec<[u8; 3]>, String> {
         Err("Interior RGB capture unavailable on this OS.".to_string())
     }
@@ -1739,6 +1833,16 @@ pub fn capture_rect_jpeg(
     out_path: &std::path::Path,
 ) -> Result<(u32, u32), String> {
     imp::capture_rect_jpeg(left, top, width, height, max_width, out_path)
+}
+
+/// Encodes a tightly packed 32-bpp BGRA buffer to JPEG bytes in memory via GDI+.
+pub fn encode_bgra_jpeg_bytes(
+    bgra: &mut [u8],
+    width: i32,
+    height: i32,
+    quality: u32,
+) -> Result<Vec<u8>, String> {
+    imp::encode_bgra_jpeg_bytes(bgra, width, height, quality)
 }
 
 /// Captures a clean 5×5 inset-interior RGB grid inside `rect` (ignores edge `:focus` outlines).
@@ -2529,5 +2633,25 @@ mod tests {
             elapsed < std::time::Duration::from_millis(500),
             "BitBlt capture took too long: {elapsed:?}"
         );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn encode_bgra_jpeg_bytes_produces_valid_in_memory_jpeg() {
+        let (w, h) = (64i32, 36i32);
+        let mut bgra = vec![0u8; (w * h * 4) as usize];
+        for y in 0..h {
+            for x in 0..w {
+                let i = ((y * w + x) * 4) as usize;
+                bgra[i] = (x * 4) as u8;
+                bgra[i + 1] = (y * 7) as u8;
+                bgra[i + 2] = 180;
+                bgra[i + 3] = 255;
+            }
+        }
+        let jpg = encode_bgra_jpeg_bytes(&mut bgra, w, h, 68).expect("encode_bgra_jpeg_bytes");
+        assert!(jpg.len() > 200, "unexpectedly small JPEG: {}", jpg.len());
+        assert_eq!(&jpg[..2], &[0xFF, 0xD8]);
+        assert_eq!(&jpg[jpg.len() - 2..], &[0xFF, 0xD9]);
     }
 }

@@ -29,6 +29,9 @@ pub struct LiveConfig {
     pub google_search: bool,
     pub enable_non_blocking: bool,
     pub active_window: Option<String>,
+    pub screen_stream_mode: crate::screen_watch::ScreenStreamMode,
+    pub screen_stream_max_width: u32,
+    pub screen_stream_cooldown_ms: u64,
 }
 
 impl Default for LiveConfig {
@@ -41,6 +44,9 @@ impl Default for LiveConfig {
             google_search: true,
             enable_non_blocking: true,
             active_window: None,
+            screen_stream_mode: crate::screen_watch::ScreenStreamMode::Smart,
+            screen_stream_max_width: crate::screen_watch::DEFAULT_STREAM_MAX_WIDTH,
+            screen_stream_cooldown_ms: crate::screen_watch::DEFAULT_STREAM_COOLDOWN.as_millis() as u64,
         }
     }
 }
@@ -152,6 +158,12 @@ pub fn build_setup_message(cfg: &LiveConfig) -> Value {
         "Voice rules: keep spoken replies concise and natural; do not read raw JSON, paths, or hashes aloud."
             .to_string(),
     );
+    if cfg.screen_stream_mode != crate::screen_watch::ScreenStreamMode::Off {
+        instruction_parts.push(
+            "Passive screen frames: images pushed automatically during conversation are silent visual context only. Do NOT narrate or comment on screen changes unless the user asks or they directly answer an active request. Never claim exact pixel coordinates from passive frames alone; use act or look for precise clicking."
+                .to_string(),
+        );
+    }
     if let Some(win) = cfg.active_window.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         instruction_parts.push(format!("[Active window: {win}]"));
     }
@@ -474,6 +486,15 @@ mod tests {
         let sys_text = setup["systemInstruction"]["parts"][0]["text"].as_str().unwrap();
         assert!(sys_text.contains("Active tools"));
         assert!(sys_text.contains("[Active window: VS Code - hark]"));
+        assert!(sys_text.contains("Passive screen frames"));
+
+        let off_cfg = LiveConfig {
+            screen_stream_mode: crate::screen_watch::ScreenStreamMode::Off,
+            ..LiveConfig::default()
+        };
+        let off_msg = build_setup_message(&off_cfg);
+        let off_text = off_msg["setup"]["systemInstruction"]["parts"][0]["text"].as_str().unwrap();
+        assert!(!off_text.contains("Passive screen frames"));
     }
 
     #[test]

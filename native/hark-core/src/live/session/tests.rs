@@ -202,6 +202,85 @@ fn drive_transport_decodes_binary_json_setup_and_audio_frames() {
 }
 
 #[test]
+fn drive_transport_drains_passive_screen_frame_after_audio_and_tracks_activity() {
+    struct SharedTxDuplex {
+        rx: Cursor<Vec<u8>>,
+        tx: Arc<Mutex<Vec<u8>>>,
+    }
+    impl Read for SharedTxDuplex {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            self.rx.read(buf)
+        }
+    }
+    impl Write for SharedTxDuplex {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.tx.lock().unwrap().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    let mut wire = Vec::new();
+    wire.extend(server_text_frame(&json!({"setupComplete": {}}).to_string()));
+    wire.extend(server_text_frame(
+        &json!({"serverContent": {"inputTranscription": {"text": "หน้าจอนี้คืออะไร"}}}).to_string(),
+    ));
+    wire.extend(server_text_frame(
+        &json!({"goAway": {"timeLeft": "1s"}}).to_string(),
+    ));
+
+    let tx_buf = Arc::new(Mutex::new(Vec::new()));
+    let mut ws = WsTransport::new(SharedTxDuplex {
+        rx: Cursor::new(wire),
+        tx: Arc::clone(&tx_buf),
+    });
+    let speaker = Arc::new(MockSpeaker::new());
+    let (out_tx, out_rx) = mpsc::channel();
+    let proc = LiveEventProcessor::new(Arc::clone(&speaker), out_tx, None, true);
+    proc.screen_frame_slot().publish(crate::screen_watch::PendingScreenFrame {
+        jpeg: vec![0xFF, 0xD8, 0xFF, 0xD9],
+        context_line: "[Passive screen frame: 20% center in 'Brave']".to_string(),
+        frame_hash: 42,
+    });
+    let stop = AtomicBool::new(false);
+
+    let reconnect =
+        drive_transport(&mut ws, &LiveConfig::default(), &proc, &out_rx, &stop).expect("drive");
+    assert!(reconnect);
+    assert!(proc.screen_activity().is_user_active(Duration::from_secs(5)));
+    assert!(proc.screen_frame_slot().take().is_none(), "pending frame must be drained");
+    assert_eq!(proc.screen_telemetry().snapshot().frames_sent, 1);
+
+    let raw_out = tx_buf.lock().unwrap().clone();
+    // Client frames are masked (RFC 6455); unmask each frame payload to inspect JSON.
+    let mut pos = 0;
+    let mut texts = String::new();
+    while pos + 2 <= raw_out.len() {
+        let len7 = (raw_out[pos + 1] & 0x7F) as usize;
+        let (plen, hdr_end) = if len7 < 126 {
+            (len7, pos + 2)
+        } else if len7 == 126 {
+            (u16::from_be_bytes([raw_out[pos + 2], raw_out[pos + 3]]) as usize, pos + 4)
+        } else {
+            break;
+        };
+        let mask = &raw_out[hdr_end..hdr_end + 4];
+        let payload: Vec<u8> = raw_out[hdr_end + 4..hdr_end + 4 + plen]
+            .iter()
+            .enumerate()
+            .map(|(i, b)| b ^ mask[i % 4])
+            .collect();
+        texts.push_str(&String::from_utf8_lossy(&payload));
+        texts.push('\n');
+        pos = hdr_end + 4 + plen;
+    }
+    assert!(texts.contains("Passive screen frame"), "context note must be sent: {texts}");
+    assert!(texts.contains("\"video\""), "video frame must be sent: {texts}");
+}
+
+#[test]
 fn session_processor_dedups_repeated_call_and_aborts_dependent_batch_on_stateful_error() {
     let speaker = Arc::new(MockSpeaker::new());
     let (out_tx, out_rx) = mpsc::channel();

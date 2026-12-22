@@ -418,6 +418,9 @@ pub struct LiveEventProcessor<S: SpeakerSink + 'static> {
     resume_handle: Arc<Mutex<Option<String>>>,
     collector: Arc<super::continuity::CallTranscriptCollector>,
     loop_guard: Arc<super::loop_guard::LoopGuard>,
+    screen_frame_slot: Arc<crate::screen_watch::LatestFrameSlot>,
+    screen_activity: Arc<crate::screen_watch::ScreenActivityTracker>,
+    screen_telemetry: Arc<crate::screen_watch::ScreenStreamTelemetry>,
     quick_cmd_buf: Mutex<String>,
     last_quick_cmd: Mutex<Option<(String, Instant)>>,
     non_blocking_enabled: bool,
@@ -438,6 +441,9 @@ impl<S: SpeakerSink + 'static> LiveEventProcessor<S> {
             resume_handle: Arc::new(Mutex::new(None)),
             collector: Arc::new(super::continuity::CallTranscriptCollector::new("native-live")),
             loop_guard: Arc::new(super::loop_guard::LoopGuard::default()),
+            screen_frame_slot: Arc::new(crate::screen_watch::LatestFrameSlot::new()),
+            screen_activity: Arc::new(crate::screen_watch::ScreenActivityTracker::new()),
+            screen_telemetry: Arc::new(crate::screen_watch::ScreenStreamTelemetry::default()),
             quick_cmd_buf: Mutex::new(String::new()),
             last_quick_cmd: Mutex::new(None),
             non_blocking_enabled,
@@ -446,6 +452,21 @@ impl<S: SpeakerSink + 'static> LiveEventProcessor<S> {
 
     pub fn collector(&self) -> Arc<super::continuity::CallTranscriptCollector> {
         Arc::clone(&self.collector)
+    }
+
+    /// Returns the shared single-slot buffer holding the newest passive screen frame.
+    pub fn screen_frame_slot(&self) -> Arc<crate::screen_watch::LatestFrameSlot> {
+        Arc::clone(&self.screen_frame_slot)
+    }
+
+    /// Returns the lock-free tracker recording recent user speech and UI tool activity.
+    pub fn screen_activity(&self) -> Arc<crate::screen_watch::ScreenActivityTracker> {
+        Arc::clone(&self.screen_activity)
+    }
+
+    /// Returns the shared telemetry counters for passive screen frame streaming.
+    pub fn screen_telemetry(&self) -> Arc<crate::screen_watch::ScreenStreamTelemetry> {
+        Arc::clone(&self.screen_telemetry)
     }
 
     pub fn latest_resume_handle(&self) -> Option<String> {
@@ -525,11 +546,13 @@ impl<S: SpeakerSink + 'static> LiveEventProcessor<S> {
 
         let out_tx = self.out_tx.clone();
         let event_tx = self.event_tx.clone();
+        let screen_activity = Arc::clone(&self.screen_activity);
         let cmd_text = candidate.clone();
         let _ = thread::Builder::new()
             .name("hark-quick-cmd".to_string())
             .spawn(move || {
                 if let Some(res) = crate::tools::quick_command::try_execute_quick_command(&cmd_text) {
+                    screen_activity.note_tool_activity();
                     let ok = res.get("error").is_none()
                         && res.pointer("/result/error").is_none()
                         && res.pointer("/result/ok").and_then(|v| v.as_bool()) != Some(false);
@@ -576,6 +599,7 @@ impl<S: SpeakerSink + 'static> LiveEventProcessor<S> {
             }
             ServerEvent::InputTranscript(t) => {
                 crate::human_interrupt::clear();
+                self.screen_activity.note_user_activity();
                 self.loop_guard.reset_if_active();
                 self.collector.push_user_text(&t);
                 self.try_intercept_quick_command(&t);
@@ -653,6 +677,7 @@ impl<S: SpeakerSink + 'static> LiveEventProcessor<S> {
         let speaker = Arc::clone(&self.speaker);
         let cancelled = Arc::clone(&self.cancelled);
         let loop_guard = Arc::clone(&self.loop_guard);
+        let screen_activity = Arc::clone(&self.screen_activity);
 
         let run_batch = move || {
             let _interrupt_guard = if watch_human_interrupt {
@@ -722,6 +747,9 @@ impl<S: SpeakerSink + 'static> LiveEventProcessor<S> {
                     }
                 };
 
+                if matches!(call.name.as_str(), "act" | "browser" | "look") {
+                    screen_activity.note_tool_activity();
+                }
                 // Check cancellation again before sending toolResponse back over WebSocket.
                 if cancelled
                     .lock()
@@ -795,6 +823,27 @@ impl<S: SpeakerSink + 'static> LiveEventProcessor<S> {
     }
 }
 
+/// Sends at most one pending passive screen frame after voice/control traffic drains.
+fn send_pending_screen_frame<S: SpeakerSink + 'static, W: Read + Write>(
+    ws: &mut WsTransport<W>,
+    processor: &LiveEventProcessor<S>,
+) -> Result<(), String> {
+    let Some(frame) = processor.screen_frame_slot.take() else {
+        return Ok(());
+    };
+    if !frame.context_line.trim().is_empty() {
+        let note = build_silent_context_message(&frame.context_line);
+        ws.send_text(&note.to_string())?;
+    }
+    let img = build_image_frame_message_with_mime(&frame.jpeg, "image/jpeg");
+    ws.send_text(&img.to_string())?;
+    processor
+        .screen_telemetry
+        .frames_sent
+        .fetch_add(1, Ordering::Relaxed);
+    Ok(())
+}
+
 /// Drives one connected `WsTransport` until closed, stopped, or `GoAway` is received.
 pub fn drive_transport<S, W>(
     ws: &mut WsTransport<W>,
@@ -814,8 +863,13 @@ where
     let mut wants_reconnect = false;
     while !stop.load(Ordering::Relaxed) {
         if setup_ready {
+            let mut drained_control = false;
             while let Ok(frame) = out_rx.try_recv() {
                 ws.send_text(&frame)?;
+                drained_control = true;
+            }
+            if !drained_control {
+                send_pending_screen_frame(ws, processor)?;
             }
         } else {
             // Discard pre-setup mic chunks so Gemini receives `setup` cleanly first.
@@ -842,8 +896,13 @@ where
                 }
             }
             if setup_ready {
+                let mut drained_control = false;
                 while let Ok(frame) = out_rx.try_recv() {
                     ws.send_text(&frame)?;
+                    drained_control = true;
+                }
+                if !drained_control {
+                    send_pending_screen_frame(ws, processor)?;
                 }
             }
             if wants_reconnect {

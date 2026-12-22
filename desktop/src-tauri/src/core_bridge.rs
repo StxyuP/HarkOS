@@ -113,11 +113,17 @@ fn start_native_live_with_ui(
     }
     let api_keys = resolve_live_api_keys(params);
     let saved = crate::app_settings::current();
+    let saved_stream_mode =
+        hark_core::screen_watch::ScreenStreamMode::parse(&saved.screen_stream_mode)
+            .unwrap_or(hark_core::screen_watch::ScreenStreamMode::Smart);
     let mut cfg = hark_core::live::protocol::LiveConfig {
         model: saved.live_model,
         voice: saved.voice,
         google_search: saved.google_search,
         system_instruction: saved.system_instruction,
+        screen_stream_mode: saved_stream_mode,
+        screen_stream_max_width: saved.screen_stream_max_width,
+        screen_stream_cooldown_ms: saved.screen_stream_cooldown_ms,
         ..Default::default()
     };
     if let Some(p) = params {
@@ -133,12 +139,22 @@ fn start_native_live_with_ui(
         if let Some(s) = p.get("system_instruction").and_then(|v| v.as_str()) {
             cfg.system_instruction = s.to_string();
         }
+        if let Some(sm) = p.get("screen_stream_mode").and_then(|v| v.as_str()) {
+            cfg.screen_stream_mode = hark_core::screen_watch::ScreenStreamMode::parse(sm)?;
+        }
+        if let Some(mw) = p.get("screen_stream_max_width").and_then(|v| v.as_u64()) {
+            cfg.screen_stream_max_width = (mw as u32).clamp(320, 1920);
+        }
+        if let Some(cd) = p.get("screen_stream_cooldown_ms").and_then(|v| v.as_u64()) {
+            cfg.screen_stream_cooldown_ms = cd.clamp(500, 10_000);
+        }
     }
     crate::append_runtime_log(&format!(
-        "[live] start model={} voice={} search={} keys={}",
+        "[live] start model={} voice={} search={} screen_stream={} keys={}",
         cfg.model,
         cfg.voice,
         cfg.google_search,
+        cfg.screen_stream_mode.as_str(),
         api_keys.len()
     ));
     let (ev_tx, ev_rx) = std::sync::mpsc::channel::<hark_core::live::session::LiveEvent>();

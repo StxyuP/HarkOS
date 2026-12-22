@@ -18,6 +18,9 @@ pub struct AppSettings {
     pub dictate_mode: String,
     pub dictate_style: String,
     pub dictate_target_lang: String,
+    pub screen_stream_mode: String,
+    pub screen_stream_max_width: u32,
+    pub screen_stream_cooldown_ms: u64,
 }
 
 impl Default for AppSettings {
@@ -34,6 +37,12 @@ impl Default for AppSettings {
             dictate_mode: "smart".to_string(),
             dictate_style: "smart".to_string(),
             dictate_target_lang: "en".to_string(),
+            screen_stream_mode: hark_core::screen_watch::ScreenStreamMode::Smart
+                .as_str()
+                .to_string(),
+            screen_stream_max_width: hark_core::screen_watch::DEFAULT_STREAM_MAX_WIDTH,
+            screen_stream_cooldown_ms: hark_core::screen_watch::DEFAULT_STREAM_COOLDOWN.as_millis()
+                as u64,
         }
     }
 }
@@ -63,6 +72,15 @@ impl AppSettings {
         if self.dictate_mode.is_empty() { self.dictate_mode = fallback.dictate_mode.clone(); }
         if self.dictate_style.is_empty() { self.dictate_style = fallback.dictate_style.clone(); }
         if self.dictate_target_lang.is_empty() { self.dictate_target_lang = fallback.dictate_target_lang.clone(); }
+        self.screen_stream_mode = hark_core::screen_watch::ScreenStreamMode::parse(&self.screen_stream_mode)
+            .unwrap_or_else(|_| {
+                hark_core::screen_watch::ScreenStreamMode::parse(&fallback.screen_stream_mode)
+                    .unwrap_or(hark_core::screen_watch::ScreenStreamMode::Smart)
+            })
+            .as_str()
+            .to_string();
+        self.screen_stream_max_width = self.screen_stream_max_width.clamp(320, 1920);
+        self.screen_stream_cooldown_ms = self.screen_stream_cooldown_ms.clamp(500, 10_000);
         self.display_mode = crate::native_orb::DisplayMode::from_str_loose(&self.display_mode)
             .as_str()
             .to_string();
@@ -123,8 +141,11 @@ pub fn get_app_settings() -> AppSettings {
 
 #[tauri::command]
 pub fn save_app_settings(app: tauri::AppHandle, settings: AppSettings) -> Result<AppSettings, String> {
+    let parsed_stream_mode =
+        hark_core::screen_watch::ScreenStreamMode::parse(&settings.screen_stream_mode)?;
     let prev = current();
     let mut clean = settings;
+    clean.screen_stream_mode = parsed_stream_mode.as_str().to_string();
     clean.normalize_with(&prev);
 
     save_to_disk(&clean)?;
@@ -140,8 +161,8 @@ pub fn save_app_settings(app: tauri::AppHandle, settings: AppSettings) -> Result
     }
 
     crate::append_runtime_log(&format!(
-        "[settings] saved live_model={} vision_model={} safety_reviewer={} voice={} google_search={} stealth={}",
-        clean.live_model, clean.vision_model, clean.safety_reviewer_model, clean.voice, clean.google_search, clean.stealth
+        "[settings] saved live_model={} vision_model={} safety_reviewer={} voice={} google_search={} stealth={} screen_stream={} max_w={} cooldown_ms={}",
+        clean.live_model, clean.vision_model, clean.safety_reviewer_model, clean.voice, clean.google_search, clean.stealth, clean.screen_stream_mode, clean.screen_stream_max_width, clean.screen_stream_cooldown_ms
     ));
     Ok(clean)
 }

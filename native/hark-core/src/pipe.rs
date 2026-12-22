@@ -266,6 +266,18 @@ pub fn dispatch(req: &Request) -> Response {
             if let Some(s) = req.params.get("system_instruction").and_then(|v| v.as_str()) {
                 cfg.system_instruction = s.to_string();
             }
+            if let Some(sm) = req.params.get("screen_stream_mode").and_then(|v| v.as_str()) {
+                match crate::screen_watch::ScreenStreamMode::parse(sm) {
+                    Ok(mode) => cfg.screen_stream_mode = mode,
+                    Err(err) => return Response::err(req.id, err),
+                }
+            }
+            if let Some(mw) = req.params.get("screen_stream_max_width").and_then(|v| v.as_u64()) {
+                cfg.screen_stream_max_width = (mw as u32).clamp(320, 1920);
+            }
+            if let Some(cd) = req.params.get("screen_stream_cooldown_ms").and_then(|v| v.as_u64()) {
+                cfg.screen_stream_cooldown_ms = cd.clamp(500, 10_000);
+            }
             match crate::live::session::global_manager().start(api_key, cfg) {
                 Ok(val) => Response::ok(req.id, val),
                 Err(err) => Response::err(req.id, err),
