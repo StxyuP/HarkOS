@@ -136,6 +136,7 @@ pub fn run_watch_loop(
     use windows::Win32::Graphics::Dxgi::{IDXGIDevice, IDXGIOutput1, DXGI_OUTDUPL_FRAME_INFO};
 
     unsafe {
+        let dbg = std::env::var("HARK_SCREEN_WATCH_DEBUG").is_ok_and(|v| v == "1");
         let mut device = None;
         let mut ctx = None;
         let ok = D3D11CreateDevice(
@@ -150,13 +151,30 @@ pub fn run_watch_loop(
             Some(&mut ctx),
         );
         if ok.is_err() {
+            if dbg { eprintln!("[dxgi] D3D11CreateDevice failed: {:?}", ok.err()); }
+            run_gdi_fallback_loop(stop, debounce, stream, on_change, dbg);
             return;
         }
-        let Some(dev) = device else { return };
-        let Some(d3d_ctx) = ctx else { return };
-        let Ok(dxgi_dev) = dev.cast::<IDXGIDevice>() else { return };
-        let Ok(adapter) = dxgi_dev.GetAdapter() else { return };
-        let Ok(output) = adapter.EnumOutputs(0) else { return };
+        let Some(dev) = device else {
+            run_gdi_fallback_loop(stop, debounce, stream, on_change, dbg);
+            return;
+        };
+        let Some(d3d_ctx) = ctx else {
+            run_gdi_fallback_loop(stop, debounce, stream, on_change, dbg);
+            return;
+        };
+        let Ok(dxgi_dev) = dev.cast::<IDXGIDevice>() else {
+            run_gdi_fallback_loop(stop, debounce, stream, on_change, dbg);
+            return;
+        };
+        let Ok(adapter) = dxgi_dev.GetAdapter() else {
+            run_gdi_fallback_loop(stop, debounce, stream, on_change, dbg);
+            return;
+        };
+        let Ok(output) = adapter.EnumOutputs(0) else {
+            run_gdi_fallback_loop(stop, debounce, stream, on_change, dbg);
+            return;
+        };
         #[link(name = "user32")]
         extern "system" {
             fn GetSystemMetrics(n_index: i32) -> i32;
@@ -164,8 +182,19 @@ pub fn run_watch_loop(
         crate::win32_native::ensure_per_monitor_dpi();
         let sw = GetSystemMetrics(0).max(1);
         let sh = GetSystemMetrics(1).max(1);
-        let Ok(output1) = output.cast::<IDXGIOutput1>() else { return };
-        let Ok(dupl) = output1.DuplicateOutput(&dev) else { return };
+        let Ok(output1) = output.cast::<IDXGIOutput1>() else {
+            run_gdi_fallback_loop(stop, debounce, stream, on_change, dbg);
+            return;
+        };
+        let dupl = match output1.DuplicateOutput(&dev) {
+            Ok(d) => d,
+            Err(e) => {
+                if dbg { eprintln!("[dxgi] DuplicateOutput failed ({e:?}); falling back to GDI StretchBlt watcher"); }
+                run_gdi_fallback_loop(stop, debounce, stream, on_change, dbg);
+                return;
+            }
+        };
+        if dbg { eprintln!("[dxgi] started sw={sw} sh={sh}"); }
 
         let mut last_emit = Instant::now() - debounce;
         let mut dirty_buf: Vec<RECT> = vec![RECT::default(); 64];
@@ -190,6 +219,7 @@ pub fn run_watch_loop(
             if hr.is_err() {
                 let code = hr.unwrap_err().code().0 as u32;
                 if code != 0x887A_0027 {
+                    if dbg { eprintln!("[dxgi] AcquireNextFrame exited hr=0x{code:08x}"); }
                     break;
                 }
             } else {
@@ -262,7 +292,10 @@ pub fn run_watch_loop(
                                                     if let Some((ref st_tex, _, _)) = staging {
                                                         d3d_ctx.CopyResource(st_tex, &tex);
                                                         staging_ready = true;
+                                                        if dbg { eprintln!("[dxgi] staged dirty={}x{} win='{}' pct={:.2}", fw, fh, change.window, change.pct); }
                                                     }
+                                                } else if dbg {
+                                                    eprintln!("[dxgi] skipped unsupported format={}", desc.Format.0);
                                                 }
                                             }
                                         }
@@ -338,6 +371,168 @@ pub fn run_watch_loop(
                 std::thread::sleep(Duration::from_millis(120));
             }
         }
+    }
+}
+
+/// Computes `(changed_pct, union_rect)` between two equal-sized BGRA frames (sampled every 4px).
+#[cfg(windows)]
+fn bgra_diff_summary(prev: &[u8], cur: &[u8], w: usize, h: usize) -> (f64, [i32; 4]) {
+    let mut changed: u64 = 0;
+    let mut total: u64 = 0;
+    let (mut ul, mut ut, mut ur, mut ub) = (w as i32, h as i32, 0i32, 0i32);
+    let step = 4usize;
+    let mut y = 0usize;
+    while y < h {
+        let mut x = 0usize;
+        while x < w {
+            let i = (y * w + x) * 4;
+            let diff = (prev[i] as i32 - cur[i] as i32).abs()
+                + (prev[i + 1] as i32 - cur[i + 1] as i32).abs()
+                + (prev[i + 2] as i32 - cur[i + 2] as i32).abs();
+            total += 1;
+            if diff >= 24 {
+                changed += 1;
+                let xi = x as i32;
+                let yi = y as i32;
+                if xi < ul { ul = xi; }
+                if yi < ut { ut = yi; }
+                if xi > ur { ur = xi; }
+                if yi > ub { ub = yi; }
+            }
+            x += step;
+        }
+        y += step;
+    }
+    if total == 0 || changed == 0 {
+        return (0.0, [0, 0, 0, 0]);
+    }
+    ((changed as f64) * 100.0 / (total as f64), [ul, ut, ur.max(ul + 1), ub.max(ut + 1)])
+}
+
+/// Lightweight GDI `StretchBlt` fallback watcher used when DXGI `DuplicateOutput` returns `E_ACCESSDENIED` or fails.
+#[cfg(windows)]
+fn run_gdi_fallback_loop(
+    stop: Arc<std::sync::atomic::AtomicBool>,
+    debounce: Duration,
+    mut stream: Option<WatchStreamContext>,
+    mut on_change: impl FnMut(ScreenChange),
+    dbg: bool,
+) {
+    let max_width = stream
+        .as_ref()
+        .map(|s| s.cfg.max_width as i32)
+        .unwrap_or(1024);
+    let mut prev_bgra: Option<(usize, usize, Vec<u8>)> = None;
+    let mut last_hash: Option<u64> = None;
+    let mut last_emit = Instant::now() - debounce;
+    let mut gate = stream.as_ref().map(|s| {
+        let mut g = ScreenStreamGate::new(s.cfg.clone());
+        g.telemetry = Arc::clone(&s.telemetry);
+        if !s.initial_window.trim().is_empty() {
+            g.mark_window_emitted(&s.initial_window);
+        }
+        g
+    });
+    if dbg {
+        eprintln!("[gdi-watch] started max_width={max_width}");
+    }
+
+    while !stop.load(Ordering::Relaxed) {
+        let win_title = crate::win32_native::active_window()
+            .map(|w| w.title)
+            .unwrap_or_default();
+        if !win_title.to_lowercase().contains("harkos")
+            && !crate::privacy_mask::is_window_title_excluded(&win_title)
+        {
+            match crate::win32_native::capture_primary_scaled_bgra(max_width) {
+                Ok((dw, dh, mut bgra)) => {
+                    let t0 = Instant::now();
+                    let active = stream.as_ref().is_some_and(|s| {
+                        s.activity.is_user_active(s.cfg.active_user_window)
+                            || s.activity.is_tool_active(s.cfg.active_tool_window)
+                    });
+                    let min_pct = if active { MIN_CHANGE_PCT_ACTIVE } else { MIN_CHANGE_PCT };
+                    let (pct, rect) = match prev_bgra.as_ref() {
+                        Some((pw, ph, prev)) if *pw == dw && *ph == dh => {
+                            bgra_diff_summary(prev, &bgra, dw, dh)
+                        }
+                        // Initial snapshot counts as a full-frame baseline so the model sees the screen immediately.
+                        _ => (100.0, [0, 0, dw as i32, dh as i32]),
+                    };
+                    if pct >= min_pct {
+                        let ch = ScreenChange {
+                            pct,
+                            union_rect: rect,
+                            region: super::classify_region(rect, dw as i32, dh as i32),
+                            window: crate::cap_chars(win_title.trim(), 80),
+                            rects_count: 1,
+                        };
+                        let now = Instant::now();
+                        if last_emit.elapsed() >= debounce && prev_bgra.is_some() {
+                            last_emit = now;
+                            store_change(ch.clone());
+                            on_change(ch.clone());
+                        }
+                        if let (Some(ref mut s), Some(ref mut g)) = (&mut stream, &mut gate) {
+                            if g.cfg.mode != ScreenStreamMode::Off {
+                                if active {
+                                    g.note_user_activity(now);
+                                }
+                                g.record_dirty(now, &ch.window);
+                                let hash = frame_hash_fnv1a(&bgra);
+                                let window_switched = !ch.window.is_empty()
+                                    && prev_bgra.is_some()
+                                    && g.should_capture(now, &ch.window);
+                                let ready_initial = prev_bgra.is_none();
+                                let cooldown_ok = ready_initial || window_switched || last_hash != Some(hash);
+                                if cooldown_ok && last_hash != Some(hash) && (ready_initial || g.should_capture(now + g.cfg.settle, &ch.window)) {
+                                    if let Ok(jpeg) = crate::win32_native::encode_bgra_jpeg_bytes(
+                                        &mut bgra,
+                                        dw as i32,
+                                        dh as i32,
+                                        DEFAULT_STREAM_JPEG_QUALITY,
+                                    ) {
+                                        let enc_ms = t0.elapsed().as_millis() as u64;
+                                        s.telemetry.last_encode_ms.store(enc_ms, Ordering::Relaxed);
+                                        let [l, t, r, b] = ch.union_rect;
+                                        let ctx_line = format!(
+                                            "[Passive screen frame: {:.0}% {} [{l},{t},{r},{b}] in '{}']",
+                                            ch.pct.round(),
+                                            ch.region,
+                                            ch.window
+                                        );
+                                        let jlen = jpeg.len();
+                                        s.slot.publish(PendingScreenFrame {
+                                            jpeg,
+                                            context_line: ctx_line,
+                                            frame_hash: hash,
+                                        });
+                                        last_hash = Some(hash);
+                                        g.mark_frame_emitted(now);
+                                        g.mark_window_emitted(&ch.window);
+                                        if dbg {
+                                            eprintln!("[gdi-watch] published {} bytes ({dw}x{dh}) pct={:.2} enc={enc_ms}ms win='{}'", jlen, ch.pct, ch.window);
+                                        }
+                                    }
+                                } else if last_hash == Some(hash) {
+                                    s.telemetry.frames_skipped_hash.fetch_add(1, Ordering::Relaxed);
+                                }
+                            }
+                        }
+                        prev_bgra = Some((dw, dh, bgra));
+                    }
+                }
+                Err(e) => {
+                    if let Some(ref s) = stream {
+                        s.telemetry.frames_skipped_privacy.fetch_add(1, Ordering::Relaxed);
+                    }
+                    if dbg {
+                        eprintln!("[gdi-watch] capture skipped: {e}");
+                    }
+                }
+            }
+        }
+        std::thread::sleep(Duration::from_millis(450));
     }
 }
 

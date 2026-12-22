@@ -171,9 +171,6 @@ impl LoopGuard {
         }
 
         st.turn_calls += 1;
-        if name == "look" {
-            st.look_calls += 1;
-        }
         let remaining_budget = self.max_calls_per_turn.saturating_sub(st.turn_calls);
         GuardDecision::Allow { remaining_budget }
     }
@@ -246,6 +243,10 @@ impl LoopGuard {
         if let Ok(mut st) = self.state.lock() {
             if ok {
                 st.consecutive_errors = 0;
+                // Only count a look capture once it actually succeeded so failed window lookups can fall back to desktop.
+                if name == "look" && output.get("skipped").and_then(|v| v.as_bool()) != Some(true) {
+                    st.look_calls += 1;
+                }
             } else {
                 st.consecutive_errors += 1;
             }
@@ -488,6 +489,7 @@ mod tests {
             guard.check_before_call("look", &json!({"mode": "window"})),
             GuardDecision::Allow { remaining_budget: 2 }
         ));
+        guard.record_outcome("look", &json!({"mode": "window"}), &mut json!({"status": "ok"}), true, 2);
         match guard.check_before_call("look", &json!({"mode": "desktop"})) {
             GuardDecision::ShortCircuit { reason, .. } => assert_eq!(reason, "duplicate_look"),
             other => panic!("expected duplicate_look, got {other:?}"),
@@ -562,6 +564,18 @@ mod tests {
         guard.record_outcome("look", &json!({"mode": "desktop"}), &mut json!({"status": "ok"}), true, 1);
         assert!(matches!(
             guard.check_before_call("act", &json!({"action": "click", "x": 320, "y": 320})),
+            GuardDecision::Allow { .. }
+        ));
+    }
+
+    #[test]
+    fn failed_look_does_not_block_fallback_desktop_look() {
+        let guard = LoopGuard::new(5, 2, 1);
+        let first = json!({"window": "Missing Window"});
+        assert!(matches!(guard.check_before_call("look", &first), GuardDecision::Allow { .. }));
+        guard.record_outcome("look", &first, &mut json!({"error": "No visible window"}), false, 4);
+        assert!(matches!(
+            guard.check_before_call("look", &json!({"mode": "desktop"})),
             GuardDecision::Allow { .. }
         ));
     }

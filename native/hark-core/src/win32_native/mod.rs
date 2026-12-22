@@ -938,6 +938,90 @@ mod imp {
         capture_rect_jpeg_annotated(left, top, width, height, max_width, &[], out_path)
     }
 
+    /// Captures the primary monitor downscaled to `max_width` as top-down privacy-redacted BGRA.
+    pub fn capture_primary_scaled_bgra(max_width: i32) -> Result<(usize, usize, Vec<u8>), String> {
+        ensure_per_monitor_dpi();
+        let privacy_on = crate::privacy_mask::is_enabled();
+        let windows_list = if privacy_on {
+            Some(crate::win32_native::list_windows(false)?)
+        } else {
+            None
+        };
+        unsafe {
+            let screen_dc = GetDC(0);
+            if screen_dc == 0 {
+                return Err("GetDC(0) returned null".to_string());
+            }
+            let _screen_dc = ScreenDcGuard(screen_dc);
+            let src_w = GetSystemMetrics(0).max(1);
+            let src_h = GetSystemMetrics(1).max(1);
+            let (dst_w, dst_h) = if max_width > 0 && src_w > max_width {
+                let sh = ((src_h as f64) * (max_width as f64 / src_w as f64))
+                    .floor()
+                    .max(1.0) as i32;
+                (max_width, sh)
+            } else {
+                (src_w, src_h)
+            };
+            let mem_dc = CreateCompatibleDC(screen_dc);
+            if mem_dc == 0 {
+                return Err("CreateCompatibleDC failed".to_string());
+            }
+            let _mem_dc = MemDcGuard(mem_dc);
+            let bmi = BitmapInfoHeader {
+                bi_size: std::mem::size_of::<BitmapInfoHeader>() as u32,
+                bi_width: dst_w,
+                bi_height: -dst_h, // top-down BGRA
+                bi_planes: 1,
+                bi_bit_count: 32,
+                bi_compression: 0,
+                bi_size_image: 0,
+                bi_x_pels_per_meter: 0,
+                bi_y_pels_per_meter: 0,
+                bi_clr_used: 0,
+                bi_clr_important: 0,
+            };
+            let mut bits: *mut c_void = std::ptr::null_mut();
+            let hbm = CreateDIBSection(mem_dc, &bmi, 0, &mut bits, 0, 0);
+            if hbm == 0 || bits.is_null() {
+                return Err("CreateDIBSection failed".to_string());
+            }
+            let _hbm = GdiObjGuard(hbm);
+            let old = SelectObject(mem_dc, hbm);
+            let blt_ok = if dst_w == src_w && dst_h == src_h {
+                BitBlt(mem_dc, 0, 0, dst_w, dst_h, screen_dc, 0, 0, SRCCOPY | CAPTUREBLT)
+            } else {
+                SetStretchBltMode(mem_dc, HALFTONE);
+                SetBrushOrgEx(mem_dc, 0, 0, std::ptr::null_mut());
+                StretchBlt(
+                    mem_dc, 0, 0, dst_w, dst_h, screen_dc, 0, 0, src_w, src_h, SRCCOPY | CAPTUREBLT,
+                )
+            };
+            if blt_ok != 0 {
+                if let Some(ref wins) = windows_list {
+                    let extra = crate::privacy_mask::load_user_patterns();
+                    let allow = crate::privacy_mask::load_allow_patterns();
+                    let rects = crate::privacy_mask::compute_redaction_rects(
+                        wins, &extra, &allow, 0, 0, src_w, src_h, dst_w, dst_h,
+                    );
+                    for r in &rects {
+                        let _ = PatBlt(mem_dc, r.x, r.y, r.w, r.h, BLACKNESS);
+                    }
+                }
+            }
+            SelectObject(mem_dc, old);
+            if blt_ok == 0 {
+                return Err("BitBlt/StretchBlt failed".to_string());
+            }
+            let byte_len = (dst_w as usize).saturating_mul(dst_h as usize).saturating_mul(4);
+            let mut out = std::slice::from_raw_parts(bits as *const u8, byte_len).to_vec();
+            for px in out.chunks_exact_mut(4) {
+                px[3] = 255;
+            }
+            Ok((dst_w as usize, dst_h as usize, out))
+        }
+    }
+
     /// Captures a screen rectangle and optionally overlays Set-of-Mark (`SoM`) numbered badges
     /// directly on the memory DC after privacy redaction (zero external crates, zero re-encode loss).
     pub fn capture_rect_jpeg_annotated(
@@ -1679,6 +1763,10 @@ mod imp {
         Err("Win32 BitBlt capture unavailable on this OS.".to_string())
     }
 
+    pub fn capture_primary_scaled_bgra(_max_width: i32) -> Result<(usize, usize, Vec<u8>), String> {
+        Err("Win32 GDI capture unavailable on this OS.".to_string())
+    }
+
     pub fn post_click_window(
         _hwnd_raw: i64,
         _screen_x: i32,
@@ -1843,6 +1931,11 @@ pub fn encode_bgra_jpeg_bytes(
     quality: u32,
 ) -> Result<Vec<u8>, String> {
     imp::encode_bgra_jpeg_bytes(bgra, width, height, quality)
+}
+
+/// Captures the primary monitor downscaled to `max_width` as privacy-redacted top-down BGRA.
+pub fn capture_primary_scaled_bgra(max_width: i32) -> Result<(usize, usize, Vec<u8>), String> {
+    imp::capture_primary_scaled_bgra(max_width)
 }
 
 /// Captures a clean 5×5 inset-interior RGB grid inside `rect` (ignores edge `:focus` outlines).
