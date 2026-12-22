@@ -532,7 +532,25 @@ pub(super) fn native_read_page(limit: i64, since_last: bool) -> Value {
     #[cfg(windows)]
     if let Some((hwnd, win_title)) = find_browser_hwnd() {
         let t_uia = std::time::Instant::now();
-        let uia_res = crate::win_com::browser_read_hwnd(hwnd, max_chars);
+        let mut uia_res = crate::win_com::browser_read_hwnd(hwnd, max_chars);
+        // Retry once on sparse SPA reads before returning or falling back to OCR.
+        let needs_retry = match &uia_res {
+            Ok((_, md)) => count_non_ws_chars(md) < MIN_RICH_PAGE_CHARS,
+            Err(_) => false,
+        };
+        if needs_retry {
+            std::thread::sleep(Duration::from_millis(450));
+            if let Ok((retry_url, retry_md)) = crate::win_com::browser_read_hwnd(hwnd, max_chars) {
+                let prev_len = uia_res
+                    .as_ref()
+                    .ok()
+                    .map(|(_, m)| count_non_ws_chars(m))
+                    .unwrap_or(0);
+                if count_non_ws_chars(&retry_md) >= prev_len {
+                    uia_res = Ok((retry_url, retry_md));
+                }
+            }
+        }
         crate::metrics::note_uia_ms(t_uia.elapsed().as_millis() as u64);
         let mut best_url = String::new();
         if let Ok((url, md)) = uia_res {
@@ -587,6 +605,7 @@ pub(super) fn native_read_page(limit: i64, since_last: bool) -> Value {
                     return out;
                 }
                 let mut out = finalize_read_text(trimmed_md, "win32_uia", &win_title, max_chars);
+                annotate_short_page_read(&mut out);
                 if let Some(obj) = out.as_object_mut() {
                     obj.insert("mode".to_string(), json!("full"));
                     if since_last {
@@ -608,6 +627,7 @@ pub(super) fn native_read_page(limit: i64, since_last: bool) -> Value {
             let trimmed_ocr = joined.trim();
             if trimmed_ocr.chars().count() >= 10 {
                 let mut out = finalize_read_text(trimmed_ocr, "winrt_ocr", &win_title, max_chars);
+                annotate_short_page_read(&mut out);
                 if !best_url.is_empty() {
                     if let Some(obj) = out.as_object_mut() {
                         obj.insert("url".to_string(), json!(best_url));
@@ -648,10 +668,34 @@ pub(super) fn native_read_page(limit: i64, since_last: bool) -> Value {
             "note": "No selectable text copied from the active browser window; call look() to read screen pixels visually."
         });
     }
-    finalize_read_text(trimmed, "os_fallback", &active_title, max_chars)
+    let mut out = finalize_read_text(trimmed, "os_fallback", &active_title, max_chars);
+    annotate_short_page_read(&mut out);
+    out
 }
 
-fn finalize_read_text(raw: &str, driver: &str, active_title: &str, max_chars: usize) -> Value {
+const MIN_RICH_PAGE_CHARS: usize = 240;
+
+fn count_non_ws_chars(s: &str) -> usize {
+    s.chars().filter(|c| !c.is_whitespace()).count()
+}
+
+/// Flags sparse full-page reads so the model calls `look()` or retries instead of guessing SPA content.
+pub(super) fn annotate_short_page_read(out: &mut Value) {
+    let Some(text) = out.get("text").and_then(|v| v.as_str()) else {
+        return;
+    };
+    if count_non_ws_chars(text) < MIN_RICH_PAGE_CHARS {
+        if let Some(obj) = out.as_object_mut() {
+            obj.insert("incomplete_or_loading".to_string(), json!(true));
+            obj.insert(
+                "warning".to_string(),
+                json!("Page returned very little readable text (still loading or dynamic SPA). Do NOT guess page content; call look() or retry read after a moment."),
+            );
+        }
+    }
+}
+
+pub(super) fn finalize_read_text(raw: &str, driver: &str, active_title: &str, max_chars: usize) -> Value {
     if crate::policy::contains_secret_value(raw) {
         return json!({
             "refused": true,

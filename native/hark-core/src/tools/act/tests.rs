@@ -1153,3 +1153,17 @@ fn native_snap_hotkey_maps_horizontal_snaps_only() {
     assert_eq!(native_snap_hotkey("snap_bottom"), None);
     assert_eq!(native_snap_hotkey("center"), None);
 }
+
+#[test]
+fn window_aliases_resolve_agy_and_env_overrides() {
+    let wins = vec![
+        json!({"hwnd": 99, "title": "Work - Antigravity", "process": "Antigravity.exe", "pid": 42, "rect": [0,0,10,10]}),
+        json!({"hwnd": 100, "title": "Docs - Google Chrome", "process": "chrome.exe", "pid": 43, "rect": [0,0,10,10]}),
+    ];
+    let hit = match_window_target("AGY", &wins).expect("AGY matches Antigravity");
+    assert_eq!(hit["hwnd"], 99);
+    let gc = match_window_target("gc", &wins).expect("gc matches Chrome");
+    assert_eq!(gc["hwnd"], 100);
+    let expanded = expand_window_aliases("myide", Some("foo=bar, myide = Antigravity "));
+    assert_eq!(expanded, vec!["myide", "antigravity"]);
+}

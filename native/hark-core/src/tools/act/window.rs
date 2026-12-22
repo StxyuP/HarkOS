@@ -93,6 +93,7 @@ pub(super) fn strip_exe(s: &str) -> String {
 }
 
 /// desktop.focus_window matching: exact title, then prefix, then substring.
+#[cfg(test)]
 pub(super) fn find_window_by_title(windows: &[Value], query: &str) -> Option<Value> {
     let ql = query.trim().to_lowercase();
     if ql.is_empty() {
@@ -113,7 +114,7 @@ pub(super) fn find_window_by_title(windows: &[Value], query: &str) -> Option<Val
         .cloned()
 }
 
-/// win_windows._WIN_TARGET_ALIASES.
+/// win_windows._WIN_TARGET_ALIASES plus common developer abbreviations.
 pub(super) const WIN_TARGET_ALIASES: &[(&str, &[&str])] = &[
     ("เบรฟ", &["brave"]),
     ("โน้ตแพด", &["notepad", "แผ่นจดบันทึก"]),
@@ -121,25 +122,51 @@ pub(super) const WIN_TARGET_ALIASES: &[(&str, &[&str])] = &[
     ("แผ่นจดบันทึก", &["notepad", "แผ่นจดบันทึก"]),
     ("เอดจ์", &["msedge", "edge"]),
     ("โครม", &["chrome"]),
+    ("gc", &["chrome"]),
     ("วีเอสโค้ด", &["code", "visual studio code"]),
     ("vscode", &["code", "visual studio code"]),
     ("เทอร์มินัล", &["windowsterminal", "terminal", "wt"]),
+    ("wt", &["windowsterminal", "terminal"]),
     ("แอนตี้กราวิตี้", &["antigravity"]),
+    ("agy", &["antigravity"]),
 ];
 
-/// win_windows._resolve_target_window matching over windows that carry `process`.
-pub(super) fn match_window_target(target: &str, windows: &[Value]) -> Option<Value> {
-    let q = target.trim().to_lowercase();
+/// Expands a window target query using built-in aliases and optional `a=b,c=d` env overrides.
+pub(super) fn expand_window_aliases(query: &str, env_aliases: Option<&str>) -> Vec<String> {
+    let q = query.trim().to_lowercase();
     if q.is_empty() {
-        return None;
+        return Vec::new();
     }
-    let mut queries: Vec<String> = vec![q.clone()];
+    let mut queries = vec![q.clone()];
     for (k, vs) in WIN_TARGET_ALIASES {
         if *k == q {
             for v in vs.iter() {
-                queries.push(v.to_string());
+                queries.push((*v).to_string());
             }
         }
+    }
+    if let Some(raw) = env_aliases {
+        for pair in raw.split(',') {
+            let Some((k, v)) = pair.split_once('=') else {
+                continue;
+            };
+            if k.trim().eq_ignore_ascii_case(&q) {
+                let mapped = v.trim().to_lowercase();
+                if !mapped.is_empty() {
+                    queries.push(mapped);
+                }
+            }
+        }
+    }
+    queries
+}
+
+/// win_windows._resolve_target_window matching over windows that carry `process`.
+pub(super) fn match_window_target(target: &str, windows: &[Value]) -> Option<Value> {
+    let env_aliases = std::env::var("HARK_WINDOW_ALIASES").ok();
+    let queries = expand_window_aliases(target, env_aliases.as_deref());
+    if queries.is_empty() {
+        return None;
     }
     for cand in &queries {
         let c = cand.to_lowercase();
@@ -208,7 +235,7 @@ pub(super) fn focus_action(args: &Value) -> Value {
         Some(a) => a.clone(),
         None => return json!({"error": py_or_empty(lw.get("error"))}),
     };
-    match find_window_by_title(&wins, &query) {
+    match match_window_target(&query, &wins) {
         None => json!({
             "error": format!("No visible window matched '{}'.", query),
             "code": "not_found",

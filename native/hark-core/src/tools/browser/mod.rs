@@ -18,7 +18,7 @@ use native::{
     native_read_page, native_snapshot, native_switch_tab, native_uia_hover, native_uia_ref_action,
 };
 #[cfg(test)]
-use native::{compute_read_delta, parse_seek_seconds};
+use native::{annotate_short_page_read, compute_read_delta, finalize_read_text, parse_seek_seconds};
 pub(crate) use native::uia_state_sig;
 
 pub struct Browser;
@@ -37,13 +37,7 @@ impl Tool for Browser {
     }
 
     fn call(&self, args: &Value) -> Result<Value, String> {
-        let mut action = or_empty(args, "action").trim().to_lowercase();
-        if action.is_empty() {
-            action = "snapshot".to_string();
-        }
-        if action == "media_action" {
-            action = "media_tab".to_string();
-        }
+        let action = normalize_browser_action(&or_empty(args, "action"));
         const VALID: [&str; 22] = [
             "open", "read", "scroll", "tabs", "switch_tab", "snapshot", "click", "fill", "press",
             "select", "check", "upload", "hover", "drag", "type", "back", "forward", "reload",
@@ -267,6 +261,16 @@ impl Tool for Browser {
 // In-memory UIA snapshot cache
 // ---------------------------------------------------------------------------
 
+/// Normalizes common model verb aliases before validation (empty -> `snapshot`).
+fn normalize_browser_action(raw: &str) -> String {
+    match raw.trim().to_lowercase().as_str() {
+        "" => "snapshot".to_string(),
+        "media_action" => "media_tab".to_string(),
+        "open_tab" | "create_tab" | "add_tab" => "new_tab".to_string(),
+        other => other.to_string(),
+    }
+}
+
 /// Returns true for plain app/site names without a URL scheme (safe to delegate to `act.open`).
 fn is_plain_app_or_site_target(raw: &str) -> bool {
     let t = raw.trim();
@@ -350,5 +354,28 @@ mod tests {
         let out = Browser.call(&json!({"action": "media_tab", "media_action": "status"})).expect("ok");
         assert_eq!(out["driver"], "winrt_smtc");
         assert!(matches!(out["status"].as_str(), Some("ok") | Some("idle")), "{out}");
+    }
+
+    #[test]
+    fn browser_action_aliases_map_tab_creation_to_new_tab() {
+        assert_eq!(normalize_browser_action(""), "snapshot");
+        assert_eq!(normalize_browser_action("media_action"), "media_tab");
+        assert_eq!(normalize_browser_action("open_tab"), "new_tab");
+        assert_eq!(normalize_browser_action("CREATE_TAB"), "new_tab");
+        assert_eq!(normalize_browser_action("add_tab"), "new_tab");
+    }
+
+    #[test]
+    fn short_page_read_flags_incomplete_or_loading_honestly() {
+        let mut short = finalize_read_text("OpenRouter loading...", "win32_uia", "OpenRouter - Brave", 4000);
+        annotate_short_page_read(&mut short);
+        assert_eq!(short["incomplete_or_loading"], true);
+        assert!(short["warning"].as_str().unwrap_or("").contains("Do NOT guess"));
+
+        let rich_body = "model-a free ".repeat(30);
+        let mut rich = finalize_read_text(&rich_body, "win32_uia", "OpenRouter - Brave", 4000);
+        annotate_short_page_read(&mut rich);
+        assert!(rich.get("incomplete_or_loading").is_none());
+        assert!(rich.get("warning").is_none());
     }
 }
