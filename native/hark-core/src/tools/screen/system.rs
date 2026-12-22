@@ -1,8 +1,6 @@
 use super::*;
-use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 // ---------------------------------------------------------------------------
 // downloads — pure std::fs port of win_system.recent_downloads
@@ -231,6 +229,7 @@ pub(super) fn memory_and_disk() -> Vec<(&'static str, f64)> {
 
 /// Parse `tasklist /FO CSV /NH` rows into `{name, pid, ram_mb}`, biggest RAM first
 /// (Python `_fast_top_ram_processes`). Pure so tests can feed sample output.
+#[cfg(test)]
 pub(super) fn parse_tasklist_csv(stdout: &str, limit: usize) -> Vec<Value> {
     let mut rows: Vec<(f64, Value)> = Vec::new();
     for line in stdout.lines() {
@@ -256,59 +255,13 @@ pub(super) fn parse_tasklist_csv(stdout: &str, limit: usize) -> Vec<Value> {
     rows.into_iter().take(limit).map(|r| r.1).collect()
 }
 
-/// Run a console program hidden, capture stdout as UTF-8 (lossy), kill past `timeout`.
-/// Returns `Ok("")` for a non-zero exit, like the Python `returncode != 0: return []`.
-#[cfg(windows)]
-pub(super) fn run_capture(argv: &[&str], timeout: Duration) -> Result<String, String> {
-    use std::os::windows::process::CommandExt;
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    let mut cmd = Command::new(argv[0]);
-    cmd.args(&argv[1..])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .creation_flags(CREATE_NO_WINDOW);
-    let mut child = cmd.spawn().map_err(|e| e.to_string())?;
-    let mut pipe = child.stdout.take();
-    let reader = std::thread::spawn(move || {
-        let mut buf = Vec::new();
-        if let Some(p) = pipe.as_mut() {
-            let _ = p.read_to_end(&mut buf);
-        }
-        buf
-    });
-    let deadline = Instant::now() + timeout;
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) => {
-                let out = reader.join().unwrap_or_default();
-                if !status.success() {
-                    return Err(format!(
-                        "{} exited with {}",
-                        argv[0],
-                        status.code().unwrap_or(-1)
-                    ));
-                }
-                return Ok(String::from_utf8_lossy(&out).into_owned());
-            }
-            Ok(None) => {
-                if Instant::now() >= deadline {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    let _ = reader.join();
-                    return Err(format!("{} timed out", argv[0]));
-                }
-                std::thread::sleep(Duration::from_millis(10));
-            }
-            Err(e) => return Err(e.to_string()),
-        }
-    }
-}
-
 #[cfg(windows)]
 pub(super) fn top_ram_processes(limit: usize) -> Result<Vec<Value>, String> {
-    let stdout = run_capture(&["tasklist", "/FO", "CSV", "/NH"], Duration::from_secs(4))?;
-    Ok(parse_tasklist_csv(&stdout, limit))
+    let rows = crate::win32_native::top_ram_processes(limit)?;
+    Ok(rows
+        .into_iter()
+        .map(|(name, pid, ram_mb)| json!({"name": name, "pid": pid as i64, "ram_mb": ram_mb}))
+        .collect())
 }
 
 /// win_windows.list_monitors rows with their 1-based `index`.

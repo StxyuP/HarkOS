@@ -2024,4 +2024,7 @@ mod system_ext;
 mod tests;
 
 pub use luma::{capture_rect_luma_grid, luma_diff_pct};
-pub use system_ext::{known_folder_path, process_integrity_level, terminate_process, wifi_connection_info};
+pub use system_ext::{
+    known_folder_path, process_integrity_level, process_running, terminate_process,
+    top_ram_processes, wifi_connection_info,
+};

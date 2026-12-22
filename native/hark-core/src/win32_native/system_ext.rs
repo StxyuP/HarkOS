@@ -6,26 +6,7 @@ use super::decode_utf16_z;
 /// (`OpenProcess` + `TerminateProcess` + `CreateToolhelp32Snapshot`). Never spawns `taskkill`.
 #[cfg(windows)]
 pub fn terminate_process(target: &str, is_pid: bool) -> Result<usize, String> {
-    use std::ffi::c_void;
-
     const PROCESS_TERMINATE: u32 = 0x0001;
-    const TH32CS_SNAPPROCESS: u32 = 0x0000_0002;
-    const INVALID_HANDLE_VALUE: isize = -1;
-    const MAX_PATH: usize = 260;
-
-    #[repr(C)]
-    struct ProcessEntry32W {
-        dw_size: u32,
-        cnt_usage: u32,
-        th32_process_id: u32,
-        th32_default_heap_id: usize,
-        th32_module_id: u32,
-        cnt_threads: u32,
-        th32_parent_process_id: u32,
-        pc_pri_class_base: i32,
-        dw_flags: u32,
-        sz_exe_file: [u16; MAX_PATH],
-    }
 
     #[link(name = "kernel32")]
     unsafe extern "system" {
@@ -33,9 +14,6 @@ pub fn terminate_process(target: &str, is_pid: bool) -> Result<usize, String> {
         fn OpenProcess(access: u32, inherit: i32, pid: u32) -> isize;
         fn TerminateProcess(process: isize, exit_code: u32) -> i32;
         fn CloseHandle(handle: isize) -> i32;
-        fn CreateToolhelp32Snapshot(flags: u32, pid: u32) -> isize;
-        fn Process32FirstW(snapshot: isize, entry: *mut ProcessEntry32W) -> i32;
-        fn Process32NextW(snapshot: isize, entry: *mut ProcessEntry32W) -> i32;
         fn GetLastError() -> u32;
     }
 
@@ -70,41 +48,26 @@ pub fn terminate_process(target: &str, is_pid: bool) -> Result<usize, String> {
             format!("{lo}.exe")
         }
     };
-    let snap = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
-    if snap == 0 || snap == INVALID_HANDLE_VALUE {
-        let err = unsafe { GetLastError() };
-        return Err(format!("CreateToolhelp32Snapshot failed (error {err})."));
-    }
-    let mut entry: ProcessEntry32W = unsafe { std::mem::zeroed() };
-    entry.dw_size = std::mem::size_of::<ProcessEntry32W>() as u32;
     let mut killed = 0usize;
     let mut matched = 0usize;
     let mut last_err = 0u32;
-    if unsafe { Process32FirstW(snap, &mut entry) } != 0 {
-        loop {
-            let name = decode_utf16_z(&entry.sz_exe_file).to_ascii_lowercase();
-            if name == want_im && entry.th32_process_id != my_pid && entry.th32_process_id != 0 {
-                matched += 1;
-                let h = unsafe { OpenProcess(PROCESS_TERMINATE, 0, entry.th32_process_id) };
-                if h != 0 {
-                    let ok = unsafe { TerminateProcess(h, 1) };
-                    if ok != 0 {
-                        killed += 1;
-                    } else {
-                        last_err = unsafe { GetLastError() };
-                    }
-                    unsafe { CloseHandle(h) };
+    for (raw_name, pid) in enum_processes()? {
+        if raw_name.to_ascii_lowercase() == want_im && pid != my_pid && pid != 0 {
+            matched += 1;
+            let h = unsafe { OpenProcess(PROCESS_TERMINATE, 0, pid) };
+            if h != 0 {
+                let ok = unsafe { TerminateProcess(h, 1) };
+                if ok != 0 {
+                    killed += 1;
                 } else {
                     last_err = unsafe { GetLastError() };
                 }
-            }
-            if unsafe { Process32NextW(snap, &mut entry) } == 0 {
-                break;
+                unsafe { CloseHandle(h) };
+            } else {
+                last_err = unsafe { GetLastError() };
             }
         }
     }
-    let _ = std::ptr::null::<c_void>();
-    unsafe { CloseHandle(snap) };
     if matched == 0 {
         return Err(format!("Process '{want_im}' not found."));
     }
@@ -413,5 +376,154 @@ pub fn process_integrity_level() -> &'static str {
 #[cfg(not(windows))]
 pub fn process_integrity_level() -> &'static str {
     "non_windows"
+}
+
+/// Enumerates running `(image_name, pid)` pairs via in-process `CreateToolhelp32Snapshot`.
+#[cfg(windows)]
+fn enum_processes() -> Result<Vec<(String, u32)>, String> {
+    const TH32CS_SNAPPROCESS: u32 = 0x0000_0002;
+    const INVALID_HANDLE_VALUE: isize = -1;
+    const MAX_PATH: usize = 260;
+
+    #[repr(C)]
+    struct ProcessEntry32W {
+        dw_size: u32,
+        cnt_usage: u32,
+        th32_process_id: u32,
+        th32_default_heap_id: usize,
+        th32_module_id: u32,
+        cnt_threads: u32,
+        th32_parent_process_id: u32,
+        pc_pri_class_base: i32,
+        dw_flags: u32,
+        sz_exe_file: [u16; MAX_PATH],
+    }
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn CloseHandle(handle: isize) -> i32;
+        fn CreateToolhelp32Snapshot(flags: u32, pid: u32) -> isize;
+        fn Process32FirstW(snapshot: isize, entry: *mut ProcessEntry32W) -> i32;
+        fn Process32NextW(snapshot: isize, entry: *mut ProcessEntry32W) -> i32;
+        fn GetLastError() -> u32;
+    }
+
+    let snap = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
+    if snap == 0 || snap == INVALID_HANDLE_VALUE {
+        let err = unsafe { GetLastError() };
+        return Err(format!("CreateToolhelp32Snapshot failed (error {err})."));
+    }
+    let mut entry: ProcessEntry32W = unsafe { std::mem::zeroed() };
+    entry.dw_size = std::mem::size_of::<ProcessEntry32W>() as u32;
+    let mut out = Vec::new();
+    if unsafe { Process32FirstW(snap, &mut entry) } != 0 {
+        loop {
+            let name = decode_utf16_z(&entry.sz_exe_file);
+            out.push((name, entry.th32_process_id));
+            if unsafe { Process32NextW(snap, &mut entry) } == 0 {
+                break;
+            }
+        }
+    }
+    unsafe { CloseHandle(snap) };
+    Ok(out)
+}
+
+/// Checks whether a process matching a numeric PID or name substring is running (no `tasklist` spawn).
+#[cfg(windows)]
+pub fn process_running(target: &str) -> bool {
+    let raw = target.trim();
+    if raw.is_empty() {
+        return false;
+    }
+    let Ok(procs) = enum_processes() else {
+        return false;
+    };
+    let is_pid = raw.chars().all(|c| c.is_ascii_digit());
+    let lowered = raw.to_lowercase();
+    let needle = lowered.strip_suffix(".exe").unwrap_or(&lowered);
+    procs.into_iter().any(|(name, pid)| {
+        if is_pid {
+            pid.to_string() == raw
+        } else {
+            let lo = name.to_lowercase();
+            let stem = lo.strip_suffix(".exe").unwrap_or(&lo);
+            stem.contains(needle)
+        }
+    })
+}
+
+#[cfg(not(windows))]
+pub fn process_running(_target: &str) -> bool {
+    false
+}
+
+/// Lists top RAM-consuming processes as `(name, pid, ram_mb)` via Win32 `K32GetProcessMemoryInfo`
+/// without spawning `tasklist`.
+#[cfg(windows)]
+pub fn top_ram_processes(limit: usize) -> Result<Vec<(String, u32, f64)>, String> {
+    const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct ProcessMemoryCounters {
+        cb: u32,
+        page_fault_count: u32,
+        peak_working_set_size: usize,
+        working_set_size: usize,
+        quota_peak_paged_pool_usage: usize,
+        quota_paged_pool_usage: usize,
+        quota_peak_non_paged_pool_usage: usize,
+        quota_non_paged_pool_usage: usize,
+        pagefile_usage: usize,
+        peak_pagefile_usage: usize,
+    }
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn OpenProcess(access: u32, inherit: i32, pid: u32) -> isize;
+        fn CloseHandle(handle: isize) -> i32;
+        fn K32GetProcessMemoryInfo(
+            process: isize,
+            pmc: *mut ProcessMemoryCounters,
+            cb: u32,
+        ) -> i32;
+    }
+
+    let procs = enum_processes()?;
+    let mut rows: Vec<(String, u32, f64)> = Vec::with_capacity(procs.len());
+    for (raw_name, pid) in procs {
+        if pid == 0 {
+            continue;
+        }
+        let h = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+        if h == 0 {
+            continue;
+        }
+        let mut pmc = ProcessMemoryCounters {
+            cb: std::mem::size_of::<ProcessMemoryCounters>() as u32,
+            ..Default::default()
+        };
+        let ok = unsafe { K32GetProcessMemoryInfo(h, &mut pmc, pmc.cb) };
+        unsafe { CloseHandle(h) };
+        if ok == 0 {
+            continue;
+        }
+        let stem = raw_name
+            .strip_suffix(".exe")
+            .or_else(|| raw_name.strip_suffix(".EXE"))
+            .unwrap_or(&raw_name)
+            .to_string();
+        let ram_mb = ((pmc.working_set_size as f64) / (1024.0 * 1024.0) * 10.0).round_ties_even() / 10.0;
+        rows.push((stem, pid, ram_mb));
+    }
+    rows.sort_by(|a, b| b.2.partial_cmp(&a.2).unwrap_or(std::cmp::Ordering::Equal));
+    rows.truncate(limit);
+    Ok(rows)
+}
+
+#[cfg(not(windows))]
+pub fn top_ram_processes(_limit: usize) -> Result<Vec<(String, u32, f64)>, String> {
+    Err("Native process memory query is only available on Windows.".to_string())
 }
 

@@ -310,6 +310,8 @@ pub(super) fn scan_download_state(target: &str, root: &Path) -> DownloadScan {
 
 /// Python `_process_running` line match: name (with or without `.exe`) is a
 /// case-insensitive substring of the image name, or the target is the PID.
+/// Pure helper used by unit tests to verify CSV process matching rules.
+#[cfg(test)]
 pub(super) fn process_running_in(stdout: &str, raw: &str) -> bool {
     if raw.is_empty() {
         return false;
@@ -335,67 +337,9 @@ pub(super) fn process_running_in(stdout: &str, raw: &str) -> bool {
     false
 }
 
-/// Run a console program hidden with a timeout; `None` on spawn failure, non-zero
-/// exit or timeout (Python `_process_running` treats all of those as "not running").
-#[cfg(windows)]
-pub(super) fn run_hidden_capture(argv: &[&str], timeout: Duration) -> Option<String> {
-    use std::io::Read;
-    use std::os::windows::process::CommandExt;
-    use std::process::{Command, Stdio};
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    let mut cmd = Command::new(argv[0]);
-    cmd.args(&argv[1..])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .creation_flags(CREATE_NO_WINDOW);
-    let mut child = cmd.spawn().ok()?;
-    let mut pipe = child.stdout.take()?;
-    let reader = std::thread::spawn(move || {
-        let mut buf = Vec::new();
-        let _ = pipe.read_to_end(&mut buf);
-        buf
-    });
-    let deadline = Instant::now() + timeout;
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) => {
-                let out = reader.join().unwrap_or_default();
-                if !status.success() {
-                    return None;
-                }
-                return Some(String::from_utf8_lossy(&out).into_owned());
-            }
-            Ok(None) => {
-                if Instant::now() >= deadline {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    let _ = reader.join();
-                    return None;
-                }
-                std::thread::sleep(Duration::from_millis(10));
-            }
-            Err(_) => return None,
-        }
-    }
-}
-
-#[cfg(not(windows))]
-pub(super) fn run_hidden_capture(_argv: &[&str], _timeout: Duration) -> Option<String> {
-    None
-}
-
-/// Python `_process_running(target)` via `tasklist /FO CSV /NH`.
+/// Checks whether `target` (PID or name substring) is running via native Win32 snapshot.
 pub(super) fn process_running(target: &str) -> bool {
-    let raw = target.trim();
-    if raw.is_empty() {
-        return false;
-    }
-    let Some(stdout) = run_hidden_capture(&["tasklist", "/FO", "CSV", "/NH"], Duration::from_secs(5))
-    else {
-        return false;
-    };
-    process_running_in(&stdout, raw)
+    crate::win32_native::process_running(target)
 }
 
 /// Sleep up to `total`, waking early (returning true) when `stop` is set.

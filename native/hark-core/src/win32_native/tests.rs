@@ -115,3 +115,18 @@ use super::*;
         assert_eq!(&jpg[..2], &[0xFF, 0xD8]);
         assert_eq!(&jpg[jpg.len() - 2..], &[0xFF, 0xD9]);
     }
+
+    #[cfg(windows)]
+    #[test]
+    fn process_snapshot_and_running_work_in_process_fast() {
+        let my_pid = std::process::id().to_string();
+        let t0 = std::time::Instant::now();
+        let rows = top_ram_processes(5).expect("top_ram_processes");
+        let elapsed = t0.elapsed();
+        assert!(!rows.is_empty(), "expected at least one running process");
+        assert!(rows.len() <= 5);
+        assert!(rows[0].2 > 0.0, "expected positive RAM MB: {:?}", rows[0]);
+        assert!(elapsed < std::time::Duration::from_millis(200), "too slow: {elapsed:?}");
+        assert!(process_running(&my_pid));
+        assert!(!process_running("hark_definitely_not_running_xyz_987"));
+    }
