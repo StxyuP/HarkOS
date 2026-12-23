@@ -67,6 +67,7 @@ mod imp {
     const WAVE_MAPPER: u32 = 0xFFFF_FFFF;
     const WAVE_FORMAT_PCM: u16 = 1;
     const CALLBACK_NULL: u32 = 0;
+    const CALLBACK_EVENT: u32 = 0x0005_0000;
     const MMSYSERR_NOERROR: u32 = 0;
     const WHDR_DONE: u32 = 0x0000_0001;
 
@@ -184,6 +185,49 @@ mod imp {
         fn waveOutWrite(hwo: *mut c_void, pwh: *mut WaveHdr, cbwh: u32) -> u32;
         fn waveOutReset(hwo: *mut c_void) -> u32;
         fn waveOutClose(hwo: *mut c_void) -> u32;
+    }
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn CreateEventW(
+            lp_event_attributes: *mut c_void,
+            b_manual_reset: i32,
+            b_initial_state: i32,
+            lp_name: *const u16,
+        ) -> isize;
+        fn SetEvent(h_event: isize) -> i32;
+        fn WaitForSingleObject(h_handle: isize, dw_milliseconds: u32) -> u32;
+        fn CloseHandle(handle: isize) -> i32;
+    }
+
+    /// RAII wrapper around an auto-reset Win32 Event HANDLE for zero-poll audio wakeups.
+    pub(super) struct WinEvent(isize);
+    // SAFETY: Win32 Event HANDLEs are kernel objects safe to signal/wait across threads.
+    unsafe impl Send for WinEvent {}
+    unsafe impl Sync for WinEvent {}
+
+    impl WinEvent {
+        pub(super) fn new_auto_reset() -> Option<Self> {
+            let h = unsafe { CreateEventW(ptr::null_mut(), 0, 0, ptr::null()) };
+            if h == 0 { None } else { Some(Self(h)) }
+        }
+        pub(super) fn raw(&self) -> isize {
+            self.0
+        }
+        pub(super) fn signal(&self) {
+            unsafe { SetEvent(self.0); }
+        }
+        pub(super) fn wait_ms(&self, timeout_ms: u32) -> u32 {
+            unsafe { WaitForSingleObject(self.0, timeout_ms) }
+        }
+    }
+
+    impl Drop for WinEvent {
+        fn drop(&mut self) {
+            if self.0 != 0 {
+                unsafe { CloseHandle(self.0); }
+            }
+        }
     }
 
     fn mono_pcm16_format(sample_rate: u32) -> WaveFormatEx {
@@ -552,9 +596,10 @@ mod imp {
         }
     }
 
-    /// Quad-buffered streaming 16 kHz mono PCM16 microphone capture.
+    /// Quad-buffered event-driven streaming 16 kHz mono PCM16 microphone capture.
     pub struct AudioInputStream {
         stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        wake_event: Option<std::sync::Arc<WinEvent>>,
         worker: Option<thread::JoinHandle<()>>,
     }
 
@@ -568,6 +613,8 @@ mod imp {
             let chunk_bytes = super::pcm16_chunk_bytes(sr, chunk_ms);
             let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
             let stop_c = std::sync::Arc::clone(&stop);
+            let wake_event = WinEvent::new_auto_reset().map(std::sync::Arc::new);
+            let wake_c = wake_event.clone();
             let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Result<(), String>>();
 
             let worker = thread::Builder::new()
@@ -575,7 +622,11 @@ mod imp {
                 .spawn(move || {
                     let fmt = mono_pcm16_format(sr);
                     let mut hwi: *mut c_void = ptr::null_mut();
-                    let rc = unsafe { waveInOpen(&mut hwi, WAVE_MAPPER, &fmt, 0, 0, CALLBACK_NULL) };
+                    let (cb, flags) = match wake_c.as_ref() {
+                        Some(ev) => (ev.raw() as usize, CALLBACK_EVENT),
+                        None => (0, CALLBACK_NULL),
+                    };
+                    let rc = unsafe { waveInOpen(&mut hwi, WAVE_MAPPER, &fmt, cb, 0, flags) };
                     if rc != MMSYSERR_NOERROR || hwi.is_null() {
                         let _ = ready_tx.send(Err(format!("waveInOpen failed (mmresult={rc})")));
                         return;
@@ -655,7 +706,10 @@ mod imp {
                             let _ = unsafe { waveInAddBuffer(hwi, &mut **hdr, hdr_size) };
                         }
                         if !any_ready {
-                            thread::sleep(Duration::from_millis(5));
+                            match wake_c.as_ref() {
+                                Some(ev) => { ev.wait_ms(100); }
+                                None => thread::sleep(Duration::from_millis(5)),
+                            }
                         }
                     }
 
@@ -674,6 +728,7 @@ mod imp {
             match ready_rx.recv() {
                 Ok(Ok(())) => Ok(Self {
                     stop,
+                    wake_event,
                     worker: Some(worker),
                 }),
                 Ok(Err(e)) => {
@@ -689,6 +744,9 @@ mod imp {
 
         pub fn stop(&self) {
             self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+            if let Some(ev) = self.wake_event.as_ref() {
+                ev.signal();
+            }
         }
     }
 
@@ -811,5 +869,22 @@ mod tests {
     #[test]
     fn play_empty_pcm16_is_noop() {
         assert!(play_pcm16(&[], GEMINI_OUTPUT_RATE).is_ok());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn win_event_wakes_waiter_immediately_without_polling() {
+        let ev = std::sync::Arc::new(imp::WinEvent::new_auto_reset().expect("create event"));
+        let ev_c = std::sync::Arc::clone(&ev);
+        let start = std::time::Instant::now();
+        let t = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            ev_c.signal();
+        });
+        let rc = ev.wait_ms(2_000);
+        let elapsed = start.elapsed();
+        t.join().expect("join");
+        assert_eq!(rc, 0, "expected WAIT_OBJECT_0");
+        assert!(elapsed < std::time::Duration::from_millis(500), "woke too slowly: {elapsed:?}");
     }
 }
