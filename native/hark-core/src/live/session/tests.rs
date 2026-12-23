@@ -435,3 +435,16 @@ fn turn_complete_does_not_reset_loop_guard_while_tools_in_flight() {
         super::super::loop_guard::GuardDecision::Allow { .. }
     ));
 }
+
+#[test]
+fn synth_tool_earcon_is_40ms_soft_and_fades_out() {
+    let pcm = synth_tool_earcon_pcm16();
+    assert_eq!(pcm.len(), (GEMINI_OUTPUT_RATE as usize * 40 / 1000) * 2);
+    let samples: Vec<i16> = pcm
+        .chunks_exact(2)
+        .map(|b| i16::from_le_bytes([b[0], b[1]]))
+        .collect();
+    let peak = samples.iter().map(|s| s.unsigned_abs()).max().unwrap_or(0);
+    assert!(peak > 500 && peak <= 3_000, "unexpected earcon peak {peak}");
+    assert!(samples.last().copied().unwrap_or(999).abs() < 50);
+}

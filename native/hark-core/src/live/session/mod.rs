@@ -404,6 +404,27 @@ pub fn extract_ghost_target(name: &str, args: &Value, output: &Value) -> Option<
     Some(payload)
 }
 
+/// Synthesizes a soft 40ms PCM16 mono earcon (24 kHz) played when a blocking tool starts.
+pub(crate) fn synth_tool_earcon_pcm16() -> Vec<u8> {
+    let samples = (GEMINI_OUTPUT_RATE as usize * 40) / 1000;
+    let mut out = Vec::with_capacity(samples * 2);
+    let freq_hz = 880.0_f32;
+    let peak = 2_600.0_f32;
+    let attack = (GEMINI_OUTPUT_RATE as usize * 5) / 1000;
+    for i in 0..samples {
+        let t = i as f32 / GEMINI_OUTPUT_RATE as f32;
+        let env = if i < attack {
+            i as f32 / attack.max(1) as f32
+        } else {
+            let decay_t = (i - attack) as f32 / (samples - attack).max(1) as f32;
+            (1.0 - decay_t).powi(2)
+        };
+        let s = (2.0 * std::f32::consts::PI * freq_hz * t).sin() * peak * env;
+        out.extend_from_slice(&(s.clamp(i16::MIN as f32, i16::MAX as f32) as i16).to_le_bytes());
+    }
+    out
+}
+
 /// Returns true for tiny leading all-zero PCM glitch frames (<=4 bytes) that cause clicks/TTFA skew.
 pub(super) fn is_zero_pcm_glitch(pcm: &[u8]) -> bool {
     pcm.len() <= 4 && pcm.iter().all(|&b| b == 0)
@@ -735,6 +756,13 @@ impl<S: SpeakerSink + 'static> LiveEventProcessor<S> {
 
         let use_async = self.non_blocking_enabled
             && calls.iter().any(|c| is_non_blocking_tool(&c.name));
+        let play_earcon = !use_async
+            && calls
+                .iter()
+                .any(|c| matches!(c.name.as_str(), "act" | "browser" | "look"));
+        if play_earcon {
+            self.speaker.push_audio(synth_tool_earcon_pcm16());
+        }
         let watch_human_interrupt = calls
             .iter()
             .any(|c| matches!(c.name.as_str(), "act" | "browser" | "shell"));
