@@ -255,13 +255,46 @@ fn tokenize(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// Overlap score: exact token hit = 2, substring hit = 1, per unique query token.
+/// Returns true when `s` contains at least one Thai script character.
+fn has_thai(s: &str) -> bool {
+    s.chars().any(|c| ('\u{0E00}'..='\u{0E7F}').contains(&c))
+}
+
+/// Computes calibrated char 3-gram coverage in `[0.25, 1.0]` for spaceless Thai query tokens.
+fn thai_trigram_coverage(text_lower: &str, query_token: &str) -> f64 {
+    if !has_thai(query_token) {
+        return 0.0;
+    }
+    let chars: Vec<char> = query_token.chars().collect();
+    if chars.len() < 4 {
+        return 0.0;
+    }
+    let mut unique: Vec<String> = Vec::with_capacity(chars.len() - 2);
+    for w in chars.windows(3) {
+        let g: String = w.iter().collect();
+        if !unique.contains(&g) {
+            unique.push(g);
+        }
+    }
+    if unique.is_empty() {
+        return 0.0;
+    }
+    let shared = unique.iter().filter(|g| text_lower.contains(g.as_str())).count();
+    let coverage = (shared as f64) / (unique.len() as f64);
+    if shared >= 2 && coverage >= 0.25 {
+        coverage
+    } else {
+        0.0
+    }
+}
+
+/// Overlap score: exact token hit = 2, substring or Thai 3-gram hit = 1, per unique query token.
 fn overlap_score(text_lower: &str, text_tokens: &[String], query_tokens: &[String]) -> usize {
     let mut total = 0;
     for q in query_tokens {
         if text_tokens.iter().any(|t| t == q) {
             total += 2;
-        } else if text_lower.contains(q.as_str()) {
+        } else if text_lower.contains(q.as_str()) || thai_trigram_coverage(text_lower, q) > 0.0 {
             total += 1;
         }
     }
@@ -372,7 +405,9 @@ fn recall_at_with_aliases(
             prepared
                 .iter()
                 .filter(|(_, lower, tokens)| {
-                    tokens.iter().any(|t| t == q) || lower.contains(q.as_str())
+                    tokens.iter().any(|t| t == q)
+                        || lower.contains(q.as_str())
+                        || thai_trigram_coverage(lower, q) > 0.0
                 })
                 .count() as f64
         })
@@ -406,7 +441,8 @@ fn recall_at_with_aliases(
             } else if lower.contains(q.as_str()) {
                 0.5
             } else {
-                0.0
+                let cov = thai_trigram_coverage(&lower, q);
+                if cov > 0.0 { 0.35 * cov } else { 0.0 }
             };
             if tf > 0.0 {
                 let idf = (((n_docs - df[idx] + 0.5) / (df[idx] + 0.5)) + 1.0).ln();
@@ -733,6 +769,21 @@ mod tests {
         let out = recall_at(&path, &json!({"query": "default theme"})).expect("recency");
         assert_eq!(ids(&out), vec!["mem-fresh", "mem-old"]);
         assert!(out["memories"][0]["rank"].as_f64().unwrap() > out["memories"][1]["rank"].as_f64().unwrap());
+        let _ = fs::remove_dir_all(path.parent().expect("parent"));
+    }
+
+    #[test]
+    fn thai_spaceless_voice_query_recalls_via_trigram_fallback_without_false_positives() {
+        let path = scratch("thai-trigram");
+        write_store(
+            &path,
+            &[
+                r#"{"id":"mem-coffee","text":"พี่โชคชอบดื่มกาแฟคั่วเข้มตอนเช้า","type":"preference","ts":"2026-12-20T00:00:00Z"}"#,
+                r#"{"id":"mem-weather","text":"วันนี้อากาศร้อนมากที่กรุงเทพ","type":"note","ts":"2026-12-21T00:00:00Z"}"#,
+            ],
+        );
+        let out = recall_at(&path, &json!({"query": "พี่โชคชอบกาแฟอะไร"})).expect("thai recall");
+        assert_eq!(ids(&out), vec!["mem-coffee"]);
         let _ = fs::remove_dir_all(path.parent().expect("parent"));
     }
 }
