@@ -671,6 +671,100 @@ pub(super) fn parse_monitor_arg(monitor: &Value, monitors: &[Monitor]) -> Result
     Ok(idx)
 }
 
+/// Checks whether a window's actual rect/minimized state matches the requested layout op.
+pub(super) fn verify_window_postcondition(
+    op: &str,
+    work: [i64; 4],
+    actual_rect: [i64; 4],
+    minimized: bool,
+) -> (bool, String) {
+    let [wl, wt, wr, wb] = work;
+    let ww = (wr - wl).max(1);
+    let wh = (wb - wt).max(1);
+    let [al, at, ar, ab] = actual_rect;
+    let aw = (ar - al).max(0);
+    let ah = (ab - at).max(0);
+    // Allow ±24px for Windows invisible DWM frame shadows.
+    const TOL: i64 = 24;
+    match op {
+        "snap_left" => (
+            !minimized && (al - wl).abs() <= TOL && aw <= ww * 58 / 100,
+            format!("left edge near {wl} and width <= 58% of {ww}"),
+        ),
+        "snap_right" => (
+            !minimized && (ar - wr).abs() <= TOL && aw <= ww * 58 / 100,
+            format!("right edge near {wr} and width <= 58% of {ww}"),
+        ),
+        "snap_top" => (
+            !minimized && (at - wt).abs() <= TOL && ah <= wh * 58 / 100,
+            format!("top edge near {wt} and height <= 58% of {wh}"),
+        ),
+        "snap_bottom" => (
+            !minimized && (ab - wb).abs() <= TOL && ah <= wh * 58 / 100,
+            format!("bottom edge near {wb} and height <= 58% of {wh}"),
+        ),
+        "max" => (
+            !minimized && aw >= ww * 90 / 100 && ah >= wh * 85 / 100,
+            format!("width >= 90% of {ww} and height >= 85% of {wh}"),
+        ),
+        "min" => (
+            minimized || al <= -16_000,
+            "window minimized".to_string(),
+        ),
+        "restore" => (
+            !minimized && aw > 120 && ah > 120,
+            "window visible and not minimized".to_string(),
+        ),
+        "center" => {
+            let acx = al + aw / 2;
+            let wcx = wl + ww / 2;
+            (
+                !minimized && (acx - wcx).abs() <= ww / 8,
+                format!("horizontal center near {wcx}"),
+            )
+        }
+        _ => (true, String::new()),
+    }
+}
+
+/// Reads a window's final rect/minimized state and records deterministic post-condition verification.
+fn attach_window_verification(out: &mut Value, op: &str, hwnd: i64, work: [i64; 4], wait_ms: u64) {
+    if !matches!(
+        op,
+        "snap_left" | "snap_right" | "snap_top" | "snap_bottom" | "max" | "min" | "restore" | "center" | "close"
+    ) {
+        return;
+    }
+    if wait_ms > 0 {
+        std::thread::sleep(std::time::Duration::from_millis(wait_ms));
+    }
+    let wins = crate::win32_native::list_windows(false).unwrap_or_default();
+    let found = wins.into_iter().find(|w| w.hwnd == hwnd);
+    if op == "close" {
+        let closed = found.is_none();
+        out["verified"] = json!(closed);
+        if !closed {
+            out["verify_expected"] = json!("window handle closed");
+            out["warning"] = json!("Window is still open after close request. Do not claim it closed.");
+        }
+        return;
+    }
+    let minimized = crate::win32_native::is_window_minimized(hwnd);
+    let actual_rect = found.map(|w| w.rect).unwrap_or([0, 0, 0, 0]);
+    if op != "min" && actual_rect == [0, 0, 0, 0] && !minimized {
+        out["verified"] = json!(false);
+        out["warning"] = json!("Window state could not be read back after layout op.");
+        return;
+    }
+    let (ok, expected) = verify_window_postcondition(op, work, actual_rect, minimized);
+    out["verified"] = json!(ok);
+    out["actual_rect"] = json!(actual_rect.to_vec());
+    if !ok {
+        out["verify_expected"] = json!(expected);
+        out["warning"] = json!("Window bounds did not match requested layout. Do not claim completion.");
+    }
+}
+
 /// Returns the native Windows 11 snap hotkey for horizontal half-snaps (`None` for vertical/center).
 pub(super) fn native_snap_hotkey(op: &str) -> Option<&'static str> {
     match op.trim().to_lowercase().as_str() {
@@ -1023,7 +1117,29 @@ pub(super) fn window_action(args: &Value) -> Result<Value, String> {
     if let Some(d) = snap_driver {
         out["driver"] = json!(d);
     }
+    let wait_ms = if snap_driver == Some("win32_snap") { 0 } else { 40 };
+    attach_window_verification(&mut out, &norm, hwnd, work, wait_ms);
     Ok(out)
+}
+
+#[cfg(test)]
+mod postcondition_tests {
+    use super::verify_window_postcondition;
+
+    #[test]
+    fn verify_window_postcondition_checks_snaps_max_min_and_center() {
+        let work = [0, 0, 1920, 1040];
+        assert!(verify_window_postcondition("snap_left", work, [-7, 0, 967, 1047], false).0);
+        assert!(!verify_window_postcondition("snap_left", work, [960, 0, 1920, 1040], false).0);
+        assert!(verify_window_postcondition("snap_right", work, [953, 0, 1927, 1047], false).0);
+        assert!(!verify_window_postcondition("snap_right", work, [0, 0, 1920, 1040], false).0);
+        assert!(verify_window_postcondition("max", work, [-8, -8, 1928, 1048], false).0);
+        assert!(!verify_window_postcondition("max", work, [100, 100, 900, 600], false).0);
+        assert!(verify_window_postcondition("min", work, [-32000, -32000, -31840, -31972], true).0);
+        assert!(!verify_window_postcondition("min", work, [0, 0, 960, 1040], false).0);
+        assert!(verify_window_postcondition("center", work, [460, 120, 1460, 920], false).0);
+        assert!(!verify_window_postcondition("center", work, [0, 0, 600, 600], false).0);
+    }
 }
 
 // ---------------------------------------------------------------------------
