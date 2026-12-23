@@ -46,12 +46,11 @@ fn dispatch_runs_the_ported_self_inspect_status() {
 }
 
 #[test]
-fn dispatch_validates_visual_click_and_rejects_unknown_tools() {
-    // visual_click is live now: a missing target is an error value, not a panic.
+fn dispatch_aliases_visual_click_to_click_and_rejects_unknown_tools() {
     let out = tools::dispatch("act", &json!({"action": "visual_click"})).expect("act returns a value");
     assert_eq!(
         out["error"],
-        "visual_click requires target (description of what to click on screen)."
+        "Give the control's visible name or id, or x and y to click a point."
     );
     let err2 = tools::dispatch("nope", &json!({})).unwrap_err();
     assert!(err2.contains("unknown tool: nope"), "{err2}");

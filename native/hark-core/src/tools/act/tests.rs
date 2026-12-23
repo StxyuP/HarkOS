@@ -24,7 +24,7 @@ fn validate_derives_action_from_op_and_aliases() {
     let bad_op = tool.call(&json!({"op": "bogus"})).expect("invalid op");
     assert_eq!(
         bad_op["error"],
-        "Unknown act op 'bogus'. Accepted actions: click, close, center, focus, map, maximize, minimize, open, snap_left, snap_right, tab, visual_click. To maximize a window use {'action': 'window', 'op': 'max', 'target': ...} or {'op': 'map', 'target': ...}."
+        "Unknown act op 'bogus'. Accepted actions: click, close, center, focus, map, maximize, minimize, open, snap_left, snap_right, tab. To maximize a window use {'action': 'window', 'op': 'max', 'target': ...} or {'op': 'map', 'target': ...}."
     );
 
     // op-as-verb -> window with op kept
@@ -37,7 +37,7 @@ fn validate_derives_action_from_op_and_aliases() {
     assert_eq!(normalize_act_args(&json!({"action": "start"})).unwrap()["action"], "open");
     assert_eq!(normalize_act_args(&json!({"action": "snap", "op": "left"})).unwrap()["action"], "window");
     assert_eq!(normalize_act_args(&json!({"action": "point", "target": "x"})).unwrap()["action"], "visual_point");
-    assert_eq!(normalize_act_args(&json!({"action": "visualclick"})).unwrap()["action"], "visual_click");
+    assert_eq!(normalize_act_args(&json!({"action": "visualclick", "target": "x"})).unwrap()["action"], "click");
 
     // volume / brightness fold into system with the op preserved
     let vol = normalize_act_args(&json!({"action": "volume", "value": "40"})).unwrap();
@@ -491,10 +491,10 @@ fn visual_actions_validate_target_and_workspaces_are_ported() {
     let tool = Act;
     let no_click = tool
         .call(&json!({"action": "visual_click"}))
-        .expect("visual_click error value");
+        .expect("visual_click aliases to click");
     assert_eq!(
         no_click["error"],
-        "visual_click requires target (description of what to click on screen)."
+        "Give the control's visible name or id, or x and y to click a point."
     );
     let no_point = tool
         .call(&json!({"action": "visual_point"}))

@@ -81,14 +81,13 @@ const VALID_ACTIONS: &[&str] = &[
     "media",
     "window",
     "system",
-    "visual_click",
     "visual_point",
     "chain",
 ];
 
 pub(super) const TYPE_TEXT_KEYS: &[&str] = &["text", "value", "content", "query", "message"];
 
-const VALID_ACTIONS_SORTED: &str = "apps, chain, click, double_click, drag, focus, hotkey, media, open, right_click, scroll, system, type, visual_click, visual_point, window";
+const VALID_ACTIONS_SORTED: &str = "apps, chain, click, double_click, drag, focus, hotkey, media, open, right_click, scroll, system, type, visual_point, window";
 
 fn op_as_action(op: &str) -> Option<&'static str> {
     Some(match op {
@@ -96,8 +95,7 @@ fn op_as_action(op: &str) -> Option<&'static str> {
         | "center" | "close" => "window",
         "focus" => "focus",
         "open" => "open",
-        "click" => "click",
-        "visual_click" | "n" => "visual_click",
+        "click" | "visual_click" | "n" => "click",
         _ => return None,
     })
 }
@@ -105,7 +103,7 @@ fn op_as_action(op: &str) -> Option<&'static str> {
 fn action_alias(raw: &str) -> Option<&'static str> {
     Some(match raw {
         "launch" | "start" => "open",
-        "n" | "visualclick" | "click_visual" => "visual_click",
+        "visual_click" | "n" | "visualclick" | "click_visual" => "click",
         "point" | "guide" | "highlight" | "circle" | "arrow" => "visual_point",
         "snap" => "window",
         "press" | "key" => "hotkey",
@@ -132,7 +130,7 @@ fn normalize_act_args(args: &Value) -> Result<Value, Value> {
             None => {
                 if !raw_op.is_empty() {
                     return Err(invalid_arg(&format!(
-                        "Unknown act op '{raw_op}'. Accepted actions: click, close, center, focus, map, maximize, minimize, open, snap_left, snap_right, tab, visual_click. To maximize a window use {{'action': 'window', 'op': 'max', 'target': ...}} or {{'op': 'map', 'target': ...}}."
+                        "Unknown act op '{raw_op}'. Accepted actions: click, close, center, focus, map, maximize, minimize, open, snap_left, snap_right, tab. To maximize a window use {{'action': 'window', 'op': 'max', 'target': ...}} or {{'op': 'map', 'target': ...}}."
                     )));
                 }
                 return Err(invalid_arg(
@@ -372,7 +370,7 @@ pub(super) fn evaluate_post_verify(
 fn should_post_verify(action: &str) -> bool {
     matches!(
         action,
-        "focus" | "open" | "click" | "double_click" | "right_click" | "visual_click" | "hotkey" | "window"
+        "focus" | "open" | "click" | "double_click" | "right_click" | "hotkey" | "window"
     )
 }
 
@@ -398,10 +396,9 @@ fn dispatch_action(action: &str, args: &Value) -> Result<Value, String> {
         "hotkey" => hotkey_action(args),
         "window" => window_action(args)?,
         "system" => system_action(args)?,
-        "visual_click" => visual_click_action(args)?,
         "visual_point" => visual_point_action(args)?,
         "chain" => chain_action(args)?,
-        _ => json!({"error": "act action must be open, apps, focus, click, double_click, right_click, drag, scroll, type, hotkey, media, window, system, visual_click, visual_point, or chain."}),
+        _ => json!({"error": "act action must be open, apps, focus, click, double_click, right_click, drag, scroll, type, hotkey, media, window, system, visual_point, or chain."}),
     };
     if verify_on && res.get("error").is_none() {
         std::thread::sleep(Duration::from_millis(35));

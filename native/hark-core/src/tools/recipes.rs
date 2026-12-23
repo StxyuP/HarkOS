@@ -91,7 +91,7 @@ pub fn is_cacheable_call(tool: &str, args: &Value) -> bool {
 
 fn is_cacheable_act(obj: &serde_json::Map<String, Value>) -> bool {
     let action = obj.get("action").and_then(Value::as_str).unwrap_or("");
-    if matches!(action, "click" | "double_click" | "right_click" | "drag" | "visual_click" | "visual_point") {
+    if matches!(action, "click" | "double_click" | "right_click" | "drag" | "visual_point") {
         return false;
     }
     if obj.contains_key("x") || obj.contains_key("y") || obj.contains_key("x1") || obj.contains_key("y1") {
