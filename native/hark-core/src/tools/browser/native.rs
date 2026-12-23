@@ -312,29 +312,35 @@ pub(super) fn native_snapshot(limit: i64) -> Value {
         }
     }
     if !nodes.is_empty() {
-        let items: Vec<Value> = nodes
-            .iter()
-            .enumerate()
-            .map(|(i, n)| {
-                let mut m = serde_json::Map::new();
-                m.insert("ref".to_string(), json!(i + 1));
-                m.insert("role".to_string(), json!(n.role));
-                m.insert("name".to_string(), json!(n.name));
-                if !n.value.is_empty() {
-                    m.insert("value".to_string(), json!(n.value));
-                }
-                m.insert("rect".to_string(), json!(n.rect));
-                Value::Object(m)
-            })
-            .collect();
-        {
+        let gen = {
             let mut st = lock_state();
+            let g = st.next_snapshot_gen();
             st.uia_hwnd = Some(hwnd);
             st.uia_nodes = nodes;
-        }
+            g
+        };
+        let items: Vec<Value> = {
+            let st = lock_state();
+            st.uia_nodes
+                .iter()
+                .enumerate()
+                .map(|(i, n)| {
+                    let mut m = serde_json::Map::new();
+                    m.insert("ref".to_string(), json!(format_ref_token(gen, i + 1)));
+                    m.insert("role".to_string(), json!(n.role));
+                    m.insert("name".to_string(), json!(n.name));
+                    if !n.value.is_empty() {
+                        m.insert("value".to_string(), json!(n.value));
+                    }
+                    m.insert("rect".to_string(), json!(n.rect));
+                    Value::Object(m)
+                })
+                .collect()
+        };
         let minimized = crate::win32_native::is_window_minimized(hwnd);
         let mut out = json!({
             "status": "snapshot",
+            "snapshot_id": format!("s{gen:08x}"),
             "driver": if used_ocr { "win32_msaa_ocr" } else { "win32_uia" },
             "window": win_title,
             "url": url,
@@ -370,17 +376,80 @@ pub(super) fn compact_browser_refs(hwnd: i64, limit: usize) -> Vec<Value> {
     if nodes.is_empty() {
         return Vec::new();
     }
-    let items: Vec<Value> = nodes
-        .iter()
-        .enumerate()
-        .map(|(i, n)| json!({"ref": i + 1, "role": n.role, "name": n.name}))
-        .collect();
-    {
+    let gen = {
         let mut st = lock_state();
+        let g = st.next_snapshot_gen();
         st.uia_hwnd = Some(hwnd);
         st.uia_nodes = nodes;
+        g
+    };
+    let st = lock_state();
+    st.uia_nodes
+        .iter()
+        .enumerate()
+        .map(|(i, n)| json!({"ref": format_ref_token(gen, i + 1), "role": n.role, "name": n.name}))
+        .collect()
+}
+
+/// Formats a snapshot-scoped element ref token (`s<8hex>:<1_based_idx>`).
+pub(super) fn format_ref_token(gen: u32, idx: usize) -> String {
+    format!("s{gen:08x}:{idx}")
+}
+
+/// Builds a missing-ref error enriched with fresh compact browser refs when a browser window exists.
+pub(super) fn missing_ref_with_elements(action: &str) -> Value {
+    let mut err = super::args::missing_ref_error(action);
+    if let Some((bhwnd, _)) = find_browser_hwnd() {
+        let refs = compact_browser_refs(bhwnd, 15);
+        if !refs.is_empty() {
+            err["elements"] = json!(refs);
+        }
     }
-    items
+    err
+}
+
+/// Resolves a parsed snapshot ref against the cached snapshot and rejects stale generation tokens.
+fn resolve_snapshot_ref(
+    action: &str,
+    token_gen: Option<u32>,
+    ref_index: i64,
+) -> Result<(i64, u32, crate::win_com::BrowserUiNode), Value> {
+    let (cur_gen, hwnd, node) = {
+        let st = lock_state();
+        let idx = if ref_index >= 1 {
+            (ref_index - 1) as usize
+        } else {
+            usize::MAX
+        };
+        (st.snapshot_gen, st.uia_hwnd, st.uia_nodes.get(idx).cloned())
+    };
+    let stale_mismatch = matches!(token_gen, Some(g) if g != cur_gen);
+    if stale_mismatch || hwnd.is_none() || node.is_none() {
+        let supplied = match token_gen {
+            Some(g) => format_ref_token(g, ref_index.max(0) as usize),
+            None => ref_index.to_string(),
+        };
+        let mut err = json!({
+            "error": if stale_mismatch {
+                format!("browser {action} failed: stale ref {supplied} (current snapshot is s{cur_gen:08x}). Pick a fresh ref from elements below.")
+            } else {
+                format!("browser {action} failed: no UIA snapshot ref {supplied}. Pick a ref from elements below.")
+            },
+            "driver": "win32_uia",
+            "stale_ref": true,
+        });
+        if cur_gen > 0 {
+            err["current_snapshot"] = json!(format!("s{cur_gen:08x}"));
+        }
+        if let Some((bhwnd, _)) = find_browser_hwnd() {
+            let refs = compact_browser_refs(bhwnd, 15);
+            if !refs.is_empty() {
+                err["elements"] = json!(refs);
+            }
+        }
+        return Err(err);
+    }
+    Ok((hwnd.expect("checked"), cur_gen, node.expect("checked")))
 }
 
 /// Captures a deterministic UIA structural snapshot signature for dual-channel click verification.
@@ -395,18 +464,12 @@ pub(crate) fn uia_state_sig(hwnd: i64, limit: usize) -> Option<(String, usize, V
     Some((url, count, sig))
 }
 
-pub(super) fn native_uia_hover(ref_index: i64) -> Value {
-    let (hwnd, node) = {
-        let st = lock_state();
-        let idx = if ref_index >= 1 { (ref_index - 1) as usize } else { usize::MAX };
-        (st.uia_hwnd, st.uia_nodes.get(idx).cloned())
+pub(super) fn native_uia_hover(token_gen: Option<u32>, ref_index: i64) -> Value {
+    let (hwnd, cur_gen, node) = match resolve_snapshot_ref("hover", token_gen, ref_index) {
+        Ok(v) => v,
+        Err(e) => return e,
     };
-    let (Some(hwnd), Some(node)) = (hwnd, node) else {
-        return json!({
-            "error": format!("browser hover failed: no UIA snapshot ref {ref_index}. Call browser(snapshot) first."),
-            "driver": "win32_uia",
-        });
-    };
+    let ref_token = format_ref_token(cur_gen, ref_index.max(0) as usize);
     let _ = crate::win32_native::focus_window(hwnd);
     let cx = (node.rect[0] + node.rect[2]) / 2;
     let cy = (node.rect[1] + node.rect[3]) / 2;
@@ -425,21 +488,25 @@ pub(super) fn native_uia_hover(ref_index: i64) -> Value {
         return json!({"error": "browser hover is only available on Windows.", "driver": "win32_uia"});
     }
     let post_nodes = crate::win_com::browser_snapshot_hwnd(hwnd, 150).map(|(_, ns)| ns).unwrap_or_default();
+    let new_gen = if !post_nodes.is_empty() {
+        let mut st = lock_state();
+        let g = st.next_snapshot_gen();
+        st.uia_hwnd = Some(hwnd);
+        st.uia_nodes = post_nodes.clone();
+        g
+    } else {
+        cur_gen
+    };
     let revealed: Vec<Value> = post_nodes
         .iter()
         .enumerate()
         .filter(|(_, n)| !pre_keys.contains(&(n.role.clone(), n.name.clone())))
-        .map(|(i, n)| json!({"ref": i + 1, "role": n.role, "name": n.name, "rect": n.rect}))
+        .map(|(i, n)| json!({"ref": format_ref_token(new_gen, i + 1), "role": n.role, "name": n.name, "rect": n.rect}))
         .collect();
-    if !post_nodes.is_empty() {
-        let mut st = lock_state();
-        st.uia_hwnd = Some(hwnd);
-        st.uia_nodes = post_nodes;
-    }
     json!({
         "status": "hovered",
         "driver": "win32_uia",
-        "ref": ref_index,
+        "ref": ref_token,
         "name": node.name,
         "x": cx,
         "y": cy,
@@ -449,29 +516,28 @@ pub(super) fn native_uia_hover(ref_index: i64) -> Value {
 }
 
 /// Drags between the centers of two cached UIA snapshot refs (`from_ref` -> `to_ref`).
-pub(super) fn native_uia_drag(from_ref: i64, to_ref: i64) -> Value {
+pub(super) fn native_uia_drag(
+    from_gen: Option<u32>,
+    from_ref: i64,
+    to_gen: Option<u32>,
+    to_ref: i64,
+) -> Value {
     if from_ref == to_ref {
         return json!({
             "error": "browser drag start ref and target_ref must be different.",
             "driver": "win32_uia",
         });
     }
-    let (hwnd, from_node, to_node) = {
-        let st = lock_state();
-        let fi = if from_ref >= 1 { (from_ref - 1) as usize } else { usize::MAX };
-        let ti = if to_ref >= 1 { (to_ref - 1) as usize } else { usize::MAX };
-        (
-            st.uia_hwnd,
-            st.uia_nodes.get(fi).cloned(),
-            st.uia_nodes.get(ti).cloned(),
-        )
+    let (hwnd, cur_gen, from_node) = match resolve_snapshot_ref("drag", from_gen, from_ref) {
+        Ok(v) => v,
+        Err(e) => return e,
     };
-    let (Some(hwnd), Some(from_node), Some(to_node)) = (hwnd, from_node, to_node) else {
-        return json!({
-            "error": format!("browser drag failed: missing UIA snapshot ref ({from_ref} -> {to_ref}). Call browser(snapshot) first."),
-            "driver": "win32_uia",
-        });
+    let (_, _, to_node) = match resolve_snapshot_ref("drag", to_gen, to_ref) {
+        Ok(v) => v,
+        Err(e) => return e,
     };
+    let from_token = format_ref_token(cur_gen, from_ref.max(0) as usize);
+    let to_token = format_ref_token(cur_gen, to_ref.max(0) as usize);
     if from_node.rect[2] <= from_node.rect[0]
         || from_node.rect[3] <= from_node.rect[1]
         || to_node.rect[2] <= to_node.rect[0]
@@ -490,35 +556,23 @@ pub(super) fn native_uia_drag(from_ref: i64, to_ref: i64) -> Value {
     let mut out = browser_os_action("drag", json!({"action": "drag", "x1": x1, "y1": y1, "x2": x2, "y2": y2}));
     if let Some(obj) = out.as_object_mut() {
         obj.insert("driver".to_string(), json!("win32_uia"));
-        obj.insert("ref".to_string(), json!(from_ref));
-        obj.insert("target_ref".to_string(), json!(to_ref));
+        obj.insert("ref".to_string(), json!(from_token));
+        obj.insert("target_ref".to_string(), json!(to_token));
     }
     out
 }
 
-pub(super) fn native_uia_ref_action(action: &str, ref_index: i64, text: &str) -> Value {
-    let (hwnd, node) = {
-        let st = lock_state();
-        let idx = if ref_index >= 1 {
-            (ref_index - 1) as usize
-        } else {
-            usize::MAX
-        };
-        (st.uia_hwnd, st.uia_nodes.get(idx).cloned())
+pub(super) fn native_uia_ref_action(
+    action: &str,
+    token_gen: Option<u32>,
+    ref_index: i64,
+    text: &str,
+) -> Value {
+    let (hwnd, cur_gen, node) = match resolve_snapshot_ref(action, token_gen, ref_index) {
+        Ok(v) => v,
+        Err(e) => return e,
     };
-    let (Some(hwnd), Some(node)) = (hwnd, node) else {
-        let mut err = json!({
-            "error": format!("browser {action} failed: no UIA snapshot ref {ref_index}. Pick a ref from elements below."),
-            "driver": "win32_uia",
-        });
-        if let Some((bhwnd, _)) = find_browser_hwnd() {
-            let refs = compact_browser_refs(bhwnd, 15);
-            if !refs.is_empty() {
-                err["elements"] = json!(refs);
-            }
-        }
-        return err;
-    };
+    let ref_token = format_ref_token(cur_gen, ref_index.max(0) as usize);
     let cx = (node.rect[0] + node.rect[2]) / 2;
     let cy = (node.rect[1] + node.rect[3]) / 2;
     // Dual-Channel CUA-style verify:
@@ -555,7 +609,7 @@ pub(super) fn native_uia_ref_action(action: &str, ref_index: i64, text: &str) ->
                 let mut out = json!({
                     "status": if verified { "clicked" } else { "unverified" },
                     "driver": "win32_uia",
-                    "ref": ref_index,
+                    "ref": ref_token,
                     "name": hit.name,
                     "role": hit.role,
                     "x": hit.cx,
@@ -592,7 +646,7 @@ pub(super) fn native_uia_ref_action(action: &str, ref_index: i64, text: &str) ->
     let mut out = browser_os_action(action, act_args);
     if let Some(obj) = out.as_object_mut() {
         obj.insert("driver".to_string(), json!("win32_uia"));
-        obj.insert("ref".to_string(), json!(ref_index));
+        obj.insert("ref".to_string(), json!(ref_token));
         obj.insert("name".to_string(), json!(node.name));
         obj.insert("role".to_string(), json!(node.role));
     }

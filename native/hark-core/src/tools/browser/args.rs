@@ -44,11 +44,25 @@ pub(super) fn int_arg(val: Option<&Value>) -> Option<i64> {
     }
 }
 
-pub(super) fn ref_arg(val: Option<&Value>) -> Option<i64> {
+/// Parses a browser element ref into `(optional_snapshot_gen, 1_based_index)`.
+/// Accepts snapshot-scoped tokens (`s00000001:3`), bare integers (`3`), or legacy `e3`/`@e3` forms.
+pub(super) fn parse_ref_token(val: Option<&Value>) -> Option<(Option<u32>, i64)> {
     if let Some(n) = int_arg(val) {
-        return Some(n);
+        return (n >= 1).then_some((None, n));
     }
     let s = val?.as_str()?.trim();
+    if let Some(body) = s.strip_prefix('s').or_else(|| s.strip_prefix('S')) {
+        if let Some((gen_hex, idx_str)) = body.split_once(':') {
+            if gen_hex.len() == 8 && gen_hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+                let gen = u32::from_str_radix(gen_hex, 16).ok()?;
+                let idx = idx_str.parse::<i64>().ok()?;
+                if gen >= 1 && idx >= 1 {
+                    return Some((Some(gen), idx));
+                }
+            }
+            return None;
+        }
+    }
     let rest = s
         .strip_prefix("@e")
         .or_else(|| s.strip_prefix("@E"))
@@ -57,12 +71,18 @@ pub(super) fn ref_arg(val: Option<&Value>) -> Option<i64> {
     if rest.is_empty() || !rest.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
-    rest.parse::<i64>().ok()
+    let idx = rest.parse::<i64>().ok()?;
+    (idx >= 1).then_some((None, idx))
+}
+
+#[cfg(test)]
+pub(super) fn ref_arg(val: Option<&Value>) -> Option<i64> {
+    parse_ref_token(val).map(|(_, idx)| idx)
 }
 
 pub(super) fn missing_ref_error(action: &str) -> Value {
     json!({
-        "error": format!("browser {action} requires ref from the latest snapshot."),
+        "error": format!("browser {action} requires ref from the latest snapshot (e.g. 's00000001:3')."),
         "code": "invalid_arg", "tool": "browser"
     })
 }
@@ -72,7 +92,7 @@ pub(super) fn int_arg_error(field: &str) -> Value {
         "limit" => "limit must be a whole number, for example 4000.",
         "amount" => "amount must be a whole number, for example 600.",
         "index" => "index must be a whole number, for example 1.",
-        _ => "ref must be the integer ref number from the latest snapshot.",
+        _ => "ref must be a snapshot ref token (e.g. 's00000001:3') from the latest snapshot.",
     };
     json!({"error": message, "code": "invalid_arg"})
 }

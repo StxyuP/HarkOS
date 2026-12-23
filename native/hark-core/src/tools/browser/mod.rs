@@ -10,13 +10,15 @@ mod args;
 mod native;
 
 use args::{
-    int_arg_error, missing_ref_error, normalize_http_url, open_instead, optional_int, or_empty,
-    ref_arg, tab_target_arg,
+    int_arg_error, normalize_http_url, open_instead, optional_int, or_empty, parse_ref_token,
+    tab_target_arg,
 };
+#[cfg(test)]
+use args::ref_arg;
 use native::{
-    browser_os_action, compact_browser_refs, find_browser_hwnd, native_list_tabs, native_media_tab,
-    native_read_page, native_snapshot, native_switch_tab, native_uia_drag, native_uia_hover,
-    native_uia_ref_action,
+    browser_os_action, compact_browser_refs, find_browser_hwnd, missing_ref_with_elements,
+    native_list_tabs, native_media_tab, native_read_page, native_snapshot, native_switch_tab,
+    native_uia_drag, native_uia_hover, native_uia_ref_action,
 };
 #[cfg(test)]
 use native::{annotate_short_page_read, compute_read_delta, finalize_read_text, parse_seek_seconds};
@@ -30,7 +32,7 @@ impl Tool for Browser {
     }
 
     fn declaration(&self) -> Value {
-        serde_json::from_str(r#"{"name": "browser", "description": "Browser tabs, pages & web forms: open, read (since_last=true for delta), snapshot (interactive refs), click/check/select/fill/type/press/hover/drag, scroll, tabs/switch_tab/close_tab/new_tab, media_tab, close.", "parameters": {"type": "OBJECT", "properties": {"action": {"type": "STRING", "enum": ["back", "check", "click", "close", "close_tab", "drag", "fill", "forward", "hover", "media_tab", "new_tab", "open", "press", "read", "reload", "scroll", "select", "snapshot", "switch_tab", "tabs", "type"]}, "url": {"type": "STRING"}, "tab": {"type": "STRING"}, "browser": {"type": "STRING"}, "ref": {"type": "INTEGER"}, "target_ref": {"type": "INTEGER"}, "key": {"type": "STRING"}, "text": {"type": "STRING"}, "direction": {"type": "STRING", "enum": ["up", "down", "top", "bottom"]}, "amount": {"type": "INTEGER"}, "since_last": {"type": "BOOLEAN"}, "media_action": {"type": "STRING", "enum": ["list_tracks", "mute", "next", "pause", "pick_track", "play", "previous", "search_in_tab", "seek", "status", "toggle", "unmute", "volume_down", "volume_up"]}, "seek": {"type": "STRING"}, "query": {"type": "STRING"}, "index": {"type": "INTEGER"}, "site": {"type": "STRING", "enum": ["youtube", "spotify", "auto"]}, "limit": {"type": "INTEGER"}}, "required": ["action"]}}"#).expect("static declaration")
+        serde_json::from_str(r#"{"name": "browser", "description": "Browser tabs, pages & web forms: open, read (since_last=true for delta), snapshot (interactive refs), click/check/select/fill/type/press/hover/drag, scroll, tabs/switch_tab/close_tab/new_tab, media_tab, close.", "parameters": {"type": "OBJECT", "properties": {"action": {"type": "STRING", "enum": ["back", "check", "click", "close", "close_tab", "drag", "fill", "forward", "hover", "media_tab", "new_tab", "open", "press", "read", "reload", "scroll", "select", "snapshot", "switch_tab", "tabs", "type"]}, "url": {"type": "STRING"}, "tab": {"type": "STRING"}, "browser": {"type": "STRING"}, "ref": {"type": "STRING", "description": "Snapshot ref token, e.g. s00000001:3"}, "target_ref": {"type": "STRING", "description": "Target snapshot ref token for drag"}, "key": {"type": "STRING"}, "text": {"type": "STRING"}, "direction": {"type": "STRING", "enum": ["up", "down", "top", "bottom"]}, "amount": {"type": "INTEGER"}, "since_last": {"type": "BOOLEAN"}, "media_action": {"type": "STRING", "enum": ["list_tracks", "mute", "next", "pause", "pick_track", "play", "previous", "search_in_tab", "seek", "status", "toggle", "unmute", "volume_down", "volume_up"]}, "seek": {"type": "STRING"}, "query": {"type": "STRING"}, "index": {"type": "INTEGER"}, "site": {"type": "STRING", "enum": ["youtube", "spotify", "auto"]}, "limit": {"type": "INTEGER"}}, "required": ["action"]}}"#).expect("static declaration")
     }
 
     fn routing_hint(&self) -> &'static str {
@@ -223,12 +225,12 @@ impl Tool for Browser {
                         };
                         return Ok(browser_os_action(&action, act_args));
                     }
-                    return Ok(missing_ref_error(&action));
+                    return Ok(missing_ref_with_elements(&action));
                 }
-                let Some(ref_index) = ref_arg(ref_raw) else {
+                let Some((token_gen, ref_index)) = parse_ref_token(ref_raw) else {
                     return Ok(int_arg_error("ref"));
                 };
-                Ok(native_uia_ref_action(&action, ref_index, &or_empty(args, "text")))
+                Ok(native_uia_ref_action(&action, token_gen, ref_index, &or_empty(args, "text")))
             }
             "press" => {
                 let key = or_empty(args, "key").trim().to_string();
@@ -242,30 +244,31 @@ impl Tool for Browser {
                     .get("ref")
                     .filter(|v| !v.is_null())
                     .or_else(|| args.get("target_ref").filter(|v| !v.is_null()));
-                let Some(ref_index) = ref_arg(ref_raw) else {
-                    return Ok(missing_ref_error("hover"));
+                let Some((token_gen, ref_index)) = parse_ref_token(ref_raw) else {
+                    return Ok(missing_ref_with_elements("hover"));
                 };
-                Ok(native_uia_hover(ref_index))
+                Ok(native_uia_hover(token_gen, ref_index))
             }
             "drag" => {
-                let Some(from_ref) = ref_arg(args.get("ref").filter(|v| !v.is_null())) else {
-                    return Ok(missing_ref_error("drag"));
+                let Some((from_gen, from_ref)) = parse_ref_token(args.get("ref").filter(|v| !v.is_null())) else {
+                    return Ok(missing_ref_with_elements("drag"));
                 };
-                let Some(to_ref) = ref_arg(args.get("target_ref").filter(|v| !v.is_null())) else {
+                let Some((to_gen, to_ref)) = parse_ref_token(args.get("target_ref").filter(|v| !v.is_null())) else {
                     return Ok(json!({
                         "error": "browser drag requires both ref and target_ref from the latest snapshot. Use browser(snapshot) first, or act(action='drag', x1, y1, x2, y2).",
                         "driver": "win32_uia",
                     }));
                 };
-                Ok(native_uia_drag(from_ref, to_ref))
+                Ok(native_uia_drag(from_gen, from_ref, to_gen, to_ref))
             }
             "upload" => Ok(json!({
                 "error": "browser 'upload' is not supported directly in native Win32 UIA mode; click the file-upload button first via browser(click), then type the file path into the OS file dialog with act(type) + press Enter.",
                 "driver": "win32_uia",
             })),
-            // Detach only: clear cached UIA snapshot; never close the user's browser.
+            // Detach only: clear cached UIA snapshot and bump generation so old refs fail closed.
             "close" => {
                 let mut st = lock_state();
+                st.next_snapshot_gen();
                 st.uia_hwnd = None;
                 st.uia_nodes.clear();
                 st.last_read_url.clear();
@@ -301,10 +304,19 @@ fn is_plain_app_or_site_target(raw: &str) -> bool {
 
 #[derive(Default)]
 struct SessionState {
+    snapshot_gen: u32,
     uia_hwnd: Option<i64>,
     uia_nodes: Vec<crate::win_com::BrowserUiNode>,
     last_read_url: String,
     last_read_lines: Vec<String>,
+}
+
+impl SessionState {
+    /// Advances the snapshot generation counter so stale refs from older snapshots fail closed.
+    fn next_snapshot_gen(&mut self) -> u32 {
+        self.snapshot_gen = self.snapshot_gen.wrapping_add(1).max(1);
+        self.snapshot_gen
+    }
 }
 
 fn state() -> &'static Mutex<SessionState> {
@@ -343,6 +355,36 @@ mod tests {
         assert_eq!(ref_arg(Some(&json!("@e7"))), Some(7));
         assert_eq!(ref_arg(Some(&json!("e12"))), Some(12));
         assert_eq!(ref_arg(Some(&json!("nope"))), None);
+        assert_eq!(parse_ref_token(Some(&json!("s0000000a:3"))), Some((Some(10), 3)));
+        assert_eq!(parse_ref_token(Some(&json!("S0000000F:12"))), Some((Some(15), 12)));
+        assert_eq!(parse_ref_token(Some(&json!("s00000000:1"))), None);
+        assert_eq!(parse_ref_token(Some(&json!("s00000001:0"))), None);
+        assert_eq!(parse_ref_token(Some(&json!("s0001:2"))), None);
+        assert_eq!(parse_ref_token(Some(&json!("szzzzzzzz:1"))), None);
+    }
+
+    #[test]
+    fn stale_snapshot_ref_fails_closed_without_acting() {
+        let current_gen = {
+            let mut st = lock_state();
+            let g = st.next_snapshot_gen();
+            st.uia_hwnd = Some(12345);
+            st.uia_nodes = vec![crate::win_com::BrowserUiNode {
+                role: "button".to_string(),
+                name: "Submit".to_string(),
+                value: String::new(),
+                rect: [10, 10, 100, 40],
+            }];
+            g
+        };
+        let stale_gen = current_gen.wrapping_add(99).max(1);
+        let stale_token = native::format_ref_token(stale_gen, 1);
+        let out = Browser
+            .call(&json!({"action": "click", "ref": stale_token}))
+            .expect("ok");
+        assert_eq!(out["stale_ref"], true, "{out}");
+        assert_eq!(out["driver"], "win32_uia");
+        assert!(out["error"].as_str().unwrap_or("").contains("stale ref"));
     }
 
     #[test]
