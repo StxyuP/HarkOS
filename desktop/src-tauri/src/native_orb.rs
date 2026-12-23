@@ -231,13 +231,12 @@ mod win_impl {
                 DragFinish(hdrop);
                 if !paths.is_empty() {
                     if let Some(app) = APP_HANDLE.get() {
-                        if let Ok(json_paths) = serde_json::to_string(&paths) {
-                            let js = format!(
-                                "window.dispatchEvent(new CustomEvent('hark:native-drop', {{ detail: {json_paths} }}))"
+                        if let Some(win) = app.get_webview_window("orb") {
+                            crate::core_bridge::dispatch_window_event(
+                                &win,
+                                "hark:native-drop",
+                                &serde_json::json!(paths),
                             );
-                            if let Some(win) = app.get_webview_window("orb") {
-                                let _ = win.eval(&js);
-                            }
                         }
                     }
                 }

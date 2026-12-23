@@ -11,13 +11,35 @@ fn audio_session_lock() -> &'static Mutex<()> {
     AUDIO_SESSION_LOCK.get_or_init(|| Mutex::new(()))
 }
 
+/// Serializes a `CustomEvent` dispatch snippet safely, escaping JS line/paragraph separators (`U+2028`/`U+2029`).
+pub fn build_custom_event_js(event_name: &str, detail: &serde_json::Value) -> Option<String> {
+    let js_name = serde_json::to_string(event_name).ok()?;
+    let js_detail = serde_json::to_string(detail)
+        .ok()?
+        .replace('\u{2028}', "\\u2028")
+        .replace('\u{2029}', "\\u2029")
+        .replace("</", "<\\/");
+    Some(format!(
+        "window.dispatchEvent(new CustomEvent({js_name}, {{ detail: {js_detail} }}))"
+    ))
+}
+
+/// Evaluates a safely serialized `CustomEvent` on a target WebView window.
+pub fn dispatch_window_event(
+    win: &tauri::WebviewWindow,
+    event_name: &str,
+    detail: &serde_json::Value,
+) {
+    if let Some(js) = build_custom_event_js(event_name, detail) {
+        let _ = win.eval(&js);
+    }
+}
+
+/// Emits a core status event to the visible Orb window, skipping hidden/suspended headless windows.
 pub fn emit_core_event(app: &tauri::AppHandle, detail: &serde_json::Value) {
-    if let Ok(js_detail) = serde_json::to_string(detail) {
-        let js = format!(
-            "window.dispatchEvent(new CustomEvent('hark:core-event', {{ detail: {js_detail} }}))"
-        );
-        if let Some(win) = app.get_webview_window("orb") {
-            let _ = win.eval(&js);
+    if let Some(win) = app.get_webview_window("orb") {
+        if win.is_visible().unwrap_or(true) {
+            dispatch_window_event(&win, "hark:core-event", detail);
         }
     }
 }
@@ -441,4 +463,23 @@ pub async fn core_call(
         emit_core_event(&app, &detail);
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn build_custom_event_js_escapes_js_line_separators_and_script_tags() {
+        let payload = serde_json::json!({
+            "text": "สวัสดี\u{2028}โลก\u{2029}</script>",
+            "ok": true,
+        });
+        let js = build_custom_event_js("hark:core-event", &payload).expect("js");
+        assert!(js.starts_with(r#"window.dispatchEvent(new CustomEvent("hark:core-event", { detail: "#));
+        assert!(!js.contains('\u{2028}'), "raw U+2028 must be escaped: {js}");
+        assert!(!js.contains('\u{2029}'), "raw U+2029 must be escaped: {js}");
+        assert!(!js.contains("</script>"), "closing tag sequence must be escaped: {js}");
+        assert!(js.contains("\\u2028") && js.contains("\\u2029") && js.contains("<\\/script>"));
+    }
 }

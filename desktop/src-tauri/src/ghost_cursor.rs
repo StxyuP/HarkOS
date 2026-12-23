@@ -103,12 +103,7 @@ pub fn dispatch_ghost_guide(
             obj.insert("duration_ms".to_string(), serde_json::json!(dur));
         }
     }
-    if let Ok(json_str) = serde_json::to_string(&payload) {
-        let js = format!(
-            "window.dispatchEvent(new CustomEvent('hark:ghost-cursor', {{ detail: {json_str} }}))"
-        );
-        let _ = win.eval(&js);
-    }
+    crate::core_bridge::dispatch_window_event(&win, "hark:ghost-cursor", &payload);
     Ok(true)
 }
 

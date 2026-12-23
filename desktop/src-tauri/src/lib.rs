@@ -312,13 +312,12 @@ pub fn run() {
                     .iter()
                     .map(|p| p.to_string_lossy().into_owned())
                     .collect();
-                if let Ok(json_paths) = serde_json::to_string(&path_strs) {
-                    if let Some(wv) = window.app_handle().get_webview_window("orb") {
-                        let js = format!(
-                            "window.dispatchEvent(new CustomEvent('hark:native-drop', {{ detail: {json_paths} }}))"
-                        );
-                        let _ = wv.eval(&js);
-                    }
+                if let Some(wv) = window.app_handle().get_webview_window("orb") {
+                    core_bridge::dispatch_window_event(
+                        &wv,
+                        "hark:native-drop",
+                        &serde_json::json!(path_strs),
+                    );
                 }
             }
             _ => {}
