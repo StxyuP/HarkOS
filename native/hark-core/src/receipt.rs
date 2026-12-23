@@ -13,11 +13,14 @@ use std::cell::RefCell;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 /// Explicit journal override (tests and sandboxes).
 pub const JOURNAL_ENV: &str = "HARK_RECEIPT_JOURNAL";
 /// How many entries `receipt.recent` returns when no limit is given.
 pub const RECENT_DEFAULT: usize = 20;
+
+static APPEND_LOCK: Mutex<()> = Mutex::new(());
 
 thread_local! {
     /// Per-thread journal override, so tests never touch the real user journal.
@@ -243,8 +246,13 @@ fn act_entry(args: &Value, result: &Value) -> Option<Value> {
     let mut target = String::new();
     match action.as_str() {
         "type" => {
-            // Never store typed text — only its length.
-            m.insert("chars".into(), json!(arg_str(args, "text").chars().count()));
+            // Never store typed text — only its length across accepted input aliases.
+            let typed = ["text", "value", "content", "query", "message"]
+                .iter()
+                .map(|k| arg_str(args, k))
+                .find(|s| !s.is_empty())
+                .unwrap_or("");
+            m.insert("chars".into(), json!(typed.chars().count()));
             target = "focused field".to_string();
         }
         "hotkey" => {
@@ -384,6 +392,14 @@ fn remember_entry(args: &Value, result: &Value) -> Option<Value> {
     if result.get("error").is_some() {
         return None;
     }
+    let forget_id = arg_str(args, "forget_id").trim();
+    if !forget_id.is_empty() {
+        let mut m = obj();
+        m.insert("action".into(), json!("forget"));
+        m.insert("target".into(), json!(forget_id));
+        m.insert("status".into(), json!("forgotten"));
+        return Some(Value::Object(m));
+    }
     let text = arg_str(args, "text");
     if text.trim().is_empty() {
         return None;
@@ -421,19 +437,21 @@ pub fn build_entry(tool: &str, args: &Value, result: &Value, ts: &str) -> Option
     Some(entry)
 }
 
-/// Append one JSON line, creating the parent folder on first use.
+/// Append one JSON line under a process-wide mutex, creating the parent folder on first use.
 pub fn append_at(path: &Path, entry: &Value) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
         if !parent.as_os_str().is_empty() {
             fs::create_dir_all(parent)?;
         }
     }
-    let line = serde_json::to_string(entry).unwrap_or_default();
+    let mut line = serde_json::to_string(entry).unwrap_or_default();
     if line.is_empty() {
         return Ok(());
     }
+    line.push('\n');
+    let _guard = APPEND_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut file = OpenOptions::new().create(true).append(true).open(path)?;
-    writeln!(file, "{line}")
+    file.write_all(line.as_bytes())
 }
 
 /// Newest `limit` receipts, oldest first (chronological reading order).
@@ -606,5 +624,54 @@ mod tests {
         assert_eq!(e["ts"], "2026-12-18T01:02:03Z");
         assert_eq!(e["target"], "persona");
         assert!(build_entry("self_inspect", &json!({"action":"status"}), &json!({"status":"ok"}), "t").is_none());
+    }
+
+    #[test]
+    fn remember_forget_id_and_act_type_aliases_record_receipts_without_leaking_text() {
+        let f = build_entry(
+            "remember",
+            &json!({"forget_id": "mem-42"}),
+            &json!({"status": "forgotten", "id": "mem-42"}),
+            "t",
+        )
+        .expect("forget receipt");
+        assert_eq!(f["action"], "forget");
+        assert_eq!(f["target"], "mem-42");
+        assert_eq!(f["status"], "forgotten");
+
+        let t = build_entry(
+            "act",
+            &json!({"action": "type", "content": "secret-alias-value"}),
+            &json!({"status": "typed"}),
+            "t",
+        )
+        .expect("type alias receipt");
+        assert_eq!(t["chars"], 18);
+        assert!(!serde_json::to_string(&t).unwrap().contains("secret-alias"));
+    }
+
+    #[test]
+    fn concurrent_append_at_never_corrupts_jsonl_lines() {
+        let dir = tmp("concurrent");
+        let path = dir.join("actions.jsonl");
+        let mut handles = Vec::new();
+        for tid in 0..6 {
+            let p = path.clone();
+            handles.push(std::thread::spawn(move || {
+                for i in 0..20 {
+                    let e = json!({"ts": "t", "tool": "files", "action": "mkdir", "target": format!("t{tid}_{i}")});
+                    append_at(&p, &e).expect("append");
+                }
+            }));
+        }
+        for h in handles {
+            h.join().expect("join");
+        }
+        let raw = std::fs::read_to_string(&path).expect("read");
+        assert_eq!(raw.lines().count(), 120);
+        for line in raw.lines() {
+            assert!(serde_json::from_str::<Value>(line).is_ok(), "corrupt line: {line}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
