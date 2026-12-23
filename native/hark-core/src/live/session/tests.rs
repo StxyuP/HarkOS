@@ -383,6 +383,30 @@ fn echo_gate_attenuates_bleed_and_preserves_speech_and_hangover() {
 }
 
 #[test]
+fn echo_gate_adapts_to_quiet_room_and_triggers_local_clear_on_sustained_speech() {
+    let quiet_idle: Vec<u8> = [100i16; 16].iter().flat_map(|s| s.to_le_bytes()).collect();
+    let soft_speech: Vec<u8> = [850i16; 16].iter().flat_map(|s| s.to_le_bytes()).collect();
+    let mut gate = manager::EchoGate::new(1400);
+
+    // Warm up noise floor with 12 quiet idle chunks -> effective threshold drops to 700.
+    for _ in 0..12 {
+        let d = gate.filter_decision(quiet_idle.clone(), false);
+        assert!(!d.local_barge_in_clear);
+    }
+    assert_eq!(gate.effective_threshold(), 700);
+
+    // 1st speech chunk passes untouched but waits for 2nd chunk before local speaker clear.
+    let d1 = gate.filter_decision(soft_speech.clone(), true);
+    assert_eq!(d1.pcm, soft_speech);
+    assert!(!d1.local_barge_in_clear);
+
+    // 2nd consecutive speech chunk (~80 ms) fires local_barge_in_clear immediately.
+    let d2 = gate.filter_decision(soft_speech.clone(), true);
+    assert_eq!(d2.pcm, soft_speech);
+    assert!(d2.local_barge_in_clear);
+}
+
+#[test]
 fn voice_quick_command_filter_blocks_ambiguous_english_and_allows_clear_commands() {
     type P = LiveEventProcessor<MockSpeaker>;
     assert!(!P::is_safe_voice_quick_command("dark"));

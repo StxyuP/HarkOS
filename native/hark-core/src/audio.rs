@@ -103,6 +103,22 @@ pub fn rms(samples: &[f32]) -> f64 {
     if mean == 0.0 { 0.0 } else { mean.sqrt() }
 }
 
+/// Computes root-mean-square amplitude of mono little-endian PCM16 bytes (`0..=32767`).
+pub fn pcm16_le_rms(pcm: &[u8]) -> u16 {
+    let samples = pcm.len() / 2;
+    if samples == 0 {
+        return 0;
+    }
+    let sum_sq: u64 = pcm
+        .chunks_exact(2)
+        .map(|b| {
+            let s = i32::from(i16::from_le_bytes([b[0], b[1]]));
+            (s * s) as u64
+        })
+        .sum();
+    ((sum_sq / samples as u64) as f64).sqrt().min(32767.0) as u16
+}
+
 /// Linear resample between rates, like JS `harkResample`: equal rates borrow
 /// the input; otherwise interpolate in f64 and hold the last sample at the tail.
 pub fn resample<'a>(input: &'a [f32], from_rate: u32, to_rate: u32) -> Cow<'a, [f32]> {

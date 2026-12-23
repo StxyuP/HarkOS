@@ -55,6 +55,10 @@ const DEFAULT_ECHO_BARGE_IN_RMS: u16 = 1400;
 const ECHO_ATTENUATE_DIV: i32 = 4;
 /// Number of trailing chunks kept unattenuated after speech crosses the barge-in threshold.
 const ECHO_HANGOVER_CHUNKS: u8 = 4;
+/// Consecutive speech chunks (~80 ms at 40 ms/chunk) required before local barge-in speaker clear.
+const LOCAL_BARGE_IN_CHUNKS: u8 = 2;
+/// Quiet idle chunks needed to warm up the adaptive ambient noise floor.
+const NOISE_FLOOR_WARMUP_CHUNKS: u16 = 10;
 /// Minimum interval between barge-in RMS diagnostic log lines.
 const ECHO_LOG_INTERVAL: Duration = Duration::from_millis(500);
 
@@ -67,20 +71,17 @@ pub(super) fn resolved_echo_barge_in_rms() -> u16 {
         .unwrap_or(DEFAULT_ECHO_BARGE_IN_RMS)
 }
 
+/// Returns true unless `HARK_LOCAL_BARGE_IN` explicitly disables local `<80 ms` playback clear.
+fn local_barge_in_enabled() -> bool {
+    match std::env::var("HARK_LOCAL_BARGE_IN") {
+        Ok(v) => !matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "false" | "off" | "no"),
+        Err(_) => true,
+    }
+}
+
 /// Computes root-mean-square amplitude of a mono little-endian PCM16 chunk.
 pub(super) fn pcm16_rms(pcm: &[u8]) -> u16 {
-    let samples = pcm.len() / 2;
-    if samples == 0 {
-        return 0;
-    }
-    let sum_sq: u64 = pcm
-        .chunks_exact(2)
-        .map(|b| {
-            let s = i32::from(i16::from_le_bytes([b[0], b[1]]));
-            (s * s) as u64
-        })
-        .sum();
-    ((sum_sq / samples as u64) as f64).sqrt().min(32767.0) as u16
+    crate::audio::pcm16_le_rms(pcm)
 }
 
 /// Soft-attenuates every little-endian PCM16 sample by `div` without clamping speech edges to zero.
@@ -97,10 +98,20 @@ fn attenuate_pcm16(pcm: &[u8], div: i32) -> Vec<u8> {
     out
 }
 
-/// Stateful barge-in gate using soft attenuation, hangover framing, and rate-limited RMS telemetry.
+/// Result of running one mic chunk through `EchoGate`.
+pub(super) struct EchoGateDecision {
+    pub(super) pcm: Vec<u8>,
+    pub(super) triggered_rms: Option<u16>,
+    pub(super) local_barge_in_clear: bool,
+}
+
+/// Stateful barge-in gate using adaptive noise-floor tracking, soft attenuation, hangover framing, and sustained-speech local clear.
 pub(super) struct EchoGate {
     threshold: u16,
     hangover: u8,
+    sustained_speech: u8,
+    noise_floor: f32,
+    idle_samples: u16,
     last_log: Option<Instant>,
 }
 
@@ -110,34 +121,90 @@ impl EchoGate {
         Self {
             threshold,
             hangover: 0,
+            sustained_speech: 0,
+            noise_floor: 0.0,
+            idle_samples: 0,
             last_log: None,
         }
     }
 
-    /// Passes speech and hangover edges untouched; softly attenuates quiet speaker bleed.
-    pub(super) fn filter(&mut self, pcm: Vec<u8>, speaker_playing: bool) -> (Vec<u8>, Option<u16>) {
+    /// Returns the effective barge-in RMS threshold after ambient noise-floor adaptation.
+    pub(super) fn effective_threshold(&self) -> u16 {
+        if self.idle_samples < NOISE_FLOOR_WARMUP_CHUNKS {
+            return self.threshold;
+        }
+        // Raise threshold in noisy rooms (>3x floor) while allowing softer barge-in (down to 50% base, min 700) in quiet rooms.
+        let scaled = (self.noise_floor * 3.2).round() as u16;
+        let quiet_floor = (self.threshold / 2).max(700).min(self.threshold);
+        scaled.clamp(quiet_floor, self.threshold.max(4_500))
+    }
+
+    /// Passes speech and hangover edges untouched; softly attenuates quiet speaker bleed and flags sustained barge-in.
+    pub(super) fn filter_decision(&mut self, pcm: Vec<u8>, speaker_playing: bool) -> EchoGateDecision {
+        let rms = pcm16_rms(&pcm);
         if !speaker_playing {
             self.hangover = 0;
-            return (pcm, None);
+            self.sustained_speech = 0;
+            if rms < self.threshold {
+                if self.idle_samples == 0 {
+                    self.noise_floor = f32::from(rms);
+                } else {
+                    self.noise_floor = self.noise_floor * 0.9 + f32::from(rms) * 0.1;
+                }
+                self.idle_samples = self.idle_samples.saturating_add(1);
+            }
+            return EchoGateDecision {
+                pcm,
+                triggered_rms: None,
+                local_barge_in_clear: false,
+            };
         }
-        let rms = pcm16_rms(&pcm);
-        if rms >= self.threshold {
+        let eff = self.effective_threshold();
+        if rms >= eff {
             self.hangover = ECHO_HANGOVER_CHUNKS;
+            self.sustained_speech = self.sustained_speech.saturating_add(1);
+            let local_barge_in_clear = self.sustained_speech >= LOCAL_BARGE_IN_CHUNKS
+                || rms >= eff.saturating_mul(2);
+            if local_barge_in_clear {
+                self.sustained_speech = 0;
+            }
             let emit = self
                 .last_log
                 .map(|t| t.elapsed() >= ECHO_LOG_INTERVAL)
                 .unwrap_or(true);
-            if emit {
+            let triggered_rms = if emit {
                 self.last_log = Some(Instant::now());
-                return (pcm, Some(rms));
-            }
-            return (pcm, None);
+                Some(rms)
+            } else {
+                None
+            };
+            return EchoGateDecision {
+                pcm,
+                triggered_rms,
+                local_barge_in_clear,
+            };
         }
+        self.sustained_speech = 0;
         if self.hangover > 0 {
             self.hangover -= 1;
-            return (pcm, None);
+            return EchoGateDecision {
+                pcm,
+                triggered_rms: None,
+                local_barge_in_clear: false,
+            };
         }
-        (attenuate_pcm16(&pcm, ECHO_ATTENUATE_DIV), None)
+        EchoGateDecision {
+            pcm: attenuate_pcm16(&pcm, ECHO_ATTENUATE_DIV),
+            triggered_rms: None,
+            local_barge_in_clear: false,
+        }
+    }
+
+    /// Backwards-compatible tuple view of `filter_decision`.
+    #[cfg(test)]
+    pub(super) fn filter(&mut self, pcm: Vec<u8>, speaker_playing: bool) -> (Vec<u8>, Option<u16>) {
+        let d = self.filter_decision(pcm, speaker_playing);
+        (d.pcm, d.triggered_rms)
     }
 }
 
@@ -306,6 +373,7 @@ pub fn start_live_session_with_keys(
             let mut duck = crate::win_com::AudioDuckGuard::new();
             let mut last_spoke_at: Option<Instant> = None;
             let echo_threshold = resolved_echo_barge_in_rms();
+            let local_barge_in = local_barge_in_enabled();
             let mut echo_gate = EchoGate::new(echo_threshold);
             while !stop_mic.load(Ordering::Relaxed) {
                 let playing = speaker_mic.is_playing();
@@ -320,13 +388,18 @@ pub fn start_live_session_with_keys(
                 }
                 match mic_rx.recv_timeout(Duration::from_millis(50)) {
                     Ok(pcm) => {
-                        let (pcm, triggered_rms) = echo_gate.filter(pcm, playing);
-                        if let Some(rms) = triggered_rms {
+                        let decision = echo_gate.filter_decision(pcm, playing);
+                        if local_barge_in && decision.local_barge_in_clear {
+                            speaker_mic.clear();
+                        }
+                        if let Some(rms) = decision.triggered_rms {
+                            let eff = echo_gate.effective_threshold();
                             eprintln!(
-                                "[live] barge_in_pass rms={rms} threshold={echo_threshold}"
+                                "[live] barge_in_pass rms={rms} threshold={eff} local_clear={}",
+                                local_barge_in && decision.local_barge_in_clear
                             );
                         }
-                        let msg = build_audio_chunk_message(&pcm, GEMINI_INPUT_RATE);
+                        let msg = build_audio_chunk_message(&decision.pcm, GEMINI_INPUT_RATE);
                         if out_tx_mic.send(msg.to_string()).is_err() {
                             break;
                         }
