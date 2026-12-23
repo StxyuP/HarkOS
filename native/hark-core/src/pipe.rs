@@ -1,4 +1,4 @@
-//! Versioned Named Pipe server — the only channel the WinUI shell talks to.
+//! Versioned in-process / Named Pipe RPC protocol for `hark-core`.
 //!
 //! Framing: 4-byte little-endian length, then one JSON object.
 //! Request  `{ "v": 1, "id": <u64>, "method": "<name>", "params": {…} }`
@@ -61,52 +61,15 @@ pub fn dispatch(req: &Request) -> Response {
             format!("protocol v{} unsupported, core speaks v{PROTOCOL_VERSION}", req.v),
         );
     }
-    let dir = crate::contracts_dir();
     match req.method.as_str() {
         "core.ping" => Response::ok(
             req.id,
             serde_json::json!({
                 "pong": true,
                 "protocol": PROTOCOL_VERSION,
-                "contracts_dir": dir.display().to_string(),
+                "tools": crate::tools::all().len(),
             }),
         ),
-        "contracts.routes" => match crate::contracts::load_routes(&dir) {
-            Ok(r) => Response::ok(
-                req.id,
-                serde_json::json!({
-                    "api_count": r.api_count,
-                    "static_count": r.static_count,
-                    "total_count": r.total_count,
-                    "api_routes": r.api_routes,
-                    "static_routes": r.static_routes,
-                    "tool_count": r.tool_count,
-                    "tools": r.tools,
-                }),
-            ),
-            Err(e) => Response::err(req.id, e.to_string()),
-        },
-        "contracts.settings" => match crate::contracts::load_settings(&dir) {
-            Ok(s) => Response::ok(
-                req.id,
-                serde_json::json!({
-                    "keys": s.keys,
-                    "writable_is_all_default_keys": s.writable_is_all_default_keys,
-                    "enum_settings": s.enum_settings,
-                }),
-            ),
-            Err(e) => Response::err(req.id, e.to_string()),
-        },
-        "contracts.catalog" => match crate::contracts::load_catalog(&dir) {
-            Ok(c) => Response::ok(
-                req.id,
-                serde_json::json!({
-                    "tool_count": c.tool_count,
-                    "route_count": c.route_count,
-                }),
-            ),
-            Err(e) => Response::err(req.id, e.to_string()),
-        },
         "tool.call" => {
             let Some(name) = req.params.get("name").and_then(|v| v.as_str()) else {
                 return Response::err(

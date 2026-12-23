@@ -31,12 +31,13 @@ fn unknown_method_is_answered_with_the_name() {
 }
 
 #[test]
-fn ping_reports_the_protocol_and_contracts_dir() {
+fn ping_reports_the_protocol_and_tool_count() {
     let resp = dispatch(&request(PROTOCOL_VERSION, 2, "core.ping"));
     assert!(resp.ok, "ping must succeed: {resp:?}");
     let result = resp.result.expect("ping must carry a result");
     assert_eq!(result["pong"], serde_json::json!(true));
     assert_eq!(result["protocol"], serde_json::json!(PROTOCOL_VERSION));
+    assert_eq!(result["tools"], serde_json::json!(13));
 }
 
 #[test]
@@ -64,18 +65,17 @@ fn round_trip_over_a_real_pipe() {
     };
     assert!(ping.ok, "ping over the pipe must succeed: {ping:?}");
 
-    let routes = rt
-        .block_on(call("contracts.routes", serde_json::json!({})))
-        .expect("routes call");
-    assert!(routes.ok, "contracts.routes must succeed: {routes:?}");
-    let result = routes.result.expect("routes must carry a result");
-    assert_eq!(result["api_count"], serde_json::json!(71), "api route count from the fixture");
-    assert_eq!(result["tool_count"], serde_json::json!(19), "tool count from the fixture");
+    let status = rt
+        .block_on(call("tool.call", serde_json::json!({"name": "self_inspect", "args": {"action": "status"}})))
+        .expect("tool.call status");
+    assert!(status.ok, "tool.call must succeed: {status:?}");
+    let result = status.result.expect("status must carry a result");
+    assert_eq!(result["tools"], serde_json::json!(13));
 
     // `call` opens a fresh connection each time, so this proves a later client is
     // accepted rather than rejected with ERROR_PIPE_BUSY.
     let second = rt
-        .block_on(call("contracts.routes", serde_json::json!({})))
+        .block_on(call("core.ping", serde_json::json!({})))
         .expect("a later client must be accepted");
     assert!(second.ok, "a later client must be served: {second:?}");
 
