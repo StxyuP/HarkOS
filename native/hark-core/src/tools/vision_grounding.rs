@@ -531,11 +531,6 @@ pub fn filter_som_marks_for_target(
     kept
 }
 
-/// Collects universal Set-of-Mark (`SoM`) badges from any visible HWND via native UIA.
-pub fn collect_som_marks(hwnd: i64, crop_rect: [i64; 4], max_marks: usize) -> Vec<SomMark> {
-    collect_som_marks_for_target(hwnd, crop_rect, max_marks, None)
-}
-
 /// Collects target-prioritized `SoM` badges from any visible HWND via native UIA.
 pub fn collect_som_marks_for_target(
     hwnd: i64,

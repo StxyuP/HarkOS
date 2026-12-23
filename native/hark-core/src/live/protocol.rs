@@ -271,11 +271,6 @@ pub fn build_image_frame_message_with_mime(bytes: &[u8], mime_type: &str) -> Val
     })
 }
 
-/// Builds a `realtimeInput.video` frame carrying a JPEG screen/camera frame for native multimodal vision.
-pub fn build_image_frame_message(jpeg_bytes: &[u8]) -> Value {
-    build_image_frame_message_with_mime(jpeg_bytes, "image/jpeg")
-}
-
 /// Builds a generic silent `clientContent` context update (`turnComplete: false`).
 pub fn build_silent_context_message(text: &str) -> Value {
     json!({

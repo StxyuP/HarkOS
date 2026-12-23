@@ -238,32 +238,25 @@ pub(super) fn top_ram_processes(limit: usize) -> Result<Vec<Value>, String> {
 
 /// win_windows.list_monitors rows with their 1-based `index`.
 pub(super) fn monitors_json() -> Vec<Value> {
-    #[cfg(windows)]
-    {
-        win_sys::list_monitors()
-            .into_iter()
-            .enumerate()
-            .map(|(i, m)| {
-                json!({
-                    "primary": m.primary,
-                    "bounds": m.bounds,
-                    "work": m.work,
-                    "width": m.width,
-                    "height": m.height,
-                    "index": i + 1,
-                })
+    crate::win32_native::list_monitors()
+        .unwrap_or_default()
+        .into_iter()
+        .enumerate()
+        .map(|(i, m)| {
+            json!({
+                "primary": m.primary,
+                "bounds": m.bounds,
+                "work": m.work,
+                "width": m.bounds[2] - m.bounds[0],
+                "height": m.bounds[3] - m.bounds[1],
+                "index": i + 1,
             })
-            .collect()
-    }
-    #[cfg(not(windows))]
-    {
-        Vec::new()
-    }
+        })
+        .collect()
 }
 
 #[cfg(windows)]
 mod win_sys {
-    use std::ffi::c_void;
 
     #[repr(C)]
     #[allow(dead_code)]
@@ -279,35 +272,6 @@ mod win_sys {
         pub avail_extended_virtual: u64,
     }
 
-    #[repr(C)]
-    #[derive(Clone, Copy, Default)]
-    pub struct Rect {
-        pub left: i32,
-        pub top: i32,
-        pub right: i32,
-        pub bottom: i32,
-    }
-
-    #[repr(C)]
-    #[allow(dead_code)]
-    struct MonitorInfo {
-        cb_size: u32,
-        rc_monitor: Rect,
-        rc_work: Rect,
-        dw_flags: u32,
-    }
-
-    pub struct MonitorRow {
-        pub primary: bool,
-        pub bounds: [i32; 4],
-        pub work: [i32; 4],
-        pub width: i32,
-        pub height: i32,
-    }
-
-    type MonitorEnumProc =
-        unsafe extern "system" fn(*mut c_void, *mut c_void, *mut Rect, isize) -> i32;
-
     #[link(name = "kernel32")]
     extern "system" {
         fn GlobalMemoryStatusEx(lp_buffer: *mut MemoryStatusEx) -> i32;
@@ -318,17 +282,6 @@ mod win_sys {
             lp_total_number_of_bytes: *mut u64,
             lp_total_number_of_free_bytes: *mut u64,
         ) -> i32;
-    }
-
-    #[link(name = "user32")]
-    extern "system" {
-        fn EnumDisplayMonitors(
-            hdc: *mut c_void,
-            lprc_clip: *mut Rect,
-            lpfn_enum: MonitorEnumProc,
-            dw_data: isize,
-        ) -> i32;
-        fn GetMonitorInfoW(hmonitor: *mut c_void, lpmi: *mut MonitorInfo) -> i32;
     }
 
     pub fn memory_status() -> Option<MemoryStatusEx> {
@@ -378,52 +331,6 @@ mod win_sys {
         } else {
             None
         }
-    }
-
-    unsafe extern "system" fn monitor_cb(
-        hmon: *mut c_void,
-        _hdc: *mut c_void,
-        _lprect: *mut Rect,
-        lparam: isize,
-    ) -> i32 {
-        // SAFETY: lparam is the &mut Vec<MonitorRow> passed by list_monitors, which
-        // stays alive for the whole synchronous EnumDisplayMonitors call.
-        let rows = &mut *(lparam as *mut Vec<MonitorRow>);
-        let mut mi = MonitorInfo {
-            cb_size: std::mem::size_of::<MonitorInfo>() as u32,
-            rc_monitor: Rect::default(),
-            rc_work: Rect::default(),
-            dw_flags: 0,
-        };
-        if GetMonitorInfoW(hmon, &mut mi) != 0 {
-            let b = mi.rc_monitor;
-            let w = mi.rc_work;
-            rows.push(MonitorRow {
-                primary: (mi.dw_flags & 1) != 0,
-                bounds: [b.left, b.top, b.right, b.bottom],
-                work: [w.left, w.top, w.right, w.bottom],
-                width: b.right - b.left,
-                height: b.bottom - b.top,
-            });
-        }
-        1
-    }
-
-    /// win_windows.list_monitors: active monitors, primary first, then left-to-right.
-    pub fn list_monitors() -> Vec<MonitorRow> {
-        let mut rows: Vec<MonitorRow> = Vec::new();
-        // SAFETY: EnumDisplayMonitors is synchronous and only writes through the
-        // callback's lparam, which points at `rows` for the duration of the call.
-        unsafe {
-            EnumDisplayMonitors(
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                monitor_cb,
-                &mut rows as *mut Vec<MonitorRow> as isize,
-            );
-        }
-        rows.sort_by_key(|m| (if m.primary { 0 } else { 1 }, m.bounds[0], m.bounds[1]));
-        rows
     }
 }
 

@@ -2,7 +2,6 @@
 //! APO (OS/hardware AEC + NS) and optional `IAcousticEchoCancellationControl` reference binding.
 
 use crate::audio_io::pcm16_chunk_bytes;
-use std::sync::mpsc::Sender;
 
 #[cfg(windows)]
 mod imp {
@@ -285,15 +284,6 @@ mod imp {
 }
 
 pub use imp::WasapiCaptureStream;
-
-/// Starts a WASAPI Communications-category capture stream delivering `chunk_ms` mono PCM16 chunks.
-pub fn start_wasapi_capture(
-    sample_rate: u32,
-    chunk_ms: u32,
-    tx: Sender<Vec<u8>>,
-) -> Result<WasapiCaptureStream, String> {
-    WasapiCaptureStream::start(sample_rate, chunk_ms, tx)
-}
 
 #[cfg(all(test, windows))]
 mod tests {

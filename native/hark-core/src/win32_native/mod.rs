@@ -861,6 +861,7 @@ mod imp {
         if rows.is_empty() {
             Err("EnumDisplayMonitors returned no monitors.".to_string())
         } else {
+            rows.sort_by_key(|m| (!m.primary, m.bounds[0], m.bounds[1]));
             Ok(rows)
         }
     }

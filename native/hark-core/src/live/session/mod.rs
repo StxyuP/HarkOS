@@ -275,8 +275,7 @@ pub fn execute_tool_with_receipt(name: &str, args: &Value) -> (Value, bool, Opti
     (output, ok, rec)
 }
 
-/// Extracts raw image bytes and MIME type from a `look` tool output if present, for native multimodal injection.
-/// Matches `tools/look.rs` (`"image"` + `"mime"`), plus legacy `"jpeg_base64"` and file `"path"`.
+/// Extracts raw image bytes and MIME type from a `look` tool output (`"image"` + `"mime"`, or `"path"`).
 fn extract_look_image(name: &str, output: &Value) -> Option<(Vec<u8>, String)> {
     if name != "look" {
         return None;
@@ -287,19 +286,10 @@ fn extract_look_image(name: &str, output: &Value) -> Option<(Vec<u8>, String)> {
         .filter(|s| !s.trim().is_empty())
         .map(|s| s.trim().to_string())
         .unwrap_or_else(|| "image/png".to_string());
-    if let Some(b64) = output
-        .get("image")
-        .or_else(|| output.get("jpeg_base64"))
-        .and_then(|v| v.as_str())
-    {
+    if let Some(b64) = output.get("image").and_then(|v| v.as_str()) {
         if let Ok(bytes) = bytes_from_base64(b64) {
             if !bytes.is_empty() {
-                let detected = if output.get("image").is_some() {
-                    mime
-                } else {
-                    "image/jpeg".to_string()
-                };
-                return Some((bytes, detected));
+                return Some((bytes, mime));
             }
         }
     }
