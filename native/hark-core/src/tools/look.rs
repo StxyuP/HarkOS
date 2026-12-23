@@ -19,7 +19,7 @@ impl Tool for Look {
     }
 
     fn declaration(&self) -> Value {
-        serde_json::from_str(r#"{"name": "look", "description": "Capture screen/window/region/clipboard image. Use window substring for occluded capture, if_changed to skip unchanged frames, annotate for Set-of-Mark marks[].", "parameters": {"type": "OBJECT", "properties": {"mode": {"type": "STRING", "enum": ["window", "cursor", "desktop", "clipboard", "region"]}, "rect": {"type": "ARRAY", "items": {"type": "INTEGER"}}, "window": {"type": "STRING"}, "if_changed": {"type": "BOOLEAN"}, "annotate": {"type": "BOOLEAN"}}, "required": []}}"#).expect("static declaration")
+        serde_json::from_str(r#"{"name":"look","description":"Capture screen/window/region/clipboard image (if_changed, annotate).","parameters":{"type":"OBJECT","properties":{"mode":{"type":"STRING","enum":["window","cursor","desktop","clipboard","region"]},"rect":{"type":"ARRAY","items":{"type":"INTEGER"}},"window":{"type":"STRING"},"if_changed":{"type":"BOOLEAN"},"annotate":{"type":"BOOLEAN"}},"required":[]}}"#).expect("static declaration")
     }
 
     fn routing_hint(&self) -> &'static str {

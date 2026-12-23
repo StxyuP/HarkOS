@@ -33,7 +33,7 @@ fn look_declaration_exposes_native_window_and_change_gate_params() {
 #[test]
 fn catalog_chars_is_reported_and_small() {
     let chars = tools::catalog_chars();
-    assert!(chars > 5_000 && chars < 9_000, "catalog chars {chars}");
+    assert!(chars > 4_000 && chars < 5_500, "catalog chars {chars}");
 }
 
 #[test]

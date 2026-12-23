@@ -45,7 +45,7 @@ impl Tool for AskWeb {
     }
 
     fn declaration(&self) -> Value {
-        serde_json::from_str(r#"{"name": "ask_web", "description": "Search the web for current facts or summarize a URL.", "parameters": {"type": "OBJECT", "properties": {"query": {"type": "STRING", "description": "Search query or question."}, "url": {"type": "STRING", "description": "Optional URL to read."}}}}"#).expect("static declaration")
+        serde_json::from_str(r#"{"name":"ask_web","description":"Search the web or summarize a URL.","parameters":{"type":"OBJECT","properties":{"query":{"type":"STRING"},"url":{"type":"STRING"}}}}"#).expect("static declaration")
     }
 
     fn routing_hint(&self) -> &'static str {

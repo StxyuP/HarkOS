@@ -304,7 +304,7 @@ impl Tool for Remember {
     }
 
     fn declaration(&self) -> Value {
-        serde_json::from_str(r#"{"name": "remember", "description": "Save one durable fact, preference, decision, or rule to long-term memory.", "parameters": {"type": "OBJECT", "properties": {"text": {"type": "STRING", "description": "Self-contained fact."}, "type": {"type": "STRING", "enum": ["fact", "decision", "preference", "note", "lesson"]}}, "required": ["text"]}}"#).expect("static declaration")
+        serde_json::from_str(r#"{"name":"remember","description":"Save durable fact/preference/rule to memory.","parameters":{"type":"OBJECT","properties":{"text":{"type":"STRING"},"type":{"type":"STRING"}},"required":["text"]}}"#).expect("static declaration")
     }
 
     fn routing_hint(&self) -> &'static str {

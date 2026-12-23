@@ -118,7 +118,7 @@ impl Tool for SelfInspect {
     }
 
     fn declaration(&self) -> Value {
-        serde_json::from_str(r#"{"name": "self_inspect", "description": "Check Hark's runtime status (tools, catalog size, integrity level, OCR, MCP schema/shell flag, privacy mask) or update an allowlisted key in settings.json. Never use to search code or files in a project.", "parameters": {"type": "OBJECT", "properties": {"action": {"type": "STRING", "enum": ["status", "configure"]}, "key": {"type": "STRING"}, "value": {"type": "STRING"}}, "required": ["action"]}}"#).expect("static declaration")
+        serde_json::from_str(r#"{"name":"self_inspect","description":"Hark runtime status or settings.json update.","parameters":{"type":"OBJECT","properties":{"action":{"type":"STRING","enum":["status","configure"]},"key":{"type":"STRING"},"value":{"type":"STRING"}},"required":["action"]}}"#).expect("static declaration")
     }
 
     fn routing_hint(&self) -> &'static str {

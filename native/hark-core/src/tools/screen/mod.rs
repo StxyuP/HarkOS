@@ -27,7 +27,7 @@ impl Tool for Screen {
     }
 
     fn declaration(&self) -> Value {
-        serde_json::from_str(r#"{"name": "screen", "description": "Screen & OS facts: window (active), list_windows, ui, clipboard, clip_history, downloads, system (RAM/disk/monitors/uptime), time.", "parameters": {"type": "OBJECT", "properties": {"action": {"type": "STRING", "enum": ["window", "list_windows", "ui", "clipboard", "clip_history", "downloads", "system", "time"]}, "mode": {"type": "STRING", "enum": ["window", "cursor", "desktop", "clipboard"]}, "query": {"type": "STRING"}, "limit": {"type": "INTEGER"}}, "required": ["action"]}}"#).expect("static declaration")
+        serde_json::from_str(r#"{"name":"screen","description":"Active window, UI tree, clipboard, downloads, system stats, time.","parameters":{"type":"OBJECT","properties":{"action":{"type":"STRING","enum":["window","list_windows","ui","clipboard","clip_history","downloads","system","time"]},"query":{"type":"STRING"},"limit":{"type":"INTEGER"}},"required":["action"]}}"#).expect("static declaration")
     }
 
     fn routing_hint(&self) -> &'static str {

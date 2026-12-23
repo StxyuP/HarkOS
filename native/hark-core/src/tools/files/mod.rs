@@ -46,7 +46,7 @@ impl Tool for Files {
     }
 
     fn declaration(&self) -> Value {
-        serde_json::from_str(r#"{"name": "files", "description": "Workspace files: read (direct by path), list, find (by filename), grep (text in files), write (create/overwrite/edit/append), undo (last write), mkdir, move.", "parameters": {"type": "OBJECT", "properties": {"action": {"type": "STRING", "enum": ["read", "list", "find", "grep", "write", "undo", "mkdir", "move"]}, "path": {"type": "STRING"}, "dst": {"type": "STRING"}, "pattern": {"type": "STRING"}, "mode": {"type": "STRING", "enum": ["edit", "create", "overwrite", "append"]}, "old": {"type": "STRING"}, "new": {"type": "STRING"}, "edits": {"type": "ARRAY", "items": {"type": "OBJECT", "properties": {"old": {"type": "STRING"}, "new": {"type": "STRING"}, "replace_all": {"type": "BOOLEAN"}}}}, "glob": {"type": "STRING"}, "offset": {"type": "INTEGER"}, "limit": {"type": "INTEGER"}, "depth": {"type": "INTEGER"}}, "required": ["action"]}}"#).expect("static declaration")
+        serde_json::from_str(r#"{"name":"files","description":"Workspace file read/list/find/grep/write/undo/mkdir/move.","parameters":{"type":"OBJECT","properties":{"action":{"type":"STRING","enum":["read","list","find","grep","write","undo","mkdir","move"]},"path":{"type":"STRING"},"dst":{"type":"STRING"},"pattern":{"type":"STRING"},"mode":{"type":"STRING"},"old":{"type":"STRING"},"new":{"type":"STRING"},"edits":{"type":"ARRAY","items":{"type":"OBJECT"}},"glob":{"type":"STRING"},"offset":{"type":"INTEGER"},"limit":{"type":"INTEGER"}},"required":["action"]}}"#).expect("static declaration")
     }
 
     fn routing_hint(&self) -> &'static str {
