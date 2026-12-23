@@ -15,7 +15,8 @@ use args::{
 };
 use native::{
     browser_os_action, compact_browser_refs, find_browser_hwnd, native_list_tabs, native_media_tab,
-    native_read_page, native_snapshot, native_switch_tab, native_uia_hover, native_uia_ref_action,
+    native_read_page, native_snapshot, native_switch_tab, native_uia_drag, native_uia_hover,
+    native_uia_ref_action,
 };
 #[cfg(test)]
 use native::{annotate_short_page_read, compute_read_delta, finalize_read_text, parse_seek_seconds};
@@ -29,7 +30,7 @@ impl Tool for Browser {
     }
 
     fn declaration(&self) -> Value {
-        serde_json::from_str(r#"{"name": "browser", "description": "Browser tabs, pages & web forms: open, read (since_last=true for delta), snapshot (interactive refs), click/fill/type/press/select/hover, scroll, tabs/switch_tab/close_tab/new_tab, media_tab, close.", "parameters": {"type": "OBJECT", "properties": {"action": {"type": "STRING", "enum": ["back", "check", "click", "close", "close_tab", "drag", "fill", "forward", "hover", "media_tab", "new_tab", "open", "press", "read", "reload", "scroll", "select", "snapshot", "switch_tab", "tabs", "type", "upload"]}, "url": {"type": "STRING"}, "tab": {"type": "STRING"}, "browser": {"type": "STRING"}, "ref": {"type": "INTEGER"}, "target_ref": {"type": "INTEGER"}, "key": {"type": "STRING"}, "text": {"type": "STRING"}, "direction": {"type": "STRING", "enum": ["up", "down", "top", "bottom"]}, "amount": {"type": "INTEGER"}, "since_last": {"type": "BOOLEAN"}, "media_action": {"type": "STRING", "enum": ["list_tracks", "mute", "next", "pause", "pick_track", "play", "previous", "search_in_tab", "seek", "status", "toggle", "unmute", "volume_down", "volume_up"]}, "seek": {"type": "STRING"}, "query": {"type": "STRING"}, "index": {"type": "INTEGER"}, "site": {"type": "STRING", "enum": ["youtube", "spotify", "auto"]}, "limit": {"type": "INTEGER"}}, "required": ["action"]}}"#).expect("static declaration")
+        serde_json::from_str(r#"{"name": "browser", "description": "Browser tabs, pages & web forms: open, read (since_last=true for delta), snapshot (interactive refs), click/check/select/fill/type/press/hover/drag, scroll, tabs/switch_tab/close_tab/new_tab, media_tab, close.", "parameters": {"type": "OBJECT", "properties": {"action": {"type": "STRING", "enum": ["back", "check", "click", "close", "close_tab", "drag", "fill", "forward", "hover", "media_tab", "new_tab", "open", "press", "read", "reload", "scroll", "select", "snapshot", "switch_tab", "tabs", "type"]}, "url": {"type": "STRING"}, "tab": {"type": "STRING"}, "browser": {"type": "STRING"}, "ref": {"type": "INTEGER"}, "target_ref": {"type": "INTEGER"}, "key": {"type": "STRING"}, "text": {"type": "STRING"}, "direction": {"type": "STRING", "enum": ["up", "down", "top", "bottom"]}, "amount": {"type": "INTEGER"}, "since_last": {"type": "BOOLEAN"}, "media_action": {"type": "STRING", "enum": ["list_tracks", "mute", "next", "pause", "pick_track", "play", "previous", "search_in_tab", "seek", "status", "toggle", "unmute", "volume_down", "volume_up"]}, "seek": {"type": "STRING"}, "query": {"type": "STRING"}, "index": {"type": "INTEGER"}, "site": {"type": "STRING", "enum": ["youtube", "spotify", "auto"]}, "limit": {"type": "INTEGER"}}, "required": ["action"]}}"#).expect("static declaration")
     }
 
     fn routing_hint(&self) -> &'static str {
@@ -38,13 +39,13 @@ impl Tool for Browser {
 
     fn call(&self, args: &Value) -> Result<Value, String> {
         let action = normalize_browser_action(&or_empty(args, "action"));
-        const VALID: [&str; 22] = [
+        const VALID: [&str; 23] = [
             "open", "read", "scroll", "tabs", "switch_tab", "snapshot", "click", "fill", "press",
             "select", "check", "upload", "hover", "drag", "type", "back", "forward", "reload",
-            "new_tab", "close_tab", "media_tab", "close",
+            "new_tab", "close_tab", "media_tab", "search_in_tab", "close",
         ];
         if !VALID.contains(&action.as_str()) {
-            return Ok(json!({"error": "browser action must be open, read, scroll, tabs, switch_tab, snapshot, click, fill, press, select, check, upload, hover, drag, type, back, forward, reload, new_tab, close_tab, media_tab, or close."}));
+            return Ok(json!({"error": "browser action must be open, read, scroll, tabs, switch_tab, snapshot, click, fill, press, select, check, hover, drag, type, back, forward, reload, new_tab, close_tab, media_tab, or close."}));
         }
         match action.as_str() {
             "open" => {
@@ -179,7 +180,24 @@ impl Tool for Browser {
             "forward" => Ok(browser_os_action("forward", json!({"action": "hotkey", "keys": "alt+right"}))),
             "reload" => Ok(browser_os_action("reload", json!({"action": "hotkey", "keys": "ctrl+r"}))),
             "media_tab" => Ok(native_media_tab(args)),
-            "click" | "fill" | "type" => {
+            "search_in_tab" => {
+                let mut m = match args {
+                    Value::Object(map) => map.clone(),
+                    _ => serde_json::Map::new(),
+                };
+                m.insert("media_action".to_string(), json!("search_in_tab"));
+                if !m.contains_key("query") {
+                    let q = ["text", "target"]
+                        .iter()
+                        .map(|k| or_empty(args, k).trim().to_string())
+                        .find(|s| !s.is_empty());
+                    if let Some(q) = q {
+                        m.insert("query".to_string(), json!(q));
+                    }
+                }
+                Ok(native_media_tab(&Value::Object(m)))
+            }
+            "click" | "check" | "select" | "fill" | "type" => {
                 let ref_raw = args
                     .get("ref")
                     .filter(|v| !v.is_null())
@@ -191,7 +209,9 @@ impl Tool for Browser {
                         .find(|s| !s.is_empty())
                         .unwrap_or_default();
                     let text_arg = or_empty(args, "text");
-                    if action == "click" && (!visual_target.is_empty() || !text_arg.trim().is_empty()) {
+                    if matches!(action.as_str(), "click" | "check" | "select")
+                        && (!visual_target.is_empty() || !text_arg.trim().is_empty())
+                    {
                         let target = if !visual_target.is_empty() {
                             visual_target
                         } else {
@@ -201,7 +221,7 @@ impl Tool for Browser {
                         if let Some(role) = args.get("role").and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty()) {
                             act_args["role"] = json!(role.trim());
                         }
-                        return Ok(browser_os_action("click", act_args));
+                        return Ok(browser_os_action(&action, act_args));
                     }
                     if matches!(action.as_str(), "type" | "fill") && (!text_arg.is_empty() || (action == "type" && !visual_target.is_empty())) {
                         let act_args = if text_arg.is_empty() {
@@ -238,8 +258,20 @@ impl Tool for Browser {
                 };
                 Ok(native_uia_hover(ref_index))
             }
-            "select" | "check" | "upload" | "drag" => Ok(json!({
-                "error": format!("browser '{action}' is not supported in native Win32 UIA mode; use act(click/drag/type) or browser(snapshot) + browser(click/fill/type)."),
+            "drag" => {
+                let Some(from_ref) = ref_arg(args.get("ref").filter(|v| !v.is_null())) else {
+                    return Ok(missing_ref_error("drag"));
+                };
+                let Some(to_ref) = ref_arg(args.get("target_ref").filter(|v| !v.is_null())) else {
+                    return Ok(json!({
+                        "error": "browser drag requires both ref and target_ref from the latest snapshot. Use browser(snapshot) first, or act(action='drag', x1, y1, x2, y2).",
+                        "driver": "win32_uia",
+                    }));
+                };
+                Ok(native_uia_drag(from_ref, to_ref))
+            }
+            "upload" => Ok(json!({
+                "error": "browser 'upload' is not supported directly in native Win32 UIA mode; click the file-upload button first via browser(click), then type the file path into the OS file dialog with act(type) + press Enter.",
                 "driver": "win32_uia",
             })),
             // Detach only: clear cached UIA snapshot; never close the user's browser.
@@ -267,6 +299,7 @@ fn normalize_browser_action(raw: &str) -> String {
         "" => "snapshot".to_string(),
         "media_action" => "media_tab".to_string(),
         "open_tab" | "create_tab" | "add_tab" => "new_tab".to_string(),
+        "find_in_tab" => "search_in_tab".to_string(),
         other => other.to_string(),
     }
 }
@@ -363,6 +396,24 @@ mod tests {
         assert_eq!(normalize_browser_action("open_tab"), "new_tab");
         assert_eq!(normalize_browser_action("CREATE_TAB"), "new_tab");
         assert_eq!(normalize_browser_action("add_tab"), "new_tab");
+        assert_eq!(normalize_browser_action("find_in_tab"), "search_in_tab");
+    }
+
+    #[test]
+    fn browser_declaration_omits_unsupported_upload_and_drag_checks_target_ref() {
+        let decl = Browser.declaration();
+        let actions = decl["parameters"]["properties"]["action"]["enum"]
+            .as_array()
+            .expect("action enum");
+        assert!(!actions.iter().any(|v| v == "upload"));
+        assert!(actions.iter().any(|v| v == "check"));
+        assert!(actions.iter().any(|v| v == "select"));
+        assert!(actions.iter().any(|v| v == "drag"));
+
+        let drag_err = Browser.call(&json!({"action": "drag", "ref": 1})).expect("ok");
+        assert!(drag_err["error"].as_str().unwrap_or("").contains("target_ref"));
+        let same_ref = Browser.call(&json!({"action": "drag", "ref": 2, "target_ref": 2})).expect("ok");
+        assert!(same_ref["error"].as_str().unwrap_or("").contains("different"));
     }
 
     #[test]

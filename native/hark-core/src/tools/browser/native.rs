@@ -390,6 +390,54 @@ pub(super) fn native_uia_hover(ref_index: i64) -> Value {
     })
 }
 
+/// Drags between the centers of two cached UIA snapshot refs (`from_ref` -> `to_ref`).
+pub(super) fn native_uia_drag(from_ref: i64, to_ref: i64) -> Value {
+    if from_ref == to_ref {
+        return json!({
+            "error": "browser drag start ref and target_ref must be different.",
+            "driver": "win32_uia",
+        });
+    }
+    let (hwnd, from_node, to_node) = {
+        let st = lock_state();
+        let fi = if from_ref >= 1 { (from_ref - 1) as usize } else { usize::MAX };
+        let ti = if to_ref >= 1 { (to_ref - 1) as usize } else { usize::MAX };
+        (
+            st.uia_hwnd,
+            st.uia_nodes.get(fi).cloned(),
+            st.uia_nodes.get(ti).cloned(),
+        )
+    };
+    let (Some(hwnd), Some(from_node), Some(to_node)) = (hwnd, from_node, to_node) else {
+        return json!({
+            "error": format!("browser drag failed: missing UIA snapshot ref ({from_ref} -> {to_ref}). Call browser(snapshot) first."),
+            "driver": "win32_uia",
+        });
+    };
+    if from_node.rect[2] <= from_node.rect[0]
+        || from_node.rect[3] <= from_node.rect[1]
+        || to_node.rect[2] <= to_node.rect[0]
+        || to_node.rect[3] <= to_node.rect[1]
+    {
+        return json!({
+            "error": "browser drag failed: one or both snapshot refs have empty/off-screen bounds. Refresh with browser(snapshot).",
+            "driver": "win32_uia",
+        });
+    }
+    let _ = crate::win32_native::focus_window(hwnd);
+    let x1 = (from_node.rect[0] + from_node.rect[2]) / 2;
+    let y1 = (from_node.rect[1] + from_node.rect[3]) / 2;
+    let x2 = (to_node.rect[0] + to_node.rect[2]) / 2;
+    let y2 = (to_node.rect[1] + to_node.rect[3]) / 2;
+    let mut out = browser_os_action("drag", json!({"action": "drag", "x1": x1, "y1": y1, "x2": x2, "y2": y2}));
+    if let Some(obj) = out.as_object_mut() {
+        obj.insert("driver".to_string(), json!("win32_uia"));
+        obj.insert("ref".to_string(), json!(from_ref));
+        obj.insert("target_ref".to_string(), json!(to_ref));
+    }
+    out
+}
+
 pub(super) fn native_uia_ref_action(action: &str, ref_index: i64, text: &str) -> Value {
     let (hwnd, node) = {
         let st = lock_state();
@@ -418,7 +466,7 @@ pub(super) fn native_uia_ref_action(action: &str, ref_index: i64, text: &str) ->
     // Dual-Channel CUA-style verify:
     // A) UIA Structural State Delta (title, url, element count, target name/value)
     // B) Perceptual raw luma pixel delta (>=2.5% of 32x24 patch changed by >=14/255 — ignores 1px focus rings & JPEG noise).
-    if action == "click" && !node.name.is_empty() {
+    if matches!(action, "click" | "check" | "select") && !node.name.is_empty() {
         let verify_lim = (ref_index.max(0) as usize).saturating_add(40).clamp(120, 300);
         let pre_title = crate::win32_native::active_window().map(|w| w.title).unwrap_or_default();
         let (pre_url, pre_count, pre_sig) = uia_state_sig(hwnd, verify_lim).unwrap_or_default();
@@ -471,7 +519,7 @@ pub(super) fn native_uia_ref_action(action: &str, ref_index: i64, text: &str) ->
     }
     let _ = crate::win32_native::focus_window(hwnd);
     let act_args = match action {
-        "click" => json!({"action": "click", "x": cx, "y": cy}),
+        "click" | "check" | "select" => json!({"action": "click", "x": cx, "y": cy}),
         "fill" => json!({"action": "chain", "actions": [
             {"action": "click", "x": cx, "y": cy},
             {"action": "hotkey", "keys": "ctrl+a"},
