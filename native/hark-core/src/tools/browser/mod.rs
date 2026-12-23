@@ -644,4 +644,62 @@ mod tests {
         assert_eq!(lnk.len(), 1);
         assert_eq!(lnk[0].name, "Rust 2026 Deep Dive");
     }
+
+    #[test]
+    fn format_snapshot_lines_adds_spatial_hint_only_for_duplicate_labels() {
+        let nodes = vec![
+            crate::win_com::BrowserUiNode {
+                role: "button".into(),
+                name: "Action menu".into(),
+                value: String::new(),
+                rect: [1260, 220, 1300, 260],
+            },
+            crate::win_com::BrowserUiNode {
+                role: "button".into(),
+                name: "Subscribe".into(),
+                value: String::new(),
+                rect: [800, 400, 920, 440],
+            },
+            crate::win_com::BrowserUiNode {
+                role: "button".into(),
+                name: "Action menu".into(),
+                value: String::new(),
+                rect: [1260, 540, 1300, 580],
+            },
+        ];
+        let text = native::format_snapshot_lines(1, &nodes);
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines[0], "s00000001:1 button \"Action menu\" @(1280,240)");
+        assert_eq!(lines[1], "s00000001:2 button \"Subscribe\"");
+        assert_eq!(lines[2], "s00000001:3 button \"Action menu\" @(1280,560)");
+    }
+
+    #[test]
+    fn diff_revealed_lines_returns_only_newly_appeared_controls() {
+        let before = vec![crate::win_com::BrowserUiNode {
+            role: "button".into(),
+            name: "Settings".into(),
+            value: String::new(),
+            rect: [1100, 700, 1140, 740],
+        }];
+        let after = vec![
+            before[0].clone(),
+            crate::win_com::BrowserUiNode {
+                role: "menuitem".into(),
+                name: "Quality".into(),
+                value: "1080p".into(),
+                rect: [1020, 620, 1140, 650],
+            },
+            crate::win_com::BrowserUiNode {
+                role: "menuitem".into(),
+                name: "Playback speed".into(),
+                value: "Normal".into(),
+                rect: [1020, 580, 1140, 610],
+            },
+        ];
+        let rev = native::diff_revealed_lines(&before, &after, 2, 10);
+        assert_eq!(rev.len(), 2);
+        assert_eq!(rev[0], "s00000002:2 menuitem \"Quality\" val=\"1080p\"");
+        assert_eq!(rev[1], "s00000002:3 menuitem \"Playback speed\" val=\"Normal\"");
+    }
 }

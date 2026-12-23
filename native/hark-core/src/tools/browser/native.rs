@@ -584,21 +584,66 @@ pub(super) fn compact_browser_refs(hwnd: i64, limit: usize) -> Option<String> {
     Some(format_snapshot_lines(gen, &st.uia_nodes))
 }
 
-/// Formats interactive browser nodes as compact one-line-per-element text (keeping rects in Rust only).
+/// Formats one snapshot node as a compact ref line, appending `@(cx,cy)` only when `(role, name)` is duplicated.
+fn format_snapshot_node_line(gen: u32, idx: usize, n: &crate::win_com::BrowserUiNode, show_pos: bool) -> String {
+    let tok = format_ref_token(gen, idx);
+    let mut line = if n.value.is_empty() {
+        format!("{tok} {} \"{}\"", n.role, n.name)
+    } else {
+        format!("{tok} {} \"{}\" val=\"{}\"", n.role, n.name, n.value)
+    };
+    if show_pos {
+        let cx = n.rect[0] + (n.rect[2] - n.rect[0]) / 2;
+        let cy = n.rect[1] + (n.rect[3] - n.rect[1]) / 2;
+        line.push_str(&format!(" @({cx},{cy})"));
+    }
+    line
+}
+
+/// Formats interactive browser nodes as compact one-line-per-element text (adding `@(cx,cy)` only for duplicate labels).
 pub(super) fn format_snapshot_lines(gen: u32, nodes: &[crate::win_com::BrowserUiNode]) -> String {
+    let mut counts: std::collections::HashMap<(&str, &str), usize> = std::collections::HashMap::with_capacity(nodes.len());
+    for n in nodes {
+        *counts.entry((n.role.as_str(), n.name.as_str())).or_insert(0) += 1;
+    }
     nodes
         .iter()
         .enumerate()
         .map(|(i, n)| {
-            let tok = format_ref_token(gen, i + 1);
-            if n.value.is_empty() {
-                format!("{tok} {} \"{}\"", n.role, n.name)
-            } else {
-                format!("{tok} {} \"{}\" val=\"{}\"", n.role, n.name, n.value)
-            }
+            let dup = counts.get(&(n.role.as_str(), n.name.as_str())).copied().unwrap_or(0) > 1;
+            format_snapshot_node_line(gen, i + 1, n, dup)
         })
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// Computes up to `limit` newly revealed ref lines from `after` that did not exist in `before`.
+pub(super) fn diff_revealed_lines(
+    before: &[crate::win_com::BrowserUiNode],
+    after: &[crate::win_com::BrowserUiNode],
+    new_gen: u32,
+    limit: usize,
+) -> Vec<String> {
+    use std::collections::HashSet;
+    let pre_keys: HashSet<(&str, &str, i32, i32)> = before
+        .iter()
+        .map(|n| {
+            let cx = (n.rect[0] + n.rect[2]) / 32;
+            let cy = (n.rect[1] + n.rect[3]) / 32;
+            (n.role.as_str(), n.name.as_str(), cx, cy)
+        })
+        .collect();
+    after
+        .iter()
+        .enumerate()
+        .filter(|(_, n)| {
+            let cx = (n.rect[0] + n.rect[2]) / 32;
+            let cy = (n.rect[1] + n.rect[3]) / 32;
+            !pre_keys.contains(&(n.role.as_str(), n.name.as_str(), cx, cy))
+        })
+        .take(limit)
+        .map(|(i, n)| format_snapshot_node_line(new_gen, i + 1, n, false))
+        .collect()
 }
 
 /// Formats a snapshot-scoped element ref token (`s<8hex>:<1_based_idx>`).
@@ -662,15 +707,20 @@ fn resolve_snapshot_ref(
 
 pub(crate) type UiaStateSig = (String, usize, Vec<(String, String, String)>);
 
+/// Builds a deterministic structural signature from snapshot nodes for click verification.
+fn uia_sig_from_nodes(nodes: &[crate::win_com::BrowserUiNode]) -> Vec<(String, String, String)> {
+    nodes
+        .iter()
+        .map(|el| (el.role.clone(), el.name.clone(), el.value.clone()))
+        .collect()
+}
+
 /// Captures a deterministic UIA structural snapshot signature for dual-channel click verification.
 /// Shared by both `browser(click)` and `act(visual_click)` so `:focus` rings never spoof `verified=true`.
 pub(crate) fn uia_state_sig(hwnd: i64, limit: usize) -> Option<UiaStateSig> {
     let (url, nodes) = crate::win_com::browser_snapshot_hwnd(hwnd, limit).ok()?;
     let count = nodes.len();
-    let sig = nodes
-        .into_iter()
-        .map(|el| (el.role, el.name, el.value))
-        .collect();
+    let sig = uia_sig_from_nodes(&nodes);
     Some((url, count, sig))
 }
 
@@ -838,9 +888,11 @@ pub(super) fn native_uia_ref_action(
     if matches!(action, "click" | "check" | "select") && !node.name.is_empty() {
         let verify_lim = (ref_index.max(0) as usize).saturating_add(40).clamp(120, 300);
         let pre_title = crate::win32_native::active_window().map(|w| w.title).unwrap_or_default();
-        let (pre_url, pre_count, pre_sig) = uia_state_sig(hwnd, verify_lim).unwrap_or_default();
+        let (pre_url, pre_nodes) = crate::win_com::browser_snapshot_hwnd(hwnd, verify_lim).unwrap_or_default();
+        let pre_count = pre_nodes.len();
+        let pre_sig = uia_sig_from_nodes(&pre_nodes);
         let pre_interior = crate::win32_native::capture_interior_rgb_samples(node.rect).ok();
-        if let Ok((hit, via)) = crate::win_com::ui_invoke_control_in_hwnd_at(
+        match crate::win_com::ui_invoke_control_in_hwnd_at(
             hwnd,
             &node.name,
             &node.role,
@@ -848,53 +900,84 @@ pub(super) fn native_uia_ref_action(
             Some(node.rect),
             true,
         ) {
-            if crate::win_com::is_background_uia_via(via) {
-                std::thread::sleep(Duration::from_millis(180));
-                let post_title = crate::win32_native::active_window().map(|w| w.title).unwrap_or_default();
-                let (post_url, post_count, post_sig) = uia_state_sig(hwnd, verify_lim).unwrap_or_default();
-                let title_changed = post_title != pre_title;
-                let url_changed = !pre_url.is_empty() && post_url != pre_url;
-                let state_delta = post_count != pre_count || post_sig != pre_sig;
-                let (interior_changed, interior_pct) = pre_interior
-                    .as_deref()
-                    .zip(crate::win32_native::capture_interior_rgb_samples(node.rect).ok().as_deref())
-                    .map(|(a, b)| crate::win32_native::interior_fill_changed(a, b))
-                    .unwrap_or((false, 0.0));
-                // Triple-channel verify: UIA/DOM state delta OR inset-interior RGB fill shift (immune to :focus rings).
-                let verified = title_changed || url_changed || state_delta || interior_changed;
-                let via_label = via.strip_prefix("background_").unwrap_or(via);
-                let mut out = json!({
-                    "status": if verified { "clicked" } else { "unverified" },
+            Ok((hit, via)) => {
+                if crate::win_com::is_background_uia_via(via) {
+                    std::thread::sleep(Duration::from_millis(180));
+                    let post_title = crate::win32_native::active_window().map(|w| w.title).unwrap_or_default();
+                    let (post_url, post_nodes) = crate::win_com::browser_snapshot_hwnd(hwnd, verify_lim).unwrap_or_default();
+                    let post_count = post_nodes.len();
+                    let post_sig = uia_sig_from_nodes(&post_nodes);
+                    let title_changed = post_title != pre_title;
+                    let url_changed = !pre_url.is_empty() && post_url != pre_url;
+                    let state_delta = post_count != pre_count || post_sig != pre_sig;
+                    let (interior_changed, interior_pct) = pre_interior
+                        .as_deref()
+                        .zip(crate::win32_native::capture_interior_rgb_samples(node.rect).ok().as_deref())
+                        .map(|(a, b)| crate::win32_native::interior_fill_changed(a, b))
+                        .unwrap_or((false, 0.0));
+                    // Triple-channel verify: UIA/DOM state delta OR inset-interior RGB fill shift (immune to :focus rings).
+                    let verified = title_changed || url_changed || state_delta || interior_changed;
+                    let via_label = via.strip_prefix("background_").unwrap_or(via);
+                    let mut out = json!({
+                        "status": if verified { "clicked" } else { "unverified" },
+                        "driver": "win32_uia",
+                        "ref": ref_token,
+                        "name": hit.name,
+                        "role": hit.role,
+                        "x": hit.cx,
+                        "y": hit.cy,
+                        "via": via_label,
+                        "cursor_moved": false,
+                        "verified": verified,
+                        "window_changed": title_changed,
+                        "state_delta": state_delta,
+                        "interior_changed": interior_changed,
+                        "interior_diff_pct": (interior_pct * 10.0).round() / 10.0,
+                    });
+                    if state_delta && !post_nodes.is_empty() {
+                        let new_gen = {
+                            let mut st = lock_state();
+                            let g = st.next_snapshot_gen();
+                            st.uia_hwnd = Some(hwnd);
+                            st.uia_nodes = post_nodes.clone();
+                            g
+                        };
+                        let revealed = diff_revealed_lines(&pre_nodes, &post_nodes, new_gen, 10);
+                        if !revealed.is_empty() {
+                            out["snapshot_id"] = json!(format!("s{new_gen:08x}"));
+                            out["revealed_count"] = json!(revealed.len());
+                            out["revealed"] = json!(revealed.join("\n"));
+                        }
+                    }
+                    if !verified {
+                        out["warning"] = json!("No DOM/UIA state delta or interior fill change after click. Do not repeat blindly — report unverified honestly.");
+                    }
+                    return out;
+                }
+                // Re-verify live coordinates before falling back to physical SendInput.
+                match check_target_drift(node.rect, (hit.cx, hit.cy), MAX_SEND_INPUT_DRIFT_PX) {
+                    TargetDrift::Ready(lx, ly) => {
+                        cx = lx;
+                        cy = ly;
+                    }
+                    TargetDrift::Moved { dx, dy } => {
+                        return target_moved_error(action, &ref_token, &node.name, dx, dy, hwnd);
+                    }
+                    TargetDrift::InvalidBounds => {}
+                }
+            }
+            Err(err_msg) if err_msg.contains("is disabled") => {
+                return json!({
+                    "error": err_msg,
+                    "status": "disabled",
+                    "disabled": true,
                     "driver": "win32_uia",
                     "ref": ref_token,
-                    "name": hit.name,
-                    "role": hit.role,
-                    "x": hit.cx,
-                    "y": hit.cy,
-                    "via": via_label,
-                    "cursor_moved": false,
-                    "verified": verified,
-                    "window_changed": title_changed,
-                    "state_delta": state_delta,
-                    "interior_changed": interior_changed,
-                    "interior_diff_pct": (interior_pct * 10.0).round() / 10.0,
+                    "name": node.name,
+                    "role": node.role,
                 });
-                if !verified {
-                    out["warning"] = json!("No DOM/UIA state delta or interior fill change after click. Do not repeat blindly — report unverified honestly.");
-                }
-                return out;
             }
-            // Re-verify live coordinates before falling back to physical SendInput.
-            match check_target_drift(node.rect, (hit.cx, hit.cy), MAX_SEND_INPUT_DRIFT_PX) {
-                TargetDrift::Ready(lx, ly) => {
-                    cx = lx;
-                    cy = ly;
-                }
-                TargetDrift::Moved { dx, dy } => {
-                    return target_moved_error(action, &ref_token, &node.name, dx, dy, hwnd);
-                }
-                TargetDrift::InvalidBounds => {}
-            }
+            Err(_) => {}
         }
     } else if matches!(action, "fill" | "type") && !node.name.is_empty() {
         if let Ok((hit, _)) = crate::win_com::ui_invoke_control_in_hwnd_at(

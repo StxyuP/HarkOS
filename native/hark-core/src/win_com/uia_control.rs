@@ -216,6 +216,7 @@ pub fn ui_invoke_control_in_hwnd_at(
             for &prop in &[
                 UIA_IsPasswordPropertyId,
                 UIA_IsOffscreenPropertyId,
+                UIA_IsEnabledPropertyId,
                 UIA_ControlTypePropertyId,
                 UIA_AutomationIdPropertyId,
                 UIA_NamePropertyId,
@@ -352,6 +353,12 @@ pub fn ui_invoke_control_in_hwnd_at(
         let Some((_, hit, el)) = best else {
             return Err("Control not found in target window via native UIA.".to_string());
         };
+        let is_enabled = (if use_cached { el.CachedIsEnabled() } else { el.CurrentIsEnabled() })
+            .map(|b| b.as_bool())
+            .unwrap_or(true);
+        if !is_enabled {
+            return Err(format!("Control '{}' ({}) is disabled and cannot be invoked.", hit.name, hit.role));
+        }
         if invoke_pattern {
             if let Ok(inv) = el.GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId) {
                 if inv.Invoke().is_ok() {
