@@ -251,13 +251,9 @@ pub(super) fn verify_browser_open_postcondition(
     let (host, stem) = url_host_tokens(requested_url);
     let url_lo = active_url.trim().to_ascii_lowercase();
     let title_lo = active_title.trim().to_ascii_lowercase();
-    let matched = if !host.is_empty() && !url_lo.is_empty() && url_lo.contains(&host) {
-        true
-    } else if !host.is_empty() && !title_lo.is_empty() && title_lo.contains(&host) {
-        true
-    } else {
-        stem.len() >= 3 && !title_lo.is_empty() && title_lo.contains(&stem)
-    };
+    let matched = (!host.is_empty() && !url_lo.is_empty() && url_lo.contains(&host))
+        || (!host.is_empty() && !title_lo.is_empty() && title_lo.contains(&host))
+        || (stem.len() >= 3 && !title_lo.is_empty() && title_lo.contains(&stem));
     let expected = if !host.is_empty() {
         format!("active browser url or title matching '{host}'")
     } else {

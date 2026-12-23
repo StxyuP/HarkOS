@@ -11,8 +11,8 @@ pub(crate) fn capture_patch_luma(cx: i64, cy: i64, bounds: &[i64]) -> Option<Vec
         return None;
     }
     let [bl, bt, br, bb] = [bounds[0], bounds[1], bounds[2], bounds[3]];
-    let w = (br - bl).min(180).max(32);
-    let h = (bb - bt).min(120).max(32);
+    let w = (br - bl).clamp(32, 180);
+    let h = (bb - bt).clamp(32, 120);
     let left = (cx - w / 2).clamp(bl, (br - w).max(bl));
     let top = (cy - h / 2).clamp(bt, (bb - h).max(bt));
     crate::win32_native::capture_rect_luma_grid(left as i32, top as i32, w as i32, h as i32, 32, 24).ok()
@@ -27,12 +27,7 @@ pub(crate) fn capture_patch_luma(_cx: i64, _cy: i64, _bounds: &[i64]) -> Option<
 pub(super) fn active_verify_bounds(cx: i64, cy: i64) -> [i64; 4] {
     if let Ok(win) = crate::win32_native::active_window() {
         if win.rect.len() == 4 && win.rect[2] > win.rect[0] && win.rect[3] > win.rect[1] {
-            return [
-                win.rect[0] as i64,
-                win.rect[1] as i64,
-                win.rect[2] as i64,
-                win.rect[3] as i64,
-            ];
+            return [win.rect[0], win.rect[1], win.rect[2], win.rect[3]];
         }
     }
     [(cx - 160).max(0), (cy - 120).max(0), cx + 160, cy + 120]
@@ -71,8 +66,8 @@ fn capture_zoom_crop(cx: i64, cy: i64, bounds: &[i64]) -> Option<(String, [i64; 
     let [bl, bt, br, bb] = [bounds[0], bounds[1], bounds[2], bounds[3]];
     let bw = (br - bl).max(1);
     let bh = (bb - bt).max(1);
-    let cw = bw.min(520).max(200).min(bw);
-    let ch = bh.min(340).max(160).min(bh);
+    let cw = bw.clamp(200, 520).min(bw);
+    let ch = bh.clamp(160, 340).min(bh);
     let left = (cx - cw / 2).clamp(bl, (br - cw).max(bl));
     let top = (cy - ch / 2).clamp(bt, (bb - ch).max(bt));
     let crop_rect = [left, top, left + cw, top + ch];

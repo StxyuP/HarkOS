@@ -613,7 +613,7 @@ pub(super) fn match_app_in_entries(
         let q = norm_text(cand);
         if let Some(hit) = entries
             .iter()
-            .find(|e| norm_text(&e.name) == q || e.aliases.iter().any(|a| *a == q))
+            .find(|e| norm_text(&e.name) == q || e.aliases.contains(&q))
         {
             return Some(ResolvedApp {
                 id: hit.id.clone(),

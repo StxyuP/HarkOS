@@ -216,8 +216,8 @@ pub fn run_watch_loop(
             let mut res = None;
             let hr = dupl.AcquireNextFrame(250, &mut info, &mut res);
             let mut acquired = false;
-            if hr.is_err() {
-                let code = hr.unwrap_err().code().0 as u32;
+            if let Err(err) = hr {
+                let code = err.code().0 as u32;
                 if code != 0x887A_0027 {
                     if dbg { eprintln!("[dxgi] AcquireNextFrame exited hr=0x{code:08x}"); }
                     break;

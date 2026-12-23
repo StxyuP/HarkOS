@@ -130,7 +130,7 @@ pub fn resample<'a>(input: &'a [f32], from_rate: u32, to_rate: u32) -> Cow<'a, [
         return Cow::Owned(Vec::new());
     }
     let length = (input.len() as f64 / ratio).floor();
-    if !(length >= 0.0) {
+    if !length.is_finite() || length < 0.0 {
         return Cow::Owned(Vec::new());
     }
     let mut out = Vec::with_capacity(length as usize);

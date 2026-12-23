@@ -326,14 +326,14 @@ pub(super) fn clean_tree(rows: &Value, limit: usize) -> Vec<Value> {
             continue;
         };
         let role = cap_chars(&py_str_or_empty(obj.get("role")), 30);
-        let name = cap_chars(&py_str_or_empty(obj.get("name")).trim().to_string(), 120);
+        let name = cap_chars(py_str_or_empty(obj.get("name")).trim(), 120);
         if name.is_empty() || is_secret_text(&name) {
             continue;
         }
         let key = (role.clone(), name.clone());
         if seen.insert(key) {
             let mut item = json!({"role": role, "name": name});
-            let ident = cap_chars(&py_str_or_empty(obj.get("id")).trim().to_string(), 80);
+            let ident = cap_chars(py_str_or_empty(obj.get("id")).trim(), 80);
             if !ident.is_empty() {
                 item["id"] = json!(ident);
             }
