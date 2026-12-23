@@ -591,26 +591,6 @@ pub(super) const APP_CATALOG: &[(&str, &str)] = &[
 
 pub(super) const APP_CATALOG_IDS: &str = "calculator, chrome, discord, edge, explorer, firefox, line, notepad, notion, obsidian, spotify, terminal, vscode";
 
-/// desktop_launcher._APP_ALIASES.
-pub(super) fn app_alias(key: &str) -> Option<&'static str> {
-    Some(match key {
-        "สปอติฟาย" | "เพลง" => "spotify",
-        "โครม" | "กูเกิลโครม" | "google chrome" => "chrome",
-        "เอดจ์" | "msedge" => "edge",
-        "ไฟร์ฟอกซ์" => "firefox",
-        "วีเอสโค้ด" | "vs code" | "code" => "vscode",
-        "ออบซิเดียน" => "obsidian",
-        "โน้ตแพด" | "โน๊ตแพด" => "notepad",
-        "เครื่องคิดเลข" | "calc" => "calculator",
-        "ไฟล์" | "โฟลเดอร์" | "finder" => "explorer",
-        "เทอร์มินัล" | "wt" => "terminal",
-        "ดิสคอร์ด" => "discord",
-        "ไลน์" => "line",
-        "โนชั่น" => "notion",
-        _ => return None,
-    })
-}
-
 /// Suggests top close app names when an exact/compact launch lookup misses.
 pub(super) fn suggest_apps(raw: &str, max: usize) -> Vec<String> {
     let q = norm_text(raw);
@@ -635,44 +615,45 @@ pub(super) fn suggest_apps(raw: &str, max: usize) -> Vec<String> {
     scored.into_iter().take(max).map(|(_, n)| n).collect()
 }
 
-/// Resolve an app name or known shell folder to `(id, launch target)`:
-/// static allowlist + aliases -> known Windows shell folders -> Start Menu / Desktop / Public Desktop / PATH
-/// (exact -> compact key ignoring spaces/hyphens -> unique high-confidence fuzzy match).
+/// Resolves an app name or known shell folder via shared/env aliases, static catalog, and OS index.
 pub(super) fn resolve_app_launch(raw: &str) -> Option<(String, String)> {
     if is_blocked_app(raw) {
         return None;
     }
     let key_raw = collapse_ws(raw).to_lowercase();
     let key = key_raw.strip_suffix(".exe").unwrap_or(&key_raw);
-    if let Some((id, cmd)) = APP_CATALOG.iter().find(|(id, _)| *id == key) {
-        return Some((id.to_string(), cmd.to_string()));
-    }
-    if let Some(id) = app_alias(key) {
-        if let Some((_, cmd)) = APP_CATALOG.iter().find(|(cid, _)| *cid == id) {
+    let env_aliases = read_env_aliases();
+    let candidates = expand_target_aliases(key, env_aliases.as_deref());
+    for cand in &candidates {
+        if let Some((id, cmd)) = APP_CATALOG.iter().find(|(id, _)| *id == cand.as_str()) {
             return Some((id.to_string(), cmd.to_string()));
         }
-    }
-    if let Some(found) = resolve_known_shell_target(key) {
-        return Some(found);
+        if let Some(found) = resolve_known_shell_target(cand) {
+            return Some(found);
+        }
     }
     let entries = collect_app_entries();
-    let q = norm_text(key);
-    let cq = compact_key(&q);
-    if let Some(hit) = entries
-        .iter()
-        .find(|e| norm_text(&e.name) == q || e.aliases.iter().any(|a| *a == q))
-    {
-        return Some((hit.id.clone(), hit.target.clone()));
-    }
-    if !cq.is_empty() {
+    for cand in &candidates {
+        let q = norm_text(cand);
+        let cq = compact_key(&q);
         if let Some(hit) = entries
             .iter()
-            .find(|e| compact_key(&e.name) == cq || e.aliases.iter().any(|a| compact_key(a) == cq))
+            .find(|e| norm_text(&e.name) == q || e.aliases.iter().any(|a| *a == q))
         {
             return Some((hit.id.clone(), hit.target.clone()));
         }
+        if !cq.is_empty() {
+            if let Some(hit) = entries
+                .iter()
+                .find(|e| compact_key(&e.name) == cq || e.aliases.iter().any(|a| compact_key(a) == cq))
+            {
+                return Some((hit.id.clone(), hit.target.clone()));
+            }
+        }
     }
     // Check unique high-confidence fuzzy match (e.g. minor voice dictation typo).
+    let q = norm_text(key);
+    let cq = compact_key(&q);
     if cq.len() >= 5 {
         let mut best: Option<(f64, &AppEntry)> = None;
         let mut runner_up = 0.0_f64;

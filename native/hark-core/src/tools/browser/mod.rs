@@ -54,17 +54,6 @@ impl Tool for Browser {
                     .map(|k| or_empty(args, k).trim().to_string())
                     .find(|s| !s.is_empty())
                     .unwrap_or_default();
-                let raw_lo = raw.to_lowercase();
-                if matches!(
-                    raw_lo.as_str(),
-                    "chrome" | "google chrome" | "โครม" | "brave" | "edge" | "msedge" | "firefox"
-                ) {
-                    return super::act::Act.call(&json!({
-                        "action": "open",
-                        "kind": "app",
-                        "target": raw.as_str(),
-                    }));
-                }
                 let (url, uerr) = normalize_http_url(&raw);
                 let Some(url) = url else {
                     if is_plain_app_or_site_target(&raw) {

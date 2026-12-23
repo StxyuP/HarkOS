@@ -1164,7 +1164,7 @@ fn window_aliases_resolve_agy_and_env_overrides() {
     assert_eq!(hit["hwnd"], 99);
     let gc = match_window_target("gc", &wins).expect("gc matches Chrome");
     assert_eq!(gc["hwnd"], 100);
-    let expanded = expand_window_aliases("myide", Some("foo=bar, myide = Antigravity "));
+    let expanded = expand_target_aliases("myide", Some("foo=bar, myide = Antigravity "));
     assert_eq!(expanded, vec!["myide", "antigravity"]);
 }
 

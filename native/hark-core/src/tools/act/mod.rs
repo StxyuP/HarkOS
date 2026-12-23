@@ -16,6 +16,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 
+mod aliases;
 pub(crate) mod input;
 mod launcher;
 mod system;
@@ -25,6 +26,7 @@ mod window;
 #[cfg(test)]
 mod tests;
 
+use aliases::*;
 use input::*;
 pub(crate) use launcher::open_url_in_default_browser;
 use launcher::*;

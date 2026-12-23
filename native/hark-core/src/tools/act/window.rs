@@ -114,53 +114,6 @@ pub(super) fn find_window_by_title(windows: &[Value], query: &str) -> Option<Val
         .cloned()
 }
 
-/// win_windows._WIN_TARGET_ALIASES plus common developer abbreviations.
-pub(super) const WIN_TARGET_ALIASES: &[(&str, &[&str])] = &[
-    ("เบรฟ", &["brave"]),
-    ("โน้ตแพด", &["notepad", "แผ่นจดบันทึก"]),
-    ("โน๊ตแพด", &["notepad", "แผ่นจดบันทึก"]),
-    ("แผ่นจดบันทึก", &["notepad", "แผ่นจดบันทึก"]),
-    ("เอดจ์", &["msedge", "edge"]),
-    ("โครม", &["chrome"]),
-    ("gc", &["chrome"]),
-    ("วีเอสโค้ด", &["code", "visual studio code"]),
-    ("vscode", &["code", "visual studio code"]),
-    ("เทอร์มินัล", &["windowsterminal", "terminal", "wt"]),
-    ("wt", &["windowsterminal", "terminal"]),
-    ("แอนตี้กราวิตี้", &["antigravity"]),
-    ("agy", &["antigravity"]),
-];
-
-/// Expands a window target query using built-in aliases and optional `a=b,c=d` env overrides.
-pub(super) fn expand_window_aliases(query: &str, env_aliases: Option<&str>) -> Vec<String> {
-    let q = query.trim().to_lowercase();
-    if q.is_empty() {
-        return Vec::new();
-    }
-    let mut queries = vec![q.clone()];
-    for (k, vs) in WIN_TARGET_ALIASES {
-        if *k == q {
-            for v in vs.iter() {
-                queries.push((*v).to_string());
-            }
-        }
-    }
-    if let Some(raw) = env_aliases {
-        for pair in raw.split(',') {
-            let Some((k, v)) = pair.split_once('=') else {
-                continue;
-            };
-            if k.trim().eq_ignore_ascii_case(&q) {
-                let mapped = v.trim().to_lowercase();
-                if !mapped.is_empty() {
-                    queries.push(mapped);
-                }
-            }
-        }
-    }
-    queries
-}
-
 /// Splits a window title on common tab/app separators (`|`, `—`, `–`, `·`, ` - `).
 fn title_segments(s: &str) -> Vec<String> {
     s.split(['|', '—', '–', '·'])
@@ -237,10 +190,10 @@ fn fuzzy_window_match(query: &str, windows: &[Value]) -> Option<Value> {
     best_tok.map(|(_, w)| w)
 }
 
-/// Matches `target` (or expanded aliases / fuzzy fallback) against windows carrying `process`.
+/// Matches `target` (or expanded shared/env aliases and fuzzy fallback) against windows carrying `process`.
 pub(crate) fn match_window_target(target: &str, windows: &[Value]) -> Option<Value> {
-    let env_aliases = std::env::var("HARK_WINDOW_ALIASES").ok();
-    let queries = expand_window_aliases(target, env_aliases.as_deref());
+    let env_aliases = read_env_aliases();
+    let queries = expand_target_aliases(target, env_aliases.as_deref());
     if queries.is_empty() {
         return None;
     }
