@@ -43,8 +43,8 @@
       "items": [
         { "id": "sys_bg", "label": "ซ่อนใน Tray", "dot": "sky", "action": "headless_hide" },
         { "id": "sys_stealth", "label": "ซ่อนแชร์จอ", "dot": "cyan", "action": "toggle_stealth", "state": "stealthActive" },
-        { "id": "sys_settings", "label": "Settings", "dot": "default", "action": "open_card:settings" },
-        { "id": "sys_quit", "label": "Quit", "dot": "rose", "danger": true, "action": "quit" }
+        { "id": "sys_settings", "label": "ตั้งค่า", "dot": "default", "action": "open_card:settings" },
+        { "id": "sys_quit", "label": "ออก", "dot": "rose", "danger": true, "action": "quit" }
       ]
     }
   }

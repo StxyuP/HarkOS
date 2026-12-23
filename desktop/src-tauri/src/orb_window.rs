@@ -4,12 +4,13 @@ use tauri::{LogicalPosition, LogicalSize, Manager};
 use crate::core_bridge::emit_core_event;
 
 static STEALTH_MODE: AtomicBool = AtomicBool::new(false);
-// 0 = compact (176x176, orb center 88,88), 1 = orbit (420x420, orb center 210,210), 2 = card (488x440, orb center 406,358)
+// 0 = compact (176x176, orb 88,88), 1 = orbit (420x420, orb 210,210), 2 = card (488x440, orb 406,358), 3 = settings (628x552, orb 546,470)
 static ORB_MODE: AtomicU8 = AtomicU8::new(0);
 
 const MODE_COMPACT: u8 = 0;
 const MODE_ORBIT: u8 = 1;
 const MODE_CARD: u8 = 2;
+const MODE_SETTINGS: u8 = 3;
 
 const ORB_COMPACT_W: f64 = 176.0;
 const ORB_COMPACT_H: f64 = 176.0;
@@ -17,13 +18,41 @@ const ORB_ORBIT_W: f64 = 420.0;
 const ORB_ORBIT_H: f64 = 420.0;
 const ORB_CARD_W: f64 = 488.0;
 const ORB_CARD_H: f64 = 440.0;
+const ORB_SETTINGS_W: f64 = 628.0;
+const ORB_SETTINGS_H: f64 = 552.0;
 
+/// Returns `(width, height, orb_center_x, orb_center_y)` in logical pixels for a window mode code.
 fn mode_geometry(mode: u8) -> (f64, f64, f64, f64) {
     match mode {
         MODE_ORBIT => (ORB_ORBIT_W, ORB_ORBIT_H, ORB_ORBIT_W / 2.0, ORB_ORBIT_H / 2.0),
         MODE_CARD => (ORB_CARD_W, ORB_CARD_H, ORB_CARD_W - 16.0 - 66.0, ORB_CARD_H - 16.0 - 66.0),
+        MODE_SETTINGS => (
+            ORB_SETTINGS_W,
+            ORB_SETTINGS_H,
+            ORB_SETTINGS_W - 16.0 - 66.0,
+            ORB_SETTINGS_H - 16.0 - 66.0,
+        ),
         _ => (ORB_COMPACT_W, ORB_COMPACT_H, ORB_COMPACT_W / 2.0, ORB_COMPACT_H / 2.0),
     }
+}
+
+/// Clamps window origin `(px, py)` so a window of `(pw, ph)` stays inside monitor bounds with `pad`.
+fn clamp_window_origin(
+    px: i32,
+    py: i32,
+    pw: i32,
+    ph: i32,
+    mon_x: i32,
+    mon_y: i32,
+    mon_w: i32,
+    mon_h: i32,
+    pad: i32,
+) -> (i32, i32) {
+    let min_x = mon_x + pad;
+    let min_y = mon_y + pad;
+    let max_x = mon_x + mon_w - pw - pad;
+    let max_y = mon_y + mon_h - ph - pad;
+    (px.clamp(min_x, max_x.max(min_x)), py.clamp(min_y, max_y.max(min_y)))
 }
 
 pub fn is_stealth() -> bool {
@@ -338,8 +367,7 @@ pub fn apply_stealth(app: &tauri::AppHandle, enabled: bool) -> bool {
     enabled
 }
 
-/// Resizes the Orb window between compact (176x176), 360° orbit (420x420), and card (488x440)
-/// while keeping the Orb's screen center anchored in place.
+/// Resizes the Orb window between compact, orbit, card, and settings modes while keeping the Orb anchored.
 #[tauri::command]
 pub fn set_orb_bounds(
     app: tauri::AppHandle,
@@ -349,12 +377,14 @@ pub fn set_orb_bounds(
     let next_mode = match mode.as_deref() {
         Some("orbit") => MODE_ORBIT,
         Some("card") => MODE_CARD,
+        Some("settings") => MODE_SETTINGS,
         Some("compact") => MODE_COMPACT,
         _ => if expanded.unwrap_or(false) { MODE_CARD } else { MODE_COMPACT },
     };
     let mode_name = match next_mode {
         MODE_ORBIT => "orbit",
         MODE_CARD => "card",
+        MODE_SETTINGS => "settings",
         _ => "compact",
     };
     let win = app
@@ -410,12 +440,17 @@ pub fn set_orb_bounds(
             let m_pos = mon.position();
             let m_size = mon.size();
             let pad = (8.0 * scale).round() as i32;
-            let min_x = m_pos.x + pad;
-            let min_y = m_pos.y + pad;
-            let max_x = m_pos.x + m_size.width as i32 - pw - pad;
-            let max_y = m_pos.y + m_size.height as i32 - ph - pad;
-            px = px.clamp(min_x, max_x.max(min_x));
-            py = py.clamp(min_y, max_y.max(min_y));
+            (px, py) = clamp_window_origin(
+                px,
+                py,
+                pw,
+                ph,
+                m_pos.x,
+                m_pos.y,
+                m_size.width as i32,
+                m_size.height as i32,
+                pad,
+            );
         }
 
         ORB_MODE.store(next_mode, Ordering::SeqCst);
@@ -442,6 +477,7 @@ pub fn set_orb_bounds(
                 let prev_name = match prev_mode {
                     MODE_ORBIT => "orbit",
                     MODE_CARD => "card",
+                    MODE_SETTINGS => "settings",
                     _ => "compact",
                 };
                 crate::append_runtime_log(&format!(
@@ -481,9 +517,8 @@ pub fn set_orb_bounds(
             let _ = win.set_position(LogicalPosition::new(new_x, new_y));
         }
     }
-    // Keep WS_EX_NOACTIVATE enabled in compact & 360° orbit modes so clicking the Orb or
-    // radial buttons never steals focus from the user's active typing app; allow focus only in card mode.
-    set_orb_no_activate(&win, next_mode != MODE_CARD);
+    // Allow window focus in card and settings modes so text inputs receive keyboard events.
+    set_orb_no_activate(&win, !matches!(next_mode, MODE_CARD | MODE_SETTINGS));
     Ok(mode_name.to_string())
 }
 
@@ -563,5 +598,24 @@ pub fn set_stealth_mode(app: tauri::AppHandle, enabled: Option<bool>) -> bool {
 #[tauri::command]
 pub fn get_stealth_mode() -> bool {
     is_stealth()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_mode_geometry_preserves_bottom_right_orb_offset() {
+        assert_eq!(mode_geometry(MODE_CARD), (488.0, 440.0, 406.0, 358.0));
+        assert_eq!(mode_geometry(MODE_SETTINGS), (628.0, 552.0, 546.0, 470.0));
+    }
+
+    #[test]
+    fn clamp_window_origin_keeps_window_inside_primary_and_secondary_monitors() {
+        assert_eq!(clamp_window_origin(-20, -10, 628, 552, 0, 0, 1920, 1080, 8), (8, 8));
+        assert_eq!(clamp_window_origin(1500, 700, 628, 552, 0, 0, 1920, 1080, 8), (1284, 520));
+        assert_eq!(clamp_window_origin(-2000, 100, 628, 552, -1920, 0, 1920, 1080, 8), (-1912, 100));
+        assert_eq!(clamp_window_origin(-100, 100, 628, 552, -1920, 0, 1920, 1080, 8), (-636, 100));
+    }
 }
 

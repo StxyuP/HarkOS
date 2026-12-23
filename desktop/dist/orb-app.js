@@ -1,4 +1,4 @@
-// HarkOS Orb Commander — 360° The Sims Nested Radial Orbit, Borderless Drag, Smooth Bounds & Live Bus
+// HarkOS Orb Commander — 360° Nested Radial Orbit, Borderless Drag, Smooth Bounds & Live Bus
 (() => {
   const stage = document.getElementById('stage');
   const shell = document.getElementById('orbShell');
@@ -12,6 +12,9 @@
   const modeCard = document.getElementById('modeCard');
   const cardTitle = document.getElementById('cardTitle');
   const cardBody = document.getElementById('cardBody');
+  const cardTabs = document.getElementById('cardTabs');
+  const cardFooter = document.getElementById('cardFooter');
+  const cardDirtyPill = document.getElementById('cardDirtyPill');
   const cardClose = document.getElementById('cardClose');
 
   async function callInvoke(cmd, args = {}) {
@@ -36,12 +39,13 @@
       .replace(/'/g, '&#39;');
   }
 
-  // 3-mode smooth bounds: 'compact' (176x176) | 'orbit' (420x420, 360° centered) | 'card' (488x440)
+  // 4-mode smooth bounds: 'compact' (176x176) | 'orbit' (420x420) | 'card' (488x440) | 'settings' (628x552)
   // Expand immediately; delay shrink 250ms so exit transitions finish cleanly without snapping.
   let lastMode = 'compact';
   let shrinkTimer = 0;
   let boundsSeq = 0;
   function desiredWindowMode() {
+    if (stage.classList.contains('settings-open')) return 'settings';
     if (stage.classList.contains('card-open')) return 'card';
     if (stage.classList.contains('arc-open')) return 'orbit';
     if (pillBar.classList.contains('visible')) return 'card';
@@ -49,6 +53,7 @@
   }
   function applyLayoutClass(mode) {
     stage.classList.toggle('layout-card', mode === 'card');
+    stage.classList.toggle('layout-settings', mode === 'settings');
     stage.classList.toggle('layout-orbit', mode === 'orbit');
   }
   function requestBounds(mode) {
@@ -101,7 +106,10 @@
       const fn = currentCapsuleAction;
       currentCapsuleAction = null;
       capAction.hidden = true;
+      clearTimeout(pillTimer);
+      pillBar.classList.remove('visible');
       if (typeof fn === 'function') fn();
+      syncBounds();
     });
   }
   function showCapsule({ verb, detail = '', tone = 'default', duration = 3600, actionLabel = '', onAction = null }) {
@@ -147,7 +155,7 @@
 
   const engine = window.createOrbEngine(canvas, stage, shell);
   let liveActive = false, liveBusy = false, currentCard = null;
-  let orbitPath = []; // [] = Level-1 root ring, ['dictate'] = Level-2 Dictate sub-ring, etc.
+  let orbitPath = [];
   let orbitSwapTimer = 0;
 
   async function restartLive() {
@@ -155,21 +163,29 @@
     liveBusy = true;
     try {
       engine.setMood('working');
-      showPill('กำลังเชื่อม Live ใหม่ด้วยค่าล่าสุด...', 'amber', 0);
+      showPill('กำลังเชื่อม Live ใหม่ด้วยค่าล่าสุด', 'amber', 0);
       await callInvoke('live_stop');
       const res = await callInvoke('live_start', { params: {} });
       if (res.ok) {
         liveActive = true;
-        const model = res.data?.model || 'gemini-4-live';
-        showPill(`กำลังเชื่อมต่อ ${model}...`, 'amber', 0);
+        const model = res.data?.model || 'Live';
+        showPill(`กำลังเชื่อมต่อ ${model}`, 'amber', 0);
       } else {
         liveActive = false;
         engine.setMood('error');
-        showPill(`เชื่อม Live ใหม่ไม่สำเร็จ: ${res.error}`, 'error', 4800);
+        showPill(`เชื่อม Live ใหม่ไม่สำเร็จ · ${res.error}`, 'error', 4800);
       }
     } finally {
       liveBusy = false;
     }
+  }
+
+  function closeCardForce() {
+    currentCard = null;
+    modes.cancel?.();
+    stage.classList.remove('card-open', 'settings-open');
+    modeCard.classList.remove('is-settings');
+    syncBounds();
   }
 
   const modes = window.createOrbModes({
@@ -179,68 +195,38 @@
     esc,
     cardTitle,
     cardBody,
+    cardTabs,
+    cardFooter,
+    cardDirtyPill,
+    modeCard,
+    stage,
     isLiveActive: () => liveActive,
     restartLive,
     testGhost: runTestGhost,
     testSafety: runTestSafety,
+    closeCardForce,
   });
 
-  // ── Data-driven Minimal Nested 360° Orbit (loaded from orbit-menu.json) ──
+  // ── Data-driven Minimal Nested 360° Orbit (single source of truth: orbit-menu.json) ──
   let stealthActive = false;
   let feedUnread = false;
-  let menuManifest = {
-    root: [
-      { id: 'live', label: 'Live', dot: 'amber', action: 'toggle_live', state: 'liveActive' },
-      { id: 'dictate', label: 'Dictate', dot: 'cyan', submenu: 'dictate' },
-      { id: 'capture', label: 'Capture', dot: 'sky', submenu: 'capture' },
-      { id: 'feed', label: 'Feed', dot: 'emerald', action: 'open_card:feed', badge: 'feedUnread' },
-      { id: 'read', label: 'Read', dot: 'amber', submenu: 'read' },
-      { id: 'system', label: 'System', dot: 'default', submenu: 'system' },
-    ],
-    submenus: {
-      dictate: {
-        title: 'Dictate',
-        items: [
-          { id: 'dictate_toggle', label: 'เริ่ม / หยุด', dot: 'amber', action: 'toggle_dictate' },
-          { id: 'dictate_smart', label: 'Smart', dot: 'amber', action: 'dictate_mode:smart' },
-          { id: 'dictate_verbatim', label: 'Verbatim', dot: 'sky', action: 'dictate_mode:verbatim' },
-          { id: 'dictate_translate', label: 'Translate', dot: 'cyan', action: 'dictate_mode:translate' },
-          { id: 'dictate_panel', label: 'ตั้งค่า Dictate', dot: 'emerald', action: 'open_card:dictate' },
-        ],
-      },
-      capture: {
-        title: 'Capture',
-        items: [
-          { id: 'cap_desktop', label: 'ทั้งจอ', dot: 'sky', action: 'capture_save:desktop' },
-          { id: 'cap_window', label: 'หน้าต่างนี้', dot: 'amber', action: 'capture_save:window' },
-          { id: 'cap_cursor', label: 'รอบเมาส์', dot: 'cyan', action: 'capture_save:cursor' },
-          { id: 'cap_read_clip', label: 'อ่านคลิปบอร์ด', dot: 'emerald', action: 'read_clipboard' },
-        ],
-      },
-      read: {
-        title: 'Read',
-        items: [
-          { id: 'read_clip', label: 'คลิปบอร์ด', dot: 'amber', action: 'read_clipboard' },
-          { id: 'read_next', label: 'ถัดไป', dot: 'sky', action: 'read_next' },
-          { id: 'read_prev', label: 'ก่อนหน้า', dot: 'sky', action: 'read_prev' },
-          { id: 'read_stop', label: 'หยุดอ่าน', dot: 'rose', action: 'read_stop' },
-          { id: 'read_panel', label: 'แผง Read', dot: 'emerald', action: 'open_card:read' },
-        ],
-      },
-      system: {
-        title: 'System',
-        items: [
-          { id: 'sys_bg', label: 'ซ่อนใน Tray', dot: 'sky', action: 'headless_hide' },
-          { id: 'sys_stealth', label: 'ซ่อนแชร์จอ', dot: 'cyan', action: 'toggle_stealth', state: 'stealthActive' },
-          { id: 'sys_settings', label: 'Settings', dot: 'default', action: 'open_card:settings' },
-          { id: 'sys_quit', label: 'Quit', dot: 'rose', danger: true, action: 'quit' },
-        ],
-      },
-    },
-  };
-  fetch('orbit-menu.json').then((r) => r.ok ? r.json() : null).then((data) => {
-    if (data?.root?.length && data?.submenus) menuManifest = data;
-  }).catch(() => {});
+  let menuManifest = { root: [], submenus: {} };
+  let menuReady = false;
+  async function loadOrbitMenu() {
+    try {
+      const r = await fetch('orbit-menu.json');
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const data = await r.json();
+      if (data?.root?.length && data?.submenus) {
+        menuManifest = data;
+        menuReady = true;
+      }
+    } catch (err) {
+      menuReady = false;
+      callInvoke('report_client_diag', { event: 'menu_load_err', detail: String(err) });
+    }
+  }
+  const menuPromise = loadOrbitMenu();
 
   function stateFlag(key) {
     if (key === 'liveActive') return liveActive;
@@ -251,7 +237,7 @@
 
   async function quickCapture(mode) {
     closeOrbit();
-    showCapsule({ verb: 'กำลังแคปหน้าจอ...', detail: mode, tone: 'sky', duration: 0 });
+    showCapsule({ verb: 'กำลังแคปหน้าจอ', detail: mode, tone: 'sky', duration: 0 });
     const res = await callCore('tool.call', {
       name: 'act',
       args: { action: 'system', op: 'screenshot_save', value: mode, open: true },
@@ -276,7 +262,7 @@
 
   function enterHeadlessMode() {
     closeOrbit();
-    closeCard();
+    closeCardForce();
     engine.pause();
     callInvoke('toggle_native_orb', { enabled: false });
   }
@@ -292,7 +278,7 @@
       if (card === 'feed') feedUnread = false;
       return openCard(card);
     }
-    if (action === 'read_clipboard') return quickRead({ action: 'start', source: 'clipboard', speak: 'local' }, 'กำลังอ่านจากคลิปบอร์ด...');
+    if (action === 'read_clipboard') return quickRead({ action: 'start', source: 'clipboard', speak: 'local' }, 'กำลังอ่านจากคลิปบอร์ด');
     if (action === 'read_next') return quickRead({ action: 'next', speak: 'local' }, 'อ่านย่อหน้าถัดไป');
     if (action === 'read_prev') return quickRead({ action: 'previous', speak: 'local' }, 'ย้อนกลับย่อหน้าก่อนหน้า');
     if (action === 'read_stop') return quickRead({ action: 'stop' }, 'หยุดอ่านแล้ว');
@@ -336,7 +322,7 @@
     const { title, nodes } = getOrbitNodes(orbitPath);
     const count = nodes.length;
     const radius = count >= 6 ? 118 : 112;
-    const startDeg = -90; // 12 o'clock top
+    const startDeg = -90;
     stage.classList.toggle('sub-ring', orbitPath.length > 0);
     if (orbitCrumb) orbitCrumb.textContent = title;
 
@@ -373,7 +359,6 @@
       arcMenu.appendChild(btn);
     });
 
-    // Trigger staggered spring fan-out on next paint frame
     requestAnimationFrame(() => {
       arcMenu.querySelectorAll('.arc-btn').forEach((b) => b.classList.add('in'));
     });
@@ -399,11 +384,14 @@
     orbitSwapTimer = setTimeout(() => renderOrbitRing(), 120);
   }
 
-  function openOrbit() {
+  async function openOrbit() {
+    if (!menuReady) await menuPromise;
+    if (!menuManifest.root?.length) {
+      showPill('โหลดเมนูไม่สำเร็จ · ตรวจไฟล์ orbit-menu.json', 'error', 3600);
+      return;
+    }
     if (currentCard) {
-      currentCard = null;
-      modes.cancel?.();
-      stage.classList.remove('card-open');
+      closeCardForce();
     }
     pillBar.classList.remove('visible');
     orbitPath = [];
@@ -430,28 +418,49 @@
   }
 
   function closeCard() {
-    currentCard = null;
-    modes.cancel?.();
-    stage.classList.remove('card-open');
-    syncBounds();
+    if (currentCard === 'settings' && modes.isConfirmDiscardOpen?.()) {
+      modes.dismissConfirmDiscard?.();
+      return;
+    }
+    if (currentCard === 'settings' && modes.hasUnsavedChanges?.()) {
+      modes.promptUnsavedClose?.();
+      return;
+    }
+    closeCardForce();
   }
 
-  async function openCard(mode) {
+  async function openCard(mode, arg) {
     const handler = modes[mode];
     if (!handler) return;
     closeOrbit();
     currentCard = mode;
+    const isSettings = mode === 'settings';
     stage.classList.add('card-open');
+    stage.classList.toggle('settings-open', isSettings);
+    modeCard.classList.toggle('is-settings', isSettings);
     syncBounds();
-    const out = await handler();
+    const out = await handler(arg);
     syncPillOffset();
     return out;
   }
 
-  // Quick actions invoked directly from Level-2 Sims Sub-Rings
+  function isKeyMissingError(err) {
+    return /api[_\s-]?key|no\s+keys?|missing.*key|ยังไม่พบ\s*api|ไม่มีคีย์/i.test(String(err || ''));
+  }
+
+  function showNoKeyCapsule(verb) {
+    showCapsule({
+      verb: verb || 'ยังไม่มีคีย์ Gemini',
+      detail: 'กดปุ่มเพื่อใส่คีย์ก่อนเริ่มคุย',
+      tone: 'amber',
+      duration: 6000,
+      actionLabel: 'ตั้งค่าคีย์',
+      onAction: () => openCard('settings', 'system'),
+    });
+  }
+
   async function quickDictateMode(mode) {
     closeOrbit();
-    // Omit targetLang/style so existing user language & formatting preferences are preserved.
     const res = await callInvoke('set_dictate_prefs', { mode });
     if (res.ok) {
       const tone = mode === 'translate' ? 'cyan' : (mode === 'verbatim' ? 'default' : 'amber');
@@ -461,7 +470,7 @@
   async function quickRead(args, okLabel) {
     closeOrbit();
     const r = await callCore('tool.call', { name: 'read_aloud', args });
-    if (r.ok && !r.data?.error) showPill(okLabel || r.data?.title || 'Read Aloud OK', 'amber', 2600);
+    if (r.ok && !r.data?.error) showPill(okLabel || r.data?.title || 'พร้อมอ่านแล้ว', 'amber', 2600);
     else showPill(r.data?.error || r.error || 'อ่านไม่สำเร็จ', 'error', 3400);
   }
   async function quickStealth() {
@@ -471,7 +480,7 @@
       stealthActive = Boolean(r.data);
       showCapsule({
         verb: stealthActive ? 'ซ่อนจากการแชร์จอแล้ว' : 'เลิกซ่อนจากการแชร์จอ',
-        detail: stealthActive ? 'ตาพี่ยังเห็นปกติ แต่ OBS/Meet จะไม่เห็น' : '',
+        detail: stealthActive ? 'ตาเรายังเห็นปกติ แต่ OBS / Meet จะไม่เห็น' : '',
         tone: stealthActive ? 'cyan' : 'default',
         duration: 2800,
       });
@@ -486,23 +495,21 @@
       click: true,
       physical: false,
     });
-    if (!res.ok) showPill(`Ghost Cursor ผิดพลาด: ${res.error}`, 'error', 3200);
+    if (!res.ok) showPill(`Ghost Cursor ผิดพลาด · ${res.error}`, 'error', 3200);
   }
   async function runTestSafety() {
-    showPill('กำลังทดสอบ Decisions API...', 'sky', 2000);
+    showPill('กำลังทดสอบตัวตรวจความปลอดภัย', 'sky', 2000);
     const res = await callInvoke('test_safety_reviewer', { command: 'git status' });
     const d = res.ok ? res.data : null;
     if (d?.ok) {
       const score = typeof d.p_readonly === 'number'
-        ? `P(safe)=${(d.p_readonly * 100).toFixed(0)}%`
-        : (d.safe ? 'SAFE' : 'BLOCK');
-      showPill(`${d.model} OK · ${score} · ${d.latency_ms}ms`, 'amber', 3800);
+        ? `ปลอดภัย ${(d.p_readonly * 100).toFixed(0)}%`
+        : (d.safe ? 'ปลอดภัย' : 'ระงับ');
+      showPill(`${d.model} · ${score} · ${d.latency_ms}ms`, 'amber', 3800);
     } else {
-      showPill(`Safety Gate ผิดพลาด: ${d?.error || res.error || 'unknown'}`, 'error', 4200);
+      showPill(`ทดสอบไม่สำเร็จ · ${d?.error || res.error || 'ไม่ทราบสาเหตุ'}`, 'error', 4200);
     }
   }
-  function quickTestGhost() { closeOrbit(); return runTestGhost(); }
-  function quickTestSafety() { closeOrbit(); return runTestSafety(); }
 
   async function toggleLive() {
     if (liveBusy) return;
@@ -511,30 +518,34 @@
     try {
       if (!liveActive) {
         engine.setMood('working');
-        showPill('กำลังเชื่อมต่อ Gemini Live...', 'amber', 0);
+        showPill('กำลังเชื่อมต่อ Live', 'amber', 0);
         const res = await callInvoke('live_start', { params: {} });
         if (res.ok) {
           liveActive = true;
-          const model = res.data?.model || 'gemini-4-live';
-          showPill(`กำลังเชื่อมต่อ ${model}... รอสัญญาณพร้อมฟัง`, 'amber', 0);
+          const model = res.data?.model || 'Live';
+          showPill(`กำลังเชื่อมต่อ ${model} · รอสัญญาณพร้อมฟัง`, 'amber', 0);
         } else {
           engine.setMood('error');
-          showPill(`เริ่ม Live ไม่สำเร็จ: ${res.error}`, 'error', 4800);
+          if (isKeyMissingError(res.error)) {
+            showNoKeyCapsule('ยังไม่มีคีย์ Gemini');
+          } else {
+            showPill(`เริ่ม Live ไม่สำเร็จ · ${res.error}`, 'error', 4800);
+          }
           setTimeout(() => { if (!liveActive) engine.setMood('idle'); }, 2600);
         }
       } else {
-        showPill('กำลังวางสาย...', 'default', 0);
+        showPill('กำลังวางสาย', 'default', 0);
         const res = await callInvoke('live_stop');
         liveActive = false;
         engine.setMood('idle');
-        showPill(res.ok ? 'วางสายแล้ว' : `หยุด Live ผิดพลาด: ${res.error}`, res.ok ? 'default' : 'error', 2200);
+        showPill(res.ok ? 'วางสายแล้ว' : `หยุด Live ผิดพลาด · ${res.error}`, res.ok ? 'default' : 'error', 2200);
       }
     } finally {
       liveBusy = false;
     }
   }
 
-  // Borderless Win32 SetWindowPos drag (>4px -> move_orb_by, ZERO rectangular DWM drag box!) vs click -> toggleLive
+  // Borderless Win32 SetWindowPos drag (>4px -> move_orb_by) vs click -> toggleLive
   let downScreenX = 0, downScreenY = 0, lastScreenX = 0, lastScreenY = 0;
   let pointerDown = false, didDrag = false, activePointerId = -1;
   let pendingDx = 0, pendingDy = 0, dragRaf = 0;
@@ -597,10 +608,30 @@
   cardClose.addEventListener('click', closeCard);
 
   window.addEventListener('keydown', (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+      if (currentCard === 'settings') {
+        e.preventDefault();
+        modes.saveSettings?.();
+      }
+      return;
+    }
     if (e.key === 'Escape') {
       if (currentCard) closeCard();
       else if (orbitPath.length > 0) stepOrbitBack();
       else closeOrbit();
+      return;
+    }
+    if ((e.key === 'ArrowRight' || e.key === 'ArrowLeft') && document.activeElement?.closest('.seg-group')) {
+      const group = document.activeElement.closest('.seg-group');
+      const btns = Array.from(group.querySelectorAll('.seg-btn:not(:disabled)'));
+      const idx = btns.indexOf(document.activeElement);
+      if (idx >= 0 && btns.length > 1) {
+        e.preventDefault();
+        const nextIdx = e.key === 'ArrowRight'
+          ? (idx + 1) % btns.length
+          : (idx - 1 + btns.length) % btns.length;
+        btns[nextIdx].focus();
+      }
     }
   });
 
@@ -615,20 +646,25 @@
       const active = Boolean(st.ok && st.data?.active);
       if (!active) {
         engine.setMood('working');
-        showPill('กำลังเปิด Live Dictate...', 'amber', 0);
-        const res = await callInvoke('dictate_start', { autoType: true });
+        showPill('กำลังเปิด Live Dictate', 'amber', 0);
+        // Omit autoType so backend reads persisted dictate_auto_type from AppSettings.
+        const res = await callInvoke('dictate_start', {});
         if (res.ok) {
           engine.setMood('listening');
           const m = res.data?.mode || 'smart';
-          const st = res.data?.style || 'smart';
+          const ds = res.data?.style || 'smart';
           const lang = String(res.data?.target_lang || 'en').toUpperCase();
           const tone = m === 'translate' ? 'cyan' : (m === 'verbatim' ? 'default' : 'amber');
-          const styleTag = st === 'natural' ? ' · Natural' : (st === 'formal' ? ' · Formal' : '');
-          const badge = m === 'translate' ? `● Translate → ${lang}` : (m === 'verbatim' ? '● Verbatim' : `● Smart${styleTag}`);
+          const styleTag = ds === 'natural' ? ' · Natural' : (ds === 'formal' ? ' · Formal' : '');
+          const badge = m === 'translate' ? `Translate → ${lang}` : (m === 'verbatim' ? 'Verbatim' : `Smart${styleTag}`);
           showPill(`${badge} · พูดได้เลย (Alt+Shift+D หยุด)`, tone, 3200);
         } else {
           engine.setMood('error');
-          showPill(`เปิด Dictate ไม่สำเร็จ: ${res.error}`, 'error', 4200);
+          if (isKeyMissingError(res.error)) {
+            showNoKeyCapsule('ยังไม่มีคีย์ Gemini');
+          } else {
+            showPill(`เปิด Dictate ไม่สำเร็จ · ${res.error}`, 'error', 4200);
+          }
           setTimeout(() => { if (!liveActive) engine.setMood('idle'); }, 2200);
         }
       } else {
@@ -655,8 +691,11 @@
     const name = String(filePath).split(/[\\/]/).pop() || filePath;
     const kind = classifyDroppedFile(filePath);
     closeOrbit();
+    modes.cancel?.();
     currentCard = 'drop';
     stage.classList.add('card-open');
+    stage.classList.remove('settings-open');
+    modeCard.classList.remove('is-settings');
     syncBounds();
     cardTitle.textContent = kind === 'image' ? 'ไฟล์รูปภาพ' : (kind === 'text' ? 'เอกสาร / โค้ด' : 'ไฟล์ที่วาง');
     const actions = kind === 'image'
@@ -688,7 +727,7 @@
           btn.disabled = true;
           const res = await a.run();
           if (res.ok && !res.data?.error) {
-            closeCard();
+            closeCardForce();
             showCapsule({ verb: 'ทำตามคำสั่งแล้ว', detail: name, tone: 'emerald', duration: 2800 });
           } else {
             showCapsule({ verb: 'ทำไม่สำเร็จ', detail: res.data?.error || res.error || '', tone: 'error', duration: 3600 });
@@ -717,7 +756,7 @@
     } else if (d.kind === 'proactive_event') {
       feedUnread = true;
       showCapsule({
-        verb: d.event_kind === 'handoff_paused' ? 'รอพี่จัดการต่อ' : (d.step || 'แจ้งเตือน'),
+        verb: d.event_kind === 'handoff_paused' ? 'รอจัดการต่อ' : (d.step || 'แจ้งเตือน'),
         detail: d.detail || '',
         tone: d.tone || 'amber',
         duration: 6000,
@@ -741,7 +780,6 @@
     }
   });
 
-  // Capture any uncaught JS error to runtime log
   window.addEventListener('error', (e) => {
     callInvoke('report_client_diag', { event: 'js_error', detail: `${e.message} @ ${e.filename}:${e.lineno}` });
   });
@@ -749,7 +787,7 @@
     callInvoke('report_client_diag', { event: 'promise_rejection', detail: String(e.reason || 'unknown') });
   });
 
-  // Render frame 1 while hidden, then reveal the transparent window + fade Orb in (zero startup white flash).
+  // Render frame 1 while hidden, then reveal the transparent window + fade Orb in.
   engine.start();
   requestAnimationFrame(() => {
     callInvoke('orb_ready_show').finally(() => {
@@ -774,7 +812,7 @@
     } else {
       showCapsule({
         verb: 'HarkOS พร้อมแล้ว',
-        detail: 'คลิกซ้ายคุย · คลิกขวาเปิดวงโคจรเมนู',
+        detail: 'คลิกซ้ายคุย · คลิกขวาเปิดเมนู',
         tone: 'amber',
         duration: 3200,
       });

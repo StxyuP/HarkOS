@@ -13,11 +13,17 @@ use tauri::{
 };
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
+/// Resolves and caches the first writable app data directory, honoring `HARK_HOME` for isolated runs.
 pub(crate) fn ensure_writable_data_dir() -> Option<PathBuf> {
     static CACHED_DIR: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
     CACHED_DIR
         .get_or_init(|| {
             let mut candidates: Vec<PathBuf> = Vec::new();
+            if let Ok(hark_home) = std::env::var("HARK_HOME") {
+                if !hark_home.trim().is_empty() {
+                    candidates.push(PathBuf::from(hark_home));
+                }
+            }
             if let Ok(local) = std::env::var("LOCALAPPDATA") {
                 if !local.trim().is_empty() {
                     candidates.push(PathBuf::from(local).join("HarkOS"));
@@ -117,6 +123,13 @@ pub fn run() {
             report_client_diag,
             app_settings::get_app_settings,
             app_settings::save_app_settings,
+            app_settings::get_settings_catalog,
+            app_settings::preview_persona_prompt,
+            app_settings::list_api_keys,
+            app_settings::add_api_key,
+            app_settings::remove_api_key,
+            app_settings::get_privacy_excludes,
+            app_settings::save_privacy_excludes,
             orb_window::toggle_native_orb,
             orb_window::set_orb_bounds,
             orb_window::move_orb_by,

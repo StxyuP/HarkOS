@@ -18,12 +18,17 @@
       <button type="button" class="cap-action" id="capAction" hidden></button>
     </div>
 
-    <div class="mode-card" id="modeCard" role="dialog" aria-modal="false">
+    <div class="mode-card" id="modeCard" role="dialog" aria-modal="false" aria-labelledby="cardTitle">
       <div class="card-head">
-        <div class="card-title"><span class="pip" id="cardPip"></span><span id="cardTitle">Feed</span></div>
+        <div class="card-title-wrap">
+          <div class="card-title"><span class="pip" id="cardPip"></span><span id="cardTitle">Feed</span></div>
+          <span class="dirty-pill" id="cardDirtyPill" hidden><span class="dirty-dot"></span>ยังไม่บันทึก</span>
+        </div>
         <button type="button" class="card-close" id="cardClose" aria-label="ปิดหน้าต่าง">×</button>
       </div>
+      <div class="card-tabs" id="cardTabs" role="tablist" aria-label="หมวดการตั้งค่า" hidden></div>
       <div class="card-body" id="cardBody"></div>
+      <div class="card-footer" id="cardFooter" hidden></div>
     </div>
 
     <div class="orbit-ring" id="orbitRing"></div>

@@ -9,6 +9,7 @@
   --emerald: #3DD68C;
   --rose: #F16A6A;
   --obsidian: #080B14;
+  --elevated: #0D1222;
   --glass: rgba(8, 11, 20, 0.94);
   --surface: rgba(242, 237, 226, 0.045);
   --surface-hover: rgba(242, 237, 226, 0.085);
@@ -29,8 +30,8 @@
   --radius-pill: 999px;
 
   --font-meta: 12px;
-  --font-body: 12.5px;
-  --font-title: 13.5px;
+  --font-body: 13px;
+  --font-title: 15px;
   --font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "IBM Plex Sans Thai", sans-serif;
 
   --hit-pill: 34px;

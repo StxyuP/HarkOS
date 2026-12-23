@@ -235,7 +235,8 @@ pub(crate) fn user_root() -> PathBuf {
     }
 }
 
-fn api_keys_path() -> PathBuf {
+/// Resolves the Gemini API `keys.json` path (`HARK_KEYS_PATH`, profile dir, or legacy fallback).
+pub fn api_keys_path() -> PathBuf {
     if let Some(path) = env_nonempty("HARK_KEYS_PATH") {
         return PathBuf::from(path);
     }

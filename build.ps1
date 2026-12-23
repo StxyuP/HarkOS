@@ -16,6 +16,20 @@ if (Test-Path "C:\Users\gugmn\.cargo\bin") {
   $env:CARGO_HOME = "C:\Users\gugmn\.cargo"
 }
 
+if (Get-Command node -ErrorAction SilentlyContinue) {
+  Write-Host "[0/3] Running JS syntax checks..." -ForegroundColor Cyan
+  foreach ($js in @("desktop\dist\orb-modes.js", "desktop\dist\orb-app.js", "desktop\dist\orb-engine.js")) {
+    node --check "$root\$js"
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+  }
+}
+
+$smallFonts = Select-String -Path "$root\desktop\dist\orb.css" -Pattern "font-size:\s*1[01](\.\d+)?px"
+if ($smallFonts) {
+  Write-Error ("orb.css contains font-size below 12px:`n" + ($smallFonts | ForEach-Object { "  $($_.Filename):$($_.LineNumber): $($_.Line.Trim())" } | Out-String))
+  exit 1
+}
+
 if (-not $SkipTests) {
   Write-Host "[1/3] Running Rust tests (hark-core + harkos-desktop)..." -ForegroundColor Cyan
   cargo test --manifest-path native\hark-core\Cargo.toml --lib live::

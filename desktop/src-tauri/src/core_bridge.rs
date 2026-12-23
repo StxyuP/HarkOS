@@ -98,6 +98,7 @@ fn stop_native_dictate_with_ui(app: &tauri::AppHandle, reason: &str) -> serde_js
     out
 }
 
+/// Starts the native Gemini Live session with compiled persona prompt, VAD, and screen-stream config.
 fn start_native_live_with_ui(
     app: &tauri::AppHandle,
     params: Option<&serde_json::Value>,
@@ -113,17 +114,28 @@ fn start_native_live_with_ui(
     }
     let api_keys = resolve_live_api_keys(params);
     let saved = crate::app_settings::current();
+    crate::app_settings::apply_env(&saved);
     let saved_stream_mode =
         hark_core::screen_watch::ScreenStreamMode::parse(&saved.screen_stream_mode)
             .unwrap_or(hark_core::screen_watch::ScreenStreamMode::Smart);
+    let compiled_instruction = crate::app_settings::compile_persona_instruction(
+        &saved.assistant_name,
+        &saved.user_call_name,
+        &saved.reply_length,
+        &saved.persona_preset,
+        &saved.persona_traits,
+        &saved.system_instruction,
+    );
     let mut cfg = hark_core::live::protocol::LiveConfig {
         model: saved.live_model,
         voice: saved.voice,
         google_search: saved.google_search,
-        system_instruction: saved.system_instruction,
+        system_instruction: compiled_instruction,
         screen_stream_mode: saved_stream_mode,
         screen_stream_max_width: saved.screen_stream_max_width,
         screen_stream_cooldown_ms: saved.screen_stream_cooldown_ms,
+        vad_end_sensitivity: saved.vad_end_sensitivity,
+        vad_silence_ms: saved.vad_silence_ms,
         ..Default::default()
     };
     if let Some(p) = params {
@@ -148,12 +160,21 @@ fn start_native_live_with_ui(
         if let Some(cd) = p.get("screen_stream_cooldown_ms").and_then(|v| v.as_u64()) {
             cfg.screen_stream_cooldown_ms = cd.clamp(500, 10_000);
         }
+        if let Some(vs) = p.get("vad_end_sensitivity").and_then(|v| v.as_str()) {
+            cfg.vad_end_sensitivity = crate::app_settings::parse_vad_sensitivity(vs)?.to_string();
+        }
+        if let Some(ms) = p.get("vad_silence_ms").and_then(|v| v.as_u64()) {
+            cfg.vad_silence_ms = (ms as u32).clamp(400, 2500);
+        }
     }
     crate::append_runtime_log(&format!(
-        "[live] start model={} voice={} search={} screen_stream={} keys={}",
+        "[live] start model={} voice={} search={} persona={} vad={}/{}ms screen_stream={} keys={}",
         cfg.model,
         cfg.voice,
         cfg.google_search,
+        saved.persona_preset,
+        cfg.vad_end_sensitivity,
+        cfg.vad_silence_ms,
         cfg.screen_stream_mode.as_str(),
         api_keys.len()
     ));
@@ -220,17 +241,15 @@ fn stop_native_live_with_ui(app: &tauri::AppHandle) -> serde_json::Value {
     out
 }
 
+/// Returns the masked pool readiness summary without exposing raw API keys.
 #[tauri::command]
 pub fn get_key_pool_status() -> serde_json::Value {
-    let env_key = std::env::var("GEMINI_API_KEY")
-        .ok()
-        .filter(|s| !s.trim().is_empty())
-        .is_some();
-    let pool_count = hark_core::tools::vision_grounding::load_api_keys().len();
+    let status = crate::app_settings::list_api_keys();
+    let pool_count = status.keys.iter().filter(|k| k.source == "file").count();
     serde_json::json!({
-        "ready": env_key || pool_count > 0,
+        "ready": status.ready,
         "pool_count": pool_count,
-        "env_key": env_key,
+        "env_key": status.env_key,
     })
 }
 
@@ -270,6 +289,7 @@ pub async fn dictate_status() -> Result<serde_json::Value, String> {
     .map_err(|e| e.to_string())
 }
 
+/// Starts native streaming Dictate using saved defaults merged with explicit per-call overrides.
 #[tauri::command]
 pub async fn dictate_start(
     app: tauri::AppHandle,
@@ -280,8 +300,8 @@ pub async fn dictate_start(
     auto_type: Option<bool>,
 ) -> Result<serde_json::Value, String> {
     let keys = resolve_live_api_keys(None);
-    let do_type = auto_type.unwrap_or(true);
     let saved = crate::app_settings::current();
+    let do_type = auto_type.unwrap_or(saved.dictate_auto_type);
     let mode_str = mode
         .filter(|s| !s.trim().is_empty())
         .unwrap_or(saved.dictate_mode);
@@ -291,7 +311,12 @@ pub async fn dictate_start(
     let lang_str = target_lang
         .filter(|s| !s.trim().is_empty())
         .unwrap_or(saved.dictate_target_lang);
-    let persisted = crate::app_settings::save_dictate_prefs(&mode_str, Some(&lang_str), Some(&style_str));
+    let persisted = crate::app_settings::save_dictate_prefs(
+        &mode_str,
+        Some(&lang_str),
+        Some(&style_str),
+        auto_type,
+    );
     let parsed_mode = hark_core::live::dictate::DictateMode::from_str_loose(&persisted.dictate_mode);
     let parsed_style = hark_core::live::dictate::DictateStyle::from_str_loose(&persisted.dictate_style);
     let cfg = hark_core::live::dictate::DictateConfig {
