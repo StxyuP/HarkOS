@@ -313,15 +313,27 @@ fn extract_text(resp: &Value) -> String {
         .join(" ")
 }
 
+/// Returns a process-wide pooled `ureq::Agent` with persistent TLS and HTTP keep-alive.
+fn shared_gemini_agent() -> Result<&'static ureq::Agent, String> {
+    static AGENT: OnceLock<Result<ureq::Agent, String>> = OnceLock::new();
+    AGENT
+        .get_or_init(|| {
+            let tls = native_tls::TlsConnector::new()
+                .map_err(|e| format!("TLS init error: {e}"))?;
+            Ok(ureq::AgentBuilder::new()
+                .tls_connector(std::sync::Arc::new(tls))
+                .timeout_connect(Duration::from_secs(8))
+                .build())
+        })
+        .as_ref()
+        .map_err(|e| e.clone())
+}
+
 fn post_gemini(url: &str, key: &str, payload: &Value, timeout_s: u64) -> Result<Value, (u16, String)> {
-    let tls = native_tls::TlsConnector::new()
-        .map_err(|e| (0, format!("TLS init error: {e}")))?;
-    let agent = ureq::AgentBuilder::new()
-        .tls_connector(std::sync::Arc::new(tls))
-        .timeout(Duration::from_secs(timeout_s.max(1)))
-        .build();
+    let agent = shared_gemini_agent().map_err(|e| (0, e))?;
     match agent
         .post(url)
+        .timeout(Duration::from_secs(timeout_s.max(1)))
         .set("Content-Type", "application/json")
         .set("x-goog-api-key", key)
         .send_string(&payload.to_string())
@@ -761,5 +773,12 @@ mod tests {
     #[test]
     fn model_ladder_excludes_dropped_gemma_model() {
         assert!(!MODEL_LADDER.contains(&"gemma-4-31b-it"));
+    }
+
+    #[test]
+    fn shared_gemini_agent_reuses_same_pool_instance() {
+        let a = shared_gemini_agent().expect("first agent init");
+        let b = shared_gemini_agent().expect("second agent lookup");
+        assert!(std::ptr::eq(a, b), "expected cached OnceLock agent pointer");
     }
 }
