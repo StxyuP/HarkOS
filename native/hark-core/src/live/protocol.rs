@@ -163,7 +163,7 @@ pub fn build_setup_message(cfg: &LiveConfig) -> Value {
         );
     }
     if let Some(win) = cfg.active_window.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        instruction_parts.push(format!("[Active window: {win}]"));
+        instruction_parts.push(format_active_window_context(win, false));
     }
 
     let model_name = if cfg.model.starts_with("models/") {
@@ -259,9 +259,40 @@ pub fn build_silent_context_message(text: &str) -> Value {
     })
 }
 
+/// Returns a one-line interaction tip scoped to the foreground app so weak models skip dead-end calls.
+pub fn app_quirk_hint(window_title: &str) -> Option<&'static str> {
+    let lo = window_title.to_ascii_lowercase();
+    if lo.contains("youtube") {
+        Some("Tip: YouTube uses browser(media_tab, media_action='search_in_tab') for search, 'm' mute, space/k play-pause.")
+    } else if lo.contains("spotify") {
+        Some("Tip: Spotify media uses act(media) or browser(media_tab).")
+    } else if lo.contains("brave") || lo.contains("chrome") || lo.contains("edge") || lo.contains("firefox") {
+        Some("Tip: Call browser(snapshot) first and pass its exact ref token (sXXXXXXXX:N).")
+    } else if lo.contains("file explorer") || lo.contains("explorer") {
+        Some("Tip: Use files tool for read/find/move/edit/undo instead of clicking Explorer.")
+    } else if lo.contains("visual studio code") || lo.contains(" - cursor") || lo.ends_with("cursor") {
+        Some("Tip: Prefer files tool for reading/editing code instead of typing into the editor.")
+    } else {
+        None
+    }
+}
+
+/// Formats active-window context paired with an optional one-line app quirk tip.
+fn format_active_window_context(window_title: &str, changed: bool) -> String {
+    let header = if changed {
+        format!("[Active window changed: {}]", window_title.trim())
+    } else {
+        format!("[Active window: {}]", window_title.trim())
+    };
+    match app_quirk_hint(window_title) {
+        Some(tip) => format!("{header} {tip}"),
+        None => header,
+    }
+}
+
 /// Builds a silent `clientContent` context update (`turnComplete: false`) for active-window tracking.
 pub fn build_ambient_context_message(window_title: &str) -> Value {
-    build_silent_context_message(&format!("[Active window changed: {}]", window_title.trim()))
+    build_silent_context_message(&format_active_window_context(window_title, true))
 }
 
 /// Shapes a tool result for voice delivery: strips binary blobs, redacts secrets, caps long text.
@@ -621,9 +652,14 @@ mod tests {
 
         let ctx = build_ambient_context_message("Chrome - GitHub");
         assert_eq!(ctx["clientContent"]["turnComplete"], false);
-        assert!(ctx["clientContent"]["turns"][0]["parts"][0]["text"]
+        let ctx_text = ctx["clientContent"]["turns"][0]["parts"][0]["text"]
             .as_str()
-            .unwrap()
-            .contains("Chrome - GitHub"));
+            .unwrap();
+        assert!(ctx_text.contains("Chrome - GitHub"));
+        assert!(ctx_text.contains("sXXXXXXXX:N"));
+        assert!(app_quirk_hint("Lo-fi Beats - YouTube - Brave").unwrap().contains("search_in_tab"));
+        assert!(app_quirk_hint("Downloads - File Explorer").unwrap().contains("files tool"));
+        assert!(app_quirk_hint("app.rs - Visual Studio Code").unwrap().contains("files tool"));
+        assert!(app_quirk_hint("Calculator").is_none());
     }
 }
