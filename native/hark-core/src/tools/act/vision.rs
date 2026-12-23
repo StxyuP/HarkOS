@@ -103,11 +103,11 @@ fn capture_zoom_crop(_cx: i64, _cy: i64, _bounds: &[i64]) -> Option<(String, [i6
     None
 }
 
-pub(super) fn visual_capture(what: &str, window: &str) -> Result<Value, String> {
+pub(super) fn visual_capture(what: &str, window: &str, target_hint: Option<&str>) -> Result<Value, String> {
     if !window.trim().is_empty() {
         let _ = focus_action(&json!({"target": window}));
     }
-    let mut cap = super::look::screen_capture_result_annotated("window", 1280);
+    let mut cap = super::look::screen_capture_result_annotated_for_target("window", 1280, target_hint);
     let win_title = py_or_empty(cap.get("window")).to_lowercase();
     let image_empty = py_or_empty(cap.get("image")).is_empty();
     let rect_ok = cap
@@ -117,7 +117,7 @@ pub(super) fn visual_capture(what: &str, window: &str) -> Result<Value, String> 
         .unwrap_or(false);
     // If HarkOS Orb itself has focus or window capture failed, fall back to full desktop capture.
     if image_empty || !rect_ok || win_title.contains("harkos") {
-        let desktop_cap = super::look::screen_capture_result_annotated("desktop", 1280);
+        let desktop_cap = super::look::screen_capture_result_annotated_for_target("desktop", 1280, target_hint);
         if !py_or_empty(desktop_cap.get("image")).is_empty() {
             cap = desktop_cap;
         }
@@ -201,7 +201,7 @@ fn parse_cap_marks(cap: &Value) -> Vec<super::vision_grounding::SomMark> {
 /// Shared capture + SoM/VLM grounding pipeline for `visual_click` and `visual_point`
 /// (prefers numbered Set-of-Mark UIA badges for 0px coordinate error, falling back to `box_2d`).
 fn capture_and_locate(what: &str, window: &str, clean_target: &str) -> Result<Result<LocatedVisual, Value>, String> {
-    let cap = visual_capture(what, window)?;
+    let cap = visual_capture(what, window, Some(clean_target))?;
     let image = py_or_empty(cap.get("image"));
     let rect: Vec<i64> = cap
         .get("rect")

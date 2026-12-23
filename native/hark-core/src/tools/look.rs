@@ -51,12 +51,12 @@ impl Tool for Look {
             return Ok(clipboard_image_result(max_width));
         }
         if let Some(rect) = custom_rect {
-            return Ok(screen_capture_result_full("region", max_width, if_changed, Some(rect), annotate));
+            return Ok(screen_capture_result_full("region", max_width, if_changed, Some(rect), annotate, None));
         }
         if let Some(win_q) = args.get("window").and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty()) {
             return Ok(background_window_capture_result_opts(win_q, max_width, if_changed));
         }
-        Ok(screen_capture_result_full(&mode, max_width, if_changed, None, annotate))
+        Ok(screen_capture_result_full(&mode, max_width, if_changed, None, annotate, None))
     }
 }
 
@@ -353,15 +353,19 @@ fn check_and_store_frame_hash(key: &str, hash: &str) -> bool {
 }
 
 pub(crate) fn screen_capture_result(mode: &str, max_width: i64) -> Value {
-    screen_capture_result_full(mode, max_width, false, None, false)
+    screen_capture_result_full(mode, max_width, false, None, false, None)
 }
 
-pub(crate) fn screen_capture_result_annotated(mode: &str, max_width: i64) -> Value {
-    screen_capture_result_full(mode, max_width, false, None, true)
+pub(crate) fn screen_capture_result_annotated_for_target(
+    mode: &str,
+    max_width: i64,
+    target_hint: Option<&str>,
+) -> Value {
+    screen_capture_result_full(mode, max_width, false, None, true, target_hint)
 }
 
 pub(crate) fn screen_capture_rect_result(rect: [i64; 4], max_width: i64) -> Value {
-    screen_capture_result_full("region", max_width, false, Some(rect), false)
+    screen_capture_result_full("region", max_width, false, Some(rect), false, None)
 }
 
 fn screen_capture_result_full(
@@ -370,10 +374,11 @@ fn screen_capture_result_full(
     if_changed: bool,
     custom_rect: Option<[i64; 4]>,
     annotate: bool,
+    target_hint: Option<&str>,
 ) -> Value {
     #[cfg(not(windows))]
     {
-        let _ = (mode, max_width, if_changed, custom_rect, annotate);
+        let _ = (mode, max_width, if_changed, custom_rect, annotate, target_hint);
         return json!({"error": "Screen capture is only available on Windows."});
     }
     #[cfg(windows)]
@@ -399,7 +404,7 @@ fn screen_capture_result_full(
 
     let som_marks = if annotate {
         let target_hwnd = crate::win32_native::active_window().map(|w| w.hwnd).unwrap_or(0);
-        super::vision_grounding::collect_som_marks(target_hwnd, rect, 48)
+        super::vision_grounding::collect_som_marks_for_target(target_hwnd, rect, 48, target_hint)
     } else {
         Vec::new()
     };

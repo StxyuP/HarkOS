@@ -438,11 +438,44 @@ fn som_role_priority(role: &str) -> u8 {
     }
 }
 
+/// Computes a relevance priority boost when a UIA control name matches the requested target query.
+fn som_target_boost(node_name: &str, target_hint: Option<&str>) -> u8 {
+    let Some(raw_target) = target_hint else {
+        return 0;
+    };
+    let target_lo = raw_target.trim().to_lowercase();
+    let name_lo = node_name.trim().to_lowercase();
+    if target_lo.is_empty() || name_lo.is_empty() {
+        return 0;
+    }
+    if name_lo == target_lo || name_lo.contains(&target_lo) {
+        return 20;
+    }
+    if name_lo.chars().count() >= 2 && target_lo.contains(&name_lo) {
+        return 16;
+    }
+    let hits = target_lo
+        .split_whitespace()
+        .filter(|tok| tok.chars().count() >= 2 && name_lo.contains(tok))
+        .count();
+    (hits.saturating_mul(6)).min(18) as u8
+}
+
 /// Filters raw UIA nodes into clean, non-overlapping Set-of-Mark (`SoM`) badges inside `crop_rect`.
 pub fn filter_som_marks(
     nodes: &[crate::win_com::BrowserUiNode],
     crop_rect: [i64; 4],
     max_marks: usize,
+) -> Vec<SomMark> {
+    filter_som_marks_for_target(nodes, crop_rect, max_marks, None)
+}
+
+/// Filters UIA nodes into `SoM` badges, boosting controls whose names match `target_hint` above the mark cap.
+pub fn filter_som_marks_for_target(
+    nodes: &[crate::win_com::BrowserUiNode],
+    crop_rect: [i64; 4],
+    max_marks: usize,
+    target_hint: Option<&str>,
 ) -> Vec<SomMark> {
     let [cl, ct, cr, cb] = crop_rect;
     let crop_area = ((cr - cl).max(1) as f64) * ((cb - ct).max(1) as f64);
@@ -469,7 +502,8 @@ pub fn filter_som_marks(
             if area > crop_area * 0.65 {
                 return None;
             }
-            Some((som_role_priority(&n.role), n))
+            let score = som_role_priority(&n.role).saturating_add(som_target_boost(&n.name, target_hint));
+            Some((score, n))
         })
         .collect();
     cands.sort_by(|a, b| b.0.cmp(&a.0));
@@ -499,13 +533,23 @@ pub fn filter_som_marks(
 
 /// Collects universal Set-of-Mark (`SoM`) badges from any visible HWND via native UIA.
 pub fn collect_som_marks(hwnd: i64, crop_rect: [i64; 4], max_marks: usize) -> Vec<SomMark> {
+    collect_som_marks_for_target(hwnd, crop_rect, max_marks, None)
+}
+
+/// Collects target-prioritized `SoM` badges from any visible HWND via native UIA.
+pub fn collect_som_marks_for_target(
+    hwnd: i64,
+    crop_rect: [i64; 4],
+    max_marks: usize,
+    target_hint: Option<&str>,
+) -> Vec<SomMark> {
     if hwnd == 0 || max_marks == 0 {
         return Vec::new();
     }
     let Ok((_, nodes)) = crate::win_com::browser_snapshot_hwnd(hwnd, 120) else {
         return Vec::new();
     };
-    filter_som_marks(&nodes, crop_rect, max_marks)
+    filter_som_marks_for_target(&nodes, crop_rect, max_marks, target_hint)
 }
 
 pub fn format_som_legend(marks: &[SomMark]) -> String {
@@ -780,5 +824,35 @@ mod tests {
         let a = shared_gemini_agent().expect("first agent init");
         let b = shared_gemini_agent().expect("second agent lookup");
         assert!(std::ptr::eq(a, b), "expected cached OnceLock agent pointer");
+    }
+
+    #[test]
+    fn som_filter_target_boost_keeps_late_dom_target_inside_mark_cap() {
+        let mut nodes = Vec::new();
+        for i in 0..60 {
+            let x = (i % 10) * 90 + 10;
+            let y = (i / 10) * 60 + 10;
+            let name = if i == 57 {
+                "Export CSV".to_string()
+            } else {
+                format!("Item {i}")
+            };
+            nodes.push(crate::win_com::BrowserUiNode {
+                role: "button".into(),
+                name,
+                value: String::new(),
+                rect: [x, y, x + 70, y + 36],
+            });
+        }
+        // Without target hint, cap 48 drops DOM item #57.
+        let untargeted = filter_som_marks(&nodes, [0, 0, 1200, 800], 48);
+        assert_eq!(untargeted.len(), 48);
+        assert!(!untargeted.iter().any(|m| m.name == "Export CSV"));
+
+        // With target hint, "Export CSV" is promoted to mark #1 inside the 48-mark cap.
+        let targeted = filter_som_marks_for_target(&nodes, [0, 0, 1200, 800], 48, Some("Export CSV"));
+        assert_eq!(targeted.len(), 48);
+        assert_eq!(targeted[0].name, "Export CSV");
+        assert_eq!(targeted[0].id, 1);
     }
 }
