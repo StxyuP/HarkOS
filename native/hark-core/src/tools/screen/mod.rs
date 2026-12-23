@@ -1,7 +1,4 @@
-//! `screen` — Screen/OS facts: window (active), list_windows, ui (elements), clipboard, clip_history, do
-//!
-//! Declaration generated from the Python catalog by scripts/gen_rust_tool_modules.py;
-//! keep the two byte-equal (scripts/rust_catalog_parity.py is the gate).
+//! `screen` — Screen/OS facts: active window, window list, UI elements, clipboard, downloads, system, time.
 //!
 //! Ported actions: `time` (pure Rust: Win32 local clock + localized zone name),
 //! `window`, `list_windows`, `ui`, `clipboard` (Windows PowerShell scripts behind

@@ -32,11 +32,11 @@ impl Tool for Browser {
     }
 
     fn declaration(&self) -> Value {
-        serde_json::from_str(r#"{"name": "browser", "description": "Browser tabs/pages/forms: open, read, snapshot, click/check/select/fill/type/press/hover/drag, scroll, tabs/switch_tab/close_tab/new_tab, media_tab, close.", "parameters": {"type": "OBJECT", "properties": {"action": {"type": "STRING", "enum": ["back", "check", "click", "close", "close_tab", "drag", "fill", "forward", "hover", "media_tab", "new_tab", "open", "press", "read", "reload", "scroll", "select", "snapshot", "switch_tab", "tabs", "type"]}, "url": {"type": "STRING"}, "tab": {"type": "STRING"}, "browser": {"type": "STRING"}, "ref": {"type": "STRING", "description": "e.g. s00000001:3"}, "target_ref": {"type": "STRING"}, "key": {"type": "STRING"}, "text": {"type": "STRING"}, "direction": {"type": "STRING", "enum": ["up", "down", "top", "bottom"]}, "amount": {"type": "INTEGER"}, "since_last": {"type": "BOOLEAN"}, "media_action": {"type": "STRING", "enum": ["list_tracks", "mute", "next", "pause", "pick_track", "play", "previous", "search_in_tab", "seek", "status", "toggle", "unmute", "volume_down", "volume_up"]}, "seek": {"type": "STRING"}, "query": {"type": "STRING"}, "index": {"type": "INTEGER"}, "site": {"type": "STRING", "enum": ["youtube", "spotify", "auto"]}, "limit": {"type": "INTEGER"}}, "required": ["action"]}}"#).expect("static declaration")
+        serde_json::from_str(r#"{"name": "browser", "description": "Browser tabs/pages/forms: open, read, snapshot, click/check/select/fill/type/press/hover/drag, scroll, tabs/switch_tab/close_tab/new_tab, media_tab, search_in_tab, close.", "parameters": {"type": "OBJECT", "properties": {"action": {"type": "STRING", "enum": ["back", "check", "click", "close", "close_tab", "drag", "fill", "forward", "hover", "media_tab", "new_tab", "open", "press", "read", "reload", "scroll", "search_in_tab", "select", "snapshot", "switch_tab", "tabs", "type"]}, "url": {"type": "STRING"}, "tab": {"type": "STRING"}, "browser": {"type": "STRING"}, "role": {"type": "STRING"}, "ref": {"type": "STRING", "description": "e.g. s00000001:3"}, "target_ref": {"type": "STRING"}, "key": {"type": "STRING"}, "text": {"type": "STRING"}, "direction": {"type": "STRING", "enum": ["up", "down", "top", "bottom"]}, "amount": {"type": "INTEGER"}, "since_last": {"type": "BOOLEAN"}, "media_action": {"type": "STRING", "enum": ["list_tracks", "mute", "next", "pause", "pick_track", "play", "previous", "search_in_tab", "seek", "status", "toggle", "unmute", "volume_down", "volume_up"]}, "seek": {"type": "STRING"}, "query": {"type": "STRING"}, "index": {"type": "INTEGER"}, "site": {"type": "STRING", "enum": ["youtube", "spotify", "auto"]}, "limit": {"type": "INTEGER"}}, "required": ["action"]}}"#).expect("static declaration")
     }
 
     fn routing_hint(&self) -> &'static str {
-        "Browser tabs, web pages, media_tab, and web forms (read, snapshot, click/fill/type/select, switch_tab/close_tab)."
+        "Browser tabs, web pages, media_tab (tab media via SMTC), and web forms (read, snapshot, click/fill/type/select, switch_tab/close_tab)."
     }
 
     fn call(&self, args: &Value) -> Result<Value, String> {
@@ -47,7 +47,7 @@ impl Tool for Browser {
             "new_tab", "close_tab", "media_tab", "search_in_tab", "close",
         ];
         if !VALID.contains(&action.as_str()) {
-            return Ok(json!({"error": "browser action must be open, read, scroll, tabs, switch_tab, snapshot, click, fill, press, select, check, hover, drag, type, back, forward, reload, new_tab, close_tab, media_tab, or close."}));
+            return Ok(json!({"error": "browser action must be open, read, scroll, tabs, switch_tab, snapshot, click, fill, press, select, check, hover, drag, type, back, forward, reload, new_tab, close_tab, media_tab, search_in_tab, or close."}));
         }
         match action.as_str() {
             "open" => {
@@ -457,6 +457,8 @@ mod tests {
         assert!(actions.iter().any(|v| v == "check"));
         assert!(actions.iter().any(|v| v == "select"));
         assert!(actions.iter().any(|v| v == "drag"));
+        assert!(actions.iter().any(|v| v == "search_in_tab"));
+        assert!(decl["parameters"]["properties"].get("role").is_some());
 
         let drag_err = Browser.call(&json!({"action": "drag", "ref": 1})).expect("ok");
         assert!(drag_err["error"].as_str().unwrap_or("").contains("target_ref"));

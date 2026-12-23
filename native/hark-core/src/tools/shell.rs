@@ -1,7 +1,4 @@
-//! `shell` — Run shell command (read-only auto; mutating confirms)
-//!
-//! Declaration generated from the Python catalog by scripts/gen_rust_tool_modules.py;
-//! keep the two byte-equal (scripts/rust_catalog_parity.py is the gate).
+//! `shell` — Run shell commands (read-only auto; mutating commands require confirmation).
 
 use super::Tool;
 use serde_json::{json, Value};

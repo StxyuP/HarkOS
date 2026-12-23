@@ -1,7 +1,4 @@
-//! `remember` — Save one durable fact, preference, decision, or rule to long-term memory
-//!
-//! Declaration generated from the Python catalog by scripts/gen_rust_tool_modules.py;
-//! keep the two byte-equal (scripts/rust_catalog_parity.py is the gate).
+//! `remember` — Save one durable fact, preference, decision, or rule to `memories.jsonl`.
 //!
 //! Handler notes (ported from `hark_tools.py::_remember_validate` + the `remember`
 //! ToolSpec handler and `hark_memory.py::remember`):

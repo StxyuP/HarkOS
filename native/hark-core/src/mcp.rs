@@ -13,7 +13,7 @@ use std::time::Instant;
 const MCP_PROTOCOL_VERSION: &str = "2024-11-05";
 
 /// Curated default MCP tool allowlist (`act`/`browser` are replaced by 15 intent-scoped tools;
-/// `shell` & `files` stay off unless `HARK_MCP_ALLOW_SHELL=1` so external agents keep their sandboxes).
+/// `HARK_MCP_ALLOW_SHELL=1` unlocks both `shell` and `files`, which stay off by default so external agents keep their sandboxes).
 fn is_tool_exposed(name: &str) -> bool {
     if matches!(
         name,
@@ -259,9 +259,9 @@ fn scoped_tool_descriptors() -> Vec<Value> {
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "op": { "type": "string", "enum": ["click", "fill", "type", "press", "select", "check", "hover", "drag", "upload"] },
-                    "ref": { "type": "integer" },
-                    "target_ref": { "type": "integer" },
+                    "op": { "type": "string", "enum": ["click", "fill", "type", "press", "select", "check", "hover", "drag"] },
+                    "ref": { "type": "string", "description": "e.g. s00000001:3" },
+                    "target_ref": { "type": "string" },
                     "text": { "type": "string" },
                     "key": { "type": "string" },
                     "query": { "type": "string" }
@@ -369,7 +369,7 @@ fn map_scoped_call(tool_name: &str, args: &Value) -> Result<Option<(&'static str
         "browser_interact" => {
             let op = take_op(
                 &mut mapped,
-                &["click", "fill", "type", "press", "select", "check", "hover", "drag", "upload"],
+                &["click", "fill", "type", "press", "select", "check", "hover", "drag"],
                 "browser_interact",
             )?;
             mapped.insert("action".to_string(), json!(op));
@@ -677,6 +677,17 @@ mod tests {
             .find(|t| t["name"] == "desktop_drag")
             .expect("desktop_drag");
         assert_eq!(drag["inputSchema"]["required"], json!(["x1", "y1", "x2", "y2"]));
+        // browser_interact uses snapshot string ref tokens and omits removed upload op.
+        let interact = tools
+            .iter()
+            .find(|t| t["name"] == "browser_interact")
+            .expect("browser_interact");
+        let ops = interact["inputSchema"]["properties"]["op"]["enum"]
+            .as_array()
+            .expect("op enum");
+        assert!(!ops.iter().any(|v| v == "upload"));
+        assert_eq!(interact["inputSchema"]["properties"]["ref"]["type"], "string");
+        assert_eq!(interact["inputSchema"]["properties"]["target_ref"]["type"], "string");
     }
 
     #[test]

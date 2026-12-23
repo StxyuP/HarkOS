@@ -1,7 +1,4 @@
-//! `set_timer` — Timer or watch(process/download)
-//!
-//! Declaration generated from the Python catalog by scripts/gen_rust_tool_modules.py;
-//! keep the two byte-equal (scripts/rust_catalog_parity.py is the gate).
+//! `set_timer` — Manage timers and process/download watchers.
 //!
 //! `set` / `list` / `cancel` mirror hark/tools/desktop_local.py; `watch` mirrors
 //! win_system.watch_target: the polling loop is the pure `WatchState::step` (driven

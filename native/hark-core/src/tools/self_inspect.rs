@@ -1,7 +1,4 @@
-//! `self_inspect` — Check status or safe setting
-//!
-//! Declaration generated from the Python catalog by scripts/gen_rust_tool_modules.py;
-//! keep the two byte-equal (scripts/rust_catalog_parity.py is the gate).
+//! `self_inspect` — Check Hark runtime status or update an allowlisted setting in `config.json`.
 
 use super::Tool;
 use serde_json::Value;
@@ -67,14 +64,7 @@ fn build_status_probe() -> Value {
         }
     };
     let thai_ocr = ocr_lang.to_lowercase().starts_with("th");
-    let mcp_schema = if std::env::var("HARK_MCP_SCHEMA")
-        .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "scoped" | "intent" | "1"))
-        .unwrap_or(false)
-    {
-        "scoped"
-    } else {
-        "legacy"
-    };
+    let mcp_schema = "scoped";
     let allow_shell = std::env::var("HARK_MCP_ALLOW_SHELL")
         .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
         .unwrap_or(false);
@@ -110,11 +100,11 @@ impl Tool for SelfInspect {
     }
 
     fn declaration(&self) -> Value {
-        serde_json::from_str(r#"{"name": "self_inspect", "description": "Check Hark's own runtime status (tools, API quota, latency) or configure an allowlisted Hark setting (voice, persona/theme, language, turn_detection). Never use to search code or files in a project.", "parameters": {"type": "OBJECT", "properties": {"action": {"type": "STRING", "enum": ["status", "configure"]}, "key": {"type": "STRING"}, "value": {"type": "STRING"}}, "required": ["action"]}}"#).expect("static declaration")
+        serde_json::from_str(r#"{"name": "self_inspect", "description": "Check Hark's runtime status (tools, catalog size, integrity level, OCR, MCP schema/shell flag, privacy mask) or update an allowlisted key in config.json. Never use to search code or files in a project.", "parameters": {"type": "OBJECT", "properties": {"action": {"type": "STRING", "enum": ["status", "configure"]}, "key": {"type": "STRING"}, "value": {"type": "STRING"}}, "required": ["action"]}}"#).expect("static declaration")
     }
 
     fn routing_hint(&self) -> &'static str {
-        "Hark's own status & settings: status (active tools, API quota เช็คโควต้า API, latency) or configure (change Hark persona/theme เปลี่ยน theme/persona, voice, primary_language, turn_detection, screen_look). Never use for searching code/files in a project (use files)."
+        "Hark's own status & settings: status (tools, catalog size, integrity, OCR, MCP flags, privacy mask) or configure (allowlisted config.json keys; secrets/fs_access_mode forbidden). Never use for searching project files (use files)."
     }
 
     fn call(&self, args: &Value) -> Result<Value, String> {
@@ -200,7 +190,7 @@ mod tests {
         assert_eq!(st["status"], "ok");
         assert_eq!(st["browser_driver"], "win32_uia_native");
         assert!(!st["integrity_level"].as_str().unwrap_or("").is_empty(), "{st}");
-        assert!(st["mcp_schema"].is_string());
+        assert_eq!(st["mcp_schema"], "scoped");
         assert!(st["allow_shell"].is_boolean());
         assert!(st["thai_ocr_installed"].is_boolean());
         assert!(st["privacy_mask_enabled"].is_boolean());

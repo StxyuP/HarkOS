@@ -1,7 +1,4 @@
-//! `recall_memory` — Search long-term memory (memcore or local) for user preferences, decisions, or context
-//!
-//! Declaration generated from the Python catalog by scripts/gen_rust_tool_modules.py;
-//! keep the two byte-equal (scripts/rust_catalog_parity.py is the gate).
+//! `recall_memory` — Search long-term memory (`memories.jsonl`) for user preferences, decisions, or context.
 //!
 //! Handler notes (ported from `hark_tools.py` `recall_memory` ToolSpec +
 //! `hark_memory.py::recall_memory` / `builtin_memory`):

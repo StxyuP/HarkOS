@@ -1,7 +1,4 @@
-//! `dictate` — Search dictate history; dictionary_add teaches a term (kind=term, replaces the spoken form
-//!
-//! Declaration generated from the Python catalog by scripts/gen_rust_tool_modules.py;
-//! keep the two byte-equal (scripts/rust_catalog_parity.py is the gate).
+//! `dictate` — Search dictate history and teach dictionary terms/phonetic replacements in `dictionary.json`.
 //!
 //! Handler notes (ported from `hark_tools.py::v3_dictate` + `hark/agent/dictate.py`
 //! `DictateDictionary` / `DictateEngine.search_history`):

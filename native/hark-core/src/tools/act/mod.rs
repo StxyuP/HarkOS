@@ -1,11 +1,11 @@
 //! `act` — Universal desktop & OS control (native Win32/COM/UIA/SMTC/vision).
 //!
 //! Actions: open, apps, focus, click/double_click/right_click, drag, scroll, type,
-//! hotkey, media, windows, window (snap/center/max/min/restore/pin/opacity/tile_pair/
+//! hotkey, media, window (snap/center/max/min/restore/pin/opacity/tile_pair/
 //! move_monitor/desktop_*/workspace_*), system (volume/mute/brightness/dark_mode/dnd/
-//! lock/sleep/kill/copy/paste/notify/reveal/battery/network/clip_history/empty_trash/
+//! lock/sleep/kill/copy/paste/notify/reveal/battery/network/empty_trash/
 //! capture/brief/screenshot_save/transform_selection/region_ocr/listen_audio),
-//! visual_click, visual_point, and chain.
+//! visual_point, and chain.
 
 use super::Tool;
 use super::{look, screen, vision_grounding};
@@ -45,11 +45,11 @@ impl Tool for Act {
     }
 
     fn declaration(&self) -> Value {
-        serde_json::from_str(r#"{"name": "act", "description": "Desktop/OS control: open, apps, focus, click/double_click/right_click (UIA+vision, background:true skips focus steal), drag, visual_point (Guide), scroll, type, hotkey, media, window, system, chain (actions:[...]).", "parameters": {"type": "OBJECT", "properties": {"action": {"type": "STRING", "enum": ["open", "apps", "focus", "click", "double_click", "right_click", "drag", "scroll", "type", "hotkey", "media", "window", "system", "visual_point", "chain"]}, "actions": {"type": "ARRAY", "items": {"type": "OBJECT"}}, "op": {"type": "STRING", "description": "window: snap_left/right/top/bottom, center, max, min, restore, pin, unpin, opacity, tile_pair, move_monitor, desktop_left/right/new, save/load/list_workspaces, close. system: volume, mute, brightness, dark_mode, dnd, lock, sleep, kill, copy, paste, notify, reveal, battery, network, empty_trash, capture, brief, screenshot_save, transform_selection, region_ocr, listen_audio, handoff_pause/status/clear."}, "target": {"type": "STRING"}, "value": {"type": "STRING"}, "rect": {"type": "ARRAY", "items": {"type": "INTEGER"}}, "open": {"type": "BOOLEAN"}, "monitor": {"type": "INTEGER"}, "browser": {"type": "STRING"}, "window": {"type": "STRING"}, "background": {"type": "BOOLEAN"}, "shape": {"type": "STRING", "enum": ["highlight", "circle", "arrow", "point"]}, "duration_ms": {"type": "INTEGER"}, "kind": {"type": "STRING", "enum": ["auto", "app", "music", "url", "search"]}, "site": {"type": "STRING", "enum": ["youtube", "spotify", "google", "web"]}, "media_action": {"type": "STRING", "enum": ["mute", "next", "play_pause", "previous", "stop", "volume_down", "volume_up"]}, "steps": {"type": "INTEGER"}, "name": {"type": "STRING"}, "id": {"type": "STRING"}, "text": {"type": "STRING"}, "keys": {"type": "STRING"}, "direction": {"type": "STRING", "enum": ["up", "down", "left", "right"]}, "amount": {"type": "INTEGER"}, "x": {"type": "INTEGER"}, "y": {"type": "INTEGER"}, "x1": {"type": "INTEGER"}, "y1": {"type": "INTEGER"}, "x2": {"type": "INTEGER"}, "y2": {"type": "INTEGER"}}, "required": ["action"]}}"#).expect("static declaration")
+        serde_json::from_str(r#"{"name": "act", "description": "Desktop/OS control: open, apps, focus, click/double_click/right_click (UIA+vision, background:true skips focus steal), drag, visual_point (Guide), scroll, type, hotkey, media, window, system, chain (actions:[...]).", "parameters": {"type": "OBJECT", "properties": {"action": {"type": "STRING", "enum": ["open", "apps", "focus", "click", "double_click", "right_click", "drag", "scroll", "type", "hotkey", "media", "window", "system", "visual_point", "chain"]}, "actions": {"type": "ARRAY", "items": {"type": "OBJECT"}}, "op": {"type": "STRING", "description": "window: snap_left/right/top/bottom, center, max, min, restore, pin, unpin, opacity, tile_pair, move_monitor, desktop_left/right/new, save/load/list_workspaces, close. system: volume, mute, brightness, dark_mode, dnd, lock, sleep, kill, copy, paste, notify, reveal, battery, network, empty_trash, capture, brief, screenshot_save, transform_selection, region_ocr, listen_audio, handoff_pause/status/clear."}, "target": {"type": "STRING"}, "value": {"type": "STRING"}, "rect": {"type": "ARRAY", "items": {"type": "INTEGER"}}, "open": {"type": "BOOLEAN"}, "monitor": {"type": "INTEGER"}, "browser": {"type": "STRING"}, "window": {"type": "STRING"}, "background": {"type": "BOOLEAN"}, "shape": {"type": "STRING", "enum": ["highlight", "circle", "arrow", "point"]}, "duration_ms": {"type": "INTEGER"}, "kind": {"type": "STRING", "enum": ["auto", "app", "music", "url", "search"]}, "site": {"type": "STRING", "enum": ["youtube", "spotify", "google", "web"]}, "media_action": {"type": "STRING", "enum": ["mute", "next", "play_pause", "previous", "stop", "volume_down", "volume_up"]}, "steps": {"type": "INTEGER"}, "name": {"type": "STRING"}, "role": {"type": "STRING"}, "id": {"type": "STRING"}, "text": {"type": "STRING"}, "keys": {"type": "STRING"}, "direction": {"type": "STRING", "enum": ["up", "down", "left", "right"]}, "amount": {"type": "INTEGER"}, "x": {"type": "INTEGER"}, "y": {"type": "INTEGER"}, "x1": {"type": "INTEGER"}, "y1": {"type": "INTEGER"}, "x2": {"type": "INTEGER"}, "y2": {"type": "INTEGER"}}, "required": ["action"]}}"#).expect("static declaration")
     }
 
     fn routing_hint(&self) -> &'static str {
-        "Desktop & OS control: apps (list/check installed apps), open, focus, window, system, media, type, click/drag, visual_point, chain for 2+ steps."
+        "Desktop & OS control: apps, open, focus, window, system (per-app volume/mixer; screenshot_save saves to Pictures, not look), media (HW keys), type, click/drag, visual_point, chain for 2+ steps."
     }
 
     fn call(&self, args: &Value) -> Result<Value, String> {

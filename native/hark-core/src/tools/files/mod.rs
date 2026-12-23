@@ -1,7 +1,4 @@
-//! `files` — Files
-//!
-//! Declaration generated from the Python catalog by scripts/gen_rust_tool_modules.py;
-//! keep the two byte-equal (scripts/rust_catalog_parity.py is the gate).
+//! `files` — Scoped file read, search, and mutation tool.
 
 use super::Tool;
 use serde_json::{json, Value};
