@@ -576,12 +576,24 @@ fn background_window_capture_result_opts(window_query: &str, max_width: i64, if_
     }
     #[cfg(windows)]
     {
-        let q = window_query.to_lowercase();
         let wins = match crate::win32_native::list_windows(false) {
             Ok(w) => w,
             Err(e) => return json!({"error": format!("Could not enumerate windows: {e}")}),
         };
-        let Some(target) = wins.into_iter().find(|w| w.hwnd != 0 && w.title.to_lowercase().contains(&q)) else {
+        let win_vals: Vec<Value> = wins
+            .iter()
+            .filter(|w| w.hwnd != 0)
+            .map(|w| {
+                let proc_name = crate::win32_native::process_name_for_pid(w.pid.max(0) as u32);
+                json!({"hwnd": w.hwnd, "title": w.title, "process": proc_name})
+            })
+            .collect();
+        let Some(matched_hwnd) = crate::tools::act::match_window_target(window_query, &win_vals)
+            .and_then(|v| v.get("hwnd").and_then(|h| h.as_i64()))
+        else {
+            return json!({"error": format!("No visible window matching '{window_query}'.")});
+        };
+        let Some(target) = wins.into_iter().find(|w| w.hwnd == matched_hwnd) else {
             return json!({"error": format!("No visible window matching '{window_query}'.")});
         };
         let dir = match make_scratch_dir() {

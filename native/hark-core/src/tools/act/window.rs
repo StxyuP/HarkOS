@@ -237,8 +237,8 @@ fn fuzzy_window_match(query: &str, windows: &[Value]) -> Option<Value> {
     best_tok.map(|(_, w)| w)
 }
 
-/// win_windows._resolve_target_window matching over windows that carry `process`.
-pub(super) fn match_window_target(target: &str, windows: &[Value]) -> Option<Value> {
+/// Matches `target` (or expanded aliases / fuzzy fallback) against windows carrying `process`.
+pub(crate) fn match_window_target(target: &str, windows: &[Value]) -> Option<Value> {
     let env_aliases = std::env::var("HARK_WINDOW_ALIASES").ok();
     let queries = expand_window_aliases(target, env_aliases.as_deref());
     if queries.is_empty() {

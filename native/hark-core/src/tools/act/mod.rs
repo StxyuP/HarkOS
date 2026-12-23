@@ -32,6 +32,7 @@ use system::*;
 pub(crate) use system_capture::clipboard_set_raw;
 use system_capture::*;
 use vision::*;
+pub(crate) use window::match_window_target;
 use window::*;
 
 pub struct Act;
