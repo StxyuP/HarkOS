@@ -251,8 +251,70 @@ fn normalize_memory_type(raw: &str) -> &str {
     }
 }
 
+/// Appends a crash-safe tombstone retracting an active memory ID without rewriting `memories.jsonl`.
+fn append_forget(path: &Path, forget_id: &str) -> Result<Value, String> {
+    let target = forget_id.trim();
+    if target.is_empty() {
+        return Ok(json!({"error": "forget_id is required", "code": "invalid_arg", "tool": "remember"}));
+    }
+    let raw = std::fs::read_to_string(path).unwrap_or_default();
+    let mut found = false;
+    let mut superseded = std::collections::HashSet::new();
+    for line in raw.lines() {
+        let Ok(Value::Object(obj)) = serde_json::from_str::<Value>(line.trim()) else {
+            continue;
+        };
+        if let Some(sup) = obj
+            .get("supersedes")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            superseded.insert(sup.to_string());
+        }
+        if obj.get("id").and_then(|v| v.as_str()) == Some(target)
+            && obj.get("text").and_then(|v| v.as_str()).is_some()
+        {
+            found = true;
+        }
+    }
+    if !found || superseded.contains(target) {
+        return Ok(json!({
+            "status": "not_found",
+            "forgotten_id": target,
+            "error": format!("Active memory '{target}' was not found or is already forgotten."),
+        }));
+    }
+    let id = new_id();
+    let ts = crate::now_iso_utc();
+    let record = json!({
+        "id": id,
+        "supersedes": target,
+        "forgotten": true,
+        "ts": ts,
+    });
+    let line = serde_json::to_string(&record).map_err(|e| format!("remember: {e}"))?;
+    let mut file = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .map_err(|e| format!("remember: cannot open {}: {e}", path.display()))?;
+    file.write_all(format!("{line}\n").as_bytes())
+        .map_err(|e| format!("remember: cannot write {}: {e}", path.display()))?;
+    Ok(json!({
+        "status": "forgotten",
+        "id": id,
+        "forgotten_id": target,
+        "ts": ts,
+    }))
+}
+
 /// Validate + normalize one `remember` call, then append it to `path`.
 fn remember_at(args: &Value, path: &Path) -> Result<Value, String> {
+    let forget_id = text_arg(args, "forget_id");
+    if !forget_id.trim().is_empty() {
+        return append_forget(path, &forget_id);
+    }
     // `_remember_validate`: unknown non-empty type is rejected before anything else.
     let raw_kind = text_arg(args, "type").trim().to_lowercase();
     let kind = normalize_memory_type(&raw_kind).to_string();
@@ -304,7 +366,7 @@ impl Tool for Remember {
     }
 
     fn declaration(&self) -> Value {
-        serde_json::from_str(r#"{"name":"remember","description":"Save durable fact/preference/rule to memory.","parameters":{"type":"OBJECT","properties":{"text":{"type":"STRING"},"type":{"type":"STRING"}},"required":["text"]}}"#).expect("static declaration")
+        serde_json::from_str(r#"{"name":"remember","description":"Save or forget a durable fact/preference/rule in memory.","parameters":{"type":"OBJECT","properties":{"text":{"type":"STRING"},"type":{"type":"STRING"},"forget_id":{"type":"STRING"}}}}"#).expect("static declaration")
     }
 
     fn routing_hint(&self) -> &'static str {
@@ -557,6 +619,29 @@ mod tests {
         )
         .expect("unrelated");
         assert!(unrelated.get("superseded_id").is_none());
+
+        let _ = fs::remove_dir_all(path.parent().expect("parent"));
+    }
+
+    #[test]
+    fn forget_id_appends_tombstone_and_hides_memory_from_profile_and_repeat_forget() {
+        let path = scratch("forget-tombstone");
+        let saved = remember_at(
+            &json!({"text": "User prefers light mode", "type": "preference"}),
+            &path,
+        )
+        .expect("save");
+        let saved_id = saved["id"].as_str().unwrap().to_string();
+        assert!(crate::tools::recall_memory::build_profile_context_at(&path, 400).contains("light mode"));
+
+        let forgot = remember_at(&json!({"forget_id": saved_id}), &path).expect("forget");
+        assert_eq!(forgot["status"], "forgotten");
+        assert_eq!(forgot["forgotten_id"], saved_id);
+        assert!(crate::tools::recall_memory::build_profile_context_at(&path, 400).is_empty());
+
+        let again = remember_at(&json!({"forget_id": saved_id}), &path).expect("repeat forget");
+        assert_eq!(again["status"], "not_found");
+        assert_eq!(read_lines(&path).len(), 2, "append-only: original + single tombstone");
 
         let _ = fs::remove_dir_all(path.parent().expect("parent"));
     }
