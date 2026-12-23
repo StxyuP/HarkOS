@@ -13,7 +13,7 @@ use crate::live::protocol::{
 use crate::live::ws::{connect_tls, WsMessage, WsTransport};
 use crate::{receipt, tools, win32_native};
 use serde_json::{json, Value};
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 use std::io::{Read, Write};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Mutex, OnceLock};
@@ -1055,6 +1055,20 @@ where
     }
 }
 
+/// Maximum stateful control frames (`toolResponse`/`clientContent`) buffered while waiting for `SetupComplete`.
+const MAX_PRE_SETUP_CONTROL_BUFFER: usize = 16;
+
+/// Returns true if an outbound JSON frame is a stateful control frame that must survive reconnect setup.
+fn is_durable_control_frame(frame: &str) -> bool {
+    let trimmed = frame.trim_start();
+    trimmed.starts_with("{\"toolResponse\"")
+        || trimmed.starts_with("{\"clientContent\"")
+        || serde_json::from_str::<Value>(trimmed)
+            .ok()
+            .map(|v| v.get("toolResponse").is_some() || v.get("clientContent").is_some())
+            .unwrap_or(false)
+}
+
 /// Drives one connected `WsTransport` and returns a structured `TransportExit` preserving `setup_ready`.
 pub(crate) fn drive_transport_outcome<S, W>(
     ws: &mut WsTransport<W>,
@@ -1080,10 +1094,20 @@ where
     let mut wants_reconnect = false;
     let mut last_rx_at = Instant::now();
     let mut pending_ping_at: Option<Instant> = None;
+    let mut pre_setup_control: VecDeque<String> = VecDeque::new();
 
     while !stop.load(Ordering::Relaxed) {
         if setup_ready {
             let mut drained_control = false;
+            while let Some(frame) = pre_setup_control.pop_front() {
+                if let Err(reason) = ws.send_text(&frame) {
+                    return TransportExit::Error {
+                        setup_ready,
+                        reason,
+                    };
+                }
+                drained_control = true;
+            }
             while let Ok(frame) = out_rx.try_recv() {
                 if let Err(reason) = ws.send_text(&frame) {
                     return TransportExit::Error {
@@ -1102,8 +1126,15 @@ where
                 }
             }
         } else {
-            // Discard pre-setup mic chunks so Gemini receives `setup` cleanly first.
-            while out_rx.try_recv().is_ok() {}
+            // Discard pre-setup realtime mic/image chunks, but preserve `toolResponse`/`clientContent` across reconnects.
+            while let Ok(frame) = out_rx.try_recv() {
+                if is_durable_control_frame(&frame) {
+                    if pre_setup_control.len() >= MAX_PRE_SETUP_CONTROL_BUFFER {
+                        pre_setup_control.pop_front();
+                    }
+                    pre_setup_control.push_back(frame);
+                }
+            }
         }
         let incoming_json = match ws.recv_message() {
             Ok(Some(WsMessage::Text(text))) => {
@@ -1165,6 +1196,15 @@ where
             }
             if setup_ready {
                 let mut drained_control = false;
+                while let Some(frame) = pre_setup_control.pop_front() {
+                    if let Err(reason) = ws.send_text(&frame) {
+                        return TransportExit::Error {
+                            setup_ready,
+                            reason,
+                        };
+                    }
+                    drained_control = true;
+                }
                 while let Ok(frame) = out_rx.try_recv() {
                     if let Err(reason) = ws.send_text(&frame) {
                         return TransportExit::Error {

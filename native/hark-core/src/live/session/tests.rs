@@ -668,3 +668,112 @@ fn reconnect_policy_preserves_handle_on_mid_session_drop_and_retries_before_clea
         ReconnectAction::ReconnectKeepHandle { backoff_ms: 0 }
     );
 }
+
+fn decode_masked_client_text_frames(wire: &[u8]) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i + 2 <= wire.len() {
+        let opcode = wire[i] & 0x0F;
+        let masked = (wire[i + 1] & 0x80) != 0;
+        let len7 = (wire[i + 1] & 0x7F) as usize;
+        i += 2;
+        let len = if len7 < 126 {
+            len7
+        } else if len7 == 126 {
+            let v = u16::from_be_bytes([wire[i], wire[i + 1]]) as usize;
+            i += 2;
+            v
+        } else {
+            let v = u64::from_be_bytes(wire[i..i + 8].try_into().unwrap()) as usize;
+            i += 8;
+            v
+        };
+        let mask = if masked {
+            let m = [wire[i], wire[i + 1], wire[i + 2], wire[i + 3]];
+            i += 4;
+            Some(m)
+        } else {
+            None
+        };
+        let mut payload = wire[i..i + len].to_vec();
+        i += len;
+        if let Some(m) = mask {
+            for (idx, b) in payload.iter_mut().enumerate() {
+                *b ^= m[idx & 3];
+            }
+        }
+        if opcode == 0x1 {
+            if let Ok(s) = String::from_utf8(payload) {
+                out.push(s);
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn drive_transport_buffers_tool_response_before_setup_and_drops_mic_audio() {
+    let mut wire = Vec::new();
+    wire.extend(server_text_frame(&json!({"setupComplete": {}}).to_string()));
+    wire.extend(server_text_frame(&json!({"goAway": {"timeLeft": "5s"}}).to_string()));
+
+    let tx_log = Arc::new(Mutex::new(Vec::<u8>::new()));
+    struct CaptureStream {
+        rx: Cursor<Vec<u8>>,
+        tx: Arc<Mutex<Vec<u8>>>,
+    }
+    impl Read for CaptureStream {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            self.rx.read(buf)
+        }
+    }
+    impl Write for CaptureStream {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.tx.lock().unwrap().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    let mut ws = WsTransport::new(CaptureStream {
+        rx: Cursor::new(wire),
+        tx: Arc::clone(&tx_log),
+    });
+    let speaker = Arc::new(MockSpeaker::new());
+    let (out_tx, out_rx) = mpsc::channel();
+    // Enqueue a mic audio frame AND a completed toolResponse before SetupComplete arrives.
+    out_tx
+        .send(build_audio_chunk_message(&[1, 2, 3, 4], GEMINI_INPUT_RATE).to_string())
+        .unwrap();
+    out_tx
+        .send(
+            build_tool_response_message(&[ToolCallResult {
+                id: "call-reconnect-1".to_string(),
+                name: "files".to_string(),
+                output: json!({"status": "ok"}),
+                scheduling: None,
+            }])
+            .to_string(),
+        )
+        .unwrap();
+
+    let proc = LiveEventProcessor::new(speaker, out_tx, None, true);
+    let stop = AtomicBool::new(false);
+    let reconnect =
+        drive_transport(&mut ws, &LiveConfig::default(), &proc, &out_rx, &stop).expect("drive");
+    assert!(reconnect);
+
+    let frames = decode_masked_client_text_frames(&tx_log.lock().unwrap());
+    assert!(frames.len() >= 2, "expected setup + buffered toolResponse, got {frames:?}");
+    assert!(frames[0].contains("\"setup\""), "first frame must be setup");
+    assert!(
+        frames.iter().any(|f| f.contains("call-reconnect-1")),
+        "toolResponse queued during reconnect must be flushed after SetupComplete"
+    );
+    assert!(
+        !frames.iter().any(|f| f.contains("\"realtimeInput\"")),
+        "pre-setup mic realtimeInput must be discarded"
+    );
+}
