@@ -216,7 +216,7 @@ pub(super) fn kill_result(value: &Value, target: &str) -> Value {
         if !t.is_empty() {
             t.to_string()
         } else {
-            py_truthy_str(Some(value)).trim().to_string()
+            py_or_empty(Some(value)).trim().to_string()
         }
     };
     if raw_t.is_empty() {
@@ -273,7 +273,7 @@ pub(super) fn reveal_result(value: &Value, target: &str) -> Value {
         if !t.is_empty() {
             t.to_string()
         } else {
-            py_truthy_str(Some(value)).trim().to_string()
+            py_or_empty(Some(value)).trim().to_string()
         }
     };
     if raw_path.is_empty() {

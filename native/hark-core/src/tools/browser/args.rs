@@ -8,30 +8,10 @@ use std::sync::OnceLock;
 // Argument & URL helpers
 // ---------------------------------------------------------------------------
 
-pub(super) fn scalar_string(v: Option<&Value>) -> String {
-    match v {
-        None | Some(Value::Null) => String::new(),
-        Some(Value::String(s)) => s.clone(),
-        Some(Value::Bool(b)) => {
-            if *b {
-                "True".to_string()
-            } else {
-                String::new()
-            }
-        }
-        Some(Value::Number(n)) => {
-            if n.as_f64().map(|f| f == 0.0).unwrap_or(false) {
-                String::new()
-            } else {
-                n.to_string()
-            }
-        }
-        Some(_) => String::new(),
-    }
-}
+use crate::tools::args::py_or_empty;
 
 pub(super) fn or_empty(args: &Value, key: &str) -> String {
-    scalar_string(args.get(key))
+    py_or_empty(args.get(key))
 }
 
 pub(super) fn int_arg(val: Option<&Value>) -> Option<i64> {

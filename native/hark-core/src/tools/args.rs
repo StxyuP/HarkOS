@@ -2,13 +2,60 @@
 
 use serde_json::Value;
 
-/// Converts scalar JSON values (`String`, `Number`, `Bool`) to lowercase strings; else empty.
+/// Converts scalar JSON values (`String`, `Number`, `Bool`) to strings; else empty.
 pub(crate) fn str_arg(args: &Value, key: &str) -> String {
     match args.get(key) {
         Some(Value::String(s)) => s.clone(),
         Some(Value::Number(n)) => n.to_string(),
         Some(Value::Bool(b)) => b.to_string(),
         _ => String::new(),
+    }
+}
+
+/// Renders Python `str(value or "")` for scalar JSON arguments (falsy values become `""`).
+pub(crate) fn py_or_empty(val: Option<&Value>) -> String {
+    match val {
+        None | Some(Value::Null) => String::new(),
+        Some(Value::Bool(b)) => {
+            if *b {
+                "True".to_string()
+            } else {
+                String::new()
+            }
+        }
+        Some(Value::Number(n)) => {
+            if n.as_f64().map(|f| f == 0.0).unwrap_or(false) {
+                String::new()
+            } else {
+                n.to_string()
+            }
+        }
+        Some(Value::String(s)) => s.clone(),
+        Some(_) => String::new(),
+    }
+}
+
+/// Returns the first Python-truthy key in `keys` rendered via [`py_or_empty`].
+pub(crate) fn first_truthy_str(args: &Value, keys: &[&str]) -> String {
+    for k in keys {
+        if let Some(v) = args.get(*k) {
+            if truthy(Some(v)) {
+                return py_or_empty(Some(v));
+            }
+        }
+    }
+    String::new()
+}
+
+/// Parses Python `int(v)`: numbers truncate toward zero, bools map to 1/0, strings must be integers.
+pub(crate) fn py_int(v: &Value) -> Option<i64> {
+    match v {
+        Value::Number(n) => n
+            .as_i64()
+            .or_else(|| n.as_f64().map(|f| f.trunc() as i64)),
+        Value::Bool(b) => Some(if *b { 1 } else { 0 }),
+        Value::String(s) => s.trim().parse::<i64>().ok(),
+        _ => None,
     }
 }
 
@@ -75,5 +122,15 @@ mod tests {
         assert_eq!(py_round(3.5), 4);
         assert_eq!(collapse_ws("  a\n\tb   c  "), "a b c");
         assert_eq!(collapse_spaces_tabs("  a \t\t b  c "), "a b c");
+
+        assert_eq!(py_or_empty(Some(&json!(true))), "True");
+        assert_eq!(py_or_empty(Some(&json!(false))), "");
+        assert_eq!(py_or_empty(Some(&json!(0))), "");
+        assert_eq!(py_or_empty(Some(&json!(7))), "7");
+        assert_eq!(first_truthy_str(&json!({"a": "", "b": "ok"}), &["a", "b"]), "ok");
+        assert_eq!(py_int(&json!(3.9)), Some(3));
+        assert_eq!(py_int(&json!(" 12 ")), Some(12));
+        assert_eq!(py_int(&json!("12.5")), None);
+        assert_eq!(py_int(&json!(true)), Some(1));
     }
 }

@@ -33,9 +33,8 @@ use super::remember::{memories_path, text_arg};
 /// `limit` argument: default when missing/unusable, else clamped to 1..=20.
 fn limit_arg(args: &Value) -> i64 {
     let parsed = match args.get("limit") {
-        Some(Value::Number(n)) => n.as_i64().or_else(|| n.as_f64().map(|f| f as i64)),
-        Some(Value::String(s)) => s.trim().parse::<i64>().ok(),
-        _ => None,
+        Some(Value::Bool(_)) | None => None,
+        Some(v) => crate::tools::args::py_int(v),
     }
     .unwrap_or(DEFAULT_LIMIT);
     parsed.clamp(1, MAX_LIMIT)

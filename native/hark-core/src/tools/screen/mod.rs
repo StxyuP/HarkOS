@@ -101,7 +101,7 @@ impl Tool for Screen {
 // argument helpers (Python `_safe_int` / truthiness / `str(x or "")`)
 // ---------------------------------------------------------------------------
 
-use crate::tools::args::{str_arg, truthy};
+use crate::tools::args::{py_or_empty as py_str_or_empty, str_arg, truthy};
 
 /// Python `_safe_int`: None / bool / "" / unparseable strings fall back to the default;
 /// numbers truncate toward zero. `int("12.5")` raises in Python, so strings only parse as ints.
@@ -109,35 +109,7 @@ fn safe_int(val: Option<&Value>, default: i64) -> i64 {
     match val {
         None | Some(Value::Null) | Some(Value::Bool(_)) => default,
         Some(Value::String(s)) if s.is_empty() => default,
-        Some(Value::Number(n)) => n
-            .as_i64()
-            .or_else(|| n.as_f64().map(|f| f.trunc() as i64))
-            .unwrap_or(default),
-        Some(Value::String(s)) => s.trim().parse::<i64>().unwrap_or(default),
-        _ => default,
-    }
-}
-
-/// Python `str(value or "")` for the scalar shapes the UI-tree rows carry.
-fn py_str_or_empty(val: Option<&Value>) -> String {
-    match val {
-        None | Some(Value::Null) => String::new(),
-        Some(Value::Bool(b)) => {
-            if *b {
-                "True".to_string()
-            } else {
-                String::new()
-            }
-        }
-        Some(Value::Number(n)) => {
-            if n.as_f64().map(|f| f == 0.0).unwrap_or(false) {
-                String::new()
-            } else {
-                n.to_string()
-            }
-        }
-        Some(Value::String(s)) => s.clone(),
-        Some(_) => String::new(),
+        Some(v) => crate::tools::args::py_int(v).unwrap_or(default),
     }
 }
 

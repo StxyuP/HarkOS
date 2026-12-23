@@ -349,21 +349,10 @@ fn str_arg(args: &Value, key: &str) -> String {
 
 /// `int(args.get("limit") or default)` with Python's fallback on bad input.
 fn limit_arg(args: &Value, default: i64) -> i64 {
-    let parsed = match args.get("limit") {
-        Some(Value::Number(n)) => n
-            .as_i64()
-            .or_else(|| n.as_f64().map(|f| f as i64))
-            .unwrap_or(default),
-        Some(Value::String(s)) => s.trim().parse::<i64>().unwrap_or(default),
-        Some(Value::Bool(b)) => {
-            if *b {
-                1
-            } else {
-                default
-            }
-        }
-        _ => default,
-    };
+    let parsed = args
+        .get("limit")
+        .and_then(crate::tools::args::py_int)
+        .unwrap_or(default);
     if parsed == 0 {
         default
     } else {

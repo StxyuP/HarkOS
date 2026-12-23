@@ -251,35 +251,7 @@ fn normalize_act_args(args: &Value) -> Result<Value, Value> {
 // argument helpers (Python truthiness / `str(x or "")` / `int()` / `float()`)
 // ---------------------------------------------------------------------------
 
-use crate::tools::args::{py_round, truthy};
-
-/// Python `str(value or "")` for the scalar shapes tool arguments carry.
-fn py_or_empty(val: Option<&Value>) -> String {
-    match val {
-        None | Some(Value::Null) => String::new(),
-        Some(Value::Bool(b)) => {
-            if *b {
-                "True".to_string()
-            } else {
-                String::new()
-            }
-        }
-        Some(Value::Number(n)) => {
-            if n.as_f64().map(|f| f == 0.0).unwrap_or(false) {
-                String::new()
-            } else {
-                n.to_string()
-            }
-        }
-        Some(Value::String(s)) => s.clone(),
-        Some(_) => String::new(),
-    }
-}
-
-/// Python `str(value or "")` where a falsy value collapses to "" (same as py_or_empty).
-fn py_truthy_str(val: Option<&Value>) -> String {
-    py_or_empty(val)
-}
+use crate::tools::args::{first_truthy_str, py_int, py_or_empty, py_round, truthy};
 
 /// Python `str(value)`.
 fn py_str(val: &Value) -> String {
@@ -298,32 +270,8 @@ fn py_str(val: &Value) -> String {
     }
 }
 
-/// First key whose value is Python-truthy, rendered as a string.
-fn first_truthy_str(args: &Value, keys: &[&str]) -> String {
-    for k in keys {
-        if let Some(v) = args.get(*k) {
-            if truthy(Some(v)) {
-                return py_or_empty(Some(v));
-            }
-        }
-    }
-    String::new()
-}
-
 fn is_number(val: Option<&Value>) -> bool {
     matches!(val, Some(Value::Number(_)))
-}
-
-/// Python `int(v)`: numbers truncate, bools are 1/0, strings must parse as integers.
-fn py_int(v: &Value) -> Option<i64> {
-    match v {
-        Value::Number(n) => n
-            .as_i64()
-            .or_else(|| n.as_f64().map(|f| f.trunc() as i64)),
-        Value::Bool(b) => Some(if *b { 1 } else { 0 }),
-        Value::String(s) => s.trim().parse::<i64>().ok(),
-        _ => None,
-    }
 }
 
 /// Python `float(v)`.
