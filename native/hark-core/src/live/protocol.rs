@@ -69,13 +69,10 @@ impl ResponseScheduling {
     }
 }
 
-/// Returns true for tools that may take >50ms and should run NON_BLOCKING so voice never stalls.
+/// Returns true only for slow read-only/background tools that may run NON_BLOCKING.
+/// State-changing desktop/browser actions stay blocking so live models cannot bluff completion before the tool returns.
 pub fn is_non_blocking_tool(name: &str) -> bool {
-    // `set_timer` completes in 1-2ms and must preserve set->list->cancel ordering inside a batch.
-    matches!(
-        name,
-        "ask_web" | "browser" | "shell" | "look" | "read_aloud" | "act"
-    )
+    matches!(name, "ask_web" | "shell" | "read_aloud")
 }
 
 /// Picks the voice-friendly scheduling policy for a completed non-blocking tool call.
@@ -310,12 +307,32 @@ pub fn shape_tool_output_for_voice(val: &Value, max_chars: usize) -> Value {
     }
 }
 
+/// Marks failed or unverified tool responses so weak/live models do not claim completion.
+fn annotate_failed_outcome(output: &mut Value) {
+    let Some(obj) = output.as_object_mut() else {
+        return;
+    };
+    let failed = obj.contains_key("error")
+        || obj.get("refused").and_then(Value::as_bool) == Some(true)
+        || obj.get("ok").and_then(Value::as_bool) == Some(false)
+        || obj.get("verified").and_then(Value::as_bool) == Some(false);
+    if !failed {
+        return;
+    }
+    obj.entry("do_not_claim_done".to_string())
+        .or_insert_with(|| json!(true));
+    obj.entry("status_note".to_string()).or_insert_with(|| {
+        json!("[FAILED - NOT DONE] Report this failure honestly; do not claim the action succeeded.")
+    });
+}
+
 /// Builds a `toolResponse` frame with voice-shaped outputs and optional non-blocking scheduling.
 pub fn build_tool_response_message(results: &[ToolCallResult]) -> Value {
     let responses: Vec<Value> = results
         .iter()
         .map(|r| {
-            let shaped = shape_tool_output_for_voice(&r.output, DEFAULT_VOICE_FIELD_CAP);
+            let mut shaped = shape_tool_output_for_voice(&r.output, DEFAULT_VOICE_FIELD_CAP);
+            annotate_failed_outcome(&mut shaped);
             let mut entry = json!({
                 "id": r.id,
                 "name": r.name,
@@ -478,11 +495,16 @@ mod tests {
         assert!(!live_supports_search("gemini-4-live"));
         assert!(!live_supports_search("gemini-live-1"));
 
-        // Slow tools carry NON_BLOCKING; fast local tools stay blocking.
+        // Slow read-only/background tools carry NON_BLOCKING; desktop/browser actions stay blocking.
         let ask_web = decls.iter().find(|d| d["name"] == "ask_web").unwrap();
         assert_eq!(ask_web["behavior"], "NON_BLOCKING");
-        let screen = decls.iter().find(|d| d["name"] == "screen").unwrap();
-        assert!(screen.get("behavior").is_none());
+        for blocking_name in ["screen", "act", "browser", "look"] {
+            let tool = decls.iter().find(|d| d["name"] == blocking_name).unwrap();
+            assert!(
+                tool.get("behavior").is_none(),
+                "{blocking_name} must stay blocking to prevent premature bluffing"
+            );
+        }
 
         let sys_text = setup["systemInstruction"]["parts"][0]["text"].as_str().unwrap();
         assert!(sys_text.contains("Active tools"));
@@ -575,6 +597,27 @@ mod tests {
         assert_eq!(resp["toolResponse"]["functionResponses"][0]["scheduling"], "WHEN_IDLE");
         assert_eq!(default_scheduling("ask_web", true), ResponseScheduling::Interrupt);
         assert_eq!(default_scheduling("remember", false), ResponseScheduling::Silent);
+
+        let err_resp = build_tool_response_message(&[ToolCallResult {
+            id: "c2".to_string(),
+            name: "act".to_string(),
+            output: json!({"error": "tile_pair requires two window targets"}),
+            scheduling: None,
+        }]);
+        let r2 = &err_resp["toolResponse"]["functionResponses"][0]["response"];
+        assert_eq!(r2["do_not_claim_done"], true);
+        assert!(r2["status_note"].as_str().unwrap().contains("NOT DONE"));
+
+        let unverified_resp = build_tool_response_message(&[ToolCallResult {
+            id: "c3".to_string(),
+            name: "act".to_string(),
+            output: json!({"status": "unverified", "verified": false}),
+            scheduling: None,
+        }]);
+        assert_eq!(
+            unverified_resp["toolResponse"]["functionResponses"][0]["response"]["do_not_claim_done"],
+            true
+        );
 
         let ctx = build_ambient_context_message("Chrome - GitHub");
         assert_eq!(ctx["clientContent"]["turnComplete"], false);

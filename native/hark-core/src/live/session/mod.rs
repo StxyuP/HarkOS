@@ -763,6 +763,7 @@ impl<S: SpeakerSink + 'static> LiveEventProcessor<S> {
                                 && batch_aborted_reason.is_none()
                                 && super::loop_guard::is_stateful_tool(&call.name)
                             {
+                                speaker.clear_barge_in();
                                 let err_msg = out
                                     .get("error")
                                     .and_then(|v| v.as_str())
