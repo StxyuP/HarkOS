@@ -1907,10 +1907,6 @@ mod imp {
         Err("Clipboard image capture unavailable on this OS.".to_string())
     }
 
-    pub fn capture_interior_rgb_samples(_rect: [i32; 4]) -> Result<Vec<[u8; 3]>, String> {
-        Err("Interior RGB capture unavailable on this OS.".to_string())
-    }
-
     pub fn display_brightness(_set_pct: Option<u8>) -> Result<u8, String> {
         Err("Display brightness unavailable on this OS.".to_string())
     }
