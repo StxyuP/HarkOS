@@ -7,10 +7,34 @@
 //! 6-clock latency telemetry automatically enforced.
 
 use serde_json::{json, Value};
-use std::io::{self, BufRead, Write};
+use std::io::{self, BufRead, Read, Write};
 use std::time::Instant;
 
 const MCP_PROTOCOL_VERSION: &str = "2024-11-05";
+const SUPPORTED_PROTOCOL_VERSIONS: &[&str] = &["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"];
+const MAX_MCP_LINE: usize = 4 * 1024 * 1024;
+
+/// Negotiates the MCP protocol version against supported revisions, defaulting to `2024-11-05`.
+fn negotiate_protocol_version(requested: Option<&str>) -> &'static str {
+    if let Some(req) = requested.map(str::trim) {
+        if let Some(&matched) = SUPPORTED_PROTOCOL_VERSIONS.iter().find(|&&v| v == req) {
+            return matched;
+        }
+    }
+    MCP_PROTOCOL_VERSION
+}
+
+/// Returns MCP tool behavior annotations (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`).
+fn tool_annotations(name: &str) -> Value {
+    let read_only = matches!(name, "look" | "screen" | "recall_memory" | "self_inspect" | "desktop_point");
+    let destructive = matches!(name, "desktop_system" | "desktop_window" | "desktop_chain" | "shell" | "files");
+    json!({
+        "readOnlyHint": read_only,
+        "destructiveHint": destructive,
+        "idempotentHint": read_only,
+        "openWorldHint": !read_only,
+    })
+}
 
 /// Curated default MCP tool allowlist (`act`/`browser` are replaced by 15 intent-scoped tools;
 /// `HARK_MCP_ALLOW_SHELL=1` unlocks both `shell` and `files`, which stay off by default so external agents keep their sandboxes).
@@ -70,6 +94,7 @@ fn declaration_to_mcp_tool(decl: Value) -> Value {
         "name": name,
         "description": description,
         "inputSchema": input_schema,
+        "annotations": tool_annotations(name),
     })
 }
 
@@ -396,16 +421,22 @@ pub fn handle_rpc_request(req: &Value) -> Option<Value> {
     let id = id.unwrap();
 
     let result = match method {
-        "initialize" => Ok(json!({
-            "protocolVersion": MCP_PROTOCOL_VERSION,
-            "capabilities": {
-                "tools": { "listChanged": false }
-            },
-            "serverInfo": {
-                "name": "harkos-mcp",
-                "version": env!("CARGO_PKG_VERSION"),
-            }
-        })),
+        "initialize" => {
+            let requested = req
+                .get("params")
+                .and_then(|p| p.get("protocolVersion"))
+                .and_then(|v| v.as_str());
+            Ok(json!({
+                "protocolVersion": negotiate_protocol_version(requested),
+                "capabilities": {
+                    "tools": { "listChanged": false }
+                },
+                "serverInfo": {
+                    "name": "harkos-mcp",
+                    "version": env!("CARGO_PKG_VERSION"),
+                }
+            }))
+        }
         "ping" => Ok(json!({})),
         "tools/list" => {
             let mut tools: Vec<Value> = crate::tools::all()
@@ -413,7 +444,13 @@ pub fn handle_rpc_request(req: &Value) -> Option<Value> {
                 .filter(|t| is_tool_exposed(t.name()))
                 .map(|t| declaration_to_mcp_tool(t.declaration()))
                 .collect();
-            tools.extend(scoped_tool_descriptors());
+            for mut desc in scoped_tool_descriptors() {
+                if let Some(obj) = desc.as_object_mut() {
+                    let name = obj.get("name").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                    obj.insert("annotations".to_string(), tool_annotations(&name));
+                }
+                tools.push(desc);
+            }
             Ok(json!({ "tools": tools }))
         }
         "tools/call" => {
@@ -469,7 +506,9 @@ pub fn handle_rpc_request(req: &Value) -> Option<Value> {
                                     .unwrap_or("image/jpeg")
                                     .to_string();
                                 obj.insert("image".to_string(), json!("[attached as MCP image content]"));
-                                let meta_text = serde_json::to_string(&output).unwrap_or_default();
+                                let meta_text = crate::policy::redact_secrets(
+                                    &serde_json::to_string(&output).unwrap_or_default(),
+                                );
                                 crate::metrics::record(
                                     tool_name,
                                     &args,
@@ -500,7 +539,8 @@ pub fn handle_rpc_request(req: &Value) -> Option<Value> {
                         ok,
                         &output,
                     );
-                    let text = serde_json::to_string(&output).unwrap_or_else(|_| "{}".to_string());
+                    let raw_text = serde_json::to_string(&output).unwrap_or_else(|_| "{}".to_string());
+                    let text = crate::policy::redact_secrets(&raw_text);
                     Ok(json!({
                         "content": [{ "type": "text", "text": text }],
                         "isError": !ok,
@@ -525,6 +565,40 @@ pub fn handle_rpc_request(req: &Value) -> Option<Value> {
     })
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum LineRead {
+    Eof,
+    Line,
+    Oversized,
+}
+
+/// Reads one newline-delimited frame up to `max_bytes`, discarding the remainder of any oversized line.
+fn read_bounded_line<R: BufRead>(reader: &mut R, buf: &mut Vec<u8>, max_bytes: usize) -> io::Result<LineRead> {
+    buf.clear();
+    let n = reader.by_ref().take((max_bytes + 1) as u64).read_until(b'\n', buf)?;
+    if n == 0 {
+        return Ok(LineRead::Eof);
+    }
+    if buf.len() > max_bytes && !buf.ends_with(b"\n") {
+        // Drain the rest of the oversized line until newline or EOF without buffering it.
+        let mut sink = Vec::new();
+        loop {
+            sink.clear();
+            let drained = reader.by_ref().take(8192).read_until(b'\n', &mut sink)?;
+            if drained == 0 || sink.ends_with(b"\n") {
+                break;
+            }
+        }
+        buf.clear();
+        return Ok(LineRead::Oversized);
+    }
+    if buf.len() > max_bytes {
+        buf.clear();
+        return Ok(LineRead::Oversized);
+    }
+    Ok(LineRead::Line)
+}
+
 /// Runs the blocking newline-delimited JSON-RPC 2.0 MCP server over stdin/stdout until EOF.
 pub fn serve_stdio() -> io::Result<()> {
     let stdin = io::stdin();
@@ -534,31 +608,35 @@ pub fn serve_stdio() -> io::Result<()> {
     let mut buf: Vec<u8> = Vec::with_capacity(4096);
 
     loop {
-        buf.clear();
-        let n = reader.read_until(b'\n', &mut buf)?;
-        if n == 0 {
-            break;
-        }
-        let resp = match std::str::from_utf8(&buf) {
-            Ok(text) => {
-                let trimmed = text.trim();
-                if trimmed.is_empty() {
-                    continue;
-                }
-                match serde_json::from_str::<Value>(trimmed) {
-                    Ok(req) => handle_rpc_request(&req),
-                    Err(err) => Some(json!({
-                        "jsonrpc": "2.0",
-                        "id": Value::Null,
-                        "error": { "code": -32700, "message": format!("Parse error: {err}") }
-                    })),
-                }
-            }
-            Err(err) => Some(json!({
+        let status = read_bounded_line(&mut reader, &mut buf, MAX_MCP_LINE)?;
+        let resp = match status {
+            LineRead::Eof => break,
+            LineRead::Oversized => Some(json!({
                 "jsonrpc": "2.0",
                 "id": Value::Null,
-                "error": { "code": -32700, "message": format!("Invalid UTF-8 on stdin: {err}") }
+                "error": { "code": -32600, "message": format!("Request line exceeds {MAX_MCP_LINE}-byte limit") }
             })),
+            LineRead::Line => match std::str::from_utf8(&buf) {
+                Ok(text) => {
+                    let trimmed = text.trim();
+                    if trimmed.is_empty() {
+                        continue;
+                    }
+                    match serde_json::from_str::<Value>(trimmed) {
+                        Ok(req) => handle_rpc_request(&req),
+                        Err(err) => Some(json!({
+                            "jsonrpc": "2.0",
+                            "id": Value::Null,
+                            "error": { "code": -32700, "message": format!("Parse error: {err}") }
+                        })),
+                    }
+                }
+                Err(err) => Some(json!({
+                    "jsonrpc": "2.0",
+                    "id": Value::Null,
+                    "error": { "code": -32700, "message": format!("Invalid UTF-8 on stdin: {err}") }
+                })),
+            },
         };
         if let Some(reply) = resp {
             serde_json::to_writer(&mut out, &reply).map_err(io::Error::other)?;
@@ -733,5 +811,51 @@ mod tests {
         }))
         .expect("scoped browser_media reply");
         assert!(media.get("result").is_some(), "{media}");
+    }
+
+    #[test]
+    fn negotiates_supported_protocol_versions_and_attaches_tool_annotations() {
+        let v25 = handle_rpc_request(&json!({
+            "jsonrpc": "2.0",
+            "id": 20,
+            "method": "initialize",
+            "params": { "protocolVersion": "2025-11-25" }
+        }))
+        .expect("v25 init");
+        assert_eq!(v25["result"]["protocolVersion"], "2025-11-25");
+
+        let unknown = handle_rpc_request(&json!({
+            "jsonrpc": "2.0",
+            "id": 21,
+            "method": "initialize",
+            "params": { "protocolVersion": "2099-01-01" }
+        }))
+        .expect("fallback init");
+        assert_eq!(unknown["result"]["protocolVersion"], MCP_PROTOCOL_VERSION);
+
+        let list = handle_rpc_request(&json!({ "jsonrpc": "2.0", "id": 22, "method": "tools/list" }))
+            .expect("list");
+        let tools = list["result"]["tools"].as_array().expect("tools");
+        for t in tools {
+            assert!(t["annotations"].is_object(), "missing annotations on {t}");
+        }
+        let look = tools.iter().find(|t| t["name"] == "look").expect("look");
+        assert_eq!(look["annotations"]["readOnlyHint"], true);
+        assert_eq!(look["annotations"]["destructiveHint"], false);
+        let sys = tools.iter().find(|t| t["name"] == "desktop_system").expect("desktop_system");
+        assert_eq!(sys["annotations"]["readOnlyHint"], false);
+        assert_eq!(sys["annotations"]["destructiveHint"], true);
+    }
+
+    #[test]
+    fn read_bounded_line_rejects_oversized_frame_and_continues_cleanly() {
+        let input = b"0123456789abcdef\n{\"ok\":true}\n";
+        let mut cursor = io::BufReader::new(&input[..]);
+        let mut buf = Vec::new();
+        assert_eq!(read_bounded_line(&mut cursor, &mut buf, 8).unwrap(), LineRead::Oversized);
+        assert!(buf.is_empty());
+        assert_eq!(read_bounded_line(&mut cursor, &mut buf, 32).unwrap(), LineRead::Line);
+        assert_eq!(std::str::from_utf8(&buf).unwrap().trim(), r#"{"ok":true}"#);
+        assert_eq!(read_bounded_line(&mut cursor, &mut buf, 32).unwrap(), LineRead::Eof);
     }
 }
