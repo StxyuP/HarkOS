@@ -938,6 +938,91 @@ mod imp {
         capture_rect_jpeg_annotated(left, top, width, height, max_width, &[], out_path)
     }
 
+    /// Captures a screen rectangle directly to in-memory JPEG bytes (quality 82) with zero temp-file I/O.
+    pub fn capture_rect_jpeg_bytes(
+        left: i32,
+        top: i32,
+        width: i32,
+        height: i32,
+        max_width: i32,
+    ) -> Result<(u32, u32, Vec<u8>), String> {
+        ensure_per_monitor_dpi();
+        let src_w = width.max(1);
+        let src_h = height.max(1);
+        let (dst_w, dst_h) = if max_width > 0 && src_w > max_width {
+            let scaled_h = ((src_h as f64) * (max_width as f64 / src_w as f64))
+                .floor()
+                .max(1.0) as i32;
+            (max_width, scaled_h)
+        } else {
+            (src_w, src_h)
+        };
+        let redact_rects = crate::privacy_mask::active_redaction_rects(left, top, src_w, src_h, dst_w, dst_h);
+        if dst_w == src_w && dst_h == src_h {
+            if let Ok(mut bgra) = crate::win_com::capture_rect_dxgi_bgra(left, top, src_w, src_h) {
+                crate::privacy_mask::redact_bgra_buffer(&mut bgra, src_w as usize, src_h as usize, &redact_rects);
+                if let Ok(jpg) = encode_bgra_jpeg_bytes(&mut bgra, src_w, src_h, 82) {
+                    return Ok((dst_w as u32, dst_h as u32, jpg));
+                }
+            }
+        }
+        unsafe {
+            let screen_dc = GetDC(0);
+            if screen_dc == 0 {
+                return Err("GetDC(0) returned null".to_string());
+            }
+            let _screen_dc = ScreenDcGuard(screen_dc);
+            let mem_dc = CreateCompatibleDC(screen_dc);
+            if mem_dc == 0 {
+                return Err("CreateCompatibleDC failed".to_string());
+            }
+            let _mem_dc = MemDcGuard(mem_dc);
+            let bmi = BitmapInfoHeader {
+                bi_size: std::mem::size_of::<BitmapInfoHeader>() as u32,
+                bi_width: dst_w,
+                bi_height: -dst_h,
+                bi_planes: 1,
+                bi_bit_count: 32,
+                bi_compression: 0,
+                bi_size_image: 0,
+                bi_x_pels_per_meter: 0,
+                bi_y_pels_per_meter: 0,
+                bi_clr_used: 0,
+                bi_clr_important: 0,
+            };
+            let mut bits: *mut c_void = std::ptr::null_mut();
+            let hbm = CreateDIBSection(mem_dc, &bmi, 0, &mut bits, 0, 0);
+            if hbm == 0 || bits.is_null() {
+                return Err("CreateDIBSection failed".to_string());
+            }
+            let _hbm = GdiObjGuard(hbm);
+            let old_obj = SelectObject(mem_dc, hbm);
+            let blt_ok = if dst_w == src_w && dst_h == src_h {
+                BitBlt(mem_dc, 0, 0, dst_w, dst_h, screen_dc, left, top, SRCCOPY | CAPTUREBLT)
+            } else {
+                SetStretchBltMode(mem_dc, HALFTONE);
+                SetBrushOrgEx(mem_dc, 0, 0, std::ptr::null_mut());
+                StretchBlt(mem_dc, 0, 0, dst_w, dst_h, screen_dc, left, top, src_w, src_h, SRCCOPY | CAPTUREBLT)
+            };
+            if blt_ok != 0 {
+                for r in &redact_rects {
+                    let _ = PatBlt(mem_dc, r.x, r.y, r.w, r.h, BLACKNESS);
+                }
+            }
+            SelectObject(mem_dc, old_obj);
+            if blt_ok == 0 {
+                return Err("BitBlt/StretchBlt failed".to_string());
+            }
+            let byte_len = (dst_w as usize).saturating_mul(dst_h as usize).saturating_mul(4);
+            let mut bgra = std::slice::from_raw_parts(bits.cast::<u8>(), byte_len).to_vec();
+            for px in bgra.chunks_exact_mut(4) {
+                px[3] = 255;
+            }
+            let jpg = encode_bgra_jpeg_bytes(&mut bgra, dst_w, dst_h, 82)?;
+            Ok((dst_w as u32, dst_h as u32, jpg))
+        }
+    }
+
     /// Captures the primary monitor downscaled to `max_width` as top-down privacy-redacted BGRA.
     pub fn capture_primary_scaled_bgra(max_width: i32) -> Result<(usize, usize, Vec<u8>), String> {
         ensure_per_monitor_dpi();
@@ -1738,6 +1823,16 @@ mod imp {
         Err("Win32 BitBlt capture unavailable on this OS.".to_string())
     }
 
+    pub fn capture_rect_jpeg_bytes(
+        _left: i32,
+        _top: i32,
+        _width: i32,
+        _height: i32,
+        _max_width: i32,
+    ) -> Result<(u32, u32, Vec<u8>), String> {
+        Err("Win32 BitBlt capture unavailable on this OS.".to_string())
+    }
+
     pub fn encode_bgra_jpeg_bytes(
         _bgra: &mut [u8],
         _width: i32,
@@ -1921,6 +2016,17 @@ pub fn capture_rect_jpeg(
     out_path: &std::path::Path,
 ) -> Result<(u32, u32), String> {
     imp::capture_rect_jpeg(left, top, width, height, max_width, out_path)
+}
+
+/// Captures a screen rectangle directly to in-memory JPEG bytes (quality 82) with zero temp-file I/O.
+pub fn capture_rect_jpeg_bytes(
+    left: i32,
+    top: i32,
+    width: i32,
+    height: i32,
+    max_width: i32,
+) -> Result<(u32, u32, Vec<u8>), String> {
+    imp::capture_rect_jpeg_bytes(left, top, width, height, max_width)
 }
 
 /// Encodes a tightly packed 32-bpp BGRA buffer to JPEG bytes in memory via GDI+.

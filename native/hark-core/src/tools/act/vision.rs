@@ -62,7 +62,7 @@ pub(super) fn verify_click_change(
     win_changed || patch_changed
 }
 
-/// Captures a zoomed-in crop around `(cx, cy)` for high-precision visual retry on small buttons/icons.
+/// Captures a zoomed-in crop around `(cx, cy)` directly in memory for high-precision visual retry on small buttons/icons.
 #[cfg(windows)]
 fn capture_zoom_crop(cx: i64, cy: i64, bounds: &[i64]) -> Option<(String, [i64; 4])> {
     if bounds.len() != 4 {
@@ -76,26 +76,18 @@ fn capture_zoom_crop(cx: i64, cy: i64, bounds: &[i64]) -> Option<(String, [i64; 
     let left = (cx - cw / 2).clamp(bl, (br - cw).max(bl));
     let top = (cy - ch / 2).clamp(bt, (bb - ch).max(bt));
     let crop_rect = [left, top, left + cw, top + ch];
-    let tmp = std::env::temp_dir().join(format!("hark_zoom_{}.jpg", std::process::id()));
-    let ok = crate::win32_native::capture_rect_jpeg(
+    let (_, _, bytes) = crate::win32_native::capture_rect_jpeg_bytes(
         left as i32,
         top as i32,
         cw as i32,
         ch as i32,
         cw.min(960) as i32,
-        &tmp,
     )
-    .is_ok();
-    let b64 = if ok {
-        std::fs::read(&tmp)
-            .ok()
-            .filter(|b| !b.is_empty())
-            .map(|b| crate::audio::base64_from_bytes(&b))
-    } else {
-        None
-    };
-    let _ = std::fs::remove_file(&tmp);
-    b64.map(|data| (data, crop_rect))
+    .ok()?;
+    if bytes.is_empty() {
+        return None;
+    }
+    Some((crate::audio::base64_from_bytes(&bytes), crop_rect))
 }
 
 #[cfg(not(windows))]

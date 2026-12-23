@@ -118,6 +118,22 @@ use super::*;
 
     #[cfg(windows)]
     #[test]
+    fn capture_rect_jpeg_bytes_returns_valid_in_memory_jpeg_fast() {
+        let t0 = std::time::Instant::now();
+        let (w, h, jpg) = capture_rect_jpeg_bytes(0, 0, 128, 96, 128).expect("capture_rect_jpeg_bytes");
+        let elapsed = t0.elapsed();
+        assert_eq!((w, h), (128, 96));
+        assert!(jpg.len() > 200, "unexpectedly small JPEG: {}", jpg.len());
+        assert_eq!(&jpg[..2], &[0xFF, 0xD8]);
+        assert_eq!(&jpg[jpg.len() - 2..], &[0xFF, 0xD9]);
+        assert!(
+            elapsed < std::time::Duration::from_millis(500),
+            "in-memory capture took too long: {elapsed:?}"
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
     fn process_snapshot_and_running_work_in_process_fast() {
         let my_pid = std::process::id().to_string();
         let t0 = std::time::Instant::now();
