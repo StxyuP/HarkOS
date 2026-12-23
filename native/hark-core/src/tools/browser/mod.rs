@@ -388,6 +388,27 @@ mod tests {
     }
 
     #[test]
+    fn format_snapshot_lines_is_compact_and_omits_rects() {
+        let nodes = vec![
+            crate::win_com::BrowserUiNode {
+                role: "button".to_string(),
+                name: "Subscribe".to_string(),
+                value: String::new(),
+                rect: [800, 400, 920, 440],
+            },
+            crate::win_com::BrowserUiNode {
+                role: "input".to_string(),
+                name: "Search".to_string(),
+                value: "rust".to_string(),
+                rect: [100, 20, 500, 60],
+            },
+        ];
+        let text = native::format_snapshot_lines(1, &nodes);
+        assert_eq!(text, "s00000001:1 button \"Subscribe\"\ns00000001:2 input \"Search\" val=\"rust\"");
+        assert!(!text.contains("800"));
+    }
+
+    #[test]
     fn unsupported_dom_actions_fail_honestly_in_native_mode() {
         let out = Browser.call(&json!({"action": "upload", "ref": 1})).expect("ok");
         assert!(out["error"].as_str().unwrap_or("").contains("Win32 UIA"));

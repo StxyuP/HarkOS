@@ -340,23 +340,9 @@ pub(super) fn native_snapshot(limit: i64) -> Value {
             st.uia_nodes = nodes;
             g
         };
-        let items: Vec<Value> = {
+        let (count, snapshot_text) = {
             let st = lock_state();
-            st.uia_nodes
-                .iter()
-                .enumerate()
-                .map(|(i, n)| {
-                    let mut m = serde_json::Map::new();
-                    m.insert("ref".to_string(), json!(format_ref_token(gen, i + 1)));
-                    m.insert("role".to_string(), json!(n.role));
-                    m.insert("name".to_string(), json!(n.name));
-                    if !n.value.is_empty() {
-                        m.insert("value".to_string(), json!(n.value));
-                    }
-                    m.insert("rect".to_string(), json!(n.rect));
-                    Value::Object(m)
-                })
-                .collect()
+            (st.uia_nodes.len(), format_snapshot_lines(gen, &st.uia_nodes))
         };
         let minimized = crate::win32_native::is_window_minimized(hwnd);
         let mut out = json!({
@@ -366,8 +352,8 @@ pub(super) fn native_snapshot(limit: i64) -> Value {
             "window": win_title,
             "url": url,
             "window_minimized": minimized,
-            "count": items.len(),
-            "elements": items,
+            "count": count,
+            "snapshot": snapshot_text,
         });
         if minimized {
             if let Some(obj) = out.as_object_mut() {
@@ -384,7 +370,7 @@ pub(super) fn native_snapshot(limit: i64) -> Value {
         "driver": "win32_uia",
         "window": win_title,
         "count": 0,
-        "elements": [],
+        "snapshot": "",
         "note": "No visible UIA/MSAA/OCR controls found (window may be minimized). Restore/focus the browser or use look() + act(click, target='...')."
     })
 }
@@ -410,6 +396,23 @@ pub(super) fn compact_browser_refs(hwnd: i64, limit: usize) -> Vec<Value> {
         .enumerate()
         .map(|(i, n)| json!({"ref": format_ref_token(gen, i + 1), "role": n.role, "name": n.name}))
         .collect()
+}
+
+/// Formats interactive browser nodes as compact one-line-per-element text (keeping rects in Rust only).
+pub(super) fn format_snapshot_lines(gen: u32, nodes: &[crate::win_com::BrowserUiNode]) -> String {
+    nodes
+        .iter()
+        .enumerate()
+        .map(|(i, n)| {
+            let tok = format_ref_token(gen, i + 1);
+            if n.value.is_empty() {
+                format!("{tok} {} \"{}\"", n.role, n.name)
+            } else {
+                format!("{tok} {} \"{}\" val=\"{}\"", n.role, n.name, n.value)
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// Formats a snapshot-scoped element ref token (`s<8hex>:<1_based_idx>`).
