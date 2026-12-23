@@ -86,15 +86,18 @@ mod imp {
     };
     use windows::Win32::System::Variant::VARIANT;
     use windows::Win32::UI::Accessibility::{
-        CUIAutomation, IUIAutomation, IUIAutomationCondition, IUIAutomationElement,
-        IUIAutomationInvokePattern, IUIAutomationSelectionItemPattern, IUIAutomationTogglePattern,
-        IUIAutomationValuePattern, TreeScope_Descendants, UIA_ButtonControlTypeId,
+        AutomationElementMode_None, CUIAutomation, IUIAutomation, IUIAutomationCondition,
+        IUIAutomationElement, IUIAutomationInvokePattern, IUIAutomationSelectionItemPattern,
+        IUIAutomationTogglePattern, IUIAutomationValuePattern, TreeScope_Descendants,
+        TreeScope_Element, UIA_BoundingRectanglePropertyId, UIA_ButtonControlTypeId,
         UIA_CheckBoxControlTypeId, UIA_ComboBoxControlTypeId, UIA_ControlTypePropertyId,
         UIA_DocumentControlTypeId, UIA_EditControlTypeId, UIA_GroupControlTypeId,
-        UIA_HyperlinkControlTypeId, UIA_InvokePatternId, UIA_ListItemControlTypeId,
-        UIA_MenuItemControlTypeId, UIA_RadioButtonControlTypeId, UIA_SelectionItemPatternId,
-        UIA_SliderControlTypeId, UIA_TabItemControlTypeId, UIA_TextControlTypeId,
-        UIA_TogglePatternId, UIA_TreeItemControlTypeId, UIA_ValuePatternId, UIA_CONTROLTYPE_ID,
+        UIA_HyperlinkControlTypeId, UIA_InvokePatternId, UIA_IsOffscreenPropertyId,
+        UIA_IsPasswordPropertyId, UIA_ListItemControlTypeId, UIA_MenuItemControlTypeId,
+        UIA_NamePropertyId, UIA_RadioButtonControlTypeId, UIA_SelectionItemIsSelectedPropertyId,
+        UIA_SelectionItemPatternId, UIA_SliderControlTypeId, UIA_TabItemControlTypeId,
+        UIA_TextControlTypeId, UIA_TogglePatternId, UIA_TreeItemControlTypeId, UIA_ValuePatternId,
+        UIA_ValueValuePropertyId, UIA_CONTROLTYPE_ID, UIA_PROPERTY_ID,
     };
     use windows::Win32::UI::Shell::ShellExecuteW;
     use windows::Win32::UI::WindowsAndMessaging::{

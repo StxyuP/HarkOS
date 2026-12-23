@@ -25,11 +25,11 @@ use super::*;
         }
     }
 
-    fn uia_find_by_control_types(
+    /// Builds an `OrCondition` matching any of the given UIA control types.
+    fn uia_control_type_condition(
         uia: &IUIAutomation,
-        root: &IUIAutomationElement,
         types: &[UIA_CONTROLTYPE_ID],
-    ) -> Result<Vec<IUIAutomationElement>, String> {
+    ) -> Result<IUIAutomationCondition, String> {
         unsafe {
             let mut conds: Vec<IUIAutomationCondition> = Vec::with_capacity(types.len());
             for &ct in types {
@@ -38,9 +38,9 @@ use super::*;
                     .map_err(|e| format!("CreatePropertyCondition failed: {e}"))?;
                 conds.push(c);
             }
-            let combined = match conds.len() {
-                0 => return Ok(Vec::new()),
-                1 => conds.remove(0),
+            match conds.len() {
+                0 => Err("Empty control type list.".to_string()),
+                1 => Ok(conds.remove(0)),
                 _ => {
                     let mut acc = conds.remove(0);
                     for next in conds {
@@ -48,9 +48,71 @@ use super::*;
                             .CreateOrCondition(&acc, &next)
                             .map_err(|e| format!("CreateOrCondition failed: {e}"))?;
                     }
-                    acc
+                    Ok(acc)
                 }
-            };
+            }
+        }
+    }
+
+    /// Queries descendants in one cross-process IPC roundtrip using `CacheRequest` + `AutomationElementMode_None`.
+    fn uia_find_cached(
+        uia: &IUIAutomation,
+        root: &IUIAutomationElement,
+        types: &[UIA_CONTROLTYPE_ID],
+        props: &[UIA_PROPERTY_ID],
+    ) -> Result<Vec<IUIAutomationElement>, String> {
+        unsafe {
+            let combined = uia_control_type_condition(uia, types)?;
+            let cache = uia
+                .CreateCacheRequest()
+                .map_err(|e| format!("CreateCacheRequest failed: {e}"))?;
+            for &prop in props {
+                let _ = cache.AddProperty(prop);
+            }
+            let _ = cache.SetTreeScope(TreeScope_Element);
+            let _ = cache.SetAutomationElementMode(AutomationElementMode_None);
+            let arr = root
+                .FindAllBuildCache(TreeScope_Descendants, &combined, &cache)
+                .map_err(|e| format!("UIA FindAllBuildCache failed: {e}"))?;
+            let len = arr.Length().unwrap_or(0);
+            let mut out = Vec::with_capacity(len.max(0) as usize);
+            for i in 0..len {
+                if let Ok(el) = arr.GetElement(i) {
+                    out.push(el);
+                }
+            }
+            Ok(out)
+        }
+    }
+
+    fn uia_cached_string(el: &IUIAutomationElement, prop: UIA_PROPERTY_ID) -> String {
+        unsafe {
+            el.GetCachedPropertyValue(prop)
+                .ok()
+                .map(|v| v.to_string())
+                .unwrap_or_default()
+        }
+    }
+
+    fn uia_cached_bool(el: &IUIAutomationElement, prop: UIA_PROPERTY_ID) -> bool {
+        unsafe {
+            el.GetCachedPropertyValue(prop)
+                .ok()
+                .and_then(|v| bool::try_from(&v).ok())
+                .unwrap_or(false)
+        }
+    }
+
+    fn uia_find_by_control_types(
+        uia: &IUIAutomation,
+        root: &IUIAutomationElement,
+        types: &[UIA_CONTROLTYPE_ID],
+    ) -> Result<Vec<IUIAutomationElement>, String> {
+        if types.is_empty() {
+            return Ok(Vec::new());
+        }
+        unsafe {
+            let combined = uia_control_type_condition(uia, types)?;
             let arr = root
                 .FindAll(TreeScope_Descendants, &combined)
                 .map_err(|e| format!("UIA FindAll(ControlType) failed: {e}"))?;
@@ -68,6 +130,32 @@ use super::*;
     pub fn browser_list_tabs(hwnd_raw: i64) -> Result<Vec<BrowserTabInfo>, String> {
         let _com = ComGuard::init();
         if let Ok((uia, root)) = uia_root_for_hwnd(hwnd_raw) {
+            if let Ok(elems) = uia_find_cached(
+                &uia,
+                &root,
+                &[UIA_TabItemControlTypeId],
+                &[UIA_NamePropertyId, UIA_SelectionItemIsSelectedPropertyId],
+            ) {
+                let mut tabs = Vec::new();
+                for el in elems {
+                    let raw_name = unsafe { el.CachedName() }
+                        .map(|b| b.to_string())
+                        .unwrap_or_default();
+                    let title = collapse_ws_cap(&raw_name, 160);
+                    if title.is_empty() {
+                        continue;
+                    }
+                    let selected = uia_cached_bool(&el, UIA_SelectionItemIsSelectedPropertyId);
+                    tabs.push(BrowserTabInfo {
+                        index: tabs.len(),
+                        title,
+                        selected,
+                    });
+                }
+                if !tabs.is_empty() {
+                    return Ok(tabs);
+                }
+            }
             if let Ok(elems) = uia_find_by_control_types(&uia, &root, &[UIA_TabItemControlTypeId]) {
                 unsafe {
                     let mut tabs = Vec::new();
@@ -213,39 +301,68 @@ use super::*;
                     })
                 })
                 .unwrap_or(root);
-            if let Ok(elems) = uia_find_by_control_types(
-                &uia,
-                &scan_root,
-                &[
-                    UIA_TabItemControlTypeId,
-                    UIA_EditControlTypeId,
-                    UIA_ButtonControlTypeId,
-                    UIA_HyperlinkControlTypeId,
-                    UIA_ComboBoxControlTypeId,
-                    UIA_CheckBoxControlTypeId,
-                    UIA_RadioButtonControlTypeId,
-                    UIA_MenuItemControlTypeId,
-                    UIA_ListItemControlTypeId,
-                    UIA_TreeItemControlTypeId,
-                    UIA_SliderControlTypeId,
-                    UIA_GroupControlTypeId,
-                ],
-            ) {
+            const SNAP_TYPES: &[UIA_CONTROLTYPE_ID] = &[
+                UIA_TabItemControlTypeId,
+                UIA_EditControlTypeId,
+                UIA_ButtonControlTypeId,
+                UIA_HyperlinkControlTypeId,
+                UIA_ComboBoxControlTypeId,
+                UIA_CheckBoxControlTypeId,
+                UIA_RadioButtonControlTypeId,
+                UIA_MenuItemControlTypeId,
+                UIA_ListItemControlTypeId,
+                UIA_TreeItemControlTypeId,
+                UIA_SliderControlTypeId,
+                UIA_GroupControlTypeId,
+            ];
+            const SNAP_PROPS: &[UIA_PROPERTY_ID] = &[
+                UIA_NamePropertyId,
+                UIA_ControlTypePropertyId,
+                UIA_BoundingRectanglePropertyId,
+                UIA_IsOffscreenPropertyId,
+                UIA_IsPasswordPropertyId,
+                UIA_ValueValuePropertyId,
+            ];
+            let cached_res = uia_find_cached(&uia, &scan_root, SNAP_TYPES, SNAP_PROPS);
+            let use_cached = cached_res.is_ok();
+            let elems_res = cached_res.or_else(|_| uia_find_by_control_types(&uia, &scan_root, SNAP_TYPES));
+            if let Ok(elems) = elems_res {
                 unsafe {
                     let mut nodes = Vec::with_capacity(limit.min(300));
                     for el in elems {
-                        if el.CurrentIsPassword().map(|b| b.as_bool()).unwrap_or(false) {
+                        let is_pw = if use_cached {
+                            el.CachedIsPassword()
+                        } else {
+                            el.CurrentIsPassword()
+                        }
+                        .map(|b| b.as_bool())
+                        .unwrap_or(false);
+                        if is_pw {
                             continue;
                         }
-                        let Ok(ct) = el.CurrentControlType() else { continue };
-                        let name = collapse_ws_cap(&el.CurrentName().map(|b| b.to_string()).unwrap_or_default(), 120);
-                        let val = el
-                            .GetCurrentPattern(UIA_ValuePatternId)
-                            .ok()
-                            .and_then(|p| p.cast::<IUIAutomationValuePattern>().ok())
-                            .and_then(|vp| vp.CurrentValue().ok())
-                            .map(|b| collapse_ws_cap(&b.to_string(), 240))
-                            .unwrap_or_default();
+                        let Ok(ct) = (if use_cached {
+                            el.CachedControlType()
+                        } else {
+                            el.CurrentControlType()
+                        }) else {
+                            continue;
+                        };
+                        let name = collapse_ws_cap(
+                            &(if use_cached { el.CachedName() } else { el.CurrentName() })
+                                .map(|b| b.to_string())
+                                .unwrap_or_default(),
+                            120,
+                        );
+                        let val = if use_cached {
+                            collapse_ws_cap(&uia_cached_string(&el, UIA_ValueValuePropertyId), 240)
+                        } else {
+                            el.GetCurrentPattern(UIA_ValuePatternId)
+                                .ok()
+                                .and_then(|p| p.cast::<IUIAutomationValuePattern>().ok())
+                                .and_then(|vp| vp.CurrentValue().ok())
+                                .map(|b| collapse_ws_cap(&b.to_string(), 240))
+                                .unwrap_or_default()
+                        };
                         if url.is_empty() && ct == UIA_EditControlTypeId {
                             let nl = name.to_lowercase();
                             if nl.contains("address") || nl.contains("search bar") || nl.contains("ที่อยู่") || val.starts_with("http") {
@@ -257,7 +374,14 @@ use super::*;
                         }
                         // Cull off-screen controls when the window is visible so scrolled pages show real viewport targets first.
                         let skip_offscreen = hwnd_raw == 0 || !crate::win32_native::is_window_minimized(hwnd_raw);
-                        if skip_offscreen && el.CurrentIsOffscreen().map(|b| b.as_bool()).unwrap_or(false) {
+                        let is_offscreen = if use_cached {
+                            el.CachedIsOffscreen()
+                        } else {
+                            el.CurrentIsOffscreen()
+                        }
+                        .map(|b| b.as_bool())
+                        .unwrap_or(false);
+                        if skip_offscreen && is_offscreen {
                             continue;
                         }
                         let role = if ct == UIA_ButtonControlTypeId {
@@ -293,7 +417,13 @@ use super::*;
                         if name.is_empty() && val.is_empty() {
                             continue;
                         }
-                        let Ok(r) = el.CurrentBoundingRectangle() else { continue };
+                        let Ok(r) = (if use_cached {
+                            el.CachedBoundingRectangle()
+                        } else {
+                            el.CurrentBoundingRectangle()
+                        }) else {
+                            continue;
+                        };
                         if r.right <= r.left || r.bottom <= r.top {
                             continue;
                         }
