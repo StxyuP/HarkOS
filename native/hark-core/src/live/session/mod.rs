@@ -1011,6 +1011,15 @@ impl Default for KeepaliveConfig {
     }
 }
 
+/// Outcome of one `WsTransport` session run, distinguishing pre-setup rejection from mid-session drops.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TransportExit {
+    GoAway,
+    Stopped,
+    Closed { setup_ready: bool },
+    Error { setup_ready: bool, reason: String },
+}
+
 /// Drives one connected `WsTransport` until closed, stopped, or `GoAway` is received.
 pub fn drive_transport<S, W>(
     ws: &mut WsTransport<W>,
@@ -1039,8 +1048,33 @@ where
     S: SpeakerSink + 'static,
     W: Read + Write,
 {
+    match drive_transport_outcome(ws, cfg, processor, out_rx, stop, keepalive) {
+        TransportExit::GoAway => Ok(true),
+        TransportExit::Stopped | TransportExit::Closed { .. } => Ok(false),
+        TransportExit::Error { reason, .. } => Err(reason),
+    }
+}
+
+/// Drives one connected `WsTransport` and returns a structured `TransportExit` preserving `setup_ready`.
+pub(crate) fn drive_transport_outcome<S, W>(
+    ws: &mut WsTransport<W>,
+    cfg: &LiveConfig,
+    processor: &LiveEventProcessor<S>,
+    out_rx: &mpsc::Receiver<String>,
+    stop: &AtomicBool,
+    keepalive: KeepaliveConfig,
+) -> TransportExit
+where
+    S: SpeakerSink + 'static,
+    W: Read + Write,
+{
     let setup = build_setup_message(cfg);
-    ws.send_text(&setup.to_string())?;
+    if let Err(reason) = ws.send_text(&setup.to_string()) {
+        return TransportExit::Error {
+            setup_ready: false,
+            reason,
+        };
+    }
 
     let mut setup_ready = false;
     let mut wants_reconnect = false;
@@ -1051,46 +1085,72 @@ where
         if setup_ready {
             let mut drained_control = false;
             while let Ok(frame) = out_rx.try_recv() {
-                ws.send_text(&frame)?;
+                if let Err(reason) = ws.send_text(&frame) {
+                    return TransportExit::Error {
+                        setup_ready,
+                        reason,
+                    };
+                }
                 drained_control = true;
             }
             if !drained_control {
-                send_pending_screen_frame(ws, processor)?;
+                if let Err(reason) = send_pending_screen_frame(ws, processor) {
+                    return TransportExit::Error {
+                        setup_ready,
+                        reason,
+                    };
+                }
             }
         } else {
             // Discard pre-setup mic chunks so Gemini receives `setup` cleanly first.
             while out_rx.try_recv().is_ok() {}
         }
-        let incoming_json = match ws.recv_message()? {
-            Some(WsMessage::Text(text)) => {
+        let incoming_json = match ws.recv_message() {
+            Ok(Some(WsMessage::Text(text))) => {
                 last_rx_at = Instant::now();
                 pending_ping_at = None;
                 Some(text)
             }
             // Gemini Live BidiGenerateContent sends JSON responses inside Binary UTF-8 frames!
-            Some(WsMessage::Binary(bytes)) => {
+            Ok(Some(WsMessage::Binary(bytes))) => {
                 last_rx_at = Instant::now();
                 pending_ping_at = None;
                 Some(String::from_utf8_lossy(&bytes).into_owned())
             }
-            Some(WsMessage::Pong(_)) => {
+            Ok(Some(WsMessage::Pong(_))) => {
                 last_rx_at = Instant::now();
                 pending_ping_at = None;
                 None
             }
-            Some(WsMessage::WouldBlock) => {
+            Ok(Some(WsMessage::WouldBlock)) => {
                 if let Some(sent_at) = pending_ping_at {
                     if sent_at.elapsed() >= keepalive.pong_timeout {
                         let _ = ws.send_close();
-                        return Err("ws keepalive pong timeout".to_string());
+                        return TransportExit::Error {
+                            setup_ready,
+                            reason: "ws keepalive pong timeout".to_string(),
+                        };
                     }
                 } else if last_rx_at.elapsed() >= keepalive.ping_interval {
-                    ws.send_ping(b"hk")?;
+                    if let Err(reason) = ws.send_ping(b"hk") {
+                        return TransportExit::Error {
+                            setup_ready,
+                            reason,
+                        };
+                    }
                     pending_ping_at = Some(Instant::now());
                 }
                 None
             }
-            Some(WsMessage::Close) | None => return Ok(false),
+            Ok(Some(WsMessage::Close)) | Ok(None) => {
+                return TransportExit::Closed { setup_ready };
+            }
+            Err(reason) => {
+                return TransportExit::Error {
+                    setup_ready,
+                    reason,
+                };
+            }
         };
         if let Some(text) = incoming_json {
             if let Ok(events) = parse_server_message(&text) {
@@ -1106,20 +1166,30 @@ where
             if setup_ready {
                 let mut drained_control = false;
                 while let Ok(frame) = out_rx.try_recv() {
-                    ws.send_text(&frame)?;
+                    if let Err(reason) = ws.send_text(&frame) {
+                        return TransportExit::Error {
+                            setup_ready,
+                            reason,
+                        };
+                    }
                     drained_control = true;
                 }
                 if !drained_control {
-                    send_pending_screen_frame(ws, processor)?;
+                    if let Err(reason) = send_pending_screen_frame(ws, processor) {
+                        return TransportExit::Error {
+                            setup_ready,
+                            reason,
+                        };
+                    }
                 }
             }
             if wants_reconnect {
                 let _ = ws.send_close();
-                return Ok(true);
+                return TransportExit::GoAway;
             }
         }
     }
     let _ = ws.send_close();
-    Ok(false)
+    TransportExit::Stopped
 }
 

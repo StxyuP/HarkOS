@@ -215,6 +215,101 @@ pub(super) fn gate_mic_echo(pcm: Vec<u8>, speaker_playing: bool) -> Vec<u8> {
     gate.filter(pcm, speaker_playing).0
 }
 
+/// Reconnect decision produced after one `drive_transport_outcome` exit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum ReconnectAction {
+    /// Reconnect while preserving the existing `resume_handle`.
+    ReconnectKeepHandle { backoff_ms: u64 },
+    /// Clear a stale/rejected `resume_handle` and reconnect as a fresh session.
+    ClearHandleAndReconnect { backoff_ms: u64 },
+    /// Rotate to the next API key in the pool after `backoff_ms`.
+    RotateKey { backoff_ms: u64 },
+    /// Terminate the session loop and optionally notify the UI.
+    Disconnect(Option<String>),
+}
+
+/// Pure reconnect policy: preserves `resume_handle` on mid-session drops and retries pre-setup resume twice before clearing.
+pub(super) fn decide_reconnect(
+    exit: &TransportExit,
+    stop_requested: bool,
+    has_resume_handle: bool,
+    resume_retries: &mut u8,
+    consecutive_failures: &mut usize,
+    key_count: usize,
+) -> ReconnectAction {
+    if stop_requested || matches!(exit, TransportExit::Stopped) {
+        return ReconnectAction::Disconnect(None);
+    }
+    match exit {
+        TransportExit::GoAway => {
+            *resume_retries = 0;
+            *consecutive_failures = 0;
+            ReconnectAction::ReconnectKeepHandle { backoff_ms: 0 }
+        }
+        TransportExit::Closed { setup_ready: true } => {
+            if has_resume_handle {
+                *resume_retries = 0;
+                *consecutive_failures = 0;
+                ReconnectAction::ReconnectKeepHandle { backoff_ms: 300 }
+            } else {
+                ReconnectAction::Disconnect(Some(
+                    "เซิร์ฟเวอร์ Gemini Live ปิดการเชื่อมต่อ".to_string(),
+                ))
+            }
+        }
+        TransportExit::Error { setup_ready: true, reason } => {
+            if has_resume_handle {
+                *resume_retries = 0;
+                *consecutive_failures = 0;
+                ReconnectAction::ReconnectKeepHandle { backoff_ms: 300 }
+            } else {
+                *consecutive_failures += 1;
+                if *consecutive_failures < key_count {
+                    ReconnectAction::RotateKey { backoff_ms: 250 }
+                } else {
+                    ReconnectAction::Disconnect(Some(reason.clone()))
+                }
+            }
+        }
+        TransportExit::Closed { setup_ready: false } => {
+            if has_resume_handle {
+                if *resume_retries < 2 {
+                    *resume_retries += 1;
+                    let backoff_ms = if *resume_retries == 1 { 400 } else { 1000 };
+                    ReconnectAction::ReconnectKeepHandle { backoff_ms }
+                } else {
+                    *resume_retries = 0;
+                    ReconnectAction::ClearHandleAndReconnect { backoff_ms: 250 }
+                }
+            } else {
+                ReconnectAction::Disconnect(Some(
+                    "เซิร์ฟเวอร์ Gemini Live ปิดการเชื่อมต่อ".to_string(),
+                ))
+            }
+        }
+        TransportExit::Error { setup_ready: false, reason } => {
+            if has_resume_handle {
+                if *resume_retries < 2 {
+                    *resume_retries += 1;
+                    let backoff_ms = if *resume_retries == 1 { 400 } else { 1000 };
+                    ReconnectAction::ReconnectKeepHandle { backoff_ms }
+                } else {
+                    *resume_retries = 0;
+                    ReconnectAction::ClearHandleAndReconnect { backoff_ms: 250 }
+                }
+            } else {
+                *consecutive_failures += 1;
+                if *consecutive_failures < key_count {
+                    ReconnectAction::RotateKey { backoff_ms: 250 }
+                } else {
+                    ReconnectAction::Disconnect(Some(reason.clone()))
+                }
+            }
+        }
+        TransportExit::Stopped => ReconnectAction::Disconnect(None),
+    }
+}
+
 /// Handle to a running background native Gemini Live session.
 pub struct LiveSessionHandle {
     stop: Arc<AtomicBool>,
@@ -463,6 +558,7 @@ pub fn start_live_session_with_keys(
         .spawn(move || {
             let mut key_idx: usize = 0;
             let mut consecutive_failures: usize = 0;
+            let mut resume_retries: u8 = 0;
             while !stop_c.load(Ordering::Relaxed) {
                 if let Some(h) = processor.latest_resume_handle() {
                     cfg.resume_handle = Some(h);
@@ -492,40 +588,48 @@ pub fn start_live_session_with_keys(
                         break;
                     }
                 };
-                match drive_transport(&mut ws, &cfg, &processor, &out_rx, &stop_c) {
-                    Ok(true) => continue, // GoAway -> auto-reconnect with resume_handle
-                    Ok(false) => {
-                        if !stop_c.load(Ordering::Relaxed) && cfg.resume_handle.is_some() {
-                            // Stale/expired resume handle rejected on setup — clear both cfg & processor slots.
-                            cfg.resume_handle = None;
-                            processor.clear_resume_handle();
-                            clear_persisted_resume_handle();
-                            continue;
+                let exit = drive_transport_outcome(
+                    &mut ws,
+                    &cfg,
+                    &processor,
+                    &out_rx,
+                    &stop_c,
+                    KeepaliveConfig::default(),
+                );
+                let has_handle = cfg.resume_handle.is_some() || processor.latest_resume_handle().is_some();
+                match decide_reconnect(
+                    &exit,
+                    stop_c.load(Ordering::Relaxed),
+                    has_handle,
+                    &mut resume_retries,
+                    &mut consecutive_failures,
+                    api_keys.len(),
+                ) {
+                    ReconnectAction::ReconnectKeepHandle { backoff_ms } => {
+                        if backoff_ms > 0 {
+                            thread::sleep(Duration::from_millis(backoff_ms));
                         }
-                        if !stop_c.load(Ordering::Relaxed) {
-                            if let Some(tx) = &event_tx {
-                                let _ = tx.send(LiveEvent::Disconnected {
-                                    reason: "เซิร์ฟเวอร์ Gemini Live ปิดการเชื่อมต่อ".to_string(),
-                                });
-                            }
-                        }
-                        break;
+                        continue;
                     }
-                    Err(err) => {
-                        if !stop_c.load(Ordering::Relaxed) && cfg.resume_handle.is_some() {
-                            cfg.resume_handle = None;
-                            processor.clear_resume_handle();
-                            clear_persisted_resume_handle();
-                            continue;
+                    ReconnectAction::ClearHandleAndReconnect { backoff_ms } => {
+                        cfg.resume_handle = None;
+                        processor.clear_resume_handle();
+                        clear_persisted_resume_handle();
+                        if backoff_ms > 0 {
+                            thread::sleep(Duration::from_millis(backoff_ms));
                         }
-                        consecutive_failures += 1;
-                        if consecutive_failures < api_keys.len() && !stop_c.load(Ordering::Relaxed) {
-                            key_idx = (key_idx + 1) % api_keys.len();
-                            thread::sleep(Duration::from_millis(250));
-                            continue;
+                        continue;
+                    }
+                    ReconnectAction::RotateKey { backoff_ms } => {
+                        key_idx = (key_idx + 1) % api_keys.len();
+                        if backoff_ms > 0 {
+                            thread::sleep(Duration::from_millis(backoff_ms));
                         }
-                        if let Some(tx) = &event_tx {
-                            let _ = tx.send(LiveEvent::Disconnected { reason: err });
+                        continue;
+                    }
+                    ReconnectAction::Disconnect(reason) => {
+                        if let (Some(tx), Some(msg)) = (&event_tx, reason) {
+                            let _ = tx.send(LiveEvent::Disconnected { reason: msg });
                         }
                         break;
                     }

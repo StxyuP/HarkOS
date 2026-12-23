@@ -618,3 +618,53 @@ fn drive_transport_pong_resets_keepalive_watchdog() {
     .expect("pong must reset watchdog and reach GoAway cleanly");
     assert!(reconnect);
 }
+
+#[test]
+fn reconnect_policy_preserves_handle_on_mid_session_drop_and_retries_before_clearing() {
+    use super::manager::{decide_reconnect, ReconnectAction};
+
+    let mut retries = 0u8;
+    let mut failures = 0usize;
+
+    // 1. Mid-session network drop (setup_ready = true) MUST keep resume_handle.
+    assert_eq!(
+        decide_reconnect(
+            &TransportExit::Error {
+                setup_ready: true,
+                reason: "ws keepalive pong timeout".to_string(),
+            },
+            false,
+            true,
+            &mut retries,
+            &mut failures,
+            1,
+        ),
+        ReconnectAction::ReconnectKeepHandle { backoff_ms: 300 }
+    );
+    assert_eq!(retries, 0);
+
+    // 2. Pre-setup refusal (e.g. 1011 teardown race) retries twice with backoff before clearing stale handle.
+    let pre_err = TransportExit::Error {
+        setup_ready: false,
+        reason: "ws closed (1011)".to_string(),
+    };
+    assert_eq!(
+        decide_reconnect(&pre_err, false, true, &mut retries, &mut failures, 1),
+        ReconnectAction::ReconnectKeepHandle { backoff_ms: 400 }
+    );
+    assert_eq!(
+        decide_reconnect(&pre_err, false, true, &mut retries, &mut failures, 1),
+        ReconnectAction::ReconnectKeepHandle { backoff_ms: 1000 }
+    );
+    assert_eq!(
+        decide_reconnect(&pre_err, false, true, &mut retries, &mut failures, 1),
+        ReconnectAction::ClearHandleAndReconnect { backoff_ms: 250 }
+    );
+    assert_eq!(retries, 0);
+
+    // 3. GoAway reconnects immediately while keeping handle.
+    assert_eq!(
+        decide_reconnect(&TransportExit::GoAway, false, true, &mut retries, &mut failures, 1),
+        ReconnectAction::ReconnectKeepHandle { backoff_ms: 0 }
+    );
+}
