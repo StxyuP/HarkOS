@@ -602,9 +602,11 @@ fn resolve_snapshot_ref(
     Ok((hwnd.expect("checked"), cur_gen, node.expect("checked")))
 }
 
+pub(crate) type UiaStateSig = (String, usize, Vec<(String, String, String)>);
+
 /// Captures a deterministic UIA structural snapshot signature for dual-channel click verification.
 /// Shared by both `browser(click)` and `act(visual_click)` so `:focus` rings never spoof `verified=true`.
-pub(crate) fn uia_state_sig(hwnd: i64, limit: usize) -> Option<(String, usize, Vec<(String, String, String)>)> {
+pub(crate) fn uia_state_sig(hwnd: i64, limit: usize) -> Option<UiaStateSig> {
     let (url, nodes) = crate::win_com::browser_snapshot_hwnd(hwnd, limit).ok()?;
     let count = nodes.len();
     let sig = nodes

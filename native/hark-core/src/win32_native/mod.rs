@@ -340,7 +340,7 @@ mod imp {
         }
         let mut buf = vec![0u16; (len as usize) + 1];
         // SAFETY: buf has len + 1 u16 slots matching n_max_count.
-        let copied = unsafe { GetWindowTextW(hwnd, buf.as_mut_ptr(), (len + 1) as i32) };
+        let copied = unsafe { GetWindowTextW(hwnd, buf.as_mut_ptr(), len + 1) };
         if copied <= 0 {
             return String::new();
         }
@@ -1015,7 +1015,7 @@ mod imp {
             }
             let byte_len = (dst_w as usize).saturating_mul(dst_h as usize).saturating_mul(4);
             let mut bgra = std::slice::from_raw_parts(bits.cast::<u8>(), byte_len).to_vec();
-            for px in bgra.chunks_exact_mut(4) {
+            for px in bgra.as_chunks_mut::<4>().0 {
                 px[3] = 255;
             }
             let jpg = encode_bgra_jpeg_bytes(&mut bgra, dst_w, dst_h, 82)?;
@@ -1100,7 +1100,7 @@ mod imp {
             }
             let byte_len = (dst_w as usize).saturating_mul(dst_h as usize).saturating_mul(4);
             let mut out = std::slice::from_raw_parts(bits as *const u8, byte_len).to_vec();
-            for px in out.chunks_exact_mut(4) {
+            for px in out.as_chunks_mut::<4>().0 {
                 px[3] = 255;
             }
             Ok((dst_w as usize, dst_h as usize, out))
@@ -1237,6 +1237,7 @@ mod imp {
 
     /// Draws high-contrast Set-of-Mark (`SoM`) boxes and numbered pill tags directly onto `mem_dc`.
     /// Skips any mark whose center lies inside a `privacy_mask` redaction rectangle.
+    #[allow(clippy::too_many_arguments)]
     unsafe fn draw_som_marks(
         mem_dc: isize,
         left: i32,
@@ -1614,13 +1615,15 @@ mod imp {
             let mut bgra = std::slice::from_raw_parts(bits.cast::<u8>(), byte_len).to_vec();
             let stride_px = ((w as usize) * (h as usize) / 64).max(1);
             let non_black = bgra
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .step_by(stride_px)
                 .any(|px| px[0] != 0 || px[1] != 0 || px[2] != 0);
             if !non_black {
                 return Err("Target window rendered a blank frame (minimized or GPU-occluded).".to_string());
             }
-            for px in bgra.chunks_exact_mut(4) {
+            for px in bgra.as_chunks_mut::<4>().0 {
                 px[3] = 255;
             }
             Ok((r.left, r.top, w, h, bgra))

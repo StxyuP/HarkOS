@@ -145,7 +145,7 @@ fn has_netloc(text: &str, scheme: &str) -> bool {
         return false;
     };
     let authority = after
-        .split(|c| c == '/' || c == '?' || c == '#')
+        .split(['/', '?', '#'])
         .next()
         .unwrap_or("");
     !authority.is_empty()

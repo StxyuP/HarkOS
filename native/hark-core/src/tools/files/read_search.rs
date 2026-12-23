@@ -199,7 +199,7 @@ pub(super) fn walk_list(
         Err(_) => return,
     };
     // Directories first, then case-insensitive name (Python: (not is_dir, name.lower())).
-    kids.sort_by(|a, b| (!a.2, a.1.to_lowercase()).cmp(&(!b.2, b.1.to_lowercase())));
+    kids.sort_by_key(|a| (!a.2, a.1.to_lowercase()));
     for (ch, _name, is_dir) in kids {
         if entries.len() >= want {
             return;
@@ -499,7 +499,7 @@ pub(super) fn fs_grep(pattern: &str, root: &str, glob: &str, ignore_case: bool, 
                     fns.push(p);
                 }
             }
-            dirs.sort_by(|a, b| file_name_of(a).cmp(&file_name_of(b)));
+            dirs.sort_by_key(|a| file_name_of(a));
             dirs.retain(|d| {
                 let name = file_name_of(d);
                 !SKIP_DIRS.contains(&name.as_str()) && !is_symlink(d) && !is_secret_path(d)
@@ -507,7 +507,7 @@ pub(super) fn fs_grep(pattern: &str, root: &str, glob: &str, ignore_case: bool, 
             for d in dirs.iter().rev() {
                 stack.push(d.clone());
             }
-            fns.sort_by(|a, b| file_name_of(a).cmp(&file_name_of(b)));
+            fns.sort_by_key(|a| file_name_of(a));
             for fp in fns {
                 let name = file_name_of(&fp);
                 if is_symlink(&fp) || is_secret_path(&fp) || is_backup(&name) || !fnmatch(&name, glob) {

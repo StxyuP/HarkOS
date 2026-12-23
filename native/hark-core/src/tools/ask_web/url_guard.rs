@@ -53,7 +53,7 @@ pub(super) fn authority_of(url: &str) -> Option<&str> {
     let colon = url.find(':')?;
     let rest = url[colon + 1..].strip_prefix("//")?;
     let end = rest
-        .find(|c| c == '/' || c == '?' || c == '#')
+        .find(['/', '?', '#'])
         .unwrap_or(rest.len());
     Some(&rest[..end])
 }
@@ -61,7 +61,7 @@ pub(super) fn authority_of(url: &str) -> Option<&str> {
 /// `^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9-]+)+(?:[:/?#].*)?$`
 pub(super) fn is_domain_like(text: &str) -> bool {
     let head_end = text
-        .find(|c| c == ':' || c == '/' || c == '?' || c == '#')
+        .find([':', '/', '?', '#'])
         .unwrap_or(text.len());
     let labels: Vec<&str> = text[..head_end].split('.').collect();
     if labels.len() < 2 {
@@ -104,7 +104,7 @@ pub(super) fn parse_url_parts(url: &str) -> Result<UrlParts, String> {
     let scheme = url[..colon].to_ascii_lowercase();
     let rest = url[colon + 1..].strip_prefix("//").ok_or_else(no_creds)?;
     let end = rest
-        .find(|c| c == '/' || c == '?' || c == '#')
+        .find(['/', '?', '#'])
         .unwrap_or(rest.len());
     let authority = &rest[..end];
     let (has_credentials, hostport) = match authority.rfind('@') {

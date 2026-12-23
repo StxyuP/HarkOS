@@ -178,6 +178,7 @@ pub fn is_window_title_excluded(title: &str) -> bool {
 
 /// Pure geometry mapper: converts blocked window bounds (denylist + optional Private Mode allowlist)
 /// into scaled destination bitmap rectangles.
+#[allow(clippy::too_many_arguments)]
 pub fn compute_redaction_rects(
     windows: &[WindowInfo],
     extra_patterns: &[String],

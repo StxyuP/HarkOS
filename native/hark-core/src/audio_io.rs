@@ -375,8 +375,8 @@ mod imp {
         let recorded_bytes = (hdr.dw_bytes_recorded as usize).min(buf.len());
         let recorded_samples = recorded_bytes / 2;
         let mut out = Vec::with_capacity(recorded_samples);
-        for chunk in buf[..recorded_samples * 2].chunks_exact(2) {
-            out.push(i16::from_le_bytes([chunk[0], chunk[1]]));
+        for &chunk in buf[..recorded_samples * 2].as_chunks::<2>().0 {
+            out.push(i16::from_le_bytes(chunk));
         }
         Ok(out)
     }

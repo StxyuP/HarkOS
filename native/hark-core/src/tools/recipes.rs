@@ -57,7 +57,7 @@ pub fn normalize_intent(raw: &str) -> String {
     let mut s = raw
         .trim()
         .to_lowercase()
-        .trim_end_matches(|c: char| matches!(c, '!' | '?' | '.' | '。' | '…' | ',' | ';' | ':' | 'ๆ' | 'ฯ'))
+        .trim_end_matches(['!', '?', '.', '。', '…', ',', ';', ':', 'ๆ', 'ฯ'])
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ");

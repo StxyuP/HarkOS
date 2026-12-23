@@ -32,6 +32,7 @@ const MONTHS: [&str; 12] = [
 ];
 
 /// `%A %d %B %Y, %H:%M:%S %Z` with the English (C-locale) names Python's strftime emits.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn format_time(
     year: i32,
     month: u32,

@@ -34,7 +34,7 @@ use super::*;
             let mut conds: Vec<IUIAutomationCondition> = Vec::with_capacity(types.len());
             for &ct in types {
                 let c = uia
-                    .CreatePropertyCondition(UIA_ControlTypePropertyId, &VARIANT::from(ct.0 as i32))
+                    .CreatePropertyCondition(UIA_ControlTypePropertyId, &VARIANT::from(ct.0))
                     .map_err(|e| format!("CreatePropertyCondition failed: {e}"))?;
                 conds.push(c);
             }

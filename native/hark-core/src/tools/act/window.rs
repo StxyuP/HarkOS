@@ -238,7 +238,7 @@ pub(super) fn focus_action(args: &Value) -> Value {
             let fresh_rect = crate::win32_native::list_windows(false)
                 .ok()
                 .and_then(|all| all.into_iter().find(|item| item.hwnd == hwnd))
-                .map(|item| vec![item.rect[0] as i64, item.rect[1] as i64, item.rect[2] as i64, item.rect[3] as i64])
+                .map(|item| item.rect.to_vec())
                 .unwrap_or_else(|| rect4(w.get("rect")).to_vec());
             json!({
                 "status": "focused",
@@ -803,7 +803,7 @@ pub(super) fn tile_pair_action(target: &str, monitor_arg: &Value) -> Result<Valu
         .replace(" และ ", ",")
         .replace(" กับ ", ",");
     let mut parts: Vec<&str> = normalized
-        .split(|c| c == ',' || c == '+' || c == '|' || c == '/')
+        .split([',', '+', '|', '/'])
         .map(|s| s.trim())
         .filter(|s| !s.is_empty())
         .collect();

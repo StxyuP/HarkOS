@@ -131,9 +131,7 @@ pub(super) fn strip_html(raw: &str) -> (String, String) {
             let name = name_raw.trim_end_matches('/').to_lowercase();
             if skip_tags.contains(&name.as_str()) {
                 if closing {
-                    if skip > 0 {
-                        skip -= 1;
-                    }
+                    skip = skip.saturating_sub(1);
                 } else if !tag_trim.ends_with('/') {
                     skip += 1;
                 }
@@ -440,7 +438,7 @@ pub(super) fn speak_local(text: &str, _state_path: &Path) -> Result<(String, Opt
     #[cfg(windows)]
     {
         native_sapi::speak(text)?;
-        return Ok(("sapi_com".to_string(), Some(std::process::id())));
+        Ok(("sapi_com".to_string(), Some(std::process::id())))
     }
     #[cfg(not(windows))]
     {

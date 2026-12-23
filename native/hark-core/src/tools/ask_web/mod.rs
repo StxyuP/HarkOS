@@ -230,7 +230,7 @@ pub(super) fn parse_search_html(body: &str, limit: usize) -> Vec<SearchHit> {
     }
 
     let mut hits = Vec::new();
-    for ((href, title), snippet) in links.into_iter().zip(snippets.into_iter()) {
+    for ((href, title), snippet) in links.into_iter().zip(snippets) {
         let url = match href.find("uddg=") {
             Some(i) => {
                 let rest = &href[i + 5..];

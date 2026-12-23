@@ -572,7 +572,7 @@ mod imp {
                 .ElementFromHandle(hwnd)
                 .map_err(|e| format!("ElementFromHandle failed: {e}"))?;
             let cond = if let Some(ct_id) = role_to_control_type(&want_role) {
-                uia.CreatePropertyCondition(UIA_ControlTypePropertyId, &VARIANT::from(ct_id.0 as i32))
+                uia.CreatePropertyCondition(UIA_ControlTypePropertyId, &VARIANT::from(ct_id.0))
                     .map_err(|e| format!("CreatePropertyCondition failed: {e}"))?
             } else {
                 uia.CreateTrueCondition()
@@ -604,7 +604,8 @@ mod imp {
             };
             let len = all.Length().unwrap_or(0);
 
-            let mut best: Option<((u8, u8, u8, u8), UiHit, IUIAutomationElement)> = None;
+            type BestUiCandidate = ((u8, u8, u8, u8), UiHit, IUIAutomationElement);
+            let mut best: Option<BestUiCandidate> = None;
             let wants_address_bar = want_name.contains("address")
                 || want_name.contains("url")
                 || want_name.contains("ที่อยู่")
@@ -1005,7 +1006,7 @@ mod imp {
             }
             context.Unmap(&staging, 0);
             let mut has_non_black = false;
-            for px in out.chunks_exact_mut(4) {
+            for px in out.as_chunks_mut::<4>().0 {
                 if px[0] != 0 || px[1] != 0 || px[2] != 0 {
                     has_non_black = true;
                 }

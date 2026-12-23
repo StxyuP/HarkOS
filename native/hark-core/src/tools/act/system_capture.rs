@@ -261,8 +261,8 @@ pub(super) fn transform_selection_result(instruction: &str) -> Value {
         None,
         super::screen::clipboard_read_raw,
         clipboard_set_raw,
-        |keys| hotkey_send(keys),
-        |text| type_text(text),
+        hotkey_send,
+        type_text,
         |prompt| {
             super::vision_grounding::generate_multimodal(
                 vec![json!({"text": prompt})],
@@ -396,14 +396,12 @@ pub(super) fn region_ocr_with_copy(rect: [i64; 4], question: &str) -> Value {
     let mut res = region_ocr_result(rect, question);
     if res.get("status").and_then(|v| v.as_str()) == Some("ok") {
         let text = py_or_empty(res.get("text"));
-        if !text.is_empty() && !is_secret_clip(&text) {
-            if clipboard_set_raw(&text).is_ok() {
-                let _ = super::screen::record_clipboard_at(
-                    &super::screen::default_clip_history_path(),
-                    &text,
-                );
-                res["copied"] = json!(true);
-            }
+        if !text.is_empty() && !is_secret_clip(&text) && clipboard_set_raw(&text).is_ok() {
+            let _ = super::screen::record_clipboard_at(
+                &super::screen::default_clip_history_path(),
+                &text,
+            );
+            res["copied"] = json!(true);
         }
     }
     res
@@ -506,7 +504,7 @@ pub(super) fn listen_audio_result(seconds: &Value, prompt: &str) -> Value {
         seconds,
         prompt,
         |sec| capture_system_audio(sec, &target_c),
-        |path, p| summarize_system_audio(path, p),
+        summarize_system_audio,
     );
     let _ = std::fs::remove_file(&target);
     res

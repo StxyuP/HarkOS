@@ -370,20 +370,20 @@ pub(super) fn visual_click_action(args: &Value) -> Result<Value, String> {
                 let rbox = bbox_i64s(&refined);
                 if truthy(refined.get("found")) && rbox.len() == 4 {
                     let (rx, ry) = super::vision_grounding::bbox_to_screen_point(&rbox, &crop_rect);
-                    if (rx - abs_x).abs() >= 4 || (ry - abs_y).abs() >= 4 {
-                        if click_action(action_name, &json!({"x": rx, "y": ry})).get("error").is_none() {
-                            abs_x = rx;
-                            abs_y = ry;
-                            zoom_retried = true;
-                            std::thread::sleep(Duration::from_millis(220));
-                            let win_changed2 = capture_window_snap() != pre_win;
-                            let patch_changed2 = pre_luma
-                                .as_deref()
-                                .zip(capture_patch_luma(abs_x, abs_y, &rect).as_deref())
-                                .map(|(a, b)| crate::win32_native::luma_diff_pct(a, b, LUMA_DIFF_THRESHOLD) >= MIN_VERIFY_DIFF_PCT)
-                                .unwrap_or(true);
-                            verified = win_changed2 || patch_changed2;
-                        }
+                    if ((rx - abs_x).abs() >= 4 || (ry - abs_y).abs() >= 4)
+                        && click_action(action_name, &json!({"x": rx, "y": ry})).get("error").is_none()
+                    {
+                        abs_x = rx;
+                        abs_y = ry;
+                        zoom_retried = true;
+                        std::thread::sleep(Duration::from_millis(220));
+                        let win_changed2 = capture_window_snap() != pre_win;
+                        let patch_changed2 = pre_luma
+                            .as_deref()
+                            .zip(capture_patch_luma(abs_x, abs_y, &rect).as_deref())
+                            .map(|(a, b)| crate::win32_native::luma_diff_pct(a, b, LUMA_DIFF_THRESHOLD) >= MIN_VERIFY_DIFF_PCT)
+                            .unwrap_or(true);
+                        verified = win_changed2 || patch_changed2;
                     }
                 }
             }

@@ -88,12 +88,13 @@ pub(super) fn pcm16_rms(pcm: &[u8]) -> u16 {
 fn attenuate_pcm16(pcm: &[u8], div: i32) -> Vec<u8> {
     let d = div.max(1);
     let mut out = Vec::with_capacity(pcm.len());
-    for b in pcm.chunks_exact(2) {
-        let s = i32::from(i16::from_le_bytes([b[0], b[1]])) / d;
+    let (pairs, tail) = pcm.as_chunks::<2>();
+    for &b in pairs {
+        let s = i32::from(i16::from_le_bytes(b)) / d;
         out.extend_from_slice(&(s as i16).to_le_bytes());
     }
-    if pcm.len() % 2 == 1 {
-        out.push(*pcm.last().unwrap());
+    if let Some(&last) = tail.first() {
+        out.push(last);
     }
     out
 }

@@ -358,30 +358,25 @@ pub fn extract_ghost_target(name: &str, args: &Value, output: &Value) -> Option<
         } else {
             return None;
         }
-    } else if let Some(arr) = output.get("rect").and_then(|v| v.as_array()) {
-        if arr.len() == 4 {
-            if let (Some(l), Some(t), Some(r), Some(b)) = (
-                arr[0].as_i64(),
-                arr[1].as_i64(),
-                arr[2].as_i64(),
-                arr[3].as_i64(),
-            ) {
-                json!({
-                    "x": (l + r) / 2,
-                    "y": (t + b) / 2,
-                    "label": label,
-                    "click": is_click,
-                    "shape": shape,
-                    "rect": { "left": l, "top": t, "width": (r - l).max(1), "height": (b - t).max(1) },
-                })
-            } else {
-                return None;
-            }
-        } else {
+    } else {
+        let arr = output.get("rect").and_then(|v| v.as_array())?;
+        if arr.len() != 4 {
             return None;
         }
-    } else {
-        return None;
+        let (l, t, r, b) = (
+            arr[0].as_i64()?,
+            arr[1].as_i64()?,
+            arr[2].as_i64()?,
+            arr[3].as_i64()?,
+        );
+        json!({
+            "x": (l + r) / 2,
+            "y": (t + b) / 2,
+            "label": label,
+            "click": is_click,
+            "shape": shape,
+            "rect": { "left": l, "top": t, "width": (r - l).max(1), "height": (b - t).max(1) },
+        })
     };
 
     if let Some(obj) = payload.as_object_mut() {

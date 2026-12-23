@@ -164,9 +164,7 @@ pub(super) fn strip_html(raw: &str) -> (String, String) {
             let name = name_raw.trim_end_matches('/').to_lowercase();
             if SKIP_TAGS.contains(&name.as_str()) {
                 if closing {
-                    if skip > 0 {
-                        skip -= 1;
-                    }
+                    skip = skip.saturating_sub(1);
                 } else if !tag_trim.ends_with('/') {
                     skip += 1;
                 }
@@ -212,10 +210,10 @@ pub(super) fn path_file_name(url: &str) -> String {
         Some(i) => &url[i + 3..],
         None => url,
     };
-    let path = match after_scheme.find(|c| c == '/' || c == '?' || c == '#') {
+    let path = match after_scheme.find(['/', '?', '#']) {
         Some(i) if after_scheme.as_bytes()[i] == b'/' => {
             let rest = &after_scheme[i..];
-            let end = rest.find(|c| c == '?' || c == '#').unwrap_or(rest.len());
+            let end = rest.find(['?', '#']).unwrap_or(rest.len());
             &rest[..end]
         }
         _ => "",

@@ -49,7 +49,7 @@ pub(super) fn build_aliases(name: &str) -> Vec<String> {
     ];
     if !norm_name.is_empty() {
         let parts: Vec<&str> = norm_name
-            .split(|c| c == ' ' || c == '-' || c == '_')
+            .split([' ', '-', '_'])
             .filter(|p| !p.is_empty())
             .collect();
         if parts.len() > 1 {
@@ -160,7 +160,7 @@ pub(super) fn is_blocked_app_target(text: &str, target: &str) -> bool {
             return true;
         }
         let tokens: Vec<&str> = norm
-            .split(|c| matches!(c, ' ' | '\\' | '/' | ':' | '.' | '_' | '-'))
+            .split([' ', '\\', '/', ':', '.', '_', '-'])
             .filter(|t| t.len() >= 3)
             .collect();
         if tokens.iter().any(|t| BLOCKED_APP_TOKENS.contains(t))
@@ -457,9 +457,10 @@ pub(super) fn which_exe(exe: &str) -> Option<PathBuf> {
     None
 }
 
-fn app_entries_cache() -> &'static std::sync::Mutex<Option<(std::time::Instant, Vec<AppEntry>)>> {
-    static CACHE: std::sync::OnceLock<std::sync::Mutex<Option<(std::time::Instant, Vec<AppEntry>)>>> =
-        std::sync::OnceLock::new();
+type AppEntriesCache = std::sync::Mutex<Option<(std::time::Instant, Vec<AppEntry>)>>;
+
+fn app_entries_cache() -> &'static AppEntriesCache {
+    static CACHE: std::sync::OnceLock<AppEntriesCache> = std::sync::OnceLock::new();
     CACHE.get_or_init(|| std::sync::Mutex::new(None))
 }
 

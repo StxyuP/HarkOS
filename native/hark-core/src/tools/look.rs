@@ -273,7 +273,7 @@ fn jpeg_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
         if seg_len < 2 || i + seg_len > bytes.len() {
             break;
         }
-        if matches!(marker, 0xC0 | 0xC1 | 0xC2 | 0xC3) && seg_len >= 7 {
+        if matches!(marker, 0xC0..=0xC3) && seg_len >= 7 {
             let h = u16::from_be_bytes([bytes[i + 3], bytes[i + 4]]) as u32;
             let w = u16::from_be_bytes([bytes[i + 5], bytes[i + 6]]) as u32;
             if w > 0 && h > 0 {

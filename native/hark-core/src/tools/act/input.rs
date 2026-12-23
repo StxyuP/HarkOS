@@ -337,6 +337,7 @@ type UiaStateSig = (String, usize, Vec<(String, String, String)>);
 
 /// Shared verification helper comparing window snapshot, UIA signature, or local luma patch.
 #[cfg(windows)]
+#[allow(clippy::too_many_arguments)]
 fn verify_click_outcome(
     cx: i32,
     cy: i32,
@@ -384,6 +385,7 @@ fn attach_optional_type(res: &mut Value, text: &str) {
 
 /// Builds a uniform click response with explicit `via`, `verified`, and fallback `tried` trace.
 #[cfg(windows)]
+#[allow(clippy::too_many_arguments)]
 fn build_click_response(
     hit: &crate::win_com::UiHit,
     btn: &str,
@@ -484,6 +486,7 @@ fn click_raw_xy(xi: i64, yi: i64, btn: &str, clicks: i64, use_background: bool, 
 
 /// Strictly non-intrusive background click (UIA Invoke/Toggle -> `PostMessageW`; never moves cursor).
 #[cfg(windows)]
+#[allow(clippy::too_many_arguments)]
 fn click_background_named(
     target_window: &str,
     name: &str,
@@ -556,6 +559,7 @@ fn click_background_named(
 
 /// Tier 1 foreground click via COM UIA (Invoke/Select/Toggle -> `PostMessageW` -> `SendInput`).
 #[cfg(windows)]
+#[allow(clippy::too_many_arguments)]
 fn try_uia_click(
     name: &str,
     role: &str,
@@ -945,14 +949,14 @@ pub(super) fn type_text(text: &str) -> Value {
     }
     #[cfg(windows)]
     {
-        return match win32_input::type_text(text) {
+        match win32_input::type_text(text) {
             Ok(()) => json!({
                 "status": "typed",
                 "chars": text.chars().count(),
                 "clipboard_restored": true,
             }),
             Err(e) => json!({"error": e}),
-        };
+        }
     }
     #[cfg(not(windows))]
     {
@@ -1059,10 +1063,10 @@ pub(super) fn hotkey_send(keys: &str) -> Value {
     };
     #[cfg(windows)]
     {
-        return match win32_input::send_hotkey(&codes) {
+        match win32_input::send_hotkey(&codes) {
             Ok(()) => json!({"status": "sent", "keys": keys, "vk_codes": codes}),
             Err(e) => json!({"error": e}),
-        };
+        }
     }
     #[cfg(not(windows))]
     {
@@ -1125,10 +1129,10 @@ pub(super) fn media_action(args: &Value) -> Value {
     }
     #[cfg(windows)]
     {
-        return match win32_input::send_media_key(vk, steps) {
+        match win32_input::send_media_key(vk, steps) {
             Ok(()) => json!({"status": "ok", "action": action, "steps": steps}),
             Err(e) => json!({"error": format!("Could not control media: {e}")}),
-        };
+        }
     }
     #[cfg(not(windows))]
     {

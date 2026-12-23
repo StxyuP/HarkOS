@@ -44,7 +44,7 @@ pub fn load_dictionary_pairs() -> Vec<(String, String)> {
             }
         }
     }
-    pairs.sort_by(|a, b| b.0.chars().count().cmp(&a.0.chars().count()));
+    pairs.sort_by_key(|a| std::cmp::Reverse(a.0.chars().count()));
     pairs
 }
 
@@ -321,7 +321,7 @@ fn search_history(path: &Path, query: &str, mode: Option<&str>, limit: usize) ->
                 scored.push((pts, idx, row.clone()));
             }
         }
-        scored.sort_by(|a, b| (b.0, b.1).cmp(&(a.0, a.1)));
+        scored.sort_by_key(|a| std::cmp::Reverse((a.0, a.1)));
         scored.into_iter().take(limit).map(|(_, _, v)| v).collect()
     };
 

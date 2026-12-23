@@ -506,7 +506,7 @@ pub fn filter_som_marks_for_target(
             Some((score, n))
         })
         .collect();
-    cands.sort_by(|a, b| b.0.cmp(&a.0));
+    cands.sort_by_key(|a| std::cmp::Reverse(a.0));
     let mut kept: Vec<SomMark> = Vec::with_capacity(max_marks.min(cands.len()));
     for (_, n) in cands {
         if kept.len() >= max_marks {
@@ -752,6 +752,7 @@ mod tests {
             .join(format!("vision-keys-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
+        let _guard = keys_env_lock();
         let path = dir.join("keys.json");
         std::fs::write(
             &path,
@@ -769,8 +770,14 @@ mod tests {
         assert_eq!(keys, vec!["AIzaTESTKEY000000000000000000000"]);
     }
 
+    fn keys_env_lock() -> std::sync::MutexGuard<'static, ()> {
+        static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        LOCK.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     #[test]
     fn missing_key_is_reported_not_guessed() {
+        let _guard = keys_env_lock();
         let prev = std::env::var_os("HARK_KEYS_PATH");
         std::env::set_var("HARK_KEYS_PATH", "Z:/definitely/missing/keys.json");
         let out = locate_target_bbox("", "image/png", "Save", 1);

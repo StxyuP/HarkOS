@@ -182,7 +182,7 @@ pub fn capture_rect_luma_grid(
             return Err("GetDIBits failed".to_string());
         }
         let mut luma = Vec::with_capacity((gw * gh) as usize);
-        for px in bgra.chunks_exact(4) {
+        for px in bgra.as_chunks::<4>().0 {
             // Fast integer Rec.601 luma from BGRA
             let y = ((px[2] as u32 * 77 + px[1] as u32 * 150 + px[0] as u32 * 29) >> 8) as u8;
             luma.push(y);

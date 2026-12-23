@@ -60,7 +60,7 @@ pub fn bytes_from_base64(input: &str) -> Result<Vec<u8>, Base64Error> {
         return Err(Base64Error("more than two padding characters"));
     }
     // `atob` only accepts padding that completes a 4-char quantum.
-    if pads > 0 && cleaned.len() % 4 != 0 {
+    if pads > 0 && !cleaned.len().is_multiple_of(4) {
         return Err(Base64Error("padding does not complete a 4-char quantum"));
     }
     let data = &cleaned[..cleaned.len() - pads];
@@ -110,9 +110,11 @@ pub fn pcm16_le_rms(pcm: &[u8]) -> u16 {
         return 0;
     }
     let sum_sq: u64 = pcm
-        .chunks_exact(2)
-        .map(|b| {
-            let s = i32::from(i16::from_le_bytes([b[0], b[1]]));
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|&b| {
+            let s = i32::from(i16::from_le_bytes(b));
             (s * s) as u64
         })
         .sum();
