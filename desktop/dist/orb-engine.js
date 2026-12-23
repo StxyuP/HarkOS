@@ -38,8 +38,15 @@ window.createOrbEngine = function createOrbEngine(canvas, stage, shell) {
   let ptrX = 0, ptrY = 0, curX = 0, curY = 0;
   let curSpeed = 0.55, curBreatheAmp = 0.024, curAuraAlpha = 0.22, curHoverBoost = 0;
   let shock = 0, lastFrame = 0, t = 0, rafId = 0, idleTimer = 0, paused = false;
-  const reducedMotion = typeof window.matchMedia === 'function'
-    && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const reducedMotionQuery = typeof window.matchMedia === 'function'
+    ? window.matchMedia('(prefers-reduced-motion: reduce)')
+    : null;
+  let reducedMotion = Boolean(reducedMotionQuery && reducedMotionQuery.matches);
+  if (reducedMotionQuery && typeof reducedMotionQuery.addEventListener === 'function') {
+    reducedMotionQuery.addEventListener('change', (e) => {
+      reducedMotion = Boolean(e.matches);
+    });
+  }
 
   function lerpArr(cur, target, k) {
     let diff = 0;
@@ -71,8 +78,8 @@ window.createOrbEngine = function createOrbEngine(canvas, stage, shell) {
     if (isActiveAnim(colorDiff) && !reducedMotion) {
       rafId = requestAnimationFrame(drawFrame);
     } else {
-      // Never freeze the Orb into a static PNG; keep smooth 30fps (or calm 15fps if reduced motion is on).
-      const intervalMs = reducedMotion ? 66 : 33;
+      // Keep the Orb alive at calm 20fps when idle (or 12fps in reduced-motion) to cut idle GPU wakeups ~34%.
+      const intervalMs = reducedMotion ? 83 : 50;
       idleTimer = setTimeout(() => {
         idleTimer = 0;
         if (!document.hidden && !paused) rafId = requestAnimationFrame(drawFrame);
