@@ -192,15 +192,16 @@ mod imp {
     };
     use windows::Win32::System::Variant::VARIANT;
     use windows::Win32::UI::Accessibility::{
-        AutomationElementMode_None, CUIAutomation, IUIAutomation, IUIAutomationCondition,
-        IUIAutomationElement, IUIAutomationInvokePattern, IUIAutomationSelectionItemPattern,
-        IUIAutomationTogglePattern, IUIAutomationValuePattern, TreeScope_Descendants,
-        TreeScope_Element, UIA_BoundingRectanglePropertyId, UIA_ButtonControlTypeId,
-        UIA_CheckBoxControlTypeId, UIA_ComboBoxControlTypeId, UIA_ControlTypePropertyId,
-        UIA_DocumentControlTypeId, UIA_EditControlTypeId, UIA_GroupControlTypeId,
-        UIA_HyperlinkControlTypeId, UIA_InvokePatternId, UIA_IsOffscreenPropertyId,
-        UIA_IsPasswordPropertyId, UIA_ListItemControlTypeId, UIA_MenuItemControlTypeId,
-        UIA_NamePropertyId, UIA_RadioButtonControlTypeId, UIA_SelectionItemIsSelectedPropertyId,
+        AutomationElementMode_Full, AutomationElementMode_None, CUIAutomation, IUIAutomation,
+        IUIAutomationCondition, IUIAutomationElement, IUIAutomationInvokePattern,
+        IUIAutomationSelectionItemPattern, IUIAutomationTogglePattern, IUIAutomationValuePattern,
+        TreeScope_Descendants, TreeScope_Element, UIA_AutomationIdPropertyId,
+        UIA_BoundingRectanglePropertyId, UIA_ButtonControlTypeId, UIA_CheckBoxControlTypeId,
+        UIA_ComboBoxControlTypeId, UIA_ControlTypePropertyId, UIA_DocumentControlTypeId,
+        UIA_EditControlTypeId, UIA_GroupControlTypeId, UIA_HyperlinkControlTypeId,
+        UIA_InvokePatternId, UIA_IsOffscreenPropertyId, UIA_IsPasswordPropertyId,
+        UIA_ListItemControlTypeId, UIA_MenuItemControlTypeId, UIA_NamePropertyId,
+        UIA_RadioButtonControlTypeId, UIA_SelectionItemIsSelectedPropertyId,
         UIA_SelectionItemPatternId, UIA_SliderControlTypeId, UIA_TabItemControlTypeId,
         UIA_TextControlTypeId, UIA_TogglePatternId, UIA_ToggleToggleStatePropertyId,
         UIA_TreeItemControlTypeId, UIA_ValuePatternId, UIA_ValueValuePropertyId,
@@ -502,6 +503,26 @@ mod imp {
         )
     }
 
+    /// Maps a normalized role query to its exact UIA control type for server-side `FindAllBuildCache` filtering.
+    pub(super) fn role_to_control_type(want_role: &str) -> Option<UIA_CONTROLTYPE_ID> {
+        match want_role.trim().to_ascii_lowercase().as_str() {
+            "button" => Some(UIA_ButtonControlTypeId),
+            "link" | "hyperlink" => Some(UIA_HyperlinkControlTypeId),
+            "input" | "edit" => Some(UIA_EditControlTypeId),
+            "select" | "combobox" => Some(UIA_ComboBoxControlTypeId),
+            "checkbox" => Some(UIA_CheckBoxControlTypeId),
+            "radio" | "radiobutton" => Some(UIA_RadioButtonControlTypeId),
+            "menuitem" => Some(UIA_MenuItemControlTypeId),
+            "listitem" => Some(UIA_ListItemControlTypeId),
+            "treeitem" => Some(UIA_TreeItemControlTypeId),
+            "tab" | "tabitem" => Some(UIA_TabItemControlTypeId),
+            "slider" => Some(UIA_SliderControlTypeId),
+            "region" | "group" => Some(UIA_GroupControlTypeId),
+            "text" => Some(UIA_TextControlTypeId),
+            _ => None,
+        }
+    }
+
     pub fn ui_find_control(name: &str, role: &str, element_id: &str) -> Result<UiHit, String> {
         ui_invoke_control_in_hwnd(0, name, role, element_id, false).map(|(hit, _)| hit)
     }
@@ -549,12 +570,37 @@ mod imp {
             let root = uia
                 .ElementFromHandle(hwnd)
                 .map_err(|e| format!("ElementFromHandle failed: {e}"))?;
-            let cond = uia
-                .CreateTrueCondition()
-                .map_err(|e| format!("CreateTrueCondition failed: {e}"))?;
-            let all = root
-                .FindAll(TreeScope_Descendants, &cond)
-                .map_err(|e| format!("UIA FindAll failed: {e}"))?;
+            let cond = if let Some(ct_id) = role_to_control_type(&want_role) {
+                uia.CreatePropertyCondition(UIA_ControlTypePropertyId, &VARIANT::from(ct_id.0 as i32))
+                    .map_err(|e| format!("CreatePropertyCondition failed: {e}"))?
+            } else {
+                uia.CreateTrueCondition()
+                    .map_err(|e| format!("CreateTrueCondition failed: {e}"))?
+            };
+            // Pre-fetch all matching properties in one cross-process COM IPC roundtrip while keeping live elements for patterns.
+            let cache_res = uia.CreateCacheRequest().and_then(|cache| {
+                for &prop in &[
+                    UIA_IsPasswordPropertyId,
+                    UIA_IsOffscreenPropertyId,
+                    UIA_ControlTypePropertyId,
+                    UIA_AutomationIdPropertyId,
+                    UIA_NamePropertyId,
+                    UIA_BoundingRectanglePropertyId,
+                ] {
+                    let _ = cache.AddProperty(prop);
+                }
+                let _ = cache.SetTreeScope(TreeScope_Element);
+                let _ = cache.SetAutomationElementMode(AutomationElementMode_Full);
+                root.FindAllBuildCache(TreeScope_Descendants, &cond, &cache)
+            });
+            let (all, use_cached) = match cache_res {
+                Ok(arr) => (arr, true),
+                Err(_) => (
+                    root.FindAll(TreeScope_Descendants, &cond)
+                        .map_err(|e| format!("UIA FindAll failed: {e}"))?,
+                    false,
+                ),
+            };
             let len = all.Length().unwrap_or(0);
 
             let mut best: Option<((u8, u8, u8, u8), UiHit, IUIAutomationElement)> = None;
@@ -565,27 +611,30 @@ mod imp {
                 || want_id.contains("address");
             for i in 0..len {
                 let Ok(el) = all.GetElement(i) else { continue };
-                if el.CurrentIsPassword().map(|b| b.as_bool()).unwrap_or(false) {
+                let is_pw = if use_cached { el.CachedIsPassword() } else { el.CurrentIsPassword() }
+                    .map(|b| b.as_bool())
+                    .unwrap_or(false);
+                if is_pw {
                     continue;
                 }
                 // Only reject offscreen controls when targeting the foreground window.
-                if hwnd_raw == 0 && el.CurrentIsOffscreen().map(|b| b.as_bool()).unwrap_or(true) {
+                let is_offscreen = if use_cached { el.CachedIsOffscreen() } else { el.CurrentIsOffscreen() }
+                    .map(|b| b.as_bool())
+                    .unwrap_or(true);
+                if hwnd_raw == 0 && is_offscreen {
                     continue;
                 }
-                let ct = el
-                    .CurrentControlType()
+                let ct = (if use_cached { el.CachedControlType() } else { el.CurrentControlType() })
                     .ok()
                     .and_then(control_type_name)
                     .unwrap_or("Control");
                 if !role_matches(&want_role, ct) {
                     continue;
                 }
-                let el_id = el
-                    .CurrentAutomationId()
+                let el_id = (if use_cached { el.CachedAutomationId() } else { el.CurrentAutomationId() })
                     .map(|b| collapse_ws_cap(&b.to_string(), 80))
                     .unwrap_or_default();
-                let el_name = el
-                    .CurrentName()
+                let el_name = (if use_cached { el.CachedName() } else { el.CurrentName() })
                     .map(|b| collapse_ws_cap(&b.to_string(), 120))
                     .unwrap_or_default();
 
@@ -601,7 +650,11 @@ mod imp {
                 if name_score == 0 {
                     continue;
                 }
-                let Ok(rc) = el.CurrentBoundingRectangle() else {
+                let Ok(rc) = (if use_cached {
+                    el.CachedBoundingRectangle()
+                } else {
+                    el.CurrentBoundingRectangle()
+                }) else {
                     continue;
                 };
                 if rc.right <= rc.left || rc.bottom <= rc.top {

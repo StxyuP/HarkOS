@@ -78,3 +78,118 @@ use super::*;
         let thai_sub = find_best_ocr_hit(&[unspaced], "วิดีโอ").expect("thai sub hit");
         assert!(thai_sub.cx > 75 && thai_sub.cx < 130, "expected right-half x, got {}", thai_sub.cx);
     }
+
+    #[test]
+    #[cfg(windows)]
+    fn role_to_control_type_maps_normalized_aliases() {
+        use windows::Win32::UI::Accessibility::{
+            UIA_ButtonControlTypeId, UIA_ComboBoxControlTypeId, UIA_EditControlTypeId,
+            UIA_HyperlinkControlTypeId, UIA_TabItemControlTypeId,
+        };
+        assert_eq!(imp::role_to_control_type("button"), Some(UIA_ButtonControlTypeId));
+        assert_eq!(imp::role_to_control_type("link"), Some(UIA_HyperlinkControlTypeId));
+        assert_eq!(imp::role_to_control_type("input"), Some(UIA_EditControlTypeId));
+        assert_eq!(imp::role_to_control_type("tab"), Some(UIA_TabItemControlTypeId));
+        assert_eq!(imp::role_to_control_type("select"), Some(UIA_ComboBoxControlTypeId));
+        assert_eq!(imp::role_to_control_type(""), None);
+        assert_eq!(imp::role_to_control_type("unknown"), None);
+    }
+
+    #[test]
+    #[cfg(windows)]
+    #[ignore = "live Windows UIA benchmark comparing uncached vs cached traversal"]
+    fn bench_uia_find_uncached_vs_cached() {
+        use windows::Win32::System::Com::{
+            CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_MULTITHREADED,
+        };
+        use windows::Win32::UI::Accessibility::{
+            AutomationElementMode_Full, CUIAutomation, IUIAutomation, TreeScope_Descendants,
+            TreeScope_Element, UIA_AutomationIdPropertyId, UIA_BoundingRectanglePropertyId,
+            UIA_ControlTypePropertyId, UIA_IsOffscreenPropertyId, UIA_IsPasswordPropertyId,
+            UIA_NamePropertyId,
+        };
+        use windows::Win32::Foundation::HWND;
+        use std::ffi::c_void;
+
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            let uia: IUIAutomation = CoCreateInstance(&CUIAutomation, None, CLSCTX_ALL).unwrap();
+            let cond = uia.CreateTrueCondition().unwrap();
+            let wins = crate::win32_native::list_windows(false).unwrap_or_default();
+            let mut target: Option<(String, windows::Win32::UI::Accessibility::IUIAutomationElement)> = None;
+            for w in &wins {
+                let h = HWND(w.hwnd as *mut c_void);
+                if let Ok(r) = uia.ElementFromHandle(h) {
+                    if let Ok(arr) = r.FindAll(TreeScope_Descendants, &cond) {
+                        if arr.Length().unwrap_or(0) >= 20 {
+                            target = Some((w.title.clone(), r));
+                            break;
+                        }
+                    }
+                }
+            }
+            let Some((win_title, root)) = target else {
+                println!("UIA_BENCH skipped: no accessible desktop window with >=20 UIA nodes in sandbox");
+                return;
+            };
+
+            // BEFORE: FindAll + per-element Current* IPCs
+            let t0 = std::time::Instant::now();
+            let all_raw = root.FindAll(TreeScope_Descendants, &cond).unwrap();
+            let n_raw = all_raw.Length().unwrap_or(0);
+            let mut raw_named = 0usize;
+            for i in 0..n_raw {
+                if let Ok(el) = all_raw.GetElement(i) {
+                    let _ = el.CurrentIsPassword();
+                    let _ = el.CurrentIsOffscreen();
+                    let _ = el.CurrentControlType();
+                    let _ = el.CurrentAutomationId();
+                    if let Ok(name) = el.CurrentName() {
+                        if !name.to_string().is_empty() {
+                            raw_named += 1;
+                        }
+                    }
+                    let _ = el.CurrentBoundingRectangle();
+                }
+            }
+            let before_ms = t0.elapsed().as_secs_f64() * 1000.0;
+
+            // AFTER: FindAllBuildCache + Cached* (1 IPC roundtrip)
+            let t1 = std::time::Instant::now();
+            let cache = uia.CreateCacheRequest().unwrap();
+            for &prop in &[
+                UIA_IsPasswordPropertyId,
+                UIA_IsOffscreenPropertyId,
+                UIA_ControlTypePropertyId,
+                UIA_AutomationIdPropertyId,
+                UIA_NamePropertyId,
+                UIA_BoundingRectanglePropertyId,
+            ] {
+                let _ = cache.AddProperty(prop);
+            }
+            let _ = cache.SetTreeScope(TreeScope_Element);
+            let _ = cache.SetAutomationElementMode(AutomationElementMode_Full);
+            let all_cached = root.FindAllBuildCache(TreeScope_Descendants, &cond, &cache).unwrap();
+            let n_cached = all_cached.Length().unwrap_or(0);
+            let mut cached_named = 0usize;
+            for i in 0..n_cached {
+                if let Ok(el) = all_cached.GetElement(i) {
+                    let _ = el.CachedIsPassword();
+                    let _ = el.CachedIsOffscreen();
+                    let _ = el.CachedControlType();
+                    let _ = el.CachedAutomationId();
+                    if let Ok(name) = el.CachedName() {
+                        if !name.to_string().is_empty() {
+                            cached_named += 1;
+                        }
+                    }
+                    let _ = el.CachedBoundingRectangle();
+                }
+            }
+            let after_ms = t1.elapsed().as_secs_f64() * 1000.0;
+            println!(
+                "UIA_BENCH window='{win_title}' nodes={n_raw}/{n_cached} named={raw_named}/{cached_named} BEFORE={before_ms:.2}ms AFTER={after_ms:.2}ms speedup={:.2}x",
+                before_ms / after_ms.max(0.01)
+            );
+        }
+    }
