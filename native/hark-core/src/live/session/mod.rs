@@ -740,7 +740,10 @@ impl<S: SpeakerSink + 'static> LiveEventProcessor<S> {
                     )
                 } else {
                     match loop_guard.check_before_call(&call.name, &call.args) {
-                        super::loop_guard::GuardDecision::ShortCircuit { output, .. } => {
+                        super::loop_guard::GuardDecision::ShortCircuit { mut output, reason } => {
+                            if let Some(obj) = output.as_object_mut() {
+                                obj.entry("guard_reason".to_string()).or_insert_with(|| json!(reason));
+                            }
                             (output, false, None)
                         }
                         super::loop_guard::GuardDecision::Allow { remaining_budget } => {
@@ -810,10 +813,14 @@ impl<S: SpeakerSink + 'static> LiveEventProcessor<S> {
                 };
                 let log_receipt = rec.or_else(|| {
                     if !ok {
-                        output
-                            .get("error")
-                            .and_then(|v| v.as_str())
-                            .map(|e| json!({"error": crate::cap_chars(e, 200)}))
+                        let guard_reason = output.get("guard_reason").and_then(|v| v.as_str());
+                        output.get("error").and_then(|v| v.as_str()).map(|e| {
+                            let mut r = json!({"error": crate::cap_chars(e, 200)});
+                            if let Some(gr) = guard_reason {
+                                r["guard_reason"] = json!(gr);
+                            }
+                            r
+                        })
                     } else {
                         None
                     }

@@ -362,12 +362,16 @@ fn system_ops_validate_and_report_unknown_and_unported() {
         .expect("handoff_status");
     assert_eq!(hs["status"], "ok");
 
-    // clip_history and network are local now (no live network or desktop needed)
-    let clip = tool
-        .call(&json!({"action": "system", "op": "clip_history", "value": 3}))
+    // clip_history lives in `screen`; `network` is local inside `act(system)`.
+    let clip = super::screen::Screen
+        .call(&json!({"action": "clip_history", "limit": 3}))
         .expect("clip_history result");
     assert_eq!(clip["status"], "ok");
     assert!(clip["items"].is_array());
+    let dup_clip = tool
+        .call(&json!({"action": "system", "op": "clip_history", "value": 3}))
+        .expect("removed duplicate op");
+    assert!(dup_clip.get("error").is_some(), "clip_history should live only in screen: {dup_clip}");
     let net = tool
         .call(&json!({"action": "system", "op": "network"}))
         .expect("network result");

@@ -12,7 +12,6 @@ pub(super) const SYSTEM_OPS: &[&str] = &[
     "sleep",
     "kill",
     "copy",
-    "clip_history",
     "battery",
     "reveal",
     "paste",
@@ -30,7 +29,7 @@ pub(super) const SYSTEM_OPS: &[&str] = &[
     "handoff_clear",
 ];
 
-pub(super) const SYSTEM_OPS_SORTED: &str = "battery, brief, brightness, capture, clip_history, copy, dark_mode, dnd, empty_trash, handoff_clear, handoff_pause, handoff_status, kill, listen_audio, lock, mute, network, notify, paste, region_ocr, reveal, screenshot_save, sleep, toggle_mute, transform_selection, unmute, volume";
+pub(super) const SYSTEM_OPS_SORTED: &str = "battery, brief, brightness, capture, copy, dark_mode, dnd, empty_trash, handoff_clear, handoff_pause, handoff_status, kill, listen_audio, lock, mute, network, notify, paste, region_ocr, reveal, screenshot_save, sleep, toggle_mute, transform_selection, unmute, volume";
 
 pub(super) const PROTECTED_PROCESSES: &[&str] = &[
     "system",
@@ -481,16 +480,6 @@ pub(super) fn system_action(args: &Value) -> Result<Value, String> {
     };
     let target = first_truthy_str(args, &["target", "name"]);
     match norm.as_str() {
-        "clip_history" => {
-            let lim = match clamp_pct(&value) {
-                Some(v) if v != 0 => v,
-                _ => 10,
-            };
-            Ok(super::screen::get_clip_history_at(
-                &super::screen::default_clip_history_path(),
-                lim,
-            ))
-        }
         "network" => Ok(network_result()),
         "empty_trash" => Ok(empty_trash_result()),
         "capture" => {
