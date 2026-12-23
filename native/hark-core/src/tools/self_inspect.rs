@@ -1,28 +1,46 @@
-//! `self_inspect` — Check Hark runtime status or update an allowlisted setting in `config.json`.
+//! `self_inspect` — Check Hark runtime status or update an allowlisted setting in `settings.json`.
 
 use super::Tool;
 use serde_json::Value;
 use std::path::PathBuf;
 
-pub const ALLOWED_CONFIGURE_KEYS: [&str; 11] = [
-    "primary_language",
-    "turn_detection",
-    "model",
+pub const ALLOWED_CONFIGURE_KEYS: [&str; 16] = [
+    "live_model",
+    "vision_model",
+    "safety_reviewer_model",
     "voice",
-    "persona",
-    "screen_look",
-    "deep_think_voice",
-    "visual_widgets_mode",
-    "project_root",
-    "voice_approval",
-    "browser_tools",
+    "google_search",
+    "assistant_name",
+    "user_call_name",
+    "reply_length",
+    "persona_preset",
+    "persona_traits",
+    "system_instruction",
+    "dictate_mode",
+    "dictate_style",
+    "dictate_target_lang",
+    "dictate_auto_type",
+    "screen_stream_mode",
 ];
 
 pub struct SelfInspect;
 
-/// `config.json` next to the rest of hark's state: $HARK_HOME, else the temp dir.
+/// Resolves desktop `settings.json` (`$HARK_HOME` first, else `%LOCALAPPDATA%/HarkOS`, else `state_dir()`).
 fn settings_path() -> PathBuf {
-    crate::state_dir().join("config.json")
+    if let Ok(val) = std::env::var("HARK_HOME") {
+        let trimmed = val.trim();
+        if !trimmed.is_empty() {
+            return PathBuf::from(trimmed).join("settings.json");
+        }
+    }
+    #[cfg(not(test))]
+    if let Ok(local) = std::env::var("LOCALAPPDATA") {
+        let trimmed = local.trim();
+        if !trimmed.is_empty() {
+            return PathBuf::from(trimmed).join("HarkOS").join("settings.json");
+        }
+    }
+    crate::state_dir().join("settings.json")
 }
 
 /// Apply one allowlisted setting to the JSON settings file, keeping every other key.
@@ -100,11 +118,11 @@ impl Tool for SelfInspect {
     }
 
     fn declaration(&self) -> Value {
-        serde_json::from_str(r#"{"name": "self_inspect", "description": "Check Hark's runtime status (tools, catalog size, integrity level, OCR, MCP schema/shell flag, privacy mask) or update an allowlisted key in config.json. Never use to search code or files in a project.", "parameters": {"type": "OBJECT", "properties": {"action": {"type": "STRING", "enum": ["status", "configure"]}, "key": {"type": "STRING"}, "value": {"type": "STRING"}}, "required": ["action"]}}"#).expect("static declaration")
+        serde_json::from_str(r#"{"name": "self_inspect", "description": "Check Hark's runtime status (tools, catalog size, integrity level, OCR, MCP schema/shell flag, privacy mask) or update an allowlisted key in settings.json. Never use to search code or files in a project.", "parameters": {"type": "OBJECT", "properties": {"action": {"type": "STRING", "enum": ["status", "configure"]}, "key": {"type": "STRING"}, "value": {"type": "STRING"}}, "required": ["action"]}}"#).expect("static declaration")
     }
 
     fn routing_hint(&self) -> &'static str {
-        "Hark's own status & settings: status (tools, catalog size, integrity, OCR, MCP flags, privacy mask) or configure (allowlisted config.json keys; secrets/fs_access_mode forbidden). Never use for searching project files (use files)."
+        "Hark's own status & settings: status (tools, catalog size, integrity, OCR, MCP flags, privacy mask) or configure (allowlisted settings.json keys; secrets/fs_access_mode forbidden). Never use for searching project files (use files)."
     }
 
     fn call(&self, args: &Value) -> Result<Value, String> {
@@ -144,24 +162,24 @@ mod tests {
     #[test]
     fn configure_writes_only_the_allowlisted_key_and_keeps_the_rest() {
         let dir = tmp_dir("ok");
-        let path = dir.join("config.json");
-        std::fs::write(&path, r#"{"primary_language":"th","voice":"mika"}"#).unwrap();
+        let path = dir.join("settings.json");
+        std::fs::write(&path, r#"{"voice":"Aoede","assistant_name":"Hark"}"#).unwrap();
 
-        let out = configure_at(&path, "screen_look", &json!(true)).unwrap();
+        let out = configure_at(&path, "reply_length", &json!("short")).unwrap();
         assert_eq!(out["status"], "updated");
-        assert_eq!(out["key"], "screen_look");
+        assert_eq!(out["key"], "reply_length");
 
         let saved: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-        assert_eq!(saved["screen_look"], json!(true));
-        assert_eq!(saved["primary_language"], json!("th"), "other keys survive");
-        assert_eq!(saved["voice"], json!("mika"));
+        assert_eq!(saved["reply_length"], json!("short"));
+        assert_eq!(saved["assistant_name"], json!("Hark"), "other keys survive");
+        assert_eq!(saved["voice"], json!("Aoede"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn configure_refuses_keys_outside_the_allowlist() {
         let dir = tmp_dir("deny");
-        let path = dir.join("config.json");
+        let path = dir.join("settings.json");
         let out = configure_at(&path, "fs_access_mode", &json!("full")).unwrap();
         assert!(out["error"].as_str().unwrap().contains("cannot be changed"));
         assert!(!path.exists(), "nothing written for a forbidden key");
@@ -171,7 +189,7 @@ mod tests {
     #[test]
     fn configure_requires_a_value() {
         let dir = tmp_dir("novalue");
-        let path = dir.join("config.json");
+        let path = dir.join("settings.json");
         assert!(configure_at(&path, "voice", &Value::Null).is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }

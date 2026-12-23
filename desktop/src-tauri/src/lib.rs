@@ -139,12 +139,10 @@ pub fn run() {
             ghost_cursor::ghost_cursor_move,
             ghost_cursor::ghost_cursor_hide,
             core_bridge::get_key_pool_status,
-            core_bridge::core_status,
             core_bridge::core_call,
             core_bridge::live_status,
             core_bridge::live_start,
             core_bridge::live_stop,
-            core_bridge::get_desktop_runtime,
             core_bridge::quit_app,
             core_bridge::dictate_start,
             core_bridge::dictate_stop,
@@ -154,7 +152,6 @@ pub fn run() {
             native_orb::start_native_dcomp_orb,
             native_orb::stop_native_dcomp_orb,
             native_orb::set_display_mode,
-            native_orb::get_display_mode,
             native_orb::native_dcomp_orb_status
         ])
         .setup(|app| {

@@ -585,11 +585,6 @@ pub fn set_display_mode(app: tauri::AppHandle, mode: String) -> serde_json::Valu
 }
 
 #[tauri::command]
-pub fn get_display_mode() -> String {
-    current_mode().as_str().to_string()
-}
-
-#[tauri::command]
 pub fn native_dcomp_orb_status() -> serde_json::Value {
     serde_json::json!({
         "running": is_running(),

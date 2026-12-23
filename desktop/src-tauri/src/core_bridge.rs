@@ -254,25 +254,6 @@ pub fn get_key_pool_status() -> serde_json::Value {
 }
 
 #[tauri::command]
-pub fn get_desktop_runtime() -> serde_json::Value {
-    serde_json::json!({
-        "native": true,
-        "version": env!("CARGO_PKG_VERSION"),
-        "transport": "in-process",
-        "core": hark_core::pipe::PROTOCOL_VERSION,
-    })
-}
-
-#[tauri::command]
-pub fn core_status() -> serde_json::Value {
-    serde_json::json!({
-        "core": "hark-core",
-        "protocol": hark_core::pipe::PROTOCOL_VERSION,
-        "version": env!("CARGO_PKG_VERSION"),
-    })
-}
-
-#[tauri::command]
 pub fn quit_app(app: tauri::AppHandle) {
     crate::append_runtime_log("[app] quit requested from UI");
     let _ = hark_core::live::session::global_manager().stop();
