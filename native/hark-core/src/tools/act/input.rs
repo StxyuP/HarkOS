@@ -788,8 +788,9 @@ pub(super) fn scroll_action(args: &Value) -> Value {
     }
 }
 
+/// Types `text` (or its normalized alias keys) via clipboard-safe native Win32 input.
 pub(super) fn type_action(args: &Value) -> Value {
-    let text = py_truthy_str(args.get("text"));
+    let text = first_truthy_str(args, TYPE_TEXT_KEYS);
     type_text(&text)
 }
 

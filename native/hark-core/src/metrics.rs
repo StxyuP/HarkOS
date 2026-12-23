@@ -105,6 +105,9 @@ pub struct ToolMetric {
     pub verified: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub via: Option<String>,
+    /// Argument key names only (never values) recorded on failures to diagnose schema drift.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub args_keys: Option<Vec<String>>,
 }
 
 /// Run `f` with this thread's metrics file pinned to `path` (restored on exit).
@@ -156,6 +159,21 @@ pub fn extract_error_kind(output: &Value) -> Option<String> {
     Some(crate::cap_chars(&compact, 80))
 }
 
+/// Extracts sorted, clipped argument key names (never values) for failure diagnostics.
+pub fn extract_args_keys(args: &Value) -> Option<Vec<String>> {
+    let obj = args.as_object()?;
+    if obj.is_empty() {
+        return None;
+    }
+    let mut keys: Vec<String> = obj
+        .keys()
+        .map(|k| crate::cap_chars(k, 32))
+        .collect();
+    keys.sort();
+    keys.truncate(12);
+    Some(keys)
+}
+
 /// Appends one metric entry; fails silently so telemetry never disrupts tool execution.
 pub fn record(
     tool: &str,
@@ -173,6 +191,7 @@ pub fn record(
         .to_string();
     let output_chars = serde_json::to_string(output).map(|s| s.chars().count()).unwrap_or(0);
     let error_kind = if ok { None } else { extract_error_kind(output) };
+    let args_keys = if ok { None } else { extract_args_keys(args) };
     let verified = output.get("verified").and_then(|v| v.as_bool());
     let via = output
         .get("via")
@@ -190,6 +209,7 @@ pub fn record(
         clocks: take_clocks(duration_ms),
         verified,
         via,
+        args_keys,
     };
     let path = metrics_path();
     let _ = append_at(&path, &entry);
@@ -376,6 +396,40 @@ mod tests {
     }
 
     #[test]
+    fn failed_record_persists_args_keys_without_values() {
+        let path = scratch_path("args_keys");
+        let _ = fs::remove_file(&path);
+        with_metrics_path(path.clone(), || {
+            record(
+                "act",
+                &json!({"action": "type", "content": "super-secret-text-value"}),
+                "live",
+                3,
+                false,
+                &json!({"error": "Text is required."}),
+            );
+            record(
+                "act",
+                &json!({"action": "type", "text": "ok-value"}),
+                "live",
+                5,
+                true,
+                &json!({"status": "typed"}),
+            );
+            let raw = fs::read_to_string(&path).expect("read metrics");
+            assert!(!raw.contains("super-secret-text-value"), "must never persist arg values");
+            let rows = read_at(&path, 10);
+            assert_eq!(rows.len(), 2);
+            assert_eq!(
+                rows[0].args_keys.as_deref(),
+                Some(&["action".to_string(), "content".to_string()][..])
+            );
+            assert!(rows[1].args_keys.is_none());
+        });
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
     fn concurrent_appends_never_corrupt_jsonl_lines() {
         let path = scratch_path("concurrent");
         let _ = fs::remove_file(&path);
@@ -396,6 +450,7 @@ mod tests {
                         clocks: None,
                         verified: Some(true),
                         via: Some("uia_invoke".to_string()),
+                        args_keys: None,
                     };
                     append_at(&p, &entry).expect("append ok");
                 }

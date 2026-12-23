@@ -1167,3 +1167,16 @@ fn window_aliases_resolve_agy_and_env_overrides() {
     let expanded = expand_window_aliases("myide", Some("foo=bar, myide = Antigravity "));
     assert_eq!(expanded, vec!["myide", "antigravity"]);
 }
+
+#[test]
+fn act_type_normalizes_value_content_query_and_message_aliases() {
+    for key in ["value", "content", "query", "message"] {
+        let mut raw = json!({"action": "type"});
+        raw[key] = json!("hello world");
+        let norm = normalize_act_args(&raw).expect("alias should validate");
+        assert_eq!(norm["text"], "hello world", "key={key}");
+    }
+    assert!(normalize_act_args(&json!({"action": "type"})).is_err());
+    assert!(normalize_act_args(&json!({"action": "type", "value": ""})).is_err());
+}
+

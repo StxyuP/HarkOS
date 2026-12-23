@@ -84,6 +84,8 @@ const VALID_ACTIONS: &[&str] = &[
     "chain",
 ];
 
+pub(super) const TYPE_TEXT_KEYS: &[&str] = &["text", "value", "content", "query", "message"];
+
 const VALID_ACTIONS_SORTED: &str = "apps, chain, click, double_click, drag, focus, hotkey, media, open, right_click, scroll, system, type, visual_click, visual_point, window, windows";
 
 fn op_as_action(op: &str) -> Option<&'static str> {
@@ -205,11 +207,27 @@ fn normalize_act_args(args: &Value) -> Result<Value, Value> {
         return Err(invalid_arg("Hotkey string is empty."));
     }
     if action == "type" {
-        if let Some(Value::String(s)) = args.get("text") {
+        if let Some(obj) = out.as_object_mut() {
+            let has_text = obj
+                .get("text")
+                .and_then(Value::as_str)
+                .map(|s| !s.is_empty())
+                .unwrap_or(false);
+            if !has_text {
+                for alias in &TYPE_TEXT_KEYS[1..] {
+                    if let Some(s) = obj.get(*alias).and_then(Value::as_str).filter(|s| !s.is_empty()) {
+                        let cloned = s.to_string();
+                        obj.insert("text".to_string(), json!(cloned));
+                        break;
+                    }
+                }
+            }
+        }
+        if let Some(Value::String(s)) = out.get("text") {
             if s.is_empty() {
                 return Err(invalid_arg("Text is required."));
             }
-        } else if args.get("text").map(|v| v.is_null()).unwrap_or(true) {
+        } else if out.get("text").map(|v| v.is_null()).unwrap_or(true) {
             return Err(invalid_arg("Text is required."));
         }
     }
