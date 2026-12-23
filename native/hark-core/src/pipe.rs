@@ -267,9 +267,23 @@ async fn read_frame<R: AsyncReadExt + Unpin>(r: &mut R) -> io::Result<Vec<u8>> {
 }
 
 async fn write_frame<W: AsyncWriteExt + Unpin>(w: &mut W, body: &[u8]) -> io::Result<()> {
+    if body.len() > MAX_FRAME {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("frame of {} bytes exceeds the {MAX_FRAME}-byte limit", body.len()),
+        ));
+    }
     w.write_all(&(body.len() as u32).to_le_bytes()).await?;
     w.write_all(body).await?;
     w.flush().await
+}
+
+/// Builds a local-only Named Pipe server instance rejecting remote SMB clients.
+fn create_pipe_server_on(pipe_name: &str, first_instance: bool) -> io::Result<NamedPipeServer> {
+    ServerOptions::new()
+        .first_pipe_instance(first_instance)
+        .reject_remote_clients(true)
+        .create(pipe_name)
 }
 
 async fn handle(mut server: NamedPipeServer) -> io::Result<()> {
@@ -281,7 +295,13 @@ async fn handle(mut server: NamedPipeServer) -> io::Result<()> {
             Err(e) => return Err(e),
         };
         let response = match serde_json::from_slice::<Request>(&body) {
-            Ok(req) => dispatch(&req),
+            Ok(req) => {
+                let req_id = req.id;
+                match tokio::task::spawn_blocking(move || dispatch(&req)).await {
+                    Ok(resp) => resp,
+                    Err(e) => Response::err(req_id, format!("dispatch worker failed: {e}")),
+                }
+            }
             Err(e) => Response::err(0, format!("bad request frame: {e}")),
         };
         let out = serde_json::to_vec(&response).map_err(io::Error::other)?;
@@ -294,12 +314,12 @@ async fn handle(mut server: NamedPipeServer) -> io::Result<()> {
 /// The next instance is created *before* the current one is handled, so a client
 /// arriving mid-conversation finds a free instance instead of ERROR_PIPE_BUSY.
 pub async fn serve() -> io::Result<()> {
-    let mut next = ServerOptions::new().first_pipe_instance(true).create(PIPE_NAME)?;
+    let mut next = create_pipe_server_on(PIPE_NAME, true)?;
     loop {
         next.connect().await?;
         let current = next;
         // Created while `current` is still serving, so there is always one free instance.
-        next = ServerOptions::new().first_pipe_instance(false).create(PIPE_NAME)?;
+        next = create_pipe_server_on(PIPE_NAME, false)?;
         tokio::spawn(async move {
             if let Err(e) = handle(current).await {
                 eprintln!("pipe connection ended: {e}");
@@ -321,4 +341,47 @@ pub async fn call(method: &str, params: serde_json::Value) -> io::Result<Respons
     write_frame(&mut client, &body).await?;
     let resp = read_frame(&mut client).await?;
     serde_json::from_slice(&resp).map_err(io::Error::other)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn write_frame_rejects_oversized_payload() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("tokio runtime");
+        let oversized = vec![0u8; MAX_FRAME + 1];
+        let mut sink = Vec::new();
+        let err = rt.block_on(write_frame(&mut sink, &oversized)).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+        assert!(sink.is_empty(), "oversized frame must write zero bytes");
+    }
+
+    #[test]
+    fn read_and_write_frame_round_trip() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("tokio runtime");
+        let payload = br#"{"v":1,"id":7,"ok":true}"#;
+        let mut buf = Vec::new();
+        rt.block_on(write_frame(&mut buf, payload)).expect("write");
+        let mut cursor = std::io::Cursor::new(buf);
+        let read = rt.block_on(read_frame(&mut cursor)).expect("read");
+        assert_eq!(read, payload);
+    }
+
+    #[test]
+    fn pipe_server_creates_local_only_instance() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("tokio runtime");
+        let name = format!(r"\\.\pipe\hark-core-test-local-{}", std::process::id());
+        let server = rt.block_on(async { create_pipe_server_on(&name, true) });
+        assert!(server.is_ok(), "local-only pipe server must bind cleanly: {server:?}");
+    }
 }
