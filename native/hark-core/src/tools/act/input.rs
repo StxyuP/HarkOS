@@ -1005,6 +1005,17 @@ pub(super) fn vk_code(name: &str) -> Option<i64> {
         "7" => 0x37,
         "8" => 0x38,
         "9" => 0x39,
+        "/" | "slash" => 0xBF,
+        "-" | "minus" => 0xBD,
+        "=" | "equal" | "equals" | "plus" => 0xBB,
+        "." | "period" => 0xBE,
+        "," | "comma" => 0xBC,
+        ";" | "semicolon" => 0xBA,
+        "[" | "lbracket" => 0xDB,
+        "]" | "rbracket" => 0xDD,
+        "\\" | "backslash" => 0xDC,
+        "`" | "backtick" | "grave" => 0xC0,
+        "'" | "quote" => 0xDE,
         _ => {
             let chars: Vec<char> = name.chars().collect();
             if chars.len() == 1 && chars[0].is_ascii_alphabetic() {

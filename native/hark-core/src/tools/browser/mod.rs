@@ -575,4 +575,20 @@ mod tests {
         let (rel_miss, _, _) = verify_switch_tab_postcondition("prev", "Tab A", "Tab A");
         assert!(!rel_miss);
     }
+
+    #[test]
+    fn browser_detection_rejects_arc_substrings_and_matches_processes() {
+        assert!(native::is_browser_process("brave.exe"));
+        assert!(native::is_browser_process("msedge"));
+        assert!(native::is_browser_process("Arc"));
+        assert!(!native::is_browser_process("Code.exe"));
+        assert!(!native::is_browser_process("explorer"));
+
+        assert!(!native::is_browser_window_title("architecture.md - Visual Studio Code"));
+        assert!(!native::is_browser_window_title("Search - Settings"));
+        assert!(!native::is_browser_window_title("archive.zip - File Explorer"));
+        assert!(native::is_browser_window_title("YouTube - Arc"));
+        assert!(native::is_browser_window_title("Docs - Brave"));
+        assert!(native::is_browser_window_title("GitHub - Google Chrome"));
+    }
 }

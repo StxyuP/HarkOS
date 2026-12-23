@@ -15,7 +15,7 @@ fn ensure_browser_focused_for_os_input(action: &str) -> Result<(), Value> {
         return Ok(());
     }
     let active_ok = crate::win32_native::active_window()
-        .map(|w| is_browser_window_title(&w.title))
+        .map(|w| is_browser_window(w.pid, &w.title))
         .unwrap_or(false);
     if active_ok {
         return Ok(());
@@ -24,7 +24,7 @@ fn ensure_browser_focused_for_os_input(action: &str) -> Result<(), Value> {
         let _ = crate::win32_native::focus_window(hwnd);
         std::thread::sleep(Duration::from_millis(80));
         if let Ok(after) = crate::win32_native::active_window() {
-            if is_browser_window_title(&after.title) {
+            if is_browser_window(after.pid, &after.title) {
                 return Ok(());
             }
         }
@@ -172,7 +172,7 @@ pub(super) fn native_list_tabs() -> Value {
     let wins = crate::win32_native::list_windows(false).unwrap_or_default();
     let browser_wins: Vec<_> = wins
         .iter()
-        .filter(|w| is_browser_window_title(&w.title))
+        .filter(|w| is_browser_window(w.pid, &w.title))
         .collect();
     let mut uia_tabs: Vec<Value> = Vec::new();
     for w in &browser_wins {
@@ -952,7 +952,11 @@ pub(super) fn native_read_page(limit: i64, since_last: bool) -> Value {
         }
     }
 
-    if !is_browser_window_title(&active_title) {
+    let active_is_browser = active_win
+        .as_ref()
+        .map(|w| is_browser_window(w.pid, &w.title))
+        .unwrap_or(false);
+    if !active_is_browser {
         return json!({
             "error": format!(
                 "Active window '{}' is not a browser and no visible browser UIA document could be read. Focus/restore the browser window first.",
@@ -1049,28 +1053,71 @@ pub(super) fn parse_seek_seconds(raw: &str) -> Option<i64> {
 
 pub(super) fn find_browser_hwnd() -> Option<(i64, String)> {
     if let Ok(active) = crate::win32_native::active_window() {
-        if is_browser_window_title(&active.title) {
+        if is_browser_window(active.pid, &active.title) {
             return Some((active.hwnd, active.title));
         }
     }
     let wins = crate::win32_native::list_windows(false).unwrap_or_default();
     wins.into_iter()
-        .find(|w| is_browser_window_title(&w.title))
+        .find(|w| is_browser_window(w.pid, &w.title))
         .map(|w| (w.hwnd, w.title))
 }
 
-fn is_browser_window_title(title: &str) -> bool {
-    let lo = title.to_lowercase();
+/// Returns true when `proc_name` (stem or `.exe`) belongs to a known desktop web browser.
+pub(super) fn is_browser_process(proc_name: &str) -> bool {
+    let raw = proc_name.trim().to_ascii_lowercase();
+    let stem = raw.strip_suffix(".exe").unwrap_or(&raw);
+    matches!(
+        stem,
+        "chrome"
+            | "brave"
+            | "msedge"
+            | "firefox"
+            | "opera"
+            | "vivaldi"
+            | "waterfox"
+            | "zen"
+            | "arc"
+            | "chromium"
+            | "thorium"
+            | "floorp"
+            | "librewolf"
+            | "safari"
+    )
+}
+
+/// Identifies browser windows by executable name first, falling back to safe title suffixes only when PID lookup fails.
+fn is_browser_window(pid: i64, title: &str) -> bool {
+    if pid > 0 {
+        let proc_name = crate::win32_native::process_name_for_pid(pid as u32);
+        if !proc_name.is_empty() {
+            return is_browser_process(&proc_name);
+        }
+    }
+    is_browser_window_title(title)
+}
+
+/// Safe title-based fallback for browser detection (avoids bare substring matches like `"arc"` inside `"search"`).
+pub(super) fn is_browser_window_title(title: &str) -> bool {
+    let lo = title.trim().to_lowercase();
+    if lo == "arc" {
+        return true;
+    }
     [
-        "chrome",
+        "google chrome",
+        " - chrome",
+        "— chrome",
         "brave",
-        "edge",
+        "microsoft edge",
+        " - edge",
+        "— edge",
         "firefox",
         "opera",
         "vivaldi",
         "waterfox",
         "zen browser",
-        "arc",
+        " - arc",
+        "— arc",
         "safari",
     ]
     .iter()

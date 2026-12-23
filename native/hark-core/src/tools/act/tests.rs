@@ -123,6 +123,10 @@ fn parse_hotkey_maps_names_and_rejects_unknown() {
     assert_eq!(parse_hotkey("ctrl+7").unwrap(), vec![0x11, 0x37]);
     assert_eq!(parse_hotkey("ctrl+pgdn").unwrap(), vec![0x11, 0x22]);
     assert_eq!(parse_hotkey("ctrl+meta+space").unwrap(), vec![0x11, 0x5B, 0x20]);
+    assert_eq!(parse_hotkey("/").unwrap(), vec![0xBF]);
+    assert_eq!(parse_hotkey("ctrl+/").unwrap(), vec![0x11, 0xBF]);
+    assert_eq!(parse_hotkey("ctrl+-").unwrap(), vec![0x11, 0xBD]);
+    assert_eq!(parse_hotkey("ctrl+=").unwrap(), vec![0x11, 0xBB]);
     assert_eq!(parse_hotkey("").unwrap_err(), "Hotkey string is empty.");
     assert_eq!(parse_hotkey("+++").unwrap_err(), "Hotkey string is empty.");
     assert_eq!(parse_hotkey("ctrl+bogus").unwrap_err(), "Unknown key name: 'bogus'");
