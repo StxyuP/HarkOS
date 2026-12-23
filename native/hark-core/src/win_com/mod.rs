@@ -447,7 +447,12 @@ mod imp {
                 .map_err(|e| format!("UIA FindAll failed: {e}"))?;
             let len = all.Length().unwrap_or(0);
 
-            let mut best: Option<((u8, u8, u8), UiHit, IUIAutomationElement)> = None;
+            let mut best: Option<((u8, u8, u8, u8), UiHit, IUIAutomationElement)> = None;
+            let wants_address_bar = want_name.contains("address")
+                || want_name.contains("url")
+                || want_name.contains("ที่อยู่")
+                || want_id.contains("omnibox")
+                || want_id.contains("address");
             for i in 0..len {
                 let Ok(el) = all.GetElement(i) else { continue };
                 if el.CurrentIsPassword().map(|b| b.as_bool()).unwrap_or(false) {
@@ -515,7 +520,17 @@ mod imp {
                     "Text" => 0,
                     _ => 1,
                 };
-                let score = (rect_score, name_score, role_prio);
+                // Avoid letting the browser chrome address bar ("Address and search bar") hijack in-page "search" queries.
+                let el_name_lo = el_name.to_lowercase();
+                let is_address_bar = el_name_lo.contains("address and search")
+                    || el_name_lo.contains("address bar")
+                    || el_name_lo.contains("แถบที่อยู่");
+                let not_address_bar: u8 = if is_address_bar && !wants_address_bar && target_rect.is_none() {
+                    0
+                } else {
+                    1
+                };
+                let score = (rect_score, not_address_bar, name_score, role_prio);
                 let hit = UiHit {
                     cx,
                     cy,
