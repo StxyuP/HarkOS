@@ -330,7 +330,7 @@ fn safe_patterns() -> &'static Vec<fancy_regex::Regex> {
     RE.get_or_init(|| {
         compile(&[
             r"^\s*(pytest|python\s+-m\s+pytest|py\s+-m\s+pytest)\b",
-            r"^\s*python\s+scripts[\\/]build\.py\s+--check\b",
+            r"^\s*cargo\s+(check|test)\b",
             r"^\s*node\s+--check\b",
             r"^\s*(ruff\s+check|mypy|flake8|python\s+-m\s+py_compile)\b",
         ])
@@ -338,9 +338,7 @@ fn safe_patterns() -> &'static Vec<fancy_regex::Regex> {
 }
 
 
-/// Port of `shell.py::classify_shell` (regex layer): returns `(mutating, reason)`.
-/// The Python `hark.core.policy.classify_shell_command` hook is not ported yet, so
-/// the regex verdict is the whole answer here.
+/// Classifies a shell command as `(mutating, reason)` using regex rules (`policy.rs` enforces hard denies separately).
 pub fn classify_shell(cmd: &str) -> (bool, &'static str) {
     let text = cmd.trim();
     if text.is_empty() {
