@@ -382,10 +382,13 @@ mod native_sapi {
                                     SPF_ASYNC | SPF_PURGEBEFORESPEAK,
                                 );
                                 if hr < 0 {
-                                    let _ = reply.send(Err(format!(
-                                        "SAPI ISpVoice::Speak failed (hr=0x{:08x})",
-                                        hr as u32
-                                    )));
+                                    let code = hr as u32;
+                                    let msg = if code == 0x8004503a {
+                                        "SAPI ISpVoice::Speak failed (hr=0x8004503a, SPERR_NOT_FOUND: no Windows SAPI voice or audio output available)".to_string()
+                                    } else {
+                                        format!("SAPI ISpVoice::Speak failed (hr=0x{code:08x})")
+                                    };
+                                    let _ = reply.send(Err(msg));
                                 } else {
                                     let _ = reply.send(Ok(()));
                                 }
@@ -425,6 +428,7 @@ mod native_sapi {
 #[cfg(all(test, windows))]
 mod sapi_tests {
     #[test]
+    #[ignore = "needs a live Windows SAPI voice and audio device"]
     fn native_sapi_com_speak_empty_and_stop_succeed() {
         super::native_sapi::speak("").expect("ISpVoice Speak empty must return S_OK");
         super::native_sapi::stop();
