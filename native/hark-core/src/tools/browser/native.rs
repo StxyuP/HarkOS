@@ -375,13 +375,12 @@ pub(super) fn native_snapshot(limit: i64) -> Value {
     })
 }
 
-pub(super) fn compact_browser_refs(hwnd: i64, limit: usize) -> Vec<Value> {
+/// Captures up to `limit` browser controls, updates the snapshot generation, and returns compact text lines.
+pub(super) fn compact_browser_refs(hwnd: i64, limit: usize) -> Option<String> {
     let lim = limit.clamp(5, 25);
-    let Ok((_, nodes)) = crate::win_com::browser_snapshot_hwnd(hwnd, lim) else {
-        return Vec::new();
-    };
+    let (_, nodes) = crate::win_com::browser_snapshot_hwnd(hwnd, lim).ok()?;
     if nodes.is_empty() {
-        return Vec::new();
+        return None;
     }
     let gen = {
         let mut st = lock_state();
@@ -391,11 +390,7 @@ pub(super) fn compact_browser_refs(hwnd: i64, limit: usize) -> Vec<Value> {
         g
     };
     let st = lock_state();
-    st.uia_nodes
-        .iter()
-        .enumerate()
-        .map(|(i, n)| json!({"ref": format_ref_token(gen, i + 1), "role": n.role, "name": n.name}))
-        .collect()
+    Some(format_snapshot_lines(gen, &st.uia_nodes))
 }
 
 /// Formats interactive browser nodes as compact one-line-per-element text (keeping rects in Rust only).
@@ -424,9 +419,8 @@ pub(super) fn format_ref_token(gen: u32, idx: usize) -> String {
 pub(super) fn missing_ref_with_elements(action: &str) -> Value {
     let mut err = super::args::missing_ref_error(action);
     if let Some((bhwnd, _)) = find_browser_hwnd() {
-        let refs = compact_browser_refs(bhwnd, 15);
-        if !refs.is_empty() {
-            err["elements"] = json!(refs);
+        if let Some(snap_lines) = compact_browser_refs(bhwnd, 15) {
+            err["snapshot"] = json!(snap_lines);
         }
     }
     err
@@ -466,9 +460,8 @@ fn resolve_snapshot_ref(
             err["current_snapshot"] = json!(format!("s{cur_gen:08x}"));
         }
         if let Some((bhwnd, _)) = find_browser_hwnd() {
-            let refs = compact_browser_refs(bhwnd, 15);
-            if !refs.is_empty() {
-                err["elements"] = json!(refs);
+            if let Some(snap_lines) = compact_browser_refs(bhwnd, 15) {
+                err["snapshot"] = json!(snap_lines);
             }
         }
         return Err(err);

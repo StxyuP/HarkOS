@@ -41,9 +41,9 @@ impl Tool for Browser {
 
     fn call(&self, args: &Value) -> Result<Value, String> {
         let action = normalize_browser_action(&or_empty(args, "action"));
-        const VALID: [&str; 23] = [
+        const VALID: [&str; 22] = [
             "open", "read", "scroll", "tabs", "switch_tab", "snapshot", "click", "fill", "press",
-            "select", "check", "upload", "hover", "drag", "type", "back", "forward", "reload",
+            "select", "check", "hover", "drag", "type", "back", "forward", "reload",
             "new_tab", "close_tab", "media_tab", "search_in_tab", "close",
         ];
         if !VALID.contains(&action.as_str()) {
@@ -150,10 +150,9 @@ impl Tool for Browser {
                 if res.get("error").is_none() {
                     if let Some((hwnd, _)) = find_browser_hwnd() {
                         std::thread::sleep(Duration::from_millis(90));
-                        let refs = compact_browser_refs(hwnd, 15);
-                        if !refs.is_empty() {
+                        if let Some(snap_lines) = compact_browser_refs(hwnd, 15) {
                             if let Some(obj) = res.as_object_mut() {
-                                obj.insert("elements".to_string(), json!(refs));
+                                obj.insert("snapshot".to_string(), json!(snap_lines));
                             }
                         }
                     }
@@ -261,10 +260,6 @@ impl Tool for Browser {
                 };
                 Ok(native_uia_drag(from_gen, from_ref, to_gen, to_ref))
             }
-            "upload" => Ok(json!({
-                "error": "browser 'upload' is not supported directly in native Win32 UIA mode; click the file-upload button first via browser(click), then type the file path into the OS file dialog with act(type) + press Enter.",
-                "driver": "win32_uia",
-            })),
             // Detach only: clear cached UIA snapshot and bump generation so old refs fail closed.
             "close" => {
                 let mut st = lock_state();
@@ -409,10 +404,9 @@ mod tests {
     }
 
     #[test]
-    fn unsupported_dom_actions_fail_honestly_in_native_mode() {
+    fn removed_upload_action_is_rejected_by_validator() {
         let out = Browser.call(&json!({"action": "upload", "ref": 1})).expect("ok");
-        assert!(out["error"].as_str().unwrap_or("").contains("Win32 UIA"));
-        assert_eq!(out["driver"], "win32_uia");
+        assert!(out["error"].as_str().unwrap_or("").contains("browser action must be"));
     }
 
     #[test]
