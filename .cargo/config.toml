@@ -1,0 +1,4 @@
+# Keep local target/ lean while preserving readable test stack traces.
+[profile.dev]
+debug = "line-tables-only"
+incremental = false

@@ -40,4 +40,8 @@ if (Test-Path "desktop\src-tauri\target\debug") {
   icacls "desktop\src-tauri\target\debug\harkos-desktop.exe" /setintegritylevel M | Out-Null
 }
 $info = Get-Item "$root\HarkOS.exe"
+if (Get-Command cargo-sweep -ErrorAction SilentlyContinue) {
+  Write-Host "[cleanup] Sweeping build artifacts older than 3 days..." -ForegroundColor DarkCyan
+  cargo sweep --time 3 --recursive $root
+}
 Write-Host ("Done! Ready to launch: {0} ({1:N1} MB)" -f $info.FullName, ($info.Length / 1MB)) -ForegroundColor Green
