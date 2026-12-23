@@ -397,6 +397,8 @@ mod tests {
         assert_eq!(normalize_browser_action("CREATE_TAB"), "new_tab");
         assert_eq!(normalize_browser_action("add_tab"), "new_tab");
         assert_eq!(normalize_browser_action("find_in_tab"), "search_in_tab");
+        let miss = Browser.call(&json!({"action": "search_in_tab"})).expect("ok");
+        assert!(miss["error"].as_str().unwrap_or("").contains("query"));
     }
 
     #[test]

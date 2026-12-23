@@ -59,8 +59,66 @@ pub(super) fn browser_os_action(action: &str, act_args: Value) -> Value {
     }
 }
 
+/// Runs in-tab search (`/` for YouTube search box, `ctrl+f` for generic pages) without touching the address bar.
+fn native_search_in_tab(args: &Value) -> Value {
+    let query = ["query", "text", "target"]
+        .iter()
+        .map(|k| or_empty(args, k).trim().to_string())
+        .find(|s| !s.is_empty())
+        .unwrap_or_default();
+    if query.is_empty() {
+        return json!({
+            "error": "search_in_tab requires query='...'.",
+            "driver": "win32_uia",
+        });
+    }
+    let Some((hwnd, win_title)) = find_browser_hwnd() else {
+        return json!({
+            "error": "No open browser window found for search_in_tab.",
+            "driver": "win32_uia",
+        });
+    };
+    let site = or_empty(args, "site").trim().to_lowercase();
+    let is_youtube = site == "youtube" || win_title.to_lowercase().contains("youtube");
+    let _ = crate::win32_native::focus_window(hwnd);
+    if is_youtube {
+        let mut out = browser_os_action(
+            "search_in_tab",
+            json!({"action": "chain", "actions": [
+                {"action": "hotkey", "keys": "Escape"},
+                {"action": "hotkey", "keys": "/"},
+                {"action": "hotkey", "keys": "ctrl+a"},
+                {"action": "type", "text": query},
+                {"action": "hotkey", "keys": "Enter"}
+            ]}),
+        );
+        if let Some(obj) = out.as_object_mut() {
+            obj.insert("via".to_string(), json!("youtube_slash_shortcut"));
+            obj.insert("query".to_string(), json!(query));
+        }
+        return out;
+    }
+    let mut out = browser_os_action(
+        "search_in_tab",
+        json!({"action": "chain", "actions": [
+            {"action": "hotkey", "keys": "ctrl+f"},
+            {"action": "hotkey", "keys": "ctrl+a"},
+            {"action": "type", "text": query},
+            {"action": "hotkey", "keys": "Enter"}
+        ]}),
+    );
+    if let Some(obj) = out.as_object_mut() {
+        obj.insert("via".to_string(), json!("browser_ctrl_f"));
+        obj.insert("query".to_string(), json!(query));
+    }
+    out
+}
+
 pub(super) fn native_media_tab(args: &Value) -> Value {
     let ma = or_empty(args, "media_action").trim().to_lowercase();
+    if ma == "search_in_tab" {
+        return native_search_in_tab(args);
+    }
     let seek_secs = args
         .get("seek")
         .and_then(|v| v.as_str())
