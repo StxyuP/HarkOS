@@ -18,11 +18,10 @@ use std::sync::OnceLock;
 use std::time::Duration;
 
 const API_ROOT: &str = "https://generativelanguage.googleapis.com";
-const MODEL_LADDER: [&str; 5] = [
+const MODEL_LADDER: [&str; 4] = [
     "gemini-2.5-flash",
     "gemini-2.5-flash-lite",
     "gemini-3.5-flash-lite",
-    "gemma-4-31b-it",
     "gemini-4-hydrogen",
 ];
 
@@ -756,5 +755,10 @@ mod tests {
         assert_eq!(names, vec!["Save", "Videos"]);
         assert_eq!(marks[0].id, 1);
         assert_eq!(marks[1].id, 2);
+    }
+
+    #[test]
+    fn model_ladder_excludes_dropped_gemma_model() {
+        assert!(!MODEL_LADDER.contains(&"gemma-4-31b-it"));
     }
 }
