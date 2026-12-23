@@ -218,7 +218,107 @@ pub(super) fn native_list_tabs() -> Value {
     })
 }
 
+/// Extracts lowercase host (without `www.`) and primary stem (e.g. `youtube` from `youtube.com`).
+fn url_host_tokens(url: &str) -> (String, String) {
+    let after_scheme = url
+        .trim()
+        .split_once("://")
+        .map(|(_, rest)| rest)
+        .unwrap_or(url.trim());
+    let host_port = after_scheme
+        .split(&['/', '?', '#'][..])
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    let host = host_port
+        .split(':')
+        .next()
+        .unwrap_or("")
+        .trim_start_matches("www.")
+        .to_string();
+    let stem = host.split('.').next().unwrap_or("").to_string();
+    (host, stem)
+}
+
+/// Deterministic post-condition check for `browser.open`: compares requested URL host/stem
+/// against the observed active browser URL or window title (zero VLM tokens).
+pub(super) fn verify_browser_open_postcondition(
+    requested_url: &str,
+    active_title: &str,
+    active_url: &str,
+) -> (bool, String, Value) {
+    let (host, stem) = url_host_tokens(requested_url);
+    let url_lo = active_url.trim().to_ascii_lowercase();
+    let title_lo = active_title.trim().to_ascii_lowercase();
+    let matched = if !host.is_empty() && !url_lo.is_empty() && url_lo.contains(&host) {
+        true
+    } else if !host.is_empty() && !title_lo.is_empty() && title_lo.contains(&host) {
+        true
+    } else {
+        stem.len() >= 3 && !title_lo.is_empty() && title_lo.contains(&stem)
+    };
+    let expected = if !host.is_empty() {
+        format!("active browser url or title matching '{host}'")
+    } else {
+        format!("browser opened '{requested_url}'")
+    };
+    let actual = json!({
+        "title": active_title,
+        "url": active_url,
+    });
+    (matched, expected, actual)
+}
+
+/// Attaches deterministic post-condition fields (`verified`, `expected`, `actual`) to `browser.open`.
+pub(super) fn attach_browser_open_verification(out: &mut Value, requested_url: &str) {
+    std::thread::sleep(Duration::from_millis(180));
+    let active_title = crate::win32_native::active_window()
+        .map(|w| w.title)
+        .unwrap_or_default();
+    let active_url = find_browser_hwnd()
+        .and_then(|(hwnd, _)| crate::win_com::browser_snapshot_hwnd(hwnd, 1).ok())
+        .map(|(u, _)| u)
+        .unwrap_or_default();
+    let (verified, expected, actual) =
+        verify_browser_open_postcondition(requested_url, &active_title, &active_url);
+    if let Some(obj) = out.as_object_mut() {
+        obj.insert("verified".to_string(), json!(verified));
+        obj.insert("expected".to_string(), json!(expected));
+        obj.insert("actual".to_string(), actual);
+        if !verified {
+            obj.insert("do_not_claim_done".to_string(), json!(true));
+        }
+    }
+}
+
+/// Deterministic post-condition check for `browser.switch_tab`: validates active tab title
+/// matches the requested target (or changed from `before_title` for `next`/`prev`).
+pub(super) fn verify_switch_tab_postcondition(
+    requested_target: &str,
+    before_title: &str,
+    after_title: &str,
+) -> (bool, String, Value) {
+    let trimmed = requested_target.trim();
+    let lo = trimmed.to_ascii_lowercase();
+    let is_relative = trimmed.is_empty() || matches!(lo.as_str(), "next" | "prev" | "previous");
+    let (verified, expected) = if is_relative {
+        let changed = !after_title.trim().is_empty() && after_title.trim() != before_title.trim();
+        (changed, "active browser tab title changed".to_string())
+    } else {
+        let matched = !after_title.trim().is_empty()
+            && after_title.to_ascii_lowercase().contains(&lo);
+        (matched, format!("active browser tab matching '{trimmed}'"))
+    };
+    let actual = json!({
+        "before_title": before_title,
+        "after_title": after_title,
+    });
+    (verified, expected, actual)
+}
+
 pub(super) fn native_switch_tab(target: &str) -> Value {
+    let before_title = crate::win32_native::active_window().map(|w| w.title).unwrap_or_default();
     if let Ok(idx) = target.trim().parse::<usize>() {
         let listed = native_list_tabs();
         if let Some(tab) = listed
@@ -234,24 +334,47 @@ pub(super) fn native_switch_tab(target: &str) -> Value {
                 .to_string();
             if hwnd != 0 {
                 if let Ok(sel_title) = crate::win_com::browser_select_tab(hwnd, &title) {
-                    return json!({
+                    let after_title = crate::win32_native::active_window()
+                        .map(|w| w.title)
+                        .unwrap_or_else(|_| sel_title.clone());
+                    let expected_target = if !sel_title.is_empty() { sel_title.as_str() } else { title.as_str() };
+                    let (verified, expected, actual) =
+                        verify_switch_tab_postcondition(expected_target, &before_title, &after_title);
+                    let mut out = json!({
                         "status": "switched",
                         "driver": "win32_uia",
                         "index": idx,
                         "title": sel_title,
                         "hwnd": hwnd,
-                        "verified": true,
+                        "verified": verified,
+                        "expected": expected,
+                        "actual": actual,
                     });
+                    if !verified {
+                        out["do_not_claim_done"] = json!(true);
+                    }
+                    return out;
                 }
                 if crate::win32_native::focus_window(hwnd).is_ok() {
-                    return json!({
+                    let after_title = crate::win32_native::active_window()
+                        .map(|w| w.title)
+                        .unwrap_or_else(|_| title.clone());
+                    let (verified, expected, actual) =
+                        verify_switch_tab_postcondition(&title, &before_title, &after_title);
+                    let mut out = json!({
                         "status": "switched",
                         "driver": "win32_windows",
                         "index": idx,
                         "title": title,
                         "hwnd": hwnd,
-                        "verified": true,
+                        "verified": verified,
+                        "expected": expected,
+                        "actual": actual,
                     });
+                    if !verified {
+                        out["do_not_claim_done"] = json!(true);
+                    }
+                    return out;
                 }
             }
         }
@@ -259,13 +382,24 @@ pub(super) fn native_switch_tab(target: &str) -> Value {
     if !target.trim().is_empty() {
         if let Some((hwnd, _)) = find_browser_hwnd() {
             if let Ok(title) = crate::win_com::browser_select_tab(hwnd, target) {
-                return json!({
+                let after_title = crate::win32_native::active_window()
+                    .map(|w| w.title)
+                    .unwrap_or_else(|_| title.clone());
+                let (verified, expected, actual) =
+                    verify_switch_tab_postcondition(target, &before_title, &after_title);
+                let mut out = json!({
                     "status": "switched",
                     "driver": "win32_uia",
                     "title": title,
                     "hwnd": hwnd,
-                    "verified": true,
+                    "verified": verified,
+                    "expected": expected,
+                    "actual": actual,
                 });
+                if !verified {
+                    out["do_not_claim_done"] = json!(true);
+                }
+                return out;
             }
         }
     }
@@ -275,20 +409,23 @@ pub(super) fn native_switch_tab(target: &str) -> Value {
     } else {
         "ctrl+tab"
     };
-    let before_title = crate::win32_native::active_window().map(|w| w.title).unwrap_or_default();
     let mut out = browser_os_action("switch_tab", json!({"action": "hotkey", "keys": keys}));
     if out.get("error").is_none() {
         std::thread::sleep(Duration::from_millis(90));
         let after_title = crate::win32_native::active_window().map(|w| w.title).unwrap_or_default();
-        let changed = !before_title.is_empty() && after_title != before_title;
+        let (verified, expected, actual) =
+            verify_switch_tab_postcondition(target, &before_title, &after_title);
         if let Some(obj) = out.as_object_mut() {
-            obj.insert("verified".to_string(), json!(changed));
+            obj.insert("verified".to_string(), json!(verified));
+            obj.insert("expected".to_string(), json!(expected));
+            obj.insert("actual".to_string(), actual);
             obj.insert("before_title".to_string(), json!(before_title));
             obj.insert("after_title".to_string(), json!(after_title));
-            if !changed {
+            if !verified {
+                obj.insert("do_not_claim_done".to_string(), json!(true));
                 obj.insert(
                     "warning".to_string(),
-                    json!("Active browser tab title did not change after hotkey."),
+                    json!("Active browser tab title did not match expected post-condition after switch."),
                 );
             }
         }

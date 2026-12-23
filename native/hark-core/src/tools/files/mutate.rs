@@ -519,14 +519,88 @@ pub(super) fn fs_write(
     if let Err(e) = written {
         return json!({"error": format!("Could not write file: {e}")});
     }
-    json!({
+    let expected_digest_out = sha256_hex(&updated);
+    let (verified, expected_desc, actual_state) =
+        verify_write_postcondition(&target, &expected_digest_out, updated.len());
+    let mut out = json!({
         "status": "applied",
         "path": target.to_string_lossy(),
         "mode": op,
         "backup": backup_name,
-        "digest": sha256_hex(&updated),
+        "digest": expected_digest_out,
         "diff": diff_text,
-    })
+        "verified": verified,
+        "expected": expected_desc,
+        "actual": actual_state,
+    });
+    if !verified {
+        out["do_not_claim_done"] = json!(true);
+    }
+    out
+}
+
+/// Deterministic post-condition check for `files.write`: reads written bytes back from disk
+/// and compares byte length + SHA-256 digest against the intended content.
+pub(super) fn verify_write_postcondition(
+    target: &Path,
+    expected_digest: &str,
+    expected_bytes: usize,
+) -> (bool, String, Value) {
+    let expected = format!("sha256={expected_digest} ({expected_bytes} bytes)");
+    match fs::read(target) {
+        Ok(disk_bytes) => {
+            let actual_bytes = disk_bytes.len();
+            let actual_digest = sha256_hex(&String::from_utf8_lossy(&disk_bytes));
+            let verified = actual_bytes == expected_bytes && actual_digest == expected_digest;
+            (
+                verified,
+                expected,
+                json!({
+                    "exists": true,
+                    "bytes": actual_bytes,
+                    "digest": actual_digest,
+                }),
+            )
+        }
+        Err(e) => (
+            false,
+            expected,
+            json!({
+                "exists": false,
+                "error": e.to_string(),
+            }),
+        ),
+    }
+}
+
+#[cfg(test)]
+mod postcondition_tests {
+    use super::*;
+
+    #[test]
+    fn verify_write_postcondition_checks_disk_bytes_and_digest() {
+        let dir = std::env::temp_dir().join(format!("hark_write_verify_{}", std::process::id()));
+        let _ = fs::create_dir_all(&dir);
+        let file = dir.join("check.txt");
+        let body = "hello harkos\n";
+        fs::write(&file, body.as_bytes()).expect("write");
+        let digest = sha256_hex(body);
+
+        let (ok, exp, act) = verify_write_postcondition(&file, &digest, body.len());
+        assert!(ok, "expected={exp} actual={act}");
+        assert_eq!(act["exists"], true);
+        assert_eq!(act["bytes"], body.len());
+
+        let (bad_digest, _, _) = verify_write_postcondition(&file, "deadbeef", body.len());
+        assert!(!bad_digest);
+
+        let missing = dir.join("missing.txt");
+        let (bad_missing, _, act_missing) = verify_write_postcondition(&missing, &digest, body.len());
+        assert!(!bad_missing);
+        assert_eq!(act_missing["exists"], false);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
 }
 
 pub(super) fn fs_mkdir(path: &str) -> Value {

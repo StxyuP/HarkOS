@@ -16,12 +16,15 @@ use args::{
 #[cfg(test)]
 use args::ref_arg;
 use native::{
-    browser_os_action, compact_browser_refs, find_browser_hwnd, missing_ref_with_elements,
-    native_list_tabs, native_media_tab, native_read_page, native_snapshot, native_switch_tab,
-    native_uia_drag, native_uia_hover, native_uia_ref_action,
+    attach_browser_open_verification, browser_os_action, compact_browser_refs, find_browser_hwnd,
+    missing_ref_with_elements, native_list_tabs, native_media_tab, native_read_page,
+    native_snapshot, native_switch_tab, native_uia_drag, native_uia_hover, native_uia_ref_action,
 };
 #[cfg(test)]
-use native::{annotate_short_page_read, compute_read_delta, finalize_read_text, parse_seek_seconds};
+use native::{
+    annotate_short_page_read, compute_read_delta, finalize_read_text, parse_seek_seconds,
+    verify_browser_open_postcondition, verify_switch_tab_postcondition,
+};
 pub(crate) use native::uia_state_sig;
 
 pub struct Browser;
@@ -68,11 +71,15 @@ impl Tool for Browser {
                     return Ok(json!({"error": format!("{msg} {}", open_instead(&raw))}));
                 };
                 match super::act::open_url_in_default_browser(&url) {
-                    Ok(()) => Ok(json!({
-                        "status": "opened",
-                        "driver": "default_browser",
-                        "url": url,
-                    })),
+                    Ok(()) => {
+                        let mut out = json!({
+                            "status": "opened",
+                            "driver": "default_browser",
+                            "url": url,
+                        });
+                        attach_browser_open_verification(&mut out, &url);
+                        Ok(out)
+                    }
                     Err(e) => Ok(json!({"error": format!("browser open failed: {e}")})),
                 }
             }
@@ -523,5 +530,49 @@ mod tests {
         assert!(!is_search_box_target("Email"));
         assert!(!is_search_box_target("Add a comment"));
         assert!(!is_search_box_target(""));
+    }
+
+    #[test]
+    fn browser_open_and_switch_tab_postconditions_verify_expected_vs_actual() {
+        let (ok_url, exp_url, act_url) = verify_browser_open_postcondition(
+            "https://www.youtube.com/watch?v=abc",
+            "RimWorld - YouTube - Brave",
+            "https://youtube.com/watch?v=abc",
+        );
+        assert!(ok_url, "expected={exp_url} actual={act_url}");
+        assert!(exp_url.contains("youtube.com"));
+
+        let (ok_title, _, _) = verify_browser_open_postcondition(
+            "https://github.com/rust-lang/rust",
+            "GitHub · Build and ship software",
+            "",
+        );
+        assert!(ok_title);
+
+        let (miss, _, _) = verify_browser_open_postcondition(
+            "https://github.com/rust-lang/rust",
+            "New Tab - Brave",
+            "chrome://newtab/",
+        );
+        assert!(!miss);
+
+        let (sw_ok, _, _) = verify_switch_tab_postcondition(
+            "YouTube",
+            "Docs - Brave",
+            "RimWorld - YouTube - Brave",
+        );
+        assert!(sw_ok);
+
+        let (sw_miss, _, _) = verify_switch_tab_postcondition(
+            "YouTube",
+            "Docs - Brave",
+            "Docs - Brave",
+        );
+        assert!(!sw_miss);
+
+        let (rel_ok, _, _) = verify_switch_tab_postcondition("next", "Tab A", "Tab B");
+        assert!(rel_ok);
+        let (rel_miss, _, _) = verify_switch_tab_postcondition("prev", "Tab A", "Tab A");
+        assert!(!rel_miss);
     }
 }
