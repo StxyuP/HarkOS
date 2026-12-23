@@ -81,16 +81,14 @@ pub(super) fn expand_user(raw: &str) -> String {
         return home_dir().to_string_lossy().to_string();
     }
     if let Some(rest) = raw.strip_prefix("~/").or_else(|| raw.strip_prefix("~\\")) {
-        let lower_rest = rest.to_lowercase();
-        if lower_rest == "desktop" || lower_rest.starts_with("desktop/") || lower_rest.starts_with("desktop\\") {
-            let direct = home_dir().join(rest);
-            if !direct.exists() {
-                if let Some(real_dt) = resolve_known_folder_alias(rest) {
-                    return real_dt.to_string_lossy().to_string();
-                }
+        let direct = home_dir().join(rest);
+        if !direct.exists() {
+            // Fall back to Win32 Known Folders when Desktop/Documents/Downloads/Pictures are redirected to OneDrive.
+            if let Some(real_known) = resolve_known_folder_alias(rest) {
+                return real_known.to_string_lossy().to_string();
             }
         }
-        return home_dir().join(rest).to_string_lossy().to_string();
+        return direct.to_string_lossy().to_string();
     }
     if let Some(alias_path) = resolve_known_folder_alias(raw) {
         return alias_path.to_string_lossy().to_string();
