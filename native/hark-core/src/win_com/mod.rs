@@ -1463,5 +1463,8 @@ pub fn ocr_find_text_in_hwnd(hwnd_raw: i64, query: &str) -> Result<UiHit, String
 }
 
 
+pub mod apps;
+pub use apps::{enumerate_apps_folder, enumerate_registry_app_paths, NativeApp};
+
 #[cfg(all(test, windows))]
 mod tests;

@@ -415,21 +415,37 @@ pub(super) fn scan_start_menu(roots: &[PathBuf]) -> Vec<AppEntry> {
     entries
 }
 
-pub(super) const BUILTIN_PATH_APPS: &[(&str, &str, &[&str])] = &[
-    ("notepad", "Notepad", &["notepad"]),
-    ("calc", "Calculator", &["calc", "calculator"]),
-    ("mspaint", "Paint", &["paint", "mspaint"]),
-    ("explorer", "File Explorer", &["explorer", "file explorer"]),
-    ("wt", "Windows Terminal", &["wt", "terminal", "windows terminal"]),
-    ("msedge", "Microsoft Edge", &["edge", "msedge", "microsoft edge"]),
-    ("chrome", "Google Chrome", &["chrome", "google chrome"]),
-    ("brave", "Brave", &["brave", "brave browser"]),
-    ("code", "Visual Studio Code", &["code", "vscode", "visual studio code"]),
-];
+/// Resolves installed Windows apps from `shell:AppsFolder`, Registry `App Paths`, Start Menu, and Desktop.
+pub(super) fn scan_native_windows_apps() -> Vec<AppEntry> {
+    let mut entries = Vec::new();
+    for app in crate::win_com::enumerate_apps_folder()
+        .into_iter()
+        .chain(crate::win_com::enumerate_registry_app_paths())
+    {
+        if should_skip_shortcut(&app.name) || is_blocked_app_target(&app.name, &app.target) {
+            continue;
+        }
+        let mut aliases = build_aliases(&app.name);
+        let stem_norm = norm_text(&app.exe_stem);
+        if !stem_norm.is_empty() && !aliases.contains(&stem_norm) {
+            aliases.push(stem_norm);
+        }
+        entries.push(AppEntry {
+            id: slug(&app.name),
+            name: app.name,
+            launch_kind: app.launch_kind.to_string(),
+            target: app.target,
+            source: app.source.to_string(),
+            aliases,
+        });
+    }
+    entries
+}
 
+/// Finds a safe executable directly on `PATH` without a hardcoded allowlist.
 pub(super) fn which_exe(exe: &str) -> Option<PathBuf> {
     let path = std::env::var_os("PATH")?;
-    let names = [exe.to_string(), format!("{}.exe", exe)];
+    let names = [exe.to_string(), format!("{exe}.exe")];
     for dir in std::env::split_paths(&path) {
         for n in &names {
             let cand = dir.join(n);
@@ -439,37 +455,6 @@ pub(super) fn which_exe(exe: &str) -> Option<PathBuf> {
         }
     }
     None
-}
-
-/// app_discovery.scan_path_builtins.
-pub(super) fn scan_path_builtins() -> Vec<AppEntry> {
-    let mut entries = Vec::new();
-    for (exe_name, display, extra) in BUILTIN_PATH_APPS {
-        let found = match which_exe(exe_name) {
-            Some(p) => p,
-            None => continue,
-        };
-        let found_s = found.to_string_lossy().to_string();
-        if is_blocked_app_target(display, &found_s) {
-            continue;
-        }
-        let mut aliases = build_aliases(display);
-        for a in std::iter::once(*exe_name).chain(extra.iter().copied()) {
-            let n = norm_text(a);
-            if !n.is_empty() && !aliases.contains(&n) {
-                aliases.push(n);
-            }
-        }
-        entries.push(AppEntry {
-            id: slug(display),
-            name: display.to_string(),
-            launch_kind: "exe".to_string(),
-            target: found_s,
-            source: "builtin".to_string(),
-            aliases,
-        });
-    }
-    entries
 }
 
 fn app_entries_cache() -> &'static std::sync::Mutex<Option<(std::time::Instant, Vec<AppEntry>)>> {
@@ -482,21 +467,19 @@ const APP_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(60);
 
 fn collect_app_entries_fresh() -> Vec<AppEntry> {
     let mut entries = scan_start_menu(&default_start_menu_roots());
+    let mut push_unique = |e: AppEntry| {
+        if !entries
+            .iter()
+            .any(|x| x.id == e.id || compact_key(&x.name) == compact_key(&e.name))
+        {
+            entries.push(e);
+        }
+    };
     for e in scan_shortcut_dir_shallow(&default_desktop_shortcut_roots(), "desktop") {
-        if !entries
-            .iter()
-            .any(|x| x.id == e.id || compact_key(&x.name) == compact_key(&e.name))
-        {
-            entries.push(e);
-        }
+        push_unique(e);
     }
-    for e in scan_path_builtins() {
-        if !entries
-            .iter()
-            .any(|x| x.id == e.id || compact_key(&x.name) == compact_key(&e.name))
-        {
-            entries.push(e);
-        }
+    for e in scan_native_windows_apps() {
+        push_unique(e);
     }
     entries
 }
@@ -573,23 +556,13 @@ pub(super) fn apps_action(args: &Value) -> Value {
 // open (desktop_launcher.desktop_open)
 // ---------------------------------------------------------------------------
 
-pub(super) const APP_CATALOG: &[(&str, &str)] = &[
-    ("spotify", "spotify:"),
-    ("chrome", "chrome"),
-    ("edge", "msedge"),
-    ("firefox", "firefox"),
-    ("vscode", "code"),
-    ("obsidian", "obsidian://"),
-    ("notepad", "notepad"),
-    ("calculator", "calc"),
-    ("explorer", "explorer"),
-    ("terminal", "wt"),
-    ("discord", "discord:"),
-    ("line", "line:"),
-    ("notion", "notion:"),
-];
-
-pub(super) const APP_CATALOG_IDS: &str = "calculator, chrome, discord, edge, explorer, firefox, line, notepad, notion, obsidian, spotify, terminal, vscode";
+/// Result of resolving an app name or special shell folder through OS-native discovery.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct ResolvedApp {
+    pub(super) id: String,
+    pub(super) target: String,
+    pub(super) via: String,
+}
 
 /// Suggests top close app names when an exact/compact launch lookup misses.
 pub(super) fn suggest_apps(raw: &str, max: usize) -> Vec<String> {
@@ -615,40 +588,54 @@ pub(super) fn suggest_apps(raw: &str, max: usize) -> Vec<String> {
     scored.into_iter().take(max).map(|(_, n)| n).collect()
 }
 
-/// Resolves an app name or known shell folder via shared/env aliases, static catalog, and OS index.
-pub(super) fn resolve_app_launch(raw: &str) -> Option<(String, String)> {
+/// Matches `raw` against an explicit list of app entries (pure, testable seam).
+pub(super) fn match_app_in_entries(
+    raw: &str,
+    entries: &[AppEntry],
+    env_aliases: Option<&str>,
+) -> Option<ResolvedApp> {
     if is_blocked_app(raw) {
         return None;
     }
     let key_raw = collapse_ws(raw).to_lowercase();
     let key = key_raw.strip_suffix(".exe").unwrap_or(&key_raw);
-    let env_aliases = read_env_aliases();
-    let candidates = expand_target_aliases(key, env_aliases.as_deref());
+    let candidates = expand_target_aliases(key, env_aliases);
     for cand in &candidates {
-        if let Some((id, cmd)) = APP_CATALOG.iter().find(|(id, _)| *id == cand.as_str()) {
-            return Some((id.to_string(), cmd.to_string()));
-        }
-        if let Some(found) = resolve_known_shell_target(cand) {
-            return Some(found);
+        if let Some((id, target)) = resolve_known_shell_target(cand) {
+            return Some(ResolvedApp {
+                id,
+                target,
+                via: "shell_folder".to_string(),
+            });
         }
     }
-    let entries = collect_app_entries();
     for cand in &candidates {
         let q = norm_text(cand);
-        let cq = compact_key(&q);
         if let Some(hit) = entries
             .iter()
             .find(|e| norm_text(&e.name) == q || e.aliases.iter().any(|a| *a == q))
         {
-            return Some((hit.id.clone(), hit.target.clone()));
+            return Some(ResolvedApp {
+                id: hit.id.clone(),
+                target: hit.target.clone(),
+                via: hit.source.clone(),
+            });
         }
-        if !cq.is_empty() {
-            if let Some(hit) = entries
-                .iter()
-                .find(|e| compact_key(&e.name) == cq || e.aliases.iter().any(|a| compact_key(a) == cq))
-            {
-                return Some((hit.id.clone(), hit.target.clone()));
-            }
+    }
+    for cand in &candidates {
+        let cq = compact_key(&norm_text(cand));
+        if cq.is_empty() {
+            continue;
+        }
+        if let Some(hit) = entries
+            .iter()
+            .find(|e| compact_key(&e.name) == cq || e.aliases.iter().any(|a| compact_key(a) == cq))
+        {
+            return Some(ResolvedApp {
+                id: hit.id.clone(),
+                target: hit.target.clone(),
+                via: hit.source.clone(),
+            });
         }
     }
     // Check unique high-confidence fuzzy match (e.g. minor voice dictation typo).
@@ -657,7 +644,7 @@ pub(super) fn resolve_app_launch(raw: &str) -> Option<(String, String)> {
     if cq.len() >= 5 {
         let mut best: Option<(f64, &AppEntry)> = None;
         let mut runner_up = 0.0_f64;
-        for e in &entries {
+        for e in entries {
             let s = dice_similarity(&e.name, &q);
             if s > best.as_ref().map(|(b, _)| *b).unwrap_or(0.0) {
                 runner_up = best.as_ref().map(|(b, _)| *b).unwrap_or(0.0);
@@ -668,7 +655,44 @@ pub(super) fn resolve_app_launch(raw: &str) -> Option<(String, String)> {
         }
         if let Some((score, hit)) = best {
             if score >= 0.80 && (score - runner_up) >= 0.08 {
-                return Some((hit.id.clone(), hit.target.clone()));
+                return Some(ResolvedApp {
+                    id: hit.id.clone(),
+                    target: hit.target.clone(),
+                    via: format!("{}_fuzzy", hit.source),
+                });
+            }
+        }
+    }
+    None
+}
+
+/// Resolves an app name universally via OS index (`AppsFolder`, `App Paths`, Start Menu, Desktop) then safe `PATH`.
+pub(super) fn resolve_app_launch(raw: &str) -> Option<ResolvedApp> {
+    if is_blocked_app(raw) {
+        return None;
+    }
+    let env_aliases = read_env_aliases();
+    let entries = collect_app_entries();
+    if let Some(hit) = match_app_in_entries(raw, &entries, env_aliases.as_deref()) {
+        return Some(hit);
+    }
+    let key_raw = collapse_ws(raw).to_lowercase();
+    let key = key_raw.strip_suffix(".exe").unwrap_or(&key_raw);
+    for cand in expand_target_aliases(key, env_aliases.as_deref()) {
+        if cand.contains(' ') || cand.contains('\\') || cand.contains('/') {
+            continue;
+        }
+        if is_blocked_app(&cand) {
+            continue;
+        }
+        if let Some(path) = which_exe(&cand) {
+            let target = path.to_string_lossy().to_string();
+            if !is_blocked_app_target(&cand, &target) {
+                return Some(ResolvedApp {
+                    id: slug(&cand),
+                    target,
+                    via: "path".to_string(),
+                });
             }
         }
     }
@@ -852,9 +876,9 @@ pub(super) fn open_action(args: &Value) -> Value {
             None => {
                 if is_blocked_app(&target) {
                     json!({"error": format!(
-                        "App '{}' is not in the safe desktop app list. Available: {}.",
-                        target, APP_CATALOG_IDS
-                    )})
+                        "App '{}' is blocked by HarkOS safety policy.",
+                        target
+                    ), "blocked": true})
                 } else {
                     let suggestions = suggest_apps(&target, 3);
                     if suggestions.is_empty() {
@@ -874,9 +898,15 @@ pub(super) fn open_action(args: &Value) -> Value {
                     }
                 }
             }
-            Some((app_id, cmd)) => match launch_detached(&cmd) {
-                Ok(()) => json!({"status": "opened", "kind": "app", "app": app_id, "target": cmd}),
-                Err(e) => json!({"error": format!("Could not open {}: {}", app_id, e)}),
+            Some(resolved) => match launch_detached(&resolved.target) {
+                Ok(()) => json!({
+                    "status": "opened",
+                    "kind": "app",
+                    "app": resolved.id,
+                    "target": resolved.target,
+                    "via": resolved.via,
+                }),
+                Err(e) => json!({"error": format!("Could not open {}: {}", resolved.id, e)}),
             },
         },
         "music" => {

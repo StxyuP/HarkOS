@@ -948,23 +948,50 @@ fn quotes_and_open_kind_helpers_match_python() {
     assert!(validate_http_url("https:///nohost").is_err());
     assert!(validate_http_url("http://exa mple.com").is_err());
 
-    // app allowlist + aliases resolve without touching the filesystem
+    // Universal app matching resolves aliases, compact keys, AUMIDs, and blocks shells.
+    let mock_apps = vec![
+        AppEntry {
+            id: "google_chrome".to_string(),
+            name: "Google Chrome".to_string(),
+            launch_kind: "aumid".to_string(),
+            target: "shell:AppsFolder\\Chrome".to_string(),
+            source: "apps_folder".to_string(),
+            aliases: build_aliases("Google Chrome"),
+        },
+        AppEntry {
+            id: "antigravity".to_string(),
+            name: "Antigravity".to_string(),
+            launch_kind: "aumid".to_string(),
+            target: "shell:AppsFolder\\electron.app.Antigravity".to_string(),
+            source: "apps_folder".to_string(),
+            aliases: build_aliases("Antigravity"),
+        },
+        AppEntry {
+            id: "notepads".to_string(),
+            name: "Notepads".to_string(),
+            launch_kind: "aumid".to_string(),
+            target: "shell:AppsFolder\\19282JackieLiu.Notepads-Beta_echhpq9pdbte8!App".to_string(),
+            source: "apps_folder".to_string(),
+            aliases: build_aliases("Notepads"),
+        },
+    ];
     assert_eq!(
-        resolve_app_launch("chrome").map(|(id, _)| id),
-        Some("chrome".to_string())
+        match_app_in_entries("chrome", &mock_apps, None).map(|r| (r.id, r.via)),
+        Some(("google_chrome".to_string(), "apps_folder".to_string()))
     );
     assert_eq!(
-        resolve_app_launch("Google Chrome").map(|(id, _)| id),
-        Some("chrome".to_string())
+        match_app_in_entries("Google Chrome", &mock_apps, None).map(|r| r.target),
+        Some("shell:AppsFolder\\Chrome".to_string())
     );
     assert_eq!(
-        resolve_app_launch("โครม").map(|(id, _)| id),
-        Some("chrome".to_string())
+        match_app_in_entries("โครม", &mock_apps, None).map(|r| r.id),
+        Some("google_chrome".to_string())
     );
     assert_eq!(
-        resolve_app_launch("spotify").map(|(_, cmd)| cmd),
-        Some("spotify:".to_string())
+        match_app_in_entries("AGY", &mock_apps, None).map(|r| r.id),
+        Some("antigravity".to_string())
     );
+    assert!(match_app_in_entries("powershell", &mock_apps, None).is_none());
     assert!(resolve_app_launch("powershell").is_none());
 
     // open: missing target and bad kind are dict errors, no launcher spawn
@@ -978,7 +1005,8 @@ fn quotes_and_open_kind_helpers_match_python() {
     let blocked = tool
         .call(&json!({"action": "open", "kind": "app", "target": "powershell"}))
         .expect("open result");
-    assert!(blocked["error"].as_str().unwrap().contains("not in the safe desktop app list"));
+    assert_eq!(blocked["blocked"], true);
+    assert!(blocked["error"].as_str().unwrap().contains("blocked by HarkOS safety policy"));
 }
 
 #[test]
