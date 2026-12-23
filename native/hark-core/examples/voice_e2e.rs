@@ -142,9 +142,13 @@ fn main() {
     let done_c = Arc::clone(&turn_done);
     let in_flight = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let in_flight_ev = Arc::clone(&in_flight);
+    let last_event_ms = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let epoch = Instant::now();
+    let last_ev_c = Arc::clone(&last_event_ms);
     let _ev_handle = thread::spawn(move || {
         let mut out_buf = String::new();
         while let Ok(ev) = ev_rx.recv() {
+            last_ev_c.store(epoch.elapsed().as_millis() as u64, Ordering::Release);
             match ev {
                 LiveEvent::Connected { resumed } => {
                     println!("[ev] CONNECTED resumed={resumed}");
@@ -158,6 +162,7 @@ fn main() {
                 }
                 LiveEvent::ToolStarted { id, name } => {
                     in_flight_ev.fetch_add(1, Ordering::AcqRel);
+                    done_c.store(false, Ordering::Release);
                     println!("[ev] TOOL_START id={id} name={name}");
                 }
                 LiveEvent::ToolFinished { id, name, ok, receipt, .. } => {
@@ -170,8 +175,9 @@ fn main() {
                         println!("[ev] AI: {}", out_buf.trim());
                         out_buf.clear();
                     }
-                    println!("[ev] TURN_COMPLETE (in_flight={})", in_flight_ev.load(Ordering::Acquire));
-                    if in_flight_ev.load(Ordering::Acquire) == 0 {
+                    let fl = in_flight_ev.load(Ordering::Acquire);
+                    println!("[ev] TURN_COMPLETE (in_flight={fl})");
+                    if fl == 0 {
                         done_c.store(true, Ordering::Release);
                     }
                 }
@@ -226,21 +232,33 @@ fn main() {
     for pcm_path in &pcm_files {
         turn_done.store(false, Ordering::Release);
         processor.screen_activity().note_user_activity();
-        println!("--- SPEAKING: {} ---", pcm_path.display());
+        let turn_t0 = Instant::now();
+        println!("--- SPEAKING: {} ---", pcm_path.file_name().and_then(|n| n.to_str()).unwrap_or("?"));
         if let Err(e) = stream_pcm_file(pcm_path, &out_tx) {
             eprintln!("stream error: {e}");
             break;
         }
         let wait_t0 = Instant::now();
-        while !turn_done.load(Ordering::Acquire) && wait_t0.elapsed() < Duration::from_secs(wait_secs) {
-            // Keep sending gentle silence so server VAD doesn't stall mid-turn.
+        let mut quiet_since: Option<Instant> = None;
+        while wait_t0.elapsed() < Duration::from_secs(wait_secs) {
+            let ready = turn_done.load(Ordering::Acquire) && in_flight.load(Ordering::Acquire) == 0;
+            if ready {
+                let q = quiet_since.get_or_insert_with(Instant::now);
+                // Allow brief grace window so chained non-blocking tool calls can fire cleanly.
+                if q.elapsed() >= Duration::from_millis(1200) {
+                    break;
+                }
+            } else {
+                quiet_since = None;
+            }
             let msg = build_audio_chunk_message(&vec![0u8; 3200], GEMINI_INPUT_RATE);
             let _ = out_tx.send(msg.to_string());
             thread::sleep(Duration::from_millis(100));
         }
         let snap = processor.screen_telemetry().snapshot();
         println!(
-            "[telemetry] sent={} skip_hash={} skip_idle={} skip_privacy={} last_encode_ms={}",
+            "[telemetry] turn_ms={} sent={} skip_hash={} skip_idle={} skip_privacy={} last_encode_ms={}",
+            turn_t0.elapsed().as_millis(),
             snap.frames_sent,
             snap.frames_skipped_hash,
             snap.frames_skipped_idle,
