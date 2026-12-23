@@ -193,3 +193,18 @@ use super::*;
             );
         }
     }
+
+    #[test]
+    fn background_uia_via_covers_all_headless_patterns_only() {
+        for via in [
+            "background_uia_invoke",
+            "background_uia_select",
+            "background_uia_toggle",
+            "background_uia_expand",
+            "background_uia_collapse",
+        ] {
+            assert!(is_background_uia_via(via), "expected {via} to be background UIA");
+        }
+        assert!(!is_background_uia_via("uia_rect_only"));
+        assert!(!is_background_uia_via("send_input"));
+    }

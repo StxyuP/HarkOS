@@ -192,16 +192,17 @@ mod imp {
     };
     use windows::Win32::System::Variant::VARIANT;
     use windows::Win32::UI::Accessibility::{
-        AutomationElementMode_Full, AutomationElementMode_None, CUIAutomation, IUIAutomation,
-        IUIAutomationCondition, IUIAutomationElement, IUIAutomationInvokePattern,
+        AutomationElementMode_Full, AutomationElementMode_None, CUIAutomation,
+        ExpandCollapseState_Expanded, IUIAutomation, IUIAutomationCondition, IUIAutomationElement,
+        IUIAutomationExpandCollapsePattern, IUIAutomationInvokePattern,
         IUIAutomationSelectionItemPattern, IUIAutomationTogglePattern, IUIAutomationValuePattern,
         TreeScope_Descendants, TreeScope_Element, UIA_AutomationIdPropertyId,
         UIA_BoundingRectanglePropertyId, UIA_ButtonControlTypeId, UIA_CheckBoxControlTypeId,
         UIA_ComboBoxControlTypeId, UIA_ControlTypePropertyId, UIA_DocumentControlTypeId,
-        UIA_EditControlTypeId, UIA_GroupControlTypeId, UIA_HyperlinkControlTypeId,
-        UIA_InvokePatternId, UIA_IsOffscreenPropertyId, UIA_IsPasswordPropertyId,
-        UIA_ListItemControlTypeId, UIA_MenuItemControlTypeId, UIA_NamePropertyId,
-        UIA_RadioButtonControlTypeId, UIA_SelectionItemIsSelectedPropertyId,
+        UIA_EditControlTypeId, UIA_ExpandCollapsePatternId, UIA_GroupControlTypeId,
+        UIA_HyperlinkControlTypeId, UIA_InvokePatternId, UIA_IsOffscreenPropertyId,
+        UIA_IsPasswordPropertyId, UIA_ListItemControlTypeId, UIA_MenuItemControlTypeId,
+        UIA_NamePropertyId, UIA_RadioButtonControlTypeId, UIA_SelectionItemIsSelectedPropertyId,
         UIA_SelectionItemPatternId, UIA_SliderControlTypeId, UIA_TabItemControlTypeId,
         UIA_TextControlTypeId, UIA_TogglePatternId, UIA_ToggleToggleStatePropertyId,
         UIA_TreeItemControlTypeId, UIA_ValuePatternId, UIA_ValueValuePropertyId,
@@ -731,6 +732,19 @@ mod imp {
                 if let Ok(tog) = el.GetCurrentPatternAs::<IUIAutomationTogglePattern>(UIA_TogglePatternId) {
                     if tog.Toggle().is_ok() {
                         return Ok((hit, "background_uia_toggle"));
+                    }
+                }
+                if let Ok(ec) = el.GetCurrentPatternAs::<IUIAutomationExpandCollapsePattern>(UIA_ExpandCollapsePatternId) {
+                    let expanded = ec
+                        .CurrentExpandCollapseState()
+                        .map(|s| s == ExpandCollapseState_Expanded)
+                        .unwrap_or(false);
+                    if expanded {
+                        if ec.Collapse().is_ok() {
+                            return Ok((hit, "background_uia_collapse"));
+                        }
+                    } else if ec.Expand().is_ok() {
+                        return Ok((hit, "background_uia_expand"));
                     }
                 }
             }
@@ -1556,6 +1570,18 @@ pub fn ui_invoke_control_in_hwnd(
     invoke_pattern: bool,
 ) -> Result<(UiHit, &'static str), String> {
     imp::ui_invoke_control_in_hwnd(hwnd_raw, name, role, element_id, invoke_pattern)
+}
+
+/// Returns true when `via` indicates a completed background UIA pattern invocation (no mouse movement).
+pub fn is_background_uia_via(via: &str) -> bool {
+    matches!(
+        via,
+        "background_uia_invoke"
+            | "background_uia_select"
+            | "background_uia_toggle"
+            | "background_uia_expand"
+            | "background_uia_collapse"
+    )
 }
 
 pub fn ui_invoke_control_in_hwnd_at(

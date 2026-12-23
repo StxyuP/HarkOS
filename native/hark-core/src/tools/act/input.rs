@@ -514,7 +514,7 @@ fn click_background_named(
     let uia_res = crate::win_com::ui_invoke_control_in_hwnd(hwnd, name, role, element_id, allow_invoke);
     crate::metrics::note_uia_ms(t_uia.elapsed().as_millis() as u64);
     if let Ok((hit, via)) = uia_res {
-        if matches!(via, "background_uia_invoke" | "background_uia_toggle") {
+        if crate::win_com::is_background_uia_via(via) {
             return json!({
                 "status": "clicked",
                 "name": hit.name,
@@ -582,7 +582,7 @@ fn try_uia_click(
         return None;
     };
     let bounds = super::vision::active_verify_bounds(hit.cx as i64, hit.cy as i64);
-    if matches!(via, "background_uia_invoke" | "background_uia_select" | "background_uia_toggle") {
+    if crate::win_com::is_background_uia_via(via) {
         let verified = verify_click_outcome(
             hit.cx,
             hit.cy,

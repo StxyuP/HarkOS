@@ -792,7 +792,7 @@ pub(super) fn native_uia_ref_action(
             Some(node.rect),
             true,
         ) {
-            if matches!(via, "background_uia_invoke" | "background_uia_select" | "background_uia_toggle") {
+            if crate::win_com::is_background_uia_via(via) {
                 std::thread::sleep(Duration::from_millis(180));
                 let post_title = crate::win32_native::active_window().map(|w| w.title).unwrap_or_default();
                 let (post_url, post_count, post_sig) = uia_state_sig(hwnd, verify_lim).unwrap_or_default();
