@@ -90,15 +90,12 @@ pub fn catalog_chars() -> usize {
         .sum()
 }
 
-/// Bases tried in order: `HARK_TMP` / `HARK_PS_TMP`, OS temp dir, then `target/tmp`.
+/// Bases tried in order: `HARK_TMP`, OS temp dir, then `target/tmp`.
 pub fn scratch_candidates() -> Vec<std::path::PathBuf> {
     let mut bases: Vec<std::path::PathBuf> = Vec::new();
-    for var in ["HARK_TMP", "HARK_PS_TMP"] {
-        if let Some(v) = std::env::var_os(var) {
-            if !v.is_empty() {
-                bases.push(std::path::PathBuf::from(v));
-                break;
-            }
+    if let Some(v) = std::env::var_os("HARK_TMP") {
+        if !v.is_empty() {
+            bases.push(std::path::PathBuf::from(v));
         }
     }
     bases.push(std::env::temp_dir());
