@@ -326,7 +326,7 @@ pub fn extract_ghost_target(name: &str, args: &Value, output: &Value) -> Option<
         return None;
     }
     let action = args.get("action").and_then(|v| v.as_str()).unwrap_or("");
-    let is_click = matches!(action, "click" | "double_click" | "right_click" | "visual_click" | "drag");
+    let is_click = matches!(action, "click" | "double_click" | "right_click" | "drag");
     let label = output
         .get("note")
         .or_else(|| output.get("label"))
@@ -462,16 +462,26 @@ pub struct LiveEventProcessor<S: SpeakerSink + 'static> {
     quick_cmd_buf: Mutex<String>,
     last_quick_cmd: Mutex<Option<(String, Instant)>>,
     last_user_intent: Mutex<String>,
+    sync_tool_tx: mpsc::Sender<Box<dyn FnOnce() + Send>>,
     non_blocking_enabled: bool,
 }
 
 impl<S: SpeakerSink + 'static> LiveEventProcessor<S> {
+    /// Creates a live event processor with a dedicated FIFO worker for blocking tool batches.
     pub fn new(
         speaker: Arc<S>,
         out_tx: mpsc::Sender<String>,
         event_tx: Option<mpsc::Sender<LiveEvent>>,
         non_blocking_enabled: bool,
     ) -> Self {
+        let (sync_tool_tx, sync_tool_rx) = mpsc::channel::<Box<dyn FnOnce() + Send>>();
+        let _ = thread::Builder::new()
+            .name("hark-live-tool-sync".to_string())
+            .spawn(move || {
+                while let Ok(job) = sync_tool_rx.recv() {
+                    job();
+                }
+            });
         Self {
             speaker,
             out_tx,
@@ -487,6 +497,7 @@ impl<S: SpeakerSink + 'static> LiveEventProcessor<S> {
             quick_cmd_buf: Mutex::new(String::new()),
             last_quick_cmd: Mutex::new(None),
             last_user_intent: Mutex::new(String::new()),
+            sync_tool_tx,
             non_blocking_enabled,
         }
     }
@@ -670,11 +681,11 @@ impl<S: SpeakerSink + 'static> LiveEventProcessor<S> {
                 false
             }
             ServerEvent::InputTranscript(t) => {
-                crate::human_interrupt::clear();
-                self.screen_activity.note_user_activity();
                 if self.in_flight_tools.load(Ordering::Acquire) == 0 {
+                    crate::human_interrupt::clear();
                     self.loop_guard.reset_if_active();
                 }
+                self.screen_activity.note_user_activity();
                 self.collector.push_user_text(&t);
                 if let Ok(mut intent) = self.last_user_intent.lock() {
                     if !intent.is_empty() && !intent.ends_with(' ') && !t.starts_with(' ') {
@@ -697,7 +708,9 @@ impl<S: SpeakerSink + 'static> LiveEventProcessor<S> {
                 false
             }
             ServerEvent::TurnComplete => {
-                crate::human_interrupt::clear();
+                if self.in_flight_tools.load(Ordering::Acquire) == 0 {
+                    crate::human_interrupt::clear();
+                }
                 self.collector.complete_turn();
                 // Intermediate TurnComplete while tools are still running must not wipe loop budgets.
                 if self.in_flight_tools.load(Ordering::Acquire) == 0 {
@@ -942,7 +955,8 @@ impl<S: SpeakerSink + 'static> LiveEventProcessor<S> {
                 .name("hark-live-tool".to_string())
                 .spawn(run_batch);
         } else {
-            run_batch();
+            // Run blocking batches off the WS thread so `Interrupted` and mic frames never stall.
+            let _ = self.sync_tool_tx.send(Box::new(run_batch));
         }
     }
 }

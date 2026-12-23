@@ -49,8 +49,23 @@ pub(super) fn load_persisted_resume_handle(max_age_secs: u64) -> Option<String> 
     }
 }
 
-/// RMS threshold above which user speech breaks through active speaker playback (barge-in).
-const ECHO_BARGE_IN_RMS: u16 = 2800;
+/// Default RMS threshold above which user speech breaks through active speaker playback.
+const DEFAULT_ECHO_BARGE_IN_RMS: u16 = 1400;
+/// Soft attenuation divisor applied to low-energy bleed instead of hard digital zeroing.
+const ECHO_ATTENUATE_DIV: i32 = 4;
+/// Number of trailing chunks kept unattenuated after speech crosses the barge-in threshold.
+const ECHO_HANGOVER_CHUNKS: u8 = 4;
+/// Minimum interval between barge-in RMS diagnostic log lines.
+const ECHO_LOG_INTERVAL: Duration = Duration::from_millis(500);
+
+/// Resolves the active barge-in RMS threshold from `HARK_ECHO_BARGE_IN_RMS` or the default.
+pub(super) fn resolved_echo_barge_in_rms() -> u16 {
+    std::env::var("HARK_ECHO_BARGE_IN_RMS")
+        .ok()
+        .and_then(|s| s.trim().parse::<u16>().ok())
+        .map(|v| v.clamp(200, 16_000))
+        .unwrap_or(DEFAULT_ECHO_BARGE_IN_RMS)
+}
 
 /// Computes root-mean-square amplitude of a mono little-endian PCM16 chunk.
 pub(super) fn pcm16_rms(pcm: &[u8]) -> u16 {
@@ -68,13 +83,69 @@ pub(super) fn pcm16_rms(pcm: &[u8]) -> u16 {
     ((sum_sq / samples as u64) as f64).sqrt().min(32767.0) as u16
 }
 
-/// Suppresses low-energy speaker bleed while keeping loud near-mic barge-in intact.
-pub(super) fn gate_mic_echo(pcm: Vec<u8>, speaker_playing: bool) -> Vec<u8> {
-    if speaker_playing && pcm16_rms(&pcm) < ECHO_BARGE_IN_RMS {
-        vec![0u8; pcm.len()]
-    } else {
-        pcm
+/// Soft-attenuates every little-endian PCM16 sample by `div` without clamping speech edges to zero.
+fn attenuate_pcm16(pcm: &[u8], div: i32) -> Vec<u8> {
+    let d = div.max(1);
+    let mut out = Vec::with_capacity(pcm.len());
+    for b in pcm.chunks_exact(2) {
+        let s = i32::from(i16::from_le_bytes([b[0], b[1]])) / d;
+        out.extend_from_slice(&(s as i16).to_le_bytes());
     }
+    if pcm.len() % 2 == 1 {
+        out.push(*pcm.last().unwrap());
+    }
+    out
+}
+
+/// Stateful barge-in gate using soft attenuation, hangover framing, and rate-limited RMS telemetry.
+pub(super) struct EchoGate {
+    threshold: u16,
+    hangover: u8,
+    last_log: Option<Instant>,
+}
+
+impl EchoGate {
+    /// Creates an echo gate configured with `threshold` RMS.
+    pub(super) fn new(threshold: u16) -> Self {
+        Self {
+            threshold,
+            hangover: 0,
+            last_log: None,
+        }
+    }
+
+    /// Passes speech and hangover edges untouched; softly attenuates quiet speaker bleed.
+    pub(super) fn filter(&mut self, pcm: Vec<u8>, speaker_playing: bool) -> (Vec<u8>, Option<u16>) {
+        if !speaker_playing {
+            self.hangover = 0;
+            return (pcm, None);
+        }
+        let rms = pcm16_rms(&pcm);
+        if rms >= self.threshold {
+            self.hangover = ECHO_HANGOVER_CHUNKS;
+            let emit = self
+                .last_log
+                .map(|t| t.elapsed() >= ECHO_LOG_INTERVAL)
+                .unwrap_or(true);
+            if emit {
+                self.last_log = Some(Instant::now());
+                return (pcm, Some(rms));
+            }
+            return (pcm, None);
+        }
+        if self.hangover > 0 {
+            self.hangover -= 1;
+            return (pcm, None);
+        }
+        (attenuate_pcm16(&pcm, ECHO_ATTENUATE_DIV), None)
+    }
+}
+
+/// Stateless echo-gate helper using the default barge-in RMS threshold.
+#[cfg(test)]
+pub(super) fn gate_mic_echo(pcm: Vec<u8>, speaker_playing: bool) -> Vec<u8> {
+    let mut gate = EchoGate::new(DEFAULT_ECHO_BARGE_IN_RMS);
+    gate.filter(pcm, speaker_playing).0
 }
 
 /// Handle to a running background native Gemini Live session.
@@ -234,6 +305,8 @@ pub fn start_live_session_with_keys(
             let mut last_win_check = Instant::now();
             let mut duck = crate::win_com::AudioDuckGuard::new();
             let mut last_spoke_at: Option<Instant> = None;
+            let echo_threshold = resolved_echo_barge_in_rms();
+            let mut echo_gate = EchoGate::new(echo_threshold);
             while !stop_mic.load(Ordering::Relaxed) {
                 let playing = speaker_mic.is_playing();
                 if playing {
@@ -247,7 +320,12 @@ pub fn start_live_session_with_keys(
                 }
                 match mic_rx.recv_timeout(Duration::from_millis(50)) {
                     Ok(pcm) => {
-                        let pcm = gate_mic_echo(pcm, playing);
+                        let (pcm, triggered_rms) = echo_gate.filter(pcm, playing);
+                        if let Some(rms) = triggered_rms {
+                            eprintln!(
+                                "[live] barge_in_pass rms={rms} threshold={echo_threshold}"
+                            );
+                        }
                         let msg = build_audio_chunk_message(&pcm, GEMINI_INPUT_RATE);
                         if out_tx_mic.send(msg.to_string()).is_err() {
                             break;

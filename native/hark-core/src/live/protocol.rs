@@ -32,6 +32,8 @@ pub struct LiveConfig {
     pub screen_stream_mode: crate::screen_watch::ScreenStreamMode,
     pub screen_stream_max_width: u32,
     pub screen_stream_cooldown_ms: u64,
+    pub vad_end_sensitivity: String,
+    pub vad_silence_ms: u32,
 }
 
 impl Default for LiveConfig {
@@ -41,12 +43,14 @@ impl Default for LiveConfig {
             voice: "Aoede".to_string(),
             system_instruction: String::new(),
             resume_handle: None,
-            google_search: true,
+            google_search: false,
             enable_non_blocking: true,
             active_window: None,
             screen_stream_mode: crate::screen_watch::ScreenStreamMode::Smart,
             screen_stream_max_width: crate::screen_watch::DEFAULT_STREAM_MAX_WIDTH,
             screen_stream_cooldown_ms: crate::screen_watch::DEFAULT_STREAM_COOLDOWN.as_millis() as u64,
+            vad_end_sensitivity: "low".to_string(),
+            vad_silence_ms: 900,
         }
     }
 }
@@ -177,6 +181,12 @@ pub fn build_setup_message(cfg: &LiveConfig) -> Value {
         None => json!({}),
     };
 
+    let end_sensitivity = match cfg.vad_end_sensitivity.trim().to_ascii_lowercase().as_str() {
+        "high" | "end_sensitivity_high" => "END_SENSITIVITY_HIGH",
+        _ => "END_SENSITIVITY_LOW",
+    };
+    let silence_ms = cfg.vad_silence_ms.clamp(400, 2500);
+
     json!({
         "setup": {
             "model": model_name,
@@ -203,9 +213,11 @@ pub fn build_setup_message(cfg: &LiveConfig) -> Value {
             "sessionResumption": resumption,
             "realtimeInputConfig": {
                 "automaticActivityDetection": {
-                    "endOfSpeechSensitivity": "END_SENSITIVITY_LOW",
-                    "silenceDurationMs": 900
-                }
+                    "startOfSpeechSensitivity": "START_SENSITIVITY_HIGH",
+                    "endOfSpeechSensitivity": end_sensitivity,
+                    "silenceDurationMs": silence_ms
+                },
+                "activityHandling": "START_OF_ACTIVITY_INTERRUPTS"
             }
         }
     })
@@ -661,5 +673,31 @@ mod tests {
         assert!(app_quirk_hint("Downloads - File Explorer").unwrap().contains("files tool"));
         assert!(app_quirk_hint("app.rs - Visual Studio Code").unwrap().contains("files tool"));
         assert!(app_quirk_hint("Calculator").is_none());
+    }
+
+    #[test]
+    fn setup_message_applies_and_clamps_vad_settings() {
+        let high_cfg = LiveConfig {
+            vad_end_sensitivity: "high".to_string(),
+            vad_silence_ms: 100,
+            ..LiveConfig::default()
+        };
+        let high_msg = build_setup_message(&high_cfg);
+        let rt_cfg = &high_msg["setup"]["realtimeInputConfig"];
+        let vad = &rt_cfg["automaticActivityDetection"];
+        assert_eq!(rt_cfg["activityHandling"], "START_OF_ACTIVITY_INTERRUPTS");
+        assert_eq!(vad["startOfSpeechSensitivity"], "START_SENSITIVITY_HIGH");
+        assert_eq!(vad["endOfSpeechSensitivity"], "END_SENSITIVITY_HIGH");
+        assert_eq!(vad["silenceDurationMs"], 400);
+
+        let low_cfg = LiveConfig {
+            vad_end_sensitivity: "low".to_string(),
+            vad_silence_ms: 9999,
+            ..LiveConfig::default()
+        };
+        let low_msg = build_setup_message(&low_cfg);
+        let vad2 = &low_msg["setup"]["realtimeInputConfig"]["automaticActivityDetection"];
+        assert_eq!(vad2["endOfSpeechSensitivity"], "END_SENSITIVITY_LOW");
+        assert_eq!(vad2["silenceDurationMs"], 2500);
     }
 }

@@ -75,13 +75,15 @@ fn session_processor_handles_barge_in_blocking_tool_and_cancellation() {
     proc.handle_event(ServerEvent::Interrupted);
     assert_eq!(*speaker.clears.lock().unwrap(), 1);
 
-    // 2. Fast blocking tool (`screen` action=time) executes inline and sends toolResponse.
+    // 2. Fast blocking tool (`screen` action=time) executes off-thread in FIFO order and sends toolResponse.
     proc.handle_event(ServerEvent::ToolCall(vec![IncomingToolCall {
         id: "call-time-1".to_string(),
         name: "screen".to_string(),
         args: json!({"action": "time"}),
     }]));
-    let sent = out_rx.try_recv().expect("toolResponse frame");
+    let sent = out_rx
+        .recv_timeout(Duration::from_secs(2))
+        .expect("toolResponse frame");
     let parsed: Value = serde_json::from_str(&sent).expect("valid json");
     assert_eq!(parsed["toolResponse"]["functionResponses"][0]["id"], "call-time-1");
     assert_eq!(
@@ -98,7 +100,10 @@ fn session_processor_handles_barge_in_blocking_tool_and_cancellation() {
         name: "screen".to_string(),
         args: json!({"action": "time"}),
     }]));
-    assert!(out_rx.try_recv().is_err(), "cancelled call must not emit toolResponse");
+    assert!(
+        out_rx.recv_timeout(Duration::from_millis(120)).is_err(),
+        "cancelled call must not emit toolResponse"
+    );
 
     // 4. Resumption handle + GoAway triggers reconnect signal (`true`).
     proc.handle_event(ServerEvent::SessionResumptionUpdate {
@@ -292,7 +297,7 @@ fn session_processor_dedups_repeated_call_and_aborts_dependent_batch_on_stateful
         name: "screen".to_string(),
         args: json!({"action": "time"}),
     }]));
-    let first: Value = serde_json::from_str(&out_rx.try_recv().unwrap()).unwrap();
+    let first: Value = serde_json::from_str(&out_rx.recv_timeout(Duration::from_secs(2)).unwrap()).unwrap();
     assert_eq!(first["toolResponse"]["functionResponses"][0]["response"]["status"], "ok");
 
     proc.handle_event(ServerEvent::ToolCall(vec![IncomingToolCall {
@@ -300,7 +305,7 @@ fn session_processor_dedups_repeated_call_and_aborts_dependent_batch_on_stateful
         name: "screen".to_string(),
         args: json!({"action": "time"}),
     }]));
-    let second: Value = serde_json::from_str(&out_rx.try_recv().unwrap()).unwrap();
+    let second: Value = serde_json::from_str(&out_rx.recv_timeout(Duration::from_secs(2)).unwrap()).unwrap();
     assert_eq!(
         second["toolResponse"]["functionResponses"][0]["response"]["duplicate_call"],
         true
@@ -324,8 +329,8 @@ fn session_processor_dedups_repeated_call_and_aborts_dependent_batch_on_stateful
             args: json!({"action": "hotkey", "keys": "ctrl+s"}),
         },
     ]));
-    let r1: Value = serde_json::from_str(&out_rx.try_recv().unwrap()).unwrap();
-    let r2: Value = serde_json::from_str(&out_rx.try_recv().unwrap()).unwrap();
+    let r1: Value = serde_json::from_str(&out_rx.recv_timeout(Duration::from_secs(2)).unwrap()).unwrap();
+    let r2: Value = serde_json::from_str(&out_rx.recv_timeout(Duration::from_secs(2)).unwrap()).unwrap();
     assert_eq!(r1["toolResponse"]["functionResponses"][0]["id"], "batch-1");
     assert!(r1["toolResponse"]["functionResponses"][0]["response"]["recovery_hint"].is_string());
     assert_eq!(r2["toolResponse"]["functionResponses"][0]["id"], "batch-2");
@@ -356,13 +361,25 @@ fn zero_pcm_glitch_filter_drops_tiny_silence_and_keeps_real_audio() {
 }
 
 #[test]
-fn echo_gate_mutes_speaker_bleed_and_preserves_loud_barge_in() {
+fn echo_gate_attenuates_bleed_and_preserves_speech_and_hangover() {
     let soft: Vec<u8> = [800i16; 16].iter().flat_map(|s| s.to_le_bytes()).collect();
-    let loud: Vec<u8> = [6000i16; 16].iter().flat_map(|s| s.to_le_bytes()).collect();
+    let loud: Vec<u8> = [2000i16; 16].iter().flat_map(|s| s.to_le_bytes()).collect();
 
     assert_eq!(manager::gate_mic_echo(soft.clone(), false), soft);
-    assert!(manager::gate_mic_echo(soft, true).iter().all(|&b| b == 0));
-    assert_eq!(manager::gate_mic_echo(loud.clone(), true), loud);
+
+    let attenuated = manager::gate_mic_echo(soft.clone(), true);
+    let att_rms = manager::pcm16_rms(&attenuated);
+    assert!(att_rms > 0 && att_rms < manager::pcm16_rms(&soft));
+
+    let mut gate = manager::EchoGate::new(1400);
+    let (passed, trig) = gate.filter(loud.clone(), true);
+    assert_eq!(passed, loud);
+    assert_eq!(trig, Some(2000));
+
+    // Trailing soft chunk immediately after speech stays unattenuated via hangover.
+    let (tail, trig_tail) = gate.filter(soft.clone(), true);
+    assert_eq!(tail, soft);
+    assert_eq!(trig_tail, None);
 }
 
 #[test]

@@ -48,11 +48,18 @@ fn new_call_id() -> String {
     format!("call-{:08x}{:04x}", (nanos as u64) & 0xffff_ffff, pid & 0xffff)
 }
 
+/// Resolves the call-continuity JSONL path honoring `HARK_CONTINUITY_PATH` and `HARK_HOME` before `LOCALAPPDATA`.
 pub fn default_store_path() -> PathBuf {
     if let Ok(custom) = std::env::var("HARK_CONTINUITY_PATH") {
         let t = custom.trim();
         if !t.is_empty() {
             return PathBuf::from(t);
+        }
+    }
+    if let Ok(home) = std::env::var("HARK_HOME") {
+        let t = home.trim();
+        if !t.is_empty() {
+            return PathBuf::from(t).join("call_digests.jsonl");
         }
     }
     if let Ok(local) = std::env::var("LOCALAPPDATA") {

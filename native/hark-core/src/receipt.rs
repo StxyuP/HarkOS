@@ -37,8 +37,7 @@ pub fn with_journal<R>(path: PathBuf, f: impl FnOnce() -> R) -> R {
     f()
 }
 
-/// `<%LOCALAPPDATA%>/HarkOS/actions.jsonl`, else `$HARK_HOME/actions.jsonl`,
-/// else `<temp>/HarkOS/actions.jsonl`.
+/// Resolves the action receipt journal path honoring `HARK_RECEIPT_JOURNAL` and `HARK_HOME` before `LOCALAPPDATA`.
 pub fn journal_path() -> PathBuf {
     if let Some(p) = THREAD_JOURNAL.with(|c| c.borrow().clone()) {
         return p;
@@ -48,14 +47,14 @@ pub fn journal_path() -> PathBuf {
             return PathBuf::from(v.trim());
         }
     }
+    if let Ok(v) = std::env::var("HARK_HOME") {
+        if !v.trim().is_empty() {
+            return PathBuf::from(v.trim()).join("actions.jsonl");
+        }
+    }
     if let Ok(v) = std::env::var("LOCALAPPDATA") {
         if !v.trim().is_empty() {
             return PathBuf::from(v).join("HarkOS").join("actions.jsonl");
-        }
-    }
-    if let Ok(v) = std::env::var("HARK_HOME") {
-        if !v.trim().is_empty() {
-            return PathBuf::from(v).join("actions.jsonl");
         }
     }
     std::env::temp_dir().join("HarkOS").join("actions.jsonl")
