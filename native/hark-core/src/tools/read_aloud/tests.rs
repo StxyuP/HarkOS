@@ -306,3 +306,22 @@ use super::*;
 
         assert!(split_chunks("   ", 300).is_empty());
     }
+
+    #[test]
+    fn inline_thai_text_starts_without_file_error_and_skips_bookmark() {
+        let dir = scratch("inline");
+        let state_path = dir.join("read_aloud_state.json");
+        let out = handle_at(
+            &state_path,
+            &json!({"action": "start", "source": "สวัสดีครับ วันนี้ระบบพร้อมใช้งานแล้ว"}),
+        )
+        .unwrap();
+        assert_eq!(out["status"], "reading");
+        assert_eq!(out["title"], "Inline Text");
+        assert!(out["text"].as_str().unwrap_or("").contains("พร้อมใช้งาน"));
+        assert!(is_browser_page_source("page"));
+        assert!(is_browser_page_source("หน้าเว็บ"));
+        assert!(!looks_like_inline_text("C:\\foo\\missing.txt"));
+        assert!(!looks_like_inline_text("notes.txt"));
+        let _ = fs::remove_dir_all(&dir);
+    }

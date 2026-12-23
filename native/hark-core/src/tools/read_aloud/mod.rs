@@ -391,6 +391,32 @@ pub(super) fn reading_response(
     Ok(obj)
 }
 
+/// Returns true when `source` looks like spoken prose rather than a file path or URL.
+fn looks_like_inline_text(source: &str) -> bool {
+    let t = source.trim();
+    if t.is_empty() || t.contains("://") || t.contains('\\') || t.contains('/') {
+        return false;
+    }
+    let lower = t.to_lowercase();
+    for ext in [
+        ".txt", ".md", ".pdf", ".html", ".htm", ".docx", ".epub", ".json", ".csv", ".log", ".rs",
+        ".py",
+    ] {
+        if lower.ends_with(ext) {
+            return false;
+        }
+    }
+    t.chars().any(char::is_whitespace) || t.chars().any(|c| ('\u{0E00}'..='\u{0E7F}').contains(&c))
+}
+
+/// Returns true when `source` asks to read the currently open browser tab.
+fn is_browser_page_source(source: &str) -> bool {
+    matches!(
+        source.trim().to_lowercase().as_str(),
+        "page" | "browser" | "tab" | "current_page" | "webpage" | "หน้าเว็บ" | "แท็บนี้"
+    )
+}
+
 /// `start` / `resume` / `next` with an explicit source: load it, split it into
 /// passages, record it as the open book and bookmark it.
 pub(super) fn start_at(
@@ -404,28 +430,60 @@ pub(super) fn start_at(
     let mut state = load_state(path);
     let mut source = source_in.trim().to_string();
     let mut action = action_in.to_string();
+    let mut ephemeral = false;
 
     let (title, full_text) = if source.eq_ignore_ascii_case("clipboard") {
+        ephemeral = true;
         match read_clipboard_text() {
             Ok(text) => ("Clipboard".to_string(), text),
             Err(err) => return Ok(json!({ "error": err })),
         }
+    } else if is_browser_page_source(&source) {
+        ephemeral = true;
+        let read_res = crate::tools::browser::Browser.call(&json!({"action": "read", "limit": 4000}))?;
+        let text = ["text", "content", "markdown"]
+            .iter()
+            .filter_map(|k| read_res.get(*k).and_then(Value::as_str))
+            .map(str::trim)
+            .find(|s| !s.is_empty())
+            .unwrap_or("")
+            .to_string();
+        if text.is_empty() {
+            let err = read_res
+                .get("error")
+                .and_then(Value::as_str)
+                .unwrap_or("No readable browser page text found.");
+            return Ok(json!({ "error": err }));
+        }
+        let page_title = read_res
+            .get("title")
+            .and_then(Value::as_str)
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or("Browser Page")
+            .to_string();
+        (page_title, text)
     } else {
         match load_source(&source) {
             Ok(v) => v,
             Err(exc) => {
                 let saved = bookmark_match(&state, &source);
                 if saved.is_empty() || saved == source {
-                    return Ok(json!({
-                        "error": exc,
-                        "note": "No saved reading matches that name either. Call read_aloud with action='list' to see what is open.",
-                    }));
-                }
-                source = saved;
-                action = "resume".to_string();
-                match load_source(&source) {
-                    Ok(v) => v,
-                    Err(again) => return Ok(json!({ "error": again })),
+                    if looks_like_inline_text(&source) {
+                        ephemeral = true;
+                        ("Inline Text".to_string(), source.clone())
+                    } else {
+                        return Ok(json!({
+                            "error": exc,
+                            "note": "No saved reading matches that name either. Call read_aloud with action='list' to see what is open.",
+                        }));
+                    }
+                } else {
+                    source = saved;
+                    action = "resume".to_string();
+                    match load_source(&source) {
+                        Ok(v) => v,
+                        Err(again) => return Ok(json!({ "error": again })),
+                    }
                 }
             }
         }
@@ -440,7 +498,7 @@ pub(super) fn start_at(
         return Ok(json!({ "error": "That source has no readable text." }));
     }
     let mut start_idx = 0usize;
-    if action == "resume" && !source.eq_ignore_ascii_case("clipboard") {
+    if action == "resume" && !ephemeral {
         if let Some(saved) = state.bookmark(&source) {
             start_idx = saved.index.min(chunks.len() - 1);
         }
@@ -453,7 +511,7 @@ pub(super) fn start_at(
         index: start_idx,
         chars: chunk_chars,
     });
-    if !source.eq_ignore_ascii_case("clipboard") {
+    if !ephemeral {
         save_bookmark(&mut state, &source, &title, start_idx, total, chunk_chars);
     }
     reading_response(path, &mut state, speak, Some(mode))
