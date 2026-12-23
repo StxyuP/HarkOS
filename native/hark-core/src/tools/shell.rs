@@ -25,7 +25,7 @@ impl Tool for Shell {
     }
 
     fn declaration(&self) -> Value {
-        serde_json::from_str(r#"{"name": "shell", "description": "Run shell command (read-only auto; mutating confirms).", "parameters": {"type": "OBJECT", "properties": {"command": {"type": "STRING"}, "cwd": {"type": "STRING"}, "shell": {"type": "STRING", "enum": ["powershell", "pwsh", "cmd", "exec"]}, "timeout": {"type": "INTEGER"}}, "required": ["command"]}}"#).expect("static declaration")
+        serde_json::from_str(r#"{"name": "shell", "description": "Run bounded shell command under policy.rs hard-wall guards.", "parameters": {"type": "OBJECT", "properties": {"command": {"type": "STRING"}, "cwd": {"type": "STRING"}, "shell": {"type": "STRING", "enum": ["powershell", "pwsh", "cmd", "exec"]}, "timeout": {"type": "INTEGER"}}, "required": ["command"]}}"#).expect("static declaration")
     }
 
     fn routing_hint(&self) -> &'static str {
