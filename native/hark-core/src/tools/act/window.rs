@@ -1008,7 +1008,24 @@ pub(super) fn window_action(args: &Value) -> Result<Value, String> {
         return Ok(json!({"status": "ok", "op": norm, "hotkey": hk}));
     }
     if norm == "tile_pair" {
-        return tile_pair_action(&target, &monitor_arg);
+        let mut pair_target = target.clone();
+        let has_sep = pair_target.contains(',')
+            || pair_target.contains('+')
+            || pair_target.contains('|')
+            || pair_target.contains('/')
+            || pair_target.contains(" and ")
+            || pair_target.contains(" และ ")
+            || pair_target.contains(" กับ ")
+            || pair_target.split_whitespace().count() >= 2;
+        if !has_sep {
+            let second = first_truthy_str(args, &["window", "value", "browser"])
+                .trim()
+                .to_string();
+            if !second.is_empty() && !second.eq_ignore_ascii_case(pair_target.trim()) {
+                pair_target = format!("{pair_target}, {second}");
+            }
+        }
+        return tile_pair_action(&pair_target, &monitor_arg);
     }
 
     let win = match resolve_window_target(&target) {

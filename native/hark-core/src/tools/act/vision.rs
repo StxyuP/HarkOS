@@ -436,8 +436,59 @@ pub(super) fn visual_click_action(args: &Value) -> Result<Value, String> {
     Ok(result)
 }
 
+/// Resolves a whole-window visual_point request directly from Win32 bounds before spending a VLM call.
+fn resolve_window_point_rect(query: &str, explicit_window: bool) -> Option<(String, Value)> {
+    let ql = query.trim().to_lowercase();
+    if ql.is_empty() {
+        return None;
+    }
+    const CONTROL_HINTS: &[&str] = &[
+        "button", "btn", "input", "search", "link", "tab", "icon", "menu", "box", "ปุ่ม", "ช่อง",
+        "ลิงก์", "ไอคอน", "เมนู",
+    ];
+    if !explicit_window && CONTROL_HINTS.iter().any(|h| ql.contains(h)) {
+        return None;
+    }
+    let cleaned = ql
+        .replace("browser window", "")
+        .replace("window", "")
+        .replace("หน้าต่าง", "")
+        .trim()
+        .to_string();
+    let probe = if cleaned.is_empty() { &ql } else { &cleaned };
+    let lw = list_windows_value(false);
+    let wins = lw.get("windows").and_then(|v| v.as_array())?;
+    let hit = match_window_target(probe, wins)?;
+    let r = rect4(hit.get("rect"));
+    if r[2] <= r[0] || r[3] <= r[1] {
+        return None;
+    }
+    let w = r[2] - r[0];
+    let h = r[3] - r[1];
+    let title = py_or_empty(hit.get("title"));
+    Some((
+        title,
+        json!({
+            "x": r[0],
+            "y": r[1],
+            "w": w,
+            "h": h,
+            "cx": r[0] + w / 2,
+            "cy": r[1] + h / 2,
+        }),
+    ))
+}
+
+/// Highlights a screen control or window bounds via Win32 fast path or VLM grounding.
 pub(super) fn visual_point_action(args: &Value) -> Result<Value, String> {
-    let clean_target = first_truthy_str(args, &["target", "name"]).trim().to_string();
+    let target_arg = first_truthy_str(args, &["target", "name"]).trim().to_string();
+    let win_arg = first_truthy_str(args, &["window", "browser"]).trim().to_string();
+    let explicit_window = target_arg.is_empty() && !win_arg.is_empty();
+    let clean_target = if target_arg.is_empty() {
+        win_arg.clone()
+    } else {
+        target_arg
+    };
     let shape_raw = first_truthy_str(args, &["shape", "style"]).to_lowercase();
     let shape = match shape_raw.as_str() {
         "circle" | "ring" => "circle",
@@ -482,7 +533,25 @@ pub(super) fn visual_point_action(args: &Value) -> Result<Value, String> {
         }
         return Ok(json!({"error": "visual_point requires target (description of what to highlight on screen)."}));
     }
-    let window = first_truthy_str(args, &["browser"]);
+    if let Some((win_title, px_rect)) = resolve_window_point_rect(&clean_target, explicit_window) {
+        let note_raw = first_truthy_str(args, &["text", "value", "note"]);
+        let note = if note_raw.trim().is_empty() {
+            format!("ตรงนี้ · {win_title}")
+        } else {
+            note_raw.trim().to_string()
+        };
+        return Ok(json!({
+            "status": "pointed",
+            "target": win_title,
+            "label": win_title,
+            "note": note,
+            "shape": shape,
+            "duration_ms": duration_ms,
+            "rect": px_rect,
+            "via": "win32_window",
+        }));
+    }
+    let window = first_truthy_str(args, &["browser", "window"]);
     let LocatedVisual { box_2d, rect, label, .. } = match capture_and_locate("visual_point", &window, &clean_target)? {
         Ok(v) => v,
         Err(err) => return Ok(err),
