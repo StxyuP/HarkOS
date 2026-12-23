@@ -43,3 +43,38 @@ use super::*;
         assert_eq!(&data[8..12], b"WAVE");
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn ocr_hit_targets_exact_word_and_multiword_span_instead_of_full_navbar_line() {
+        let navbar = OcrLine {
+            text: "หน้าแรก วิดีโอ Shorts Sign In".to_string(),
+            rect: [0, 100, 800, 130],
+            words: vec![
+                OcrWord { text: "หน้าแรก".to_string(), rect: [10, 100, 90, 130] },
+                OcrWord { text: "วิดีโอ".to_string(), rect: [110, 100, 170, 130] },
+                OcrWord { text: "Shorts".to_string(), rect: [200, 100, 280, 130] },
+                OcrWord { text: "Sign".to_string(), rect: [640, 100, 690, 130] },
+                OcrWord { text: "In".to_string(), rect: [700, 100, 730, 130] },
+            ],
+        };
+
+        // Single Thai word on left of navbar MUST hit x=140, not navbar center x=400!
+        let videos = find_best_ocr_hit(&[navbar.clone()], "วิดีโอ").expect("videos hit");
+        assert_eq!((videos.cx, videos.cy), (140, 115));
+
+        // Multi-word phrase "Sign In" MUST hit union [640..730] center x=685!
+        let sign_in = find_best_ocr_hit(&[navbar], "sign in").expect("sign in hit");
+        assert_eq!((sign_in.cx, sign_in.cy), (685, 115));
+
+        // Unspaced Thai token falls back to proportional char-offset interpolation.
+        let unspaced = OcrLine {
+            text: "หน้าแรกวิดีโอ".to_string(),
+            rect: [0, 200, 130, 230],
+            words: vec![OcrWord {
+                text: "หน้าแรกวิดีโอ".to_string(),
+                rect: [0, 200, 130, 230],
+            }],
+        };
+        let thai_sub = find_best_ocr_hit(&[unspaced], "วิดีโอ").expect("thai sub hit");
+        assert!(thai_sub.cx > 75 && thai_sub.cx < 130, "expected right-half x, got {}", thai_sub.cx);
+    }

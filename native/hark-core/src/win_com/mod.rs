@@ -49,14 +49,120 @@ pub struct SmtcStatus {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct OcrLine {
+pub struct OcrWord {
     pub text: String,
     pub rect: [i32; 4],
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OcrLine {
+    pub text: String,
+    pub rect: [i32; 4],
+    pub words: Vec<OcrWord>,
+}
+
+/// Proportionally slices `rect` horizontally to the matched character span `[byte_start..byte_end]` in `haystack`.
+fn interpolate_char_span_rect(haystack: &str, byte_start: usize, byte_end: usize, rect: [i32; 4]) -> [i32; 4] {
+    let total_chars = haystack.chars().count().max(1);
+    let start_chars = haystack[..byte_start.min(haystack.len())].chars().count();
+    let end_chars = haystack[..byte_end.min(haystack.len())].chars().count().max(start_chars + 1);
+    let w = (rect[2] - rect[0]).max(1) as f64;
+    let x1 = rect[0] + ((start_chars as f64 / total_chars as f64) * w).floor() as i32;
+    let x2 = rect[0] + ((end_chars as f64 / total_chars as f64) * w).ceil() as i32;
+    [x1.clamp(rect[0], rect[2]), rect[1], x2.clamp(x1 + 1, rect[2].max(x1 + 1)), rect[3]]
+}
+
+/// Resolves the tightest word- or span-level `UiHit` for `query` across WinRT OCR lines.
+pub fn find_best_ocr_hit(lines: &[OcrLine], query: &str) -> Option<UiHit> {
+    let q = query.trim().to_lowercase();
+    if q.is_empty() {
+        return None;
+    }
+    let q_compact: String = q.split_whitespace().collect();
+    // (tier, negative_width_tiebreak, rect, matched_text)
+    let mut best: Option<(i32, i32, [i32; 4], String)> = None;
+    let mut consider = |tier: i32, rect: [i32; 4], name: String| {
+        let neg_w = -(rect[2] - rect[0]).max(1);
+        let better = best
+            .as_ref()
+            .map(|(bt, bw, _, _)| (tier, neg_w) > (*bt, *bw))
+            .unwrap_or(true);
+        if better {
+            best = Some((tier, neg_w, rect, name));
+        }
+    };
+
+    for line in lines {
+        if !line.words.is_empty() {
+            let w_lowers: Vec<String> = line.words.iter().map(|w| w.text.trim().to_lowercase()).collect();
+            for (i, w) in line.words.iter().enumerate() {
+                let wl = &w_lowers[i];
+                if wl == &q || (!q_compact.is_empty() && wl == &q_compact) {
+                    consider(5, w.rect, w.text.clone());
+                } else if let Some(pos) = wl.find(&q) {
+                    let sub_rect = interpolate_char_span_rect(wl, pos, pos + q.len(), w.rect);
+                    consider(3, sub_rect, w.text.clone());
+                }
+                // Contiguous multi-word spans up to 6 words for phrases like "Sign In" or spaced Thai.
+                let max_end = (i + 6).min(line.words.len());
+                let mut joined_space = wl.clone();
+                let mut joined_compact = wl.clone();
+                let mut urect = w.rect;
+                for j in (i + 1)..max_end {
+                    joined_space.push(' ');
+                    joined_space.push_str(&w_lowers[j]);
+                    joined_compact.push_str(&w_lowers[j]);
+                    let r = line.words[j].rect;
+                    urect = [
+                        urect[0].min(r[0]),
+                        urect[1].min(r[1]),
+                        urect[2].max(r[2]),
+                        urect[3].max(r[3]),
+                    ];
+                    if joined_space == q || (!q_compact.is_empty() && joined_compact == q_compact) {
+                        let span_text = line.words[i..=j]
+                            .iter()
+                            .map(|x| x.text.as_str())
+                            .collect::<Vec<_>>()
+                            .join(" ");
+                        consider(4, urect, span_text);
+                    } else if joined_space.contains(&q) {
+                        let span_text = line.words[i..=j]
+                            .iter()
+                            .map(|x| x.text.as_str())
+                            .collect::<Vec<_>>()
+                            .join(" ");
+                        consider(2, urect, span_text);
+                        break;
+                    }
+                }
+            }
+        } else {
+            let lo = line.text.to_lowercase();
+            if lo == q {
+                consider(4, line.rect, line.text.clone());
+            } else if let Some(pos) = lo.find(&q) {
+                let sub_rect = interpolate_char_span_rect(&lo, pos, pos + q.len(), line.rect);
+                consider(2, sub_rect, line.text.clone());
+            } else if q.split_whitespace().all(|tok| !tok.is_empty() && lo.contains(tok)) {
+                consider(1, line.rect, line.text.clone());
+            }
+        }
+    }
+
+    let (_, _, rect, name) = best?;
+    Some(UiHit {
+        cx: (rect[0] + rect[2]) / 2,
+        cy: (rect[1] + rect[3]) / 2,
+        name,
+        role: "ocr_text".to_string(),
+        id: String::new(),
+    })
+}
+
 #[cfg(windows)]
 mod imp {
-    use super::{BrowserTabInfo, BrowserUiNode, OcrLine, SmtcStatus, UiElement, UiHit};
+    use super::{find_best_ocr_hit, BrowserTabInfo, BrowserUiNode, OcrLine, OcrWord, SmtcStatus, UiElement, UiHit};
     use std::ffi::c_void;
     use windows::core::{Interface, GUID, HSTRING, PCWSTR};
     use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};

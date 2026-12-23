@@ -60,8 +60,10 @@ use super::*;
                 continue;
             }
             let (mut min_x, mut min_y, mut max_x, mut max_y) = (i32::MAX, i32::MAX, i32::MIN, i32::MIN);
+            let mut ocr_words = Vec::new();
             if let Ok(words) = line.Words() {
                 let wn = words.Size().unwrap_or(0);
+                ocr_words.reserve(wn as usize);
                 for wi in 0..wn {
                     if let Ok(word) = words.GetAt(wi) {
                         if let Ok(br) = word.BoundingRect() {
@@ -73,6 +75,15 @@ use super::*;
                             min_y = min_y.min(y1);
                             max_x = max_x.max(x2);
                             max_y = max_y.max(y2);
+                            if let Ok(wtxt) = word.Text() {
+                                let wt = collapse_ws_cap(&wtxt.to_string(), 120);
+                                if !wt.is_empty() && x1 < x2 && y1 < y2 {
+                                    ocr_words.push(OcrWord {
+                                        text: wt,
+                                        rect: [x1, y1, x2, y2],
+                                    });
+                                }
+                            }
                         }
                     }
                 }
@@ -82,48 +93,22 @@ use super::*;
             } else {
                 [win_left, win_top, win_left + w, win_top + h]
             };
-            out.push(OcrLine { text, rect });
+            out.push(OcrLine {
+                text,
+                rect,
+                words: ocr_words,
+            });
         }
         Ok(out)
     }
 
-    /// Captures live system audio output via native WASAPI loopback (`AUDCLNT_STREAMFLAGS_LOOPBACK`),
-    /// resamples to 16 kHz mono PCM16, and writes a standard WAV file (zero `ffmpeg` / zero Stereo Mix).
-
     pub fn ocr_find_text_in_hwnd(hwnd_raw: i64, query: &str) -> Result<UiHit, String> {
-        let q = query.trim().to_lowercase();
+        let q = query.trim();
         if q.is_empty() {
             return Err("OCR query is empty.".to_string());
         }
         let lines = ocr_window_hwnd(hwnd_raw)?;
-        let mut best: Option<(i32, OcrLine)> = None;
-        for line in lines {
-            let lo = line.text.to_lowercase();
-            let score = if lo == q {
-                3
-            } else if lo.contains(&q) {
-                2
-            } else if q.split_whitespace().all(|tok| !tok.is_empty() && lo.contains(tok)) {
-                1
-            } else {
-                0
-            };
-            if score > 0 && best.as_ref().map(|(s, _)| score > *s).unwrap_or(true) {
-                best = Some((score, line));
-                if score == 3 {
-                    break;
-                }
-            }
-        }
-        let Some((_, hit)) = best else {
-            return Err(format!("WinRT OCR found no match for '{query}'."));
-        };
-        Ok(UiHit {
-            cx: (hit.rect[0] + hit.rect[2]) / 2,
-            cy: (hit.rect[1] + hit.rect[3]) / 2,
-            name: hit.text,
-            role: "ocr_text".to_string(),
-            id: String::new(),
-        })
+        find_best_ocr_hit(&lines, q)
+            .ok_or_else(|| format!("WinRT OCR found no match for '{query}'."))
     }
 
