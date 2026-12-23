@@ -275,20 +275,35 @@ pub fn redact_bgra_buffer(bgra: &mut [u8], width: usize, height: usize, rects: &
     if bgra.len() < stride.saturating_mul(height) {
         return;
     }
+    let mut max_span_px = 0usize;
+    for r in rects {
+        let x0 = (r.x.max(0) as usize).min(width);
+        let x1 = (r.x.saturating_add(r.w).max(0) as usize).min(width);
+        if x1 > x0 {
+            max_span_px = max_span_px.max(x1 - x0);
+        }
+    }
+    if max_span_px == 0 {
+        return;
+    }
+    // Pre-build one obsidian scanline and memcpy per row instead of per-pixel scalar stores.
+    let mut row_fill = vec![0u8; max_span_px * 4];
+    for px in row_fill.as_chunks_mut::<4>().0 {
+        *px = [16, 12, 12, 255];
+    }
     for r in rects {
         let x0 = (r.x.max(0) as usize).min(width);
         let y0 = (r.y.max(0) as usize).min(height);
-        let x1 = ((r.x.saturating_add(r.w)).max(0) as usize).min(width);
-        let y1 = ((r.y.saturating_add(r.h)).max(0) as usize).min(height);
+        let x1 = (r.x.saturating_add(r.w).max(0) as usize).min(width);
+        let y1 = (r.y.saturating_add(r.h).max(0) as usize).min(height);
+        if x1 <= x0 || y1 <= y0 {
+            continue;
+        }
+        let span_bytes = (x1 - x0) * 4;
+        let src = &row_fill[..span_bytes];
         for y in y0..y1 {
-            let row_start = y * stride;
-            for x in x0..x1 {
-                let idx = row_start + x * 4;
-                bgra[idx] = 16;      // B
-                bgra[idx + 1] = 12;  // G
-                bgra[idx + 2] = 12;  // R
-                bgra[idx + 3] = 255; // A
-            }
+            let start = y * stride + x0 * 4;
+            bgra[start..start + span_bytes].copy_from_slice(src);
         }
     }
 }
@@ -412,5 +427,19 @@ mod tests {
         ] {
             assert!(!is_title_excluded(allowed, &[]), "unexpected false positive: {allowed}");
         }
+    }
+
+    #[test]
+    fn redact_bgra_buffer_1080p_benchmark() {
+        let mut buf = vec![255u8; 1920 * 1080 * 4];
+        let rects = [RedactRect { x: 100, y: 100, w: 1200, h: 800 }];
+        let t0 = std::time::Instant::now();
+        for _ in 0..10 {
+            redact_bgra_buffer(&mut buf, 1920, 1080, &rects);
+        }
+        let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
+        eprintln!("[bench] redact_bgra_buffer 10x(1200x800): {elapsed_ms:.2}ms");
+        let idx = (100 * 1920 + 100) * 4;
+        assert_eq!(&buf[idx..idx + 4], &[16, 12, 12, 255]);
     }
 }

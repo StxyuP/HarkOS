@@ -238,18 +238,59 @@ pub fn contains_secret_value(text: &str) -> bool {
     secret_value_re().is_match(text).unwrap_or(false)
 }
 
+/// Case-insensitive ASCII substring search without allocating a lowercased copy.
+fn contains_ascii_icase(haystack: &str, needle_lower: &[u8]) -> bool {
+    let h = haystack.as_bytes();
+    let n = needle_lower.len();
+    if n == 0 || h.len() < n {
+        return false;
+    }
+    h.windows(n).any(|w| {
+        w.iter()
+            .zip(needle_lower)
+            .all(|(a, b)| a.to_ascii_lowercase() == *b)
+    })
+}
+
+/// Fast byte-level pre-filter for each `REDACT_PATTERNS` entry (zero false negatives).
+fn redact_rule_may_match(idx: usize, text: &str) -> bool {
+    match idx {
+        0 => text.contains("AIza"),
+        1 => text.contains("sk-"),
+        2 => text.contains("gh") && text.contains('_'),
+        3 => text.contains("AKIA") || text.contains("ASIA"),
+        4 => text.contains("eyJ"),
+        5 => text.contains("://") && text.contains('@'),
+        6 => text.contains("xox"),
+        7 | 8 => text.contains("BEGIN "),
+        9 => contains_ascii_icase(text, b"bearer"),
+        10 => {
+            (text.contains('=') || text.contains(':'))
+                && (contains_ascii_icase(text, b"token")
+                    || contains_ascii_icase(text, b"api")
+                    || contains_ascii_icase(text, b"secret")
+                    || contains_ascii_icase(text, b"password"))
+        }
+        _ => true,
+    }
+}
+
 /// Mask credential-looking substrings in `text` before logging or persisting receipts.
 pub fn redact_secrets(text: &str) -> String {
-    let mut out = text.to_string();
-    for re in redact_rules() {
-        out = re
-            .replace_all(&out, |caps: &fancy_regex::Captures| match caps.get(1) {
-                Some(key) => format!("{}=[redacted]", key.as_str()),
-                None => "[redacted]".to_string(),
-            })
-            .into_owned();
+    let mut out = std::borrow::Cow::Borrowed(text);
+    for (idx, re) in redact_rules().iter().enumerate() {
+        if !redact_rule_may_match(idx, &out) {
+            continue;
+        }
+        let replaced = re.replace_all(&out, |caps: &fancy_regex::Captures| match caps.get(1) {
+            Some(key) => format!("{}=[redacted]", key.as_str()),
+            None => "[redacted]".to_string(),
+        });
+        if let std::borrow::Cow::Owned(s) = replaced {
+            out = std::borrow::Cow::Owned(s);
+        }
     }
-    out
+    out.into_owned()
 }
 
 #[cfg(test)]
@@ -390,5 +431,25 @@ mod tests {
             catastrophic_shell_reason("powershell -ExecutionPolicy Bypass -File .\\build.ps1").is_none(),
             "-ExecutionPolicy must never be falsely blocked"
         );
+    }
+
+    #[test]
+    fn redact_secrets_fast_path_benchmark() {
+        let samples = [
+            r#"{"ts":"2026-12-23T18:30:00Z","tool":"screen","action":"time","ok":true,"duration_ms":5}"#,
+            "[live] event=transcript_out detail=เปิดหน้า YouTube ให้แล้วนะพี่",
+            "click button 'Play' via uia_invoke verified=true",
+            "curl -H 'Bearer abcdef123456' --data token=supersecret99 AIzaSy1234567890",
+        ];
+        let t0 = std::time::Instant::now();
+        let mut sink = 0usize;
+        for _ in 0..2000 {
+            for s in samples {
+                sink += redact_secrets(s).len();
+            }
+        }
+        let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
+        eprintln!("[bench] redact_secrets 8000 calls: {elapsed_ms:.2}ms (sink={sink})");
+        assert!(sink > 0);
     }
 }
