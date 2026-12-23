@@ -32,8 +32,10 @@ pub struct LiveConfig {
     pub screen_stream_mode: crate::screen_watch::ScreenStreamMode,
     pub screen_stream_max_width: u32,
     pub screen_stream_cooldown_ms: u64,
+    pub vad_start_sensitivity: Option<String>,
     pub vad_end_sensitivity: String,
     pub vad_silence_ms: u32,
+    pub vad_prefix_padding_ms: u32,
 }
 
 impl Default for LiveConfig {
@@ -49,8 +51,10 @@ impl Default for LiveConfig {
             screen_stream_mode: crate::screen_watch::ScreenStreamMode::Smart,
             screen_stream_max_width: crate::screen_watch::DEFAULT_STREAM_MAX_WIDTH,
             screen_stream_cooldown_ms: crate::screen_watch::DEFAULT_STREAM_COOLDOWN.as_millis() as u64,
+            vad_start_sensitivity: None,
             vad_end_sensitivity: "low".to_string(),
             vad_silence_ms: 900,
+            vad_prefix_padding_ms: 200,
         }
     }
 }
@@ -186,6 +190,24 @@ pub fn build_setup_message(cfg: &LiveConfig) -> Value {
         _ => "END_SENSITIVITY_LOW",
     };
     let silence_ms = cfg.vad_silence_ms.clamp(400, 2500);
+    let prefix_padding_ms = cfg.vad_prefix_padding_ms.clamp(0, 500);
+
+    let mut vad_cfg = Map::new();
+    // Omit startOfSpeechSensitivity by default so Gemini Live uses its tuned default without phantom triggers.
+    if let Some(raw_start) = cfg.vad_start_sensitivity.as_deref() {
+        match raw_start.trim().to_ascii_lowercase().as_str() {
+            "high" | "start_sensitivity_high" => {
+                vad_cfg.insert("startOfSpeechSensitivity".to_string(), json!("START_SENSITIVITY_HIGH"));
+            }
+            "low" | "start_sensitivity_low" => {
+                vad_cfg.insert("startOfSpeechSensitivity".to_string(), json!("START_SENSITIVITY_LOW"));
+            }
+            _ => {}
+        }
+    }
+    vad_cfg.insert("endOfSpeechSensitivity".to_string(), json!(end_sensitivity));
+    vad_cfg.insert("prefixPaddingMs".to_string(), json!(prefix_padding_ms));
+    vad_cfg.insert("silenceDurationMs".to_string(), json!(silence_ms));
 
     json!({
         "setup": {
@@ -212,11 +234,7 @@ pub fn build_setup_message(cfg: &LiveConfig) -> Value {
             },
             "sessionResumption": resumption,
             "realtimeInputConfig": {
-                "automaticActivityDetection": {
-                    "startOfSpeechSensitivity": "START_SENSITIVITY_HIGH",
-                    "endOfSpeechSensitivity": end_sensitivity,
-                    "silenceDurationMs": silence_ms
-                },
+                "automaticActivityDetection": Value::Object(vad_cfg),
                 "activityHandling": "START_OF_ACTIVITY_INTERRUPTS"
             }
         }
@@ -678,8 +696,10 @@ mod tests {
     #[test]
     fn setup_message_applies_and_clamps_vad_settings() {
         let high_cfg = LiveConfig {
+            vad_start_sensitivity: Some("high".to_string()),
             vad_end_sensitivity: "high".to_string(),
             vad_silence_ms: 100,
+            vad_prefix_padding_ms: 999,
             ..LiveConfig::default()
         };
         let high_msg = build_setup_message(&high_cfg);
@@ -688,6 +708,7 @@ mod tests {
         assert_eq!(rt_cfg["activityHandling"], "START_OF_ACTIVITY_INTERRUPTS");
         assert_eq!(vad["startOfSpeechSensitivity"], "START_SENSITIVITY_HIGH");
         assert_eq!(vad["endOfSpeechSensitivity"], "END_SENSITIVITY_HIGH");
+        assert_eq!(vad["prefixPaddingMs"], 500);
         assert_eq!(vad["silenceDurationMs"], 400);
 
         let low_cfg = LiveConfig {
@@ -697,7 +718,9 @@ mod tests {
         };
         let low_msg = build_setup_message(&low_cfg);
         let vad2 = &low_msg["setup"]["realtimeInputConfig"]["automaticActivityDetection"];
+        assert!(vad2.get("startOfSpeechSensitivity").is_none());
         assert_eq!(vad2["endOfSpeechSensitivity"], "END_SENSITIVITY_LOW");
+        assert_eq!(vad2["prefixPaddingMs"], 200);
         assert_eq!(vad2["silenceDurationMs"], 2500);
     }
 }
