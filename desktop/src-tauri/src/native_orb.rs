@@ -470,10 +470,9 @@ mod win_impl {
             if mode == DisplayMode::EdgePeek && tucked {
                 // Slim luminous peek pill at monitor edge (~0% visual clutter)
                 rim_brush.SetOpacity(0.88);
-                let pill_x = if {
-                    let mut wrc = RECT::default();
-                    GetWindowRect(hwnd, &mut wrc).is_ok() && wrc.left < sw / 2
-                } {
+                let mut wrc = RECT::default();
+                let on_left_half = GetWindowRect(hwnd, &mut wrc).is_ok() && wrc.left < sw / 2;
+                let pill_x = if on_left_half {
                     ORB_WIN_SIZE as f32 - 8.0
                 } else {
                     4.0
@@ -574,7 +573,7 @@ pub fn stop_native_dcomp_orb() -> serde_json::Value {
 pub fn set_display_mode(app: tauri::AppHandle, mode: String) -> serde_json::Value {
     let parsed = DisplayMode::from_str_loose(&mode);
     set_mode(parsed);
-    let _ = crate::app_settings::save_display_mode(parsed.as_str());
+    crate::app_settings::save_display_mode(parsed.as_str());
     if parsed == DisplayMode::Headless {
         let _ = crate::orb_window::set_window_visible(&app, "orb", Some(false), false);
     } else if !is_running() {

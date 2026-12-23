@@ -51,6 +51,7 @@ pub fn scale_rect_to_window_logical(
 
 /// Dispatches an animation / Guide-mode annotation update to the fullscreen click-through Ghost Cursor overlay.
 /// When `physical` is true (e.g. Win32 `act` coordinates), converts physical pixels relative to window origin via DPI scale.
+#[allow(clippy::too_many_arguments)]
 pub fn dispatch_ghost_guide(
     app: &tauri::AppHandle,
     x: i32,

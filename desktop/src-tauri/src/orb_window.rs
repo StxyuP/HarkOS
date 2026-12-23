@@ -37,6 +37,7 @@ fn mode_geometry(mode: u8) -> (f64, f64, f64, f64) {
 }
 
 /// Clamps window origin `(px, py)` so a window of `(pw, ph)` stays inside monitor bounds with `pad`.
+#[allow(clippy::too_many_arguments)]
 fn clamp_window_origin(
     px: i32,
     py: i32,
