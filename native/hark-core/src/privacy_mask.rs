@@ -35,8 +35,15 @@ pub const DEFAULT_EXCLUDE_PATTERNS: &[&str] = &[
     "inprivate",
     "incognito",
     "private browsing",
+    // 2FA / TOTP authenticators
+    "authenticator",
+    "authy",
+    "one-time password",
     // API keys, secrets & recovery codes
     ".env",
+    "keys.json",
+    "id_rsa",
+    "id_ed25519",
     "api.txt",
     "api - สำเนา",
     "github-recovery",
@@ -44,11 +51,16 @@ pub const DEFAULT_EXCLUDE_PATTERNS: &[&str] = &[
     "secret",
     "password",
     "credential",
-    // Banking & crypto wallets
+    // Banking & crypto wallets (incl. Thai banks & wallets)
     "k-plus",
+    "kasikorn",
+    "kbank",
     "scb easy",
     "krungthai",
     "bangkok bank",
+    "ttb touch",
+    "krungsri",
+    "truemoney",
     "metamask",
     "phantom wallet",
 ];
@@ -380,5 +392,25 @@ mod tests {
         assert!(is_title_blocked("secret.txt - Notepad", &deny, &allow));
         // Empty allowlist keeps normal denylist-only behavior.
         assert!(!is_title_blocked("YouTube - Brave", &deny, &[]));
+    }
+
+    #[test]
+    fn thai_finance_2fa_and_key_files_are_excluded_without_dev_false_positives() {
+        for blocked in [
+            "KBank Online - Brave",
+            "TrueMoney Wallet",
+            "Google Authenticator",
+            "keys.json - Visual Studio Code",
+            "id_ed25519 - Notepad",
+        ] {
+            assert!(is_title_excluded(blocked, &[]), "expected masked: {blocked}");
+        }
+        for allowed in [
+            "main.rs - Visual Studio Code",
+            "YouTube - Brave",
+            "Windows PowerShell",
+        ] {
+            assert!(!is_title_excluded(allowed, &[]), "unexpected false positive: {allowed}");
+        }
     }
 }
