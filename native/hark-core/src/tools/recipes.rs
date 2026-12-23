@@ -9,6 +9,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 const MAX_RECIPES: usize = 200;
 const MIN_INTENT_CHARS: usize = 4;
 const MAX_INTENT_CHARS: usize = 120;
+const MAX_RECIPE_AGE_SECS: u64 = 30 * 86_400;
 
 /// One verified `(app, intent) -> (tool, args)` replay recipe.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -51,7 +52,7 @@ pub fn normalize_app_key(window_title: &str) -> String {
     }
 }
 
-/// Normalizes a spoken/typed command intent for exact cache lookup without fragile regexes.
+/// Normalizes a spoken/typed command intent by loop-stripping stacked trailing particles.
 pub fn normalize_intent(raw: &str) -> String {
     let mut s = raw
         .trim()
@@ -60,9 +61,25 @@ pub fn normalize_intent(raw: &str) -> String {
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ");
-    for suffix in ["ให้หน่อยครับ", "ให้หน่อยค่ะ", "ให้หน่อย", "หน่อยครับ", "หน่อยค่ะ", "หน่อย", "ทีครับ", "ทีค่ะ", "ครับ", "ค่ะ", "นะคะ", "น้า", "please"] {
-        if let Some(stripped) = s.strip_suffix(suffix) {
-            s = stripped.trim().to_string();
+    const SUFFIXES: &[&str] = &[
+        "ให้หน่อยครับ", "ให้หน่อยค่ะ", "ให้หน่อย", "หน่อยครับ", "หน่อยค่ะ", "หน่อยดิ", "หน่อย",
+        "ทีครับ", "ทีค่ะ", "ทีดิ", "ทีนะ", "นะครับ", "นะค่ะ", "นะคะ", "นะพี่", "ครับ", "ค่ะ",
+        "น้า", "จ้ะ", "ป่ะ", "ดิ", "please",
+    ];
+    loop {
+        let mut changed = false;
+        for suffix in SUFFIXES {
+            if let Some(stripped) = s.strip_suffix(suffix) {
+                let trimmed = stripped.trim();
+                if !trimmed.is_empty() {
+                    s = trimmed.to_string();
+                    changed = true;
+                    break;
+                }
+            }
+        }
+        if !changed {
+            break;
         }
     }
     s
@@ -131,7 +148,14 @@ fn load_all(path: &Path) -> Vec<Recipe> {
         .collect()
 }
 
+/// Returns true when a recipe has zero recorded failures and was refreshed within the 30-day TTL.
+fn is_fresh_recipe(r: &Recipe, now_secs: u64) -> bool {
+    r.fails == 0 && now_secs.saturating_sub(r.updated_at) <= MAX_RECIPE_AGE_SECS
+}
+
 fn save_all(path: &Path, mut recipes: Vec<Recipe>) {
+    let now = now_epoch_secs();
+    recipes.retain(|r| is_fresh_recipe(r, now));
     if recipes.len() > MAX_RECIPES {
         recipes.sort_by_key(|r| (r.hits, r.updated_at));
         let drop_n = recipes.len() - MAX_RECIPES;
@@ -146,6 +170,13 @@ fn save_all(path: &Path, mut recipes: Vec<Recipe>) {
             out.push_str(&line);
             out.push('\n');
         }
+    }
+    let tmp = path.with_extension(format!("jsonl.tmp.{}", std::process::id()));
+    if std::fs::write(&tmp, &out).is_ok() {
+        if std::fs::rename(&tmp, path).is_ok() {
+            return;
+        }
+        let _ = std::fs::remove_file(&tmp);
     }
     let _ = std::fs::write(path, out);
 }
@@ -181,18 +212,19 @@ pub fn record_verified_at(path: &Path, window_title: &str, raw_intent: &str, too
     true
 }
 
-/// Looks up a healthy (`fails == 0`) recipe matching `(app, intent)`, falling back to `global`.
+/// Looks up a fresh, healthy (`fails == 0`, within 30-day TTL) recipe matching `(app, intent)` or `global`.
 pub fn lookup_at(path: &Path, window_title: &str, raw_intent: &str) -> Option<Recipe> {
     let intent = normalize_intent(raw_intent);
     if intent.chars().count() < MIN_INTENT_CHARS {
         return None;
     }
     let app = normalize_app_key(window_title);
+    let now = now_epoch_secs();
     let recipes = load_all(path);
     recipes
         .iter()
-        .find(|r| r.fails == 0 && r.app == app && r.intent == intent)
-        .or_else(|| recipes.iter().find(|r| r.fails == 0 && r.app == "global" && r.intent == intent))
+        .find(|r| is_fresh_recipe(r, now) && r.app == app && r.intent == intent)
+        .or_else(|| recipes.iter().find(|r| is_fresh_recipe(r, now) && r.app == "global" && r.intent == intent))
         .cloned()
 }
 
@@ -280,6 +312,28 @@ mod tests {
 
         record_outcome_at(&path, &hit.app, &hit.intent, false);
         assert!(lookup_at(&path, "YouTube - Brave", "ปิดคลิป").is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn strips_stacked_thai_particles_and_expires_stale_recipes_past_ttl() {
+        assert_eq!(normalize_intent("เปิดยูทูบให้หน่อยน้า"), "เปิดยูทูบ");
+        assert_eq!(normalize_intent("จัดจอซ้ายหน่อยนะพี่!"), "จัดจอซ้าย");
+        assert_eq!(normalize_intent("ตั้งเวลา 5 นาที"), "ตั้งเวลา 5 นาที");
+
+        let dir = crate::tools::make_scratch_dir("hark-recipes-ttl").expect("scratch");
+        let path = dir.join("recipes.jsonl");
+        let stale = Recipe {
+            app: "youtube".to_string(),
+            intent: "เปิดเพลง".to_string(),
+            tool: "act".to_string(),
+            args: json!({"action": "hotkey", "keys": "k"}),
+            hits: 3,
+            fails: 0,
+            updated_at: now_epoch_secs().saturating_sub(MAX_RECIPE_AGE_SECS + 3600),
+        };
+        std::fs::write(&path, format!("{}\n", serde_json::to_string(&stale).unwrap())).unwrap();
+        assert!(lookup_at(&path, "YouTube - Brave", "เปิดเพลง").is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
