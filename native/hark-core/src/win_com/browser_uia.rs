@@ -94,6 +94,68 @@ use super::*;
         }
     }
 
+    fn uia_cached_i32(el: &IUIAutomationElement, prop: UIA_PROPERTY_ID) -> Option<i32> {
+        unsafe {
+            el.GetCachedPropertyValue(prop)
+                .ok()
+                .and_then(|v| i32::try_from(&v).ok())
+        }
+    }
+
+    /// Reads the browser address-bar URL and prefers the webpage `Document` subtree for scanning.
+    fn find_url_and_scan_root(
+        uia: &IUIAutomation,
+        root: IUIAutomationElement,
+    ) -> (String, IUIAutomationElement) {
+        let mut url = String::new();
+        let edits = uia_find_cached(
+            uia,
+            &root,
+            &[UIA_EditControlTypeId],
+            &[UIA_NamePropertyId, UIA_ValueValuePropertyId],
+        )
+        .or_else(|_| uia_find_by_control_types(uia, &root, &[UIA_EditControlTypeId]));
+        if let Ok(edits) = edits {
+            for el in edits {
+                let name = collapse_ws_cap(
+                    &unsafe { el.CachedName().or_else(|_| el.CurrentName()) }
+                        .map(|b| b.to_string())
+                        .unwrap_or_default(),
+                    120,
+                );
+                let val = collapse_ws_cap(&uia_cached_string(&el, UIA_ValueValuePropertyId), 240);
+                let val = if val.is_empty() {
+                    unsafe {
+                        el.GetCurrentPattern(UIA_ValuePatternId)
+                            .ok()
+                            .and_then(|p| p.cast::<IUIAutomationValuePattern>().ok())
+                            .and_then(|vp| vp.CurrentValue().ok())
+                            .map(|b| collapse_ws_cap(&b.to_string(), 240))
+                            .unwrap_or_default()
+                    }
+                } else {
+                    val
+                };
+                let nl = name.to_lowercase();
+                if nl.contains("address") || nl.contains("search bar") || nl.contains("ที่อยู่") || val.starts_with("http") {
+                    url = val;
+                    break;
+                }
+            }
+        }
+        let scan_root = uia_find_by_control_types(uia, &root, &[UIA_DocumentControlTypeId])
+            .ok()
+            .and_then(|docs| {
+                docs.into_iter().find(|d| unsafe {
+                    d.CurrentBoundingRectangle()
+                        .map(|r| (r.right - r.left) >= 200 && (r.bottom - r.top) >= 150)
+                        .unwrap_or(false)
+                })
+            })
+            .unwrap_or(root);
+        (url, scan_root)
+    }
+
     fn uia_cached_bool(el: &IUIAutomationElement, prop: UIA_PROPERTY_ID) -> bool {
         unsafe {
             el.GetCachedPropertyValue(prop)
@@ -269,38 +331,7 @@ use super::*;
     ) -> Result<(String, Vec<BrowserUiNode>), String> {
         let _com = ComGuard::init();
         if let Ok((uia, root)) = uia_root_for_hwnd(hwnd_raw) {
-            let mut url = String::new();
-            // Grab URL from the top-level browser address bar first.
-            if let Ok(edits) = uia_find_by_control_types(&uia, &root, &[UIA_EditControlTypeId]) {
-                unsafe {
-                    for el in edits {
-                        let name = collapse_ws_cap(&el.CurrentName().map(|b| b.to_string()).unwrap_or_default(), 120);
-                        let val = el
-                            .GetCurrentPattern(UIA_ValuePatternId)
-                            .ok()
-                            .and_then(|p| p.cast::<IUIAutomationValuePattern>().ok())
-                            .and_then(|vp| vp.CurrentValue().ok())
-                            .map(|b| collapse_ws_cap(&b.to_string(), 240))
-                            .unwrap_or_default();
-                        let nl = name.to_lowercase();
-                        if nl.contains("address") || nl.contains("search bar") || nl.contains("ที่อยู่") || val.starts_with("http") {
-                            url = val;
-                            break;
-                        }
-                    }
-                }
-            }
-            // Prefer the webpage Document subtree so toolbar/bookmarks chrome never crowds out real DOM refs.
-            let scan_root = uia_find_by_control_types(&uia, &root, &[UIA_DocumentControlTypeId])
-                .ok()
-                .and_then(|docs| {
-                    docs.into_iter().find(|d| unsafe {
-                        d.CurrentBoundingRectangle()
-                            .map(|r| (r.right - r.left) >= 200 && (r.bottom - r.top) >= 150)
-                            .unwrap_or(false)
-                    })
-                })
-                .unwrap_or(root);
+            let (mut url, scan_root) = find_url_and_scan_root(&uia, root);
             const SNAP_TYPES: &[UIA_CONTROLTYPE_ID] = &[
                 UIA_TabItemControlTypeId,
                 UIA_EditControlTypeId,
@@ -467,55 +498,36 @@ use super::*;
         let budget = max_chars.clamp(200, 16_000);
         let mut best_url = String::new();
         if let Ok((uia, root)) = uia_root_for_hwnd(hwnd_raw) {
-            // Grab URL from the top-level browser address bar first.
-            if let Ok(edits) = uia_find_by_control_types(&uia, &root, &[UIA_EditControlTypeId]) {
-                unsafe {
-                    for el in edits {
-                        let name = collapse_ws_cap(&el.CurrentName().map(|b| b.to_string()).unwrap_or_default(), 120);
-                        let val = el
-                            .GetCurrentPattern(UIA_ValuePatternId)
-                            .ok()
-                            .and_then(|p| p.cast::<IUIAutomationValuePattern>().ok())
-                            .and_then(|vp| vp.CurrentValue().ok())
-                            .map(|b| collapse_ws_cap(&b.to_string(), 240))
-                            .unwrap_or_default();
-                        let nl = name.to_lowercase();
-                        if nl.contains("address") || nl.contains("search bar") || nl.contains("ที่อยู่") || val.starts_with("http") {
-                            best_url = val;
-                            break;
-                        }
-                    }
-                }
-            }
-            // Prefer the webpage Document subtree so browser chrome never crowds out real content.
-            let scan_root = uia_find_by_control_types(&uia, &root, &[UIA_DocumentControlTypeId])
-                .ok()
-                .and_then(|docs| {
-                    docs.into_iter().find(|d| unsafe {
-                        d.CurrentBoundingRectangle()
-                            .map(|r| (r.right - r.left) >= 200 && (r.bottom - r.top) >= 150)
-                            .unwrap_or(false)
-                    })
-                })
-                .unwrap_or(root);
+            let (url, scan_root) = find_url_and_scan_root(&uia, root);
+            best_url = url;
             let skip_offscreen = hwnd_raw == 0 || !crate::win32_native::is_window_minimized(hwnd_raw);
-            if let Ok(elems) = uia_find_by_control_types(
-                &uia,
-                &scan_root,
-                &[
-                    UIA_TextControlTypeId,
-                    UIA_HyperlinkControlTypeId,
-                    UIA_ButtonControlTypeId,
-                    UIA_TabItemControlTypeId,
-                    UIA_EditControlTypeId,
-                    UIA_ComboBoxControlTypeId,
-                    UIA_CheckBoxControlTypeId,
-                    UIA_RadioButtonControlTypeId,
-                    UIA_MenuItemControlTypeId,
-                    UIA_ListItemControlTypeId,
-                    UIA_SliderControlTypeId,
-                ],
-            ) {
+            const READ_TYPES: &[UIA_CONTROLTYPE_ID] = &[
+                UIA_TextControlTypeId,
+                UIA_HyperlinkControlTypeId,
+                UIA_ButtonControlTypeId,
+                UIA_TabItemControlTypeId,
+                UIA_EditControlTypeId,
+                UIA_ComboBoxControlTypeId,
+                UIA_CheckBoxControlTypeId,
+                UIA_RadioButtonControlTypeId,
+                UIA_MenuItemControlTypeId,
+                UIA_ListItemControlTypeId,
+                UIA_SliderControlTypeId,
+            ];
+            const READ_PROPS: &[UIA_PROPERTY_ID] = &[
+                UIA_NamePropertyId,
+                UIA_ControlTypePropertyId,
+                UIA_BoundingRectanglePropertyId,
+                UIA_IsOffscreenPropertyId,
+                UIA_IsPasswordPropertyId,
+                UIA_ValueValuePropertyId,
+                UIA_SelectionItemIsSelectedPropertyId,
+                UIA_ToggleToggleStatePropertyId,
+            ];
+            let cached_res = uia_find_cached(&uia, &scan_root, READ_TYPES, READ_PROPS);
+            let use_cached = cached_res.is_ok();
+            let elems_res = cached_res.or_else(|_| uia_find_by_control_types(&uia, &scan_root, READ_TYPES));
+            if let Ok(elems) = elems_res {
                 unsafe {
                     use std::collections::HashMap;
                     let mut items: Vec<(i32, i32, u8, String)> = Vec::with_capacity(128);
@@ -523,25 +535,43 @@ use super::*;
                     // always keeping the richer interactive role (tab/btn/link/input > plain text).
                     let mut seen: HashMap<(String, i32, i32), usize> = HashMap::new();
                     for el in elems.into_iter().take(1200) {
-                        if el.CurrentIsPassword().map(|b| b.as_bool()).unwrap_or(false) {
+                        let is_pw = if use_cached { el.CachedIsPassword() } else { el.CurrentIsPassword() }
+                            .map(|b| b.as_bool())
+                            .unwrap_or(false);
+                        if is_pw {
                             continue;
                         }
-                        if skip_offscreen && el.CurrentIsOffscreen().map(|b| b.as_bool()).unwrap_or(false) {
+                        let is_offscreen = if use_cached { el.CachedIsOffscreen() } else { el.CurrentIsOffscreen() }
+                            .map(|b| b.as_bool())
+                            .unwrap_or(false);
+                        if skip_offscreen && is_offscreen {
                             continue;
                         }
-                        let Ok(r) = el.CurrentBoundingRectangle() else { continue };
+                        let Ok(r) = (if use_cached { el.CachedBoundingRectangle() } else { el.CurrentBoundingRectangle() }) else {
+                            continue;
+                        };
                         if r.right <= r.left || r.bottom <= r.top {
                             continue;
                         }
-                        let Ok(ct) = el.CurrentControlType() else { continue };
-                        let name = collapse_ws_cap(&el.CurrentName().map(|b| b.to_string()).unwrap_or_default(), 260);
-                        let val = el
-                            .GetCurrentPattern(UIA_ValuePatternId)
-                            .ok()
-                            .and_then(|p| p.cast::<IUIAutomationValuePattern>().ok())
-                            .and_then(|vp| vp.CurrentValue().ok())
-                            .map(|b| collapse_ws_cap(&b.to_string(), 140))
-                            .unwrap_or_default();
+                        let Ok(ct) = (if use_cached { el.CachedControlType() } else { el.CurrentControlType() }) else {
+                            continue;
+                        };
+                        let name = collapse_ws_cap(
+                            &(if use_cached { el.CachedName() } else { el.CurrentName() })
+                                .map(|b| b.to_string())
+                                .unwrap_or_default(),
+                            260,
+                        );
+                        let val = if use_cached {
+                            collapse_ws_cap(&uia_cached_string(&el, UIA_ValueValuePropertyId), 140)
+                        } else {
+                            el.GetCurrentPattern(UIA_ValuePatternId)
+                                .ok()
+                                .and_then(|p| p.cast::<IUIAutomationValuePattern>().ok())
+                                .and_then(|vp| vp.CurrentValue().ok())
+                                .map(|b| collapse_ws_cap(&b.to_string(), 140))
+                                .unwrap_or_default()
+                        };
                         if best_url.is_empty() && ct == UIA_EditControlTypeId {
                             let nl = name.to_lowercase();
                             if nl.contains("address") || nl.contains("search bar") || nl.contains("ที่อยู่") || val.starts_with("http") {
@@ -552,17 +582,23 @@ use super::*;
                         if name.is_empty() && val.is_empty() {
                             continue;
                         }
-                        let selected = el
-                            .GetCurrentPatternAs::<IUIAutomationSelectionItemPattern>(UIA_SelectionItemPatternId)
-                            .ok()
-                            .and_then(|s| s.CurrentIsSelected().ok())
-                            .map(|b| b.as_bool())
-                            .unwrap_or(false);
-                        let toggle = el
-                            .GetCurrentPatternAs::<IUIAutomationTogglePattern>(UIA_TogglePatternId)
-                            .ok()
-                            .and_then(|t| t.CurrentToggleState().ok())
-                            .map(|st| st.0);
+                        let selected = if use_cached {
+                            uia_cached_bool(&el, UIA_SelectionItemIsSelectedPropertyId)
+                        } else {
+                            el.GetCurrentPatternAs::<IUIAutomationSelectionItemPattern>(UIA_SelectionItemPatternId)
+                                .ok()
+                                .and_then(|s| s.CurrentIsSelected().ok())
+                                .map(|b| b.as_bool())
+                                .unwrap_or(false)
+                        };
+                        let toggle = if use_cached {
+                            uia_cached_i32(&el, UIA_ToggleToggleStatePropertyId)
+                        } else {
+                            el.GetCurrentPatternAs::<IUIAutomationTogglePattern>(UIA_TogglePatternId)
+                                .ok()
+                                .and_then(|t| t.CurrentToggleState().ok())
+                                .map(|st| st.0)
+                        };
                         let (prio, formatted): (u8, String) = match ct {
                             UIA_TextControlTypeId => (1, name.clone()),
                             UIA_HyperlinkControlTypeId => (3, format!("[link] {name}")),
