@@ -591,4 +591,17 @@ mod tests {
         assert!(native::is_browser_window_title("Docs - Brave"));
         assert!(native::is_browser_window_title("GitHub - Google Chrome"));
     }
+
+    #[test]
+    fn target_drift_uses_live_center_within_threshold_and_rejects_large_shift() {
+        use native::{check_target_drift, TargetDrift};
+        // Cached button rect centered at (150, 220).
+        let rect = [100, 200, 200, 240];
+        // Small layout shift (12px right, 6px down) -> uses fresh live center (162, 226).
+        assert_eq!(check_target_drift(rect, (162, 226), 48), TargetDrift::Ready(162, 226));
+        // Banner pushed page down by 90px -> fail closed with Moved { dx: 0, dy: 90 }.
+        assert_eq!(check_target_drift(rect, (150, 310), 48), TargetDrift::Moved { dx: 0, dy: 90 });
+        // Degenerate/off-screen cached rect -> InvalidBounds.
+        assert_eq!(check_target_drift([0, 0, 0, 0], (10, 10), 48), TargetDrift::InvalidBounds);
+    }
 }

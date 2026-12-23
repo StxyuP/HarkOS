@@ -716,6 +716,53 @@ pub(super) fn native_uia_drag(
     out
 }
 
+/// Outcome of re-verifying a cached snapshot ref's live coordinates before physical mouse injection.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum TargetDrift {
+    Ready(i32, i32),
+    Moved { dx: i32, dy: i32 },
+    InvalidBounds,
+}
+
+/// Checks live element center against a cached snapshot rect so moving/animating controls fail closed.
+pub(super) fn check_target_drift(
+    cached_rect: [i32; 4],
+    live_center: (i32, i32),
+    max_drift_px: i32,
+) -> TargetDrift {
+    if cached_rect[2] <= cached_rect[0] || cached_rect[3] <= cached_rect[1] {
+        return TargetDrift::InvalidBounds;
+    }
+    let cached_cx = (cached_rect[0] + cached_rect[2]) / 2;
+    let cached_cy = (cached_rect[1] + cached_rect[3]) / 2;
+    let dx = (live_center.0 - cached_cx).abs();
+    let dy = (live_center.1 - cached_cy).abs();
+    if dx > max_drift_px || dy > max_drift_px {
+        TargetDrift::Moved { dx, dy }
+    } else {
+        TargetDrift::Ready(live_center.0, live_center.1)
+    }
+}
+
+/// Builds a fail-closed `target_moved` error enriched with fresh compact browser refs.
+fn target_moved_error(action: &str, ref_token: &str, name: &str, dx: i32, dy: i32, hwnd: i64) -> Value {
+    let mut err = json!({
+        "error": format!(
+            "browser {action} aborted: target '{name}' ({ref_token}) moved by ({dx}px, {dy}px) since snapshot. Pick a fresh ref below."
+        ),
+        "driver": "win32_uia",
+        "ref": ref_token,
+        "target_moved": true,
+        "drift_px": [dx, dy],
+    });
+    if let Some(snap_lines) = compact_browser_refs(hwnd, 15) {
+        err["snapshot"] = json!(snap_lines);
+    }
+    err
+}
+
+const MAX_SEND_INPUT_DRIFT_PX: i32 = 48;
+
 pub(super) fn native_uia_ref_action(
     action: &str,
     token_gen: Option<u32>,
@@ -727,8 +774,8 @@ pub(super) fn native_uia_ref_action(
         Err(e) => return e,
     };
     let ref_token = format_ref_token(cur_gen, ref_index.max(0) as usize);
-    let cx = (node.rect[0] + node.rect[2]) / 2;
-    let cy = (node.rect[1] + node.rect[3]) / 2;
+    let mut cx = (node.rect[0] + node.rect[2]) / 2;
+    let mut cy = (node.rect[1] + node.rect[3]) / 2;
     // Dual-Channel CUA-style verify:
     // A) UIA Structural State Delta (title, url, element count, target name/value)
     // B) Perceptual raw luma pixel delta (>=2.5% of 32x24 patch changed by >=14/255 — ignores 1px focus rings & JPEG noise).
@@ -780,6 +827,37 @@ pub(super) fn native_uia_ref_action(
                     out["warning"] = json!("No DOM/UIA state delta or interior fill change after click. Do not repeat blindly — report unverified honestly.");
                 }
                 return out;
+            }
+            // Re-verify live coordinates before falling back to physical SendInput.
+            match check_target_drift(node.rect, (hit.cx, hit.cy), MAX_SEND_INPUT_DRIFT_PX) {
+                TargetDrift::Ready(lx, ly) => {
+                    cx = lx;
+                    cy = ly;
+                }
+                TargetDrift::Moved { dx, dy } => {
+                    return target_moved_error(action, &ref_token, &node.name, dx, dy, hwnd);
+                }
+                TargetDrift::InvalidBounds => {}
+            }
+        }
+    } else if matches!(action, "fill" | "type") && !node.name.is_empty() {
+        if let Ok((hit, _)) = crate::win_com::ui_invoke_control_in_hwnd_at(
+            hwnd,
+            &node.name,
+            &node.role,
+            "",
+            Some(node.rect),
+            false,
+        ) {
+            match check_target_drift(node.rect, (hit.cx, hit.cy), MAX_SEND_INPUT_DRIFT_PX) {
+                TargetDrift::Ready(lx, ly) => {
+                    cx = lx;
+                    cy = ly;
+                }
+                TargetDrift::Moved { dx, dy } => {
+                    return target_moved_error(action, &ref_token, &node.name, dx, dy, hwnd);
+                }
+                TargetDrift::InvalidBounds => {}
             }
         }
     }
