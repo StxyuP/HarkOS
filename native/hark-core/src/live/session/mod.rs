@@ -711,18 +711,18 @@ impl<S: SpeakerSink + 'static> LiveEventProcessor<S> {
                 false
             }
             ServerEvent::TurnComplete => {
-                if self.in_flight_tools.load(Ordering::Acquire) == 0 {
-                    crate::human_interrupt::clear();
-                }
+                let idle = self.in_flight_tools.load(Ordering::Acquire) == 0;
                 self.collector.complete_turn();
-                // Intermediate TurnComplete while tools are still running must not wipe loop budgets.
-                if self.in_flight_tools.load(Ordering::Acquire) == 0 {
-                    self.loop_guard.reset_turn();
-                }
                 self.clear_quick_cmd_buf();
-                if self.in_flight_tools.load(Ordering::Acquire) == 0 {
+                // Intermediate TurnComplete while tools are still running must not wipe loop budgets or pending cancels.
+                if idle {
+                    crate::human_interrupt::clear();
+                    self.loop_guard.reset_turn();
                     if let Ok(mut intent) = self.last_user_intent.lock() {
                         intent.clear();
+                    }
+                    if let Ok(mut set) = self.cancelled.lock() {
+                        set.clear();
                     }
                 }
                 self.emit(LiveEvent::TurnComplete);
@@ -730,6 +730,9 @@ impl<S: SpeakerSink + 'static> LiveEventProcessor<S> {
             }
             ServerEvent::ToolCallCancellation(ids) => {
                 if let Ok(mut set) = self.cancelled.lock() {
+                    if set.len() >= 128 {
+                        set.clear();
+                    }
                     for id in &ids {
                         set.insert(id.clone());
                     }

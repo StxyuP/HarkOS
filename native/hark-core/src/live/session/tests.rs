@@ -777,3 +777,27 @@ fn drive_transport_buffers_tool_response_before_setup_and_drops_mic_audio() {
         "pre-setup mic realtimeInput must be discarded"
     );
 }
+
+#[test]
+fn cancelled_set_prunes_on_idle_turn_complete_but_preserves_while_in_flight() {
+    let speaker = Arc::new(MockSpeaker::new());
+    let (out_tx, _out_rx) = mpsc::channel();
+    let proc = LiveEventProcessor::new(speaker, out_tx, None, true);
+
+    proc.handle_event(ServerEvent::ToolCallCancellation(vec![
+        "stale-call-1".to_string(),
+        "stale-call-2".to_string(),
+    ]));
+    assert_eq!(proc.cancelled.lock().unwrap().len(), 2);
+
+    // While a tool is in flight, TurnComplete must NOT wipe pending cancel IDs.
+    {
+        let _guard = InFlightToolGuard::enter(Arc::clone(&proc.in_flight_tools));
+        proc.handle_event(ServerEvent::TurnComplete);
+        assert_eq!(proc.cancelled.lock().unwrap().len(), 2);
+    }
+
+    // Once idle (in_flight == 0), TurnComplete prunes stale cancel IDs cleanly.
+    proc.handle_event(ServerEvent::TurnComplete);
+    assert!(proc.cancelled.lock().unwrap().is_empty());
+}
