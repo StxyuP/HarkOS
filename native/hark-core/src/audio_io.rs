@@ -596,10 +596,11 @@ mod imp {
         }
     }
 
-    /// Quad-buffered event-driven streaming 16 kHz mono PCM16 microphone capture.
+    /// Quad-buffered event-driven streaming 16 kHz mono PCM16 microphone capture (winmm default, WASAPI opt-in).
     pub struct AudioInputStream {
         stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
         wake_event: Option<std::sync::Arc<WinEvent>>,
+        wasapi: Option<crate::audio_wasapi::WasapiCaptureStream>,
         worker: Option<thread::JoinHandle<()>>,
     }
 
@@ -610,8 +611,21 @@ mod imp {
             tx: std::sync::mpsc::Sender<Vec<u8>>,
         ) -> Result<Self, String> {
             let sr = sample_rate.clamp(8_000, 48_000);
-            let chunk_bytes = super::pcm16_chunk_bytes(sr, chunk_ms);
             let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            if std::env::var("HARK_AUDIO_BACKEND")
+                .map(|v| v.trim().eq_ignore_ascii_case("wasapi"))
+                .unwrap_or(false)
+            {
+                if let Ok(w) = crate::audio_wasapi::WasapiCaptureStream::start(sr, chunk_ms, tx.clone()) {
+                    return Ok(Self {
+                        stop,
+                        wake_event: None,
+                        wasapi: Some(w),
+                        worker: None,
+                    });
+                }
+            }
+            let chunk_bytes = super::pcm16_chunk_bytes(sr, chunk_ms);
             let stop_c = std::sync::Arc::clone(&stop);
             let wake_event = WinEvent::new_auto_reset().map(std::sync::Arc::new);
             let wake_c = wake_event.clone();
@@ -729,6 +743,7 @@ mod imp {
                 Ok(Ok(())) => Ok(Self {
                     stop,
                     wake_event,
+                    wasapi: None,
                     worker: Some(worker),
                 }),
                 Ok(Err(e)) => {
@@ -746,6 +761,9 @@ mod imp {
             self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
             if let Some(ev) = self.wake_event.as_ref() {
                 ev.signal();
+            }
+            if let Some(w) = self.wasapi.as_ref() {
+                w.stop();
             }
         }
     }

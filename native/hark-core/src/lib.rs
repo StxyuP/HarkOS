@@ -2,6 +2,7 @@
 
 pub mod audio;
 pub mod audio_io;
+pub mod audio_wasapi;
 #[cfg(feature = "json-support")]
 pub mod decisions;
 #[cfg(feature = "json-support")]
