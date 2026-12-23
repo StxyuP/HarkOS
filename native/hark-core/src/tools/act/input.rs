@@ -333,77 +333,431 @@ fn resolve_target_hwnd(window_query: &str) -> Option<(i64, String)> {
         .map(|w| (w.hwnd, w.title))
 }
 
+type UiaStateSig = (String, usize, Vec<(String, String, String)>);
+
+/// Shared verification helper comparing window snapshot, UIA signature, or local luma patch.
+#[cfg(windows)]
+fn verify_click_outcome(
+    cx: i32,
+    cy: i32,
+    btn: &str,
+    has_text: bool,
+    bounds: &[i64; 4],
+    pre_win: Option<&WindowSnap>,
+    pre_luma: Option<&[u8]>,
+    pre_uia: Option<&UiaStateSig>,
+    active_hwnd: i64,
+    wait_ms: u64,
+) -> bool {
+    if btn != "left" || has_text {
+        return true;
+    }
+    if let Some((pre_url, pre_count, pre_sig)) = pre_uia {
+        let t_ver = std::time::Instant::now();
+        std::thread::sleep(Duration::from_millis(wait_ms));
+        let win_changed = capture_window_snap() != pre_win.cloned();
+        let uia_changed = crate::tools::browser::uia_state_sig(active_hwnd, 120)
+            .map(|(post_url, post_count, post_sig)| {
+                (!pre_url.is_empty() && post_url != *pre_url)
+                    || post_count != *pre_count
+                    || post_sig != *pre_sig
+            })
+            .unwrap_or(false);
+        crate::metrics::note_verify_ms(t_ver.elapsed().as_millis() as u64);
+        return win_changed || uia_changed;
+    }
+    super::vision::verify_click_change(cx as i64, cy as i64, bounds, pre_win, pre_luma, wait_ms)
+}
+
+/// Appends optional post-click typing result onto a click JSON response.
+#[cfg(windows)]
+fn attach_optional_type(res: &mut Value, text: &str) {
+    if text.is_empty() {
+        return;
+    }
+    let type_res = type_text(text);
+    res["typed"] = json!(text);
+    if let Some(err) = type_res.get("error") {
+        res["type_error"] = json!(py_or_empty(Some(err)));
+    }
+}
+
+/// Builds a uniform click response with explicit `via`, `verified`, and fallback `tried` trace.
+#[cfg(windows)]
+fn build_click_response(
+    hit: &crate::win_com::UiHit,
+    btn: &str,
+    clicks: i64,
+    via: &str,
+    verified: bool,
+    tried: &[&str],
+    cursor_moved: Option<bool>,
+    cursor_restored: Option<bool>,
+    warning_msg: &str,
+) -> Value {
+    let mut res = json!({
+        "status": if verified { "clicked" } else { "unverified" },
+        "name": hit.name,
+        "role": hit.role,
+        "x": hit.cx,
+        "y": hit.cy,
+        "button": btn,
+        "clicks": clicks,
+        "via": via,
+        "verified": verified,
+    });
+    if !tried.is_empty() {
+        res["tried"] = json!(tried);
+    }
+    if let Some(moved) = cursor_moved {
+        res["cursor_moved"] = json!(moved);
+    }
+    if let Some(restored) = cursor_restored {
+        res["cursor_restored"] = json!(restored);
+    }
+    if !verified {
+        res["warning"] = json!(warning_msg);
+    }
+    res
+}
+
+/// Executes an explicit raw `(x, y)` click (background `PostMessageW` or foreground `SendInput`).
+#[cfg(windows)]
+fn click_raw_xy(xi: i64, yi: i64, btn: &str, clicks: i64, use_background: bool, target_window: &str) -> Value {
+    if use_background {
+        if let Some((hwnd, win_title)) = resolve_target_hwnd(target_window) {
+            let t_in = std::time::Instant::now();
+            let ok = crate::win32_native::post_click_window(hwnd, xi as i32, yi as i32, btn, clicks).is_ok();
+            crate::metrics::note_input_ms(t_in.elapsed().as_millis() as u64);
+            if ok {
+                return json!({
+                    "status": "clicked",
+                    "x": xi,
+                    "y": yi,
+                    "button": btn,
+                    "clicks": clicks,
+                    "window": win_title,
+                    "background": true,
+                    "via": "background_post_message",
+                });
+            }
+        }
+    }
+    let t_in = std::time::Instant::now();
+    let pre_win = if btn == "left" { capture_window_snap() } else { None };
+    let bounds = super::vision::active_verify_bounds(xi, yi);
+    let pre_luma = if btn == "left" { super::vision::capture_patch_luma(xi, yi, &bounds) } else { None };
+    let res = win32_input::click_point(xi as i32, yi as i32, btn, clicks);
+    crate::metrics::note_input_ms(t_in.elapsed().as_millis() as u64);
+    match res {
+        Ok(restored) => {
+            let verified = verify_click_outcome(
+                xi as i32,
+                yi as i32,
+                btn,
+                false,
+                &bounds,
+                pre_win.as_ref(),
+                pre_luma.as_deref(),
+                None,
+                0,
+                180,
+            );
+            let mut out = json!({
+                "status": if verified { "clicked" } else { "unverified" },
+                "x": xi,
+                "y": yi,
+                "button": btn,
+                "clicks": clicks,
+                "via": "send_input",
+                "cursor_restored": restored,
+                "verified": verified,
+            });
+            if !verified {
+                out["warning"] = json!("Screen did not visually change after click. Do not repeat the same click blindly — tell the user honestly or inspect once with look()/browser(snapshot).");
+            }
+            out
+        }
+        Err(e) => json!({"error": e}),
+    }
+}
+
+/// Strictly non-intrusive background click (UIA Invoke/Toggle -> `PostMessageW`; never moves cursor).
+#[cfg(windows)]
+fn click_background_named(
+    target_window: &str,
+    name: &str,
+    role: &str,
+    element_id: &str,
+    action: &str,
+    btn: &str,
+    clicks: i64,
+    type_text_arg: &str,
+) -> Value {
+    let Some((hwnd, win_title)) = resolve_target_hwnd(target_window) else {
+        return json!({
+            "error": format!("Background click target window '{}' was not found.", target_window),
+            "background": true,
+        });
+    };
+    if crate::privacy_mask::is_window_title_excluded(&win_title) {
+        return json!({
+            "refused": true,
+            "layer": "privacy_mask",
+            "window": win_title,
+            "background": true,
+            "error": format!("Refused to click inside private/excluded window '{win_title}'."),
+        });
+    }
+    let allow_invoke = action == "click" && type_text_arg.is_empty();
+    let t_uia = std::time::Instant::now();
+    let uia_res = crate::win_com::ui_invoke_control_in_hwnd(hwnd, name, role, element_id, allow_invoke);
+    crate::metrics::note_uia_ms(t_uia.elapsed().as_millis() as u64);
+    if let Ok((hit, via)) = uia_res {
+        if matches!(via, "background_uia_invoke" | "background_uia_toggle") {
+            return json!({
+                "status": "clicked",
+                "name": hit.name,
+                "role": hit.role,
+                "x": hit.cx,
+                "y": hit.cy,
+                "window": win_title,
+                "background": true,
+                "via": via,
+            });
+        }
+        let t_in = std::time::Instant::now();
+        let post_ok = crate::win32_native::post_click_window(hwnd, hit.cx, hit.cy, btn, clicks).is_ok();
+        crate::metrics::note_input_ms(t_in.elapsed().as_millis() as u64);
+        if post_ok {
+            return json!({
+                "status": "clicked",
+                "name": hit.name,
+                "role": hit.role,
+                "x": hit.cx,
+                "y": hit.cy,
+                "button": btn,
+                "clicks": clicks,
+                "window": win_title,
+                "background": true,
+                "via": "background_post_message",
+            });
+        }
+    }
+    json!({
+        "error": format!(
+            "Background click could not find control '{}' in window '{}'. Focus/restore the window first if it is minimized or requires visual/OCR clicking.",
+            name, win_title
+        ),
+        "window": win_title,
+        "background": true,
+    })
+}
+
+/// Tier 1 foreground click via COM UIA (Invoke/Select/Toggle -> `PostMessageW` -> `SendInput`).
+#[cfg(windows)]
+fn try_uia_click(
+    name: &str,
+    role: &str,
+    element_id: &str,
+    action: &str,
+    btn: &str,
+    clicks: i64,
+    type_text_arg: &str,
+    tried: &mut Vec<&'static str>,
+) -> Option<Value> {
+    let allow_invoke = action == "click" && type_text_arg.is_empty();
+    let active_hwnd = resolve_target_hwnd("").map(|(h, _)| h).unwrap_or(0);
+    let pre_win = capture_window_snap();
+    let pre_uia = if allow_invoke && active_hwnd != 0 {
+        crate::tools::browser::uia_state_sig(active_hwnd, 120)
+    } else {
+        None
+    };
+    let t_uia = std::time::Instant::now();
+    let uia_res = crate::win_com::ui_invoke_control_in_hwnd(0, name, role, element_id, allow_invoke);
+    crate::metrics::note_uia_ms(t_uia.elapsed().as_millis() as u64);
+    let Ok((hit, via)) = uia_res else {
+        tried.push("com_uia_miss");
+        return None;
+    };
+    let bounds = super::vision::active_verify_bounds(hit.cx as i64, hit.cy as i64);
+    if matches!(via, "background_uia_invoke" | "background_uia_select" | "background_uia_toggle") {
+        let verified = verify_click_outcome(
+            hit.cx,
+            hit.cy,
+            btn,
+            !type_text_arg.is_empty(),
+            &bounds,
+            pre_win.as_ref(),
+            None,
+            pre_uia.as_ref(),
+            active_hwnd,
+            180,
+        );
+        let via_label = via.strip_prefix("background_").unwrap_or(via);
+        return Some(build_click_response(
+            &hit,
+            btn,
+            clicks,
+            via_label,
+            verified,
+            tried,
+            Some(false),
+            None,
+            "UIA invoke returned ok but window/UIA state did not change. Do not repeat blindly — report unverified honestly.",
+        ));
+    }
+    if allow_invoke && active_hwnd != 0 {
+        let t_in = std::time::Instant::now();
+        let post_ok = crate::win32_native::post_click_window(active_hwnd, hit.cx, hit.cy, btn, clicks).is_ok();
+        crate::metrics::note_input_ms(t_in.elapsed().as_millis() as u64);
+        if post_ok
+            && verify_click_outcome(
+                hit.cx,
+                hit.cy,
+                btn,
+                false,
+                &bounds,
+                pre_win.as_ref(),
+                None,
+                pre_uia.as_ref(),
+                active_hwnd,
+                180,
+            )
+        {
+            return Some(build_click_response(
+                &hit,
+                btn,
+                clicks,
+                "post_message",
+                true,
+                tried,
+                Some(false),
+                None,
+                "",
+            ));
+        }
+        tried.push("post_message_miss");
+    }
+    let pre_luma = if btn == "left" && type_text_arg.is_empty() && pre_uia.is_none() {
+        super::vision::capture_patch_luma(hit.cx as i64, hit.cy as i64, &bounds)
+    } else {
+        None
+    };
+    let t_in = std::time::Instant::now();
+    let click_res = win32_input::click_point(hit.cx, hit.cy, btn, clicks);
+    crate::metrics::note_input_ms(t_in.elapsed().as_millis() as u64);
+    let Ok(restored) = click_res else {
+        tried.push("send_input_error");
+        return None;
+    };
+    let verified = verify_click_outcome(
+        hit.cx,
+        hit.cy,
+        btn,
+        !type_text_arg.is_empty(),
+        &bounds,
+        pre_win.as_ref(),
+        pre_luma.as_deref(),
+        pre_uia.as_ref(),
+        active_hwnd,
+        180,
+    );
+    let mut res = build_click_response(
+        &hit,
+        btn,
+        clicks,
+        "com_uia",
+        verified,
+        tried,
+        None,
+        Some(restored),
+        "Screen did not visually change after click. Do not repeat blindly — report unverified honestly or inspect once.",
+    );
+    attach_optional_type(&mut res, type_text_arg);
+    Some(res)
+}
+
+/// Tier 2 offline zero-token click via native WinRT OCR on the active window.
+#[cfg(windows)]
+fn try_ocr_click(
+    name: &str,
+    btn: &str,
+    clicks: i64,
+    type_text_arg: &str,
+    tried: &mut Vec<&'static str>,
+) -> Option<Value> {
+    if name.is_empty() {
+        return None;
+    }
+    let Ok(hit) = crate::win_com::ocr_find_text_in_hwnd(0, name) else {
+        tried.push("winrt_ocr_miss");
+        return None;
+    };
+    let bounds = super::vision::active_verify_bounds(hit.cx as i64, hit.cy as i64);
+    let pre_win = if btn == "left" && type_text_arg.is_empty() { capture_window_snap() } else { None };
+    let pre_luma = if btn == "left" && type_text_arg.is_empty() {
+        super::vision::capture_patch_luma(hit.cx as i64, hit.cy as i64, &bounds)
+    } else {
+        None
+    };
+    let t_in = std::time::Instant::now();
+    let click_res = win32_input::click_point(hit.cx, hit.cy, btn, clicks);
+    crate::metrics::note_input_ms(t_in.elapsed().as_millis() as u64);
+    let Ok(restored) = click_res else {
+        tried.push("ocr_send_input_error");
+        return None;
+    };
+    let verified = verify_click_outcome(
+        hit.cx,
+        hit.cy,
+        btn,
+        !type_text_arg.is_empty(),
+        &bounds,
+        pre_win.as_ref(),
+        pre_luma.as_deref(),
+        None,
+        0,
+        180,
+    );
+    let mut res = build_click_response(
+        &hit,
+        btn,
+        clicks,
+        "winrt_ocr",
+        verified,
+        tried,
+        None,
+        Some(restored),
+        "Screen did not visually change after OCR click. Do not repeat blindly — report unverified honestly.",
+    );
+    attach_optional_type(&mut res, type_text_arg);
+    Some(res)
+}
+
+/// Dispatches clicks through a single linear ladder: raw `(x,y)` | background | UIA -> WinRT OCR -> Vision.
 pub(super) fn click_action(action: &str, args: &Value) -> Value {
     let background = args.get("background").and_then(|v| v.as_bool()).unwrap_or(false);
     let target_window = first_truthy_str(args, &["window"]);
     let use_background = background || !target_window.is_empty();
+    let btn = if action == "right_click" { "right" } else { "left" };
+    let clicks = if action == "double_click" { 2 } else { 1 };
+
     let x = args.get("x");
     let y = args.get("y");
     if is_number(x) && is_number(y) {
         let xi = x.and_then(py_int).unwrap_or(0);
         let yi = y.and_then(py_int).unwrap_or(0);
-        let btn = if action == "right_click" { "right" } else { "left" };
-        let clicks = if action == "double_click" { 2 } else { 1 };
         #[cfg(windows)]
-        {
-            if use_background {
-                if let Some((hwnd, win_title)) = resolve_target_hwnd(&target_window) {
-                    let t_in = std::time::Instant::now();
-                    let ok = crate::win32_native::post_click_window(hwnd, xi as i32, yi as i32, btn, clicks).is_ok();
-                    crate::metrics::note_input_ms(t_in.elapsed().as_millis() as u64);
-                    if ok {
-                        return json!({
-                            "status": "clicked",
-                            "x": xi,
-                            "y": yi,
-                            "button": btn,
-                            "clicks": clicks,
-                            "window": win_title,
-                            "background": true,
-                            "via": "background_post_message",
-                        });
-                    }
-                }
-            }
-            let t_in = std::time::Instant::now();
-            let pre_win = if btn == "left" { capture_window_snap() } else { None };
-            let bounds = super::vision::active_verify_bounds(xi, yi);
-            let pre_luma = if btn == "left" { super::vision::capture_patch_luma(xi, yi, &bounds) } else { None };
-            let res = win32_input::click_point(xi as i32, yi as i32, btn, clicks);
-            crate::metrics::note_input_ms(t_in.elapsed().as_millis() as u64);
-            return match res {
-                Ok(restored) => {
-                    let verified = if btn == "left" {
-                        super::vision::verify_click_change(xi, yi, &bounds, pre_win.as_ref(), pre_luma.as_deref(), 180)
-                    } else {
-                        true
-                    };
-                    let mut out = json!({
-                        "status": if verified { "clicked" } else { "unverified" },
-                        "x": xi,
-                        "y": yi,
-                        "button": btn,
-                        "clicks": clicks,
-                        "via": "send_input",
-                        "cursor_restored": restored,
-                        "verified": verified,
-                    });
-                    if !verified {
-                        out["warning"] = json!("Screen did not visually change after click. Do not repeat the same click blindly — tell the user honestly or inspect once with look()/browser(snapshot).");
-                    }
-                    out
-                }
-                Err(e) => json!({"error": e}),
-            };
-        }
+        return click_raw_xy(xi, yi, btn, clicks, use_background, &target_window);
         #[cfg(not(windows))]
         {
             let _ = (xi, yi, btn, clicks, use_background, target_window);
             return json!({"error": "Desktop input is only available on Windows."});
         }
     }
-    // Unified click: try fast Win32 UIA control resolution first, then fall back to
-    // vision_grounding automatically when UIA cannot find the control (e.g. canvas/icon).
+
     let raw_name = first_truthy_str(args, &["name", "target"]);
     let name = cap_chars(raw_name.trim(), 120);
     let role = cap_chars(py_or_empty(args.get("role")).trim(), 30);
@@ -416,260 +770,32 @@ pub(super) fn click_action(action: &str, args: &Value) -> Value {
         _ => 0,
     };
     let type_text_arg = first_truthy_str(args, &["text"]);
+    let mut tried: Vec<&'static str> = Vec::new();
+
     #[cfg(windows)]
     if index == 0 {
-        let btn = if action == "right_click" { "right" } else { "left" };
-        let clicks = if action == "double_click" { 2 } else { 1 };
-        // Background input ladder (CUA-style): UIA Invoke/Toggle -> PostMessageW -> foreground SendInput.
         if use_background {
-            if let Some((hwnd, win_title)) = resolve_target_hwnd(&target_window) {
-                if crate::privacy_mask::is_window_title_excluded(&win_title) {
-                    return json!({
-                        "refused": true,
-                        "layer": "privacy_mask",
-                        "window": win_title,
-                        "background": true,
-                        "error": format!("Refused to click inside private/excluded window '{win_title}'."),
-                    });
-                }
-                let allow_invoke = action == "click" && type_text_arg.is_empty();
-                let t_uia = std::time::Instant::now();
-                let uia_res = crate::win_com::ui_invoke_control_in_hwnd(
-                    hwnd,
-                    &name,
-                    &role,
-                    &element_id,
-                    allow_invoke,
-                );
-                crate::metrics::note_uia_ms(t_uia.elapsed().as_millis() as u64);
-                if let Ok((hit, via)) = uia_res {
-                    if via == "background_uia_invoke" || via == "background_uia_toggle" {
-                        return json!({
-                            "status": "clicked",
-                            "name": hit.name,
-                            "role": hit.role,
-                            "x": hit.cx,
-                            "y": hit.cy,
-                            "window": win_title,
-                            "background": true,
-                            "via": via,
-                        });
-                    }
-                    let t_in = std::time::Instant::now();
-                    let post_ok = crate::win32_native::post_click_window(hwnd, hit.cx, hit.cy, btn, clicks).is_ok();
-                    crate::metrics::note_input_ms(t_in.elapsed().as_millis() as u64);
-                    if post_ok {
-                        return json!({
-                            "status": "clicked",
-                            "name": hit.name,
-                            "role": hit.role,
-                            "x": hit.cx,
-                            "y": hit.cy,
-                            "button": btn,
-                            "clicks": clicks,
-                            "window": win_title,
-                            "background": true,
-                            "via": "background_post_message",
-                        });
-                    }
-                }
-                return json!({
-                    "error": format!(
-                        "Background click could not find control '{}' in window '{}'. Focus/restore the window first if it is minimized or requires visual/OCR clicking.",
-                        name, win_title
-                    ),
-                    "window": win_title,
-                    "background": true,
-                });
-            }
-            return json!({
-                "error": format!(
-                    "Background click target window '{}' was not found.",
-                    target_window
-                ),
-                "background": true,
-            });
+            return click_background_named(
+                &target_window,
+                &name,
+                &role,
+                &element_id,
+                action,
+                btn,
+                clicks,
+                &type_text_arg,
+            );
         }
-        // Non-intrusive default click ladder:
-        // 1) UIA Invoke/Select/Toggle (zero cursor movement, zero focus steal)
-        // 2) Deep PostMessageW to child HWND (zero cursor movement)
-        // 3) SendInput with instant cursor restore + verify-after-click.
-        // Capture pre-click window + UIA state BEFORE invoking so verify compares true before vs after.
-        let allow_invoke = action == "click" && type_text_arg.is_empty();
-        let active_hwnd = resolve_target_hwnd("").map(|(h, _)| h).unwrap_or(0);
-        let pre_win = capture_window_snap();
-        let pre_uia = if allow_invoke && active_hwnd != 0 {
-            crate::tools::browser::uia_state_sig(active_hwnd, 120)
-        } else {
-            None
-        };
-        let t_uia = std::time::Instant::now();
-        let uia_res = crate::win_com::ui_invoke_control_in_hwnd(0, &name, &role, &element_id, allow_invoke);
-        crate::metrics::note_uia_ms(t_uia.elapsed().as_millis() as u64);
-        if let Ok((hit, via)) = uia_res {
-            let bounds = super::vision::active_verify_bounds(hit.cx as i64, hit.cy as i64);
-            let verify_uia_or_win = |wait_ms: u64| -> bool {
-                let t_ver = std::time::Instant::now();
-                std::thread::sleep(Duration::from_millis(wait_ms));
-                let win_changed = capture_window_snap() != pre_win;
-                let uia_changed = pre_uia
-                    .as_ref()
-                    .and_then(|(pre_url, pre_count, pre_sig)| {
-                        crate::tools::browser::uia_state_sig(active_hwnd, 120).map(|(post_url, post_count, post_sig)| {
-                            (!pre_url.is_empty() && post_url != *pre_url)
-                                || post_count != *pre_count
-                                || post_sig != *pre_sig
-                        })
-                    })
-                    .unwrap_or(false);
-                crate::metrics::note_verify_ms(t_ver.elapsed().as_millis() as u64);
-                win_changed || uia_changed
-            };
-            if matches!(via, "background_uia_invoke" | "background_uia_select" | "background_uia_toggle") {
-                let verified = verify_uia_or_win(180);
-                let via_label = via.strip_prefix("background_").unwrap_or(via);
-                let mut res = json!({
-                    "status": if verified { "clicked" } else { "unverified" },
-                    "name": hit.name,
-                    "role": hit.role,
-                    "x": hit.cx,
-                    "y": hit.cy,
-                    "button": btn,
-                    "clicks": clicks,
-                    "via": via_label,
-                    "cursor_moved": false,
-                    "verified": verified,
-                });
-                if !verified {
-                    res["warning"] = json!("UIA invoke returned ok but window/UIA state did not change. Do not repeat blindly — report unverified honestly.");
-                }
-                return res;
-            }
-            // Try deep PostMessageW before touching the user's cursor.
-            if allow_invoke && active_hwnd != 0 {
-                let t_in = std::time::Instant::now();
-                let post_ok = crate::win32_native::post_click_window(active_hwnd, hit.cx, hit.cy, btn, clicks).is_ok();
-                crate::metrics::note_input_ms(t_in.elapsed().as_millis() as u64);
-                if post_ok && verify_uia_or_win(180) {
-                    return json!({
-                        "status": "clicked",
-                        "name": hit.name,
-                        "role": hit.role,
-                        "x": hit.cx,
-                        "y": hit.cy,
-                        "button": btn,
-                        "clicks": clicks,
-                        "via": "post_message",
-                        "cursor_moved": false,
-                        "verified": true,
-                    });
-                }
-            }
-            let pre_luma = if btn == "left" && type_text_arg.is_empty() && pre_uia.is_none() {
-                super::vision::capture_patch_luma(hit.cx as i64, hit.cy as i64, &bounds)
-            } else {
-                None
-            };
-            let t_in = std::time::Instant::now();
-            let click_res = win32_input::click_point(hit.cx, hit.cy, btn, clicks);
-            crate::metrics::note_input_ms(t_in.elapsed().as_millis() as u64);
-            if let Ok(restored) = click_res {
-                let verified = if btn == "left" && type_text_arg.is_empty() {
-                    if pre_uia.is_some() {
-                        verify_uia_or_win(180)
-                    } else {
-                        super::vision::verify_click_change(
-                            hit.cx as i64,
-                            hit.cy as i64,
-                            &bounds,
-                            pre_win.as_ref(),
-                            pre_luma.as_deref(),
-                            180,
-                        )
-                    }
-                } else {
-                    true
-                };
-                let mut res = json!({
-                    "status": if verified { "clicked" } else { "unverified" },
-                    "name": hit.name,
-                    "role": hit.role,
-                    "x": hit.cx,
-                    "y": hit.cy,
-                    "button": btn,
-                    "clicks": clicks,
-                    "via": "com_uia",
-                    "cursor_restored": restored,
-                    "verified": verified,
-                });
-                if !verified {
-                    res["warning"] = json!("Screen did not visually change after click. Do not repeat blindly — report unverified honestly or inspect once.");
-                }
-                if !type_text_arg.is_empty() {
-                    let type_res = type_text(&type_text_arg);
-                    res["typed"] = json!(type_text_arg);
-                    if let Some(err) = type_res.get("error") {
-                        res["type_error"] = json!(py_or_empty(Some(err)));
-                    }
-                }
-                return res;
-            }
+        if let Some(res) = try_uia_click(&name, &role, &element_id, action, btn, clicks, &type_text_arg, &mut tried) {
+            return res;
         }
-        // Tier 2 (Offline, Zero-Token): Native WinRT OCR on active window before calling Vision LLM.
-        if !name.is_empty() {
-            if let Ok(hit) = crate::win_com::ocr_find_text_in_hwnd(0, &name) {
-                let bounds = super::vision::active_verify_bounds(hit.cx as i64, hit.cy as i64);
-                let pre_win = if btn == "left" && type_text_arg.is_empty() { capture_window_snap() } else { None };
-                let pre_luma = if btn == "left" && type_text_arg.is_empty() {
-                    super::vision::capture_patch_luma(hit.cx as i64, hit.cy as i64, &bounds)
-                } else {
-                    None
-                };
-                let t_in = std::time::Instant::now();
-                let click_res = win32_input::click_point(hit.cx, hit.cy, btn, clicks);
-                crate::metrics::note_input_ms(t_in.elapsed().as_millis() as u64);
-                if let Ok(restored) = click_res {
-                    let verified = if btn == "left" && type_text_arg.is_empty() {
-                        super::vision::verify_click_change(
-                            hit.cx as i64,
-                            hit.cy as i64,
-                            &bounds,
-                            pre_win.as_ref(),
-                            pre_luma.as_deref(),
-                            180,
-                        )
-                    } else {
-                        true
-                    };
-                    let mut res = json!({
-                        "status": if verified { "clicked" } else { "unverified" },
-                        "name": hit.name,
-                        "role": hit.role,
-                        "x": hit.cx,
-                        "y": hit.cy,
-                        "button": btn,
-                        "clicks": clicks,
-                        "via": "winrt_ocr",
-                        "cursor_restored": restored,
-                        "verified": verified,
-                    });
-                    if !verified {
-                        res["warning"] = json!("Screen did not visually change after OCR click. Do not repeat blindly — report unverified honestly.");
-                    }
-                    if !type_text_arg.is_empty() {
-                        let type_res = type_text(&type_text_arg);
-                        res["typed"] = json!(type_text_arg);
-                        if let Some(err) = type_res.get("error") {
-                            res["type_error"] = json!(py_or_empty(Some(err)));
-                        }
-                    }
-                    return res;
-                }
-            }
+        if let Some(res) = try_ocr_click(&name, btn, clicks, &type_text_arg, &mut tried) {
+            return res;
         }
     }
-    // Automatic vision-grounding fallback immediately when native COM UIA misses a visual/web target
-    // (avoids spawning a slow 1-2s PowerShell UIA process on browser/canvas pages).
+    #[cfg(not(windows))]
+    let _ = (btn, clicks, use_background, &target_window, index);
+
     let skip_vision = args.get("no_vision").and_then(|v| v.as_bool()).unwrap_or(false);
     let mut vision_err_opt: Option<Value> = None;
     if !skip_vision && !name.is_empty() {
@@ -688,16 +814,22 @@ pub(super) fn click_action(action: &str, args: &Value) -> Value {
         if let Ok(mut vis_res) = visual_click_action(&vis_args) {
             if vis_res.get("error").is_none() {
                 if let Some(obj) = vis_res.as_object_mut() {
+                    obj.insert("via".to_string(), json!("vision"));
                     obj.insert("fallback".to_string(), json!("vision"));
+                    if !tried.is_empty() {
+                        obj.insert("tried".to_string(), json!(tried));
+                    }
                 }
                 return vis_res;
             }
+            tried.push("vision_miss");
             vision_err_opt = vis_res.get("error").cloned();
         }
     }
     let mut out = json!({
         "error": format!("no visible control matched name='{name}' role='{role}'"),
         "matched": 0,
+        "tried": tried,
     });
     if let Some(vis_err) = vision_err_opt {
         if let Some(obj) = out.as_object_mut() {
