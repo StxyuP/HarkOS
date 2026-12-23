@@ -19,7 +19,7 @@ impl Tool for Look {
     }
 
     fn declaration(&self) -> Value {
-        serde_json::from_str(r#"{"name": "look", "description": "See the screen or clipboard image (mode=window|cursor|desktop|clipboard|region). Pass optional rect:[l,t,r,b] to crop any region, window title substring for background capture, if_changed=true to skip unchanged frames, or annotate=true for numbered Set-of-Mark UIA badges.", "parameters": {"type": "OBJECT", "properties": {"mode": {"type": "STRING", "enum": ["window", "cursor", "desktop", "clipboard", "region"]}, "rect": {"type": "ARRAY", "items": {"type": "INTEGER"}, "description": "Optional [left, top, right, bottom] screen region crop."}, "window": {"type": "STRING", "description": "Optional window title substring to capture directly via PrintWindow even when occluded in the background."}, "if_changed": {"type": "BOOLEAN", "description": "If true, skips returning base64 pixels when frame_hash matches the previous capture for the same target."}, "annotate": {"type": "BOOLEAN", "description": "Draw numbered Set-of-Mark UIA badges and return marks[]."}}, "required": []}}"#).expect("static declaration")
+        serde_json::from_str(r#"{"name": "look", "description": "Capture screen/window/region/clipboard image. Use window substring for occluded capture, if_changed to skip unchanged frames, annotate for Set-of-Mark marks[].", "parameters": {"type": "OBJECT", "properties": {"mode": {"type": "STRING", "enum": ["window", "cursor", "desktop", "clipboard", "region"]}, "rect": {"type": "ARRAY", "items": {"type": "INTEGER"}}, "window": {"type": "STRING"}, "if_changed": {"type": "BOOLEAN"}, "annotate": {"type": "BOOLEAN"}}, "required": []}}"#).expect("static declaration")
     }
 
     fn routing_hint(&self) -> &'static str {
