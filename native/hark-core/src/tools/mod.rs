@@ -13,6 +13,7 @@ pub mod look;
 pub mod quick_command;
 pub mod read_aloud;
 pub mod recall_memory;
+pub mod recipes;
 pub mod remember;
 pub mod screen;
 pub mod self_inspect;

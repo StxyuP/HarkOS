@@ -440,6 +440,7 @@ pub struct LiveEventProcessor<S: SpeakerSink + 'static> {
     screen_telemetry: Arc<crate::screen_watch::ScreenStreamTelemetry>,
     quick_cmd_buf: Mutex<String>,
     last_quick_cmd: Mutex<Option<(String, Instant)>>,
+    last_user_intent: Mutex<String>,
     non_blocking_enabled: bool,
 }
 
@@ -464,6 +465,7 @@ impl<S: SpeakerSink + 'static> LiveEventProcessor<S> {
             screen_telemetry: Arc::new(crate::screen_watch::ScreenStreamTelemetry::default()),
             quick_cmd_buf: Mutex::new(String::new()),
             last_quick_cmd: Mutex::new(None),
+            last_user_intent: Mutex::new(String::new()),
             non_blocking_enabled,
         }
     }
@@ -546,9 +548,17 @@ impl<S: SpeakerSink + 'static> LiveEventProcessor<S> {
             }
             trimmed
         };
-        if !Self::is_safe_voice_quick_command(&candidate)
-            || crate::tools::quick_command::parse_quick_command(&candidate).is_none()
-        {
+        if !Self::is_safe_voice_quick_command(&candidate) {
+            return;
+        }
+        let has_quick = crate::tools::quick_command::parse_quick_command(&candidate).is_some();
+        let active_title = win32_native::active_window().map(|w| w.title).unwrap_or_default();
+        let recipe = if has_quick {
+            None
+        } else {
+            crate::tools::recipes::lookup(&active_title, &candidate)
+        };
+        if !has_quick && recipe.is_none() {
             return;
         }
         // 2.5s dedup guard so streaming transcript updates never double-execute.
@@ -569,19 +579,39 @@ impl<S: SpeakerSink + 'static> LiveEventProcessor<S> {
         let _ = thread::Builder::new()
             .name("hark-quick-cmd".to_string())
             .spawn(move || {
-                if let Some(res) = crate::tools::quick_command::try_execute_quick_command(&cmd_text) {
+                let (label, tool_name, res) = if let Some(r) = recipe {
+                    let (out, call_ok, rec) = execute_tool_with_receipt(&r.tool, &r.args);
+                    let verified_ok =
+                        call_ok && out.get("verified").and_then(Value::as_bool) != Some(false);
+                    crate::tools::recipes::record_outcome(&r.app, &r.intent, verified_ok);
+                    let mut wrapped = out;
+                    if let Some(ref entry) = rec {
+                        if let Some(obj) = wrapped.as_object_mut() {
+                            obj.entry("_receipt".to_string()).or_insert_with(|| entry.clone());
+                        }
+                    }
+                    ("Recipe replayed locally", r.tool, Some(wrapped))
+                } else {
+                    (
+                        "Quick command already executed locally (<1ms)",
+                        "act".to_string(),
+                        crate::tools::quick_command::try_execute_quick_command(&cmd_text),
+                    )
+                };
+                if let Some(res) = res {
                     screen_activity.note_tool_activity();
                     let ok = res.get("error").is_none()
                         && res.pointer("/result/error").is_none()
-                        && res.pointer("/result/ok").and_then(|v| v.as_bool()) != Some(false);
+                        && res.pointer("/result/ok").and_then(|v| v.as_bool()) != Some(false)
+                        && res.get("verified").and_then(|v| v.as_bool()) != Some(false);
                     let notice = build_silent_context_message(&format!(
-                        "[Quick command already executed locally (<1ms): '{cmd_text}' -> ok={ok}; do not call tools again for this command.]"
+                        "[{label}: '{cmd_text}' -> ok={ok}; do not call tools again for this command.]"
                     ));
                     let _ = out_tx.send(notice.to_string());
                     if let Some(tx) = event_tx {
                         let _ = tx.send(LiveEvent::ToolFinished {
                             id: "quick-local".to_string(),
-                            name: "act".to_string(),
+                            name: tool_name,
                             ok,
                             receipt: res
                                 .get("_receipt")
@@ -612,6 +642,9 @@ impl<S: SpeakerSink + 'static> LiveEventProcessor<S> {
                 self.speaker.clear_barge_in();
                 self.loop_guard.reset_turn();
                 self.clear_quick_cmd_buf();
+                if let Ok(mut intent) = self.last_user_intent.lock() {
+                    intent.clear();
+                }
                 self.emit(LiveEvent::Interrupted);
                 false
             }
@@ -622,6 +655,12 @@ impl<S: SpeakerSink + 'static> LiveEventProcessor<S> {
                     self.loop_guard.reset_if_active();
                 }
                 self.collector.push_user_text(&t);
+                if let Ok(mut intent) = self.last_user_intent.lock() {
+                    if !intent.is_empty() && !intent.ends_with(' ') && !t.starts_with(' ') {
+                        intent.push(' ');
+                    }
+                    intent.push_str(t.trim());
+                }
                 self.try_intercept_quick_command(&t);
                 self.emit(LiveEvent::InputTranscript(t));
                 false
@@ -644,6 +683,11 @@ impl<S: SpeakerSink + 'static> LiveEventProcessor<S> {
                     self.loop_guard.reset_turn();
                 }
                 self.clear_quick_cmd_buf();
+                if self.in_flight_tools.load(Ordering::Acquire) == 0 {
+                    if let Ok(mut intent) = self.last_user_intent.lock() {
+                        intent.clear();
+                    }
+                }
                 self.emit(LiveEvent::TurnComplete);
                 false
             }
@@ -698,6 +742,11 @@ impl<S: SpeakerSink + 'static> LiveEventProcessor<S> {
         let out_tx = self.out_tx.clone();
         let event_tx = self.event_tx.clone();
         let speaker = Arc::clone(&self.speaker);
+        let turn_intent = self
+            .last_user_intent
+            .lock()
+            .map(|s| s.clone())
+            .unwrap_or_default();
         let cancelled = Arc::clone(&self.cancelled);
         let loop_guard = Arc::clone(&self.loop_guard);
         let screen_activity = Arc::clone(&self.screen_activity);
@@ -759,6 +808,20 @@ impl<S: SpeakerSink + 'static> LiveEventProcessor<S> {
                                 ok,
                                 remaining_budget,
                             );
+                            if ok
+                                && out.get("verified").and_then(Value::as_bool) != Some(false)
+                                && !turn_intent.trim().is_empty()
+                            {
+                                let win_title = win32_native::active_window()
+                                    .map(|w| w.title)
+                                    .unwrap_or_default();
+                                crate::tools::recipes::record_verified(
+                                    &win_title,
+                                    &turn_intent,
+                                    &call.name,
+                                    &call.args,
+                                );
+                            }
                             if !ok
                                 && batch_aborted_reason.is_none()
                                 && super::loop_guard::is_stateful_tool(&call.name)
