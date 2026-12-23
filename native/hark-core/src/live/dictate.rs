@@ -118,14 +118,47 @@ impl DictateMode {
     }
 }
 
-/// Normalizes target language aliases into `(short_code, English_name)`.
-pub fn resolve_target_language(raw: &str) -> (&'static str, &'static str) {
-    match raw.trim().to_lowercase().as_str() {
-        "ja" | "jp" | "japanese" | "ญี่ปุ่น" => ("jp", "Japanese"),
-        "ko" | "kr" | "korean" | "เกาหลี" => ("ko", "Korean"),
-        "zh" | "cn" | "chinese" | "จีน" => ("cn", "Chinese"),
-        "th" | "thai" | "ไทย" => ("th", "Thai"),
-        _ => ("en", "English"),
+/// Normalizes known language aliases to `(code, name)` and passes custom languages through verbatim.
+pub fn resolve_target_language(raw: &str) -> (String, String) {
+    let cleaned: String = raw
+        .chars()
+        .filter(|c| !c.is_control())
+        .collect::<String>()
+        .trim()
+        .chars()
+        .take(48)
+        .collect();
+    let trimmed = cleaned.trim();
+    if trimmed.is_empty() {
+        return ("en".to_string(), "English".to_string());
+    }
+    let known = match trimmed.to_lowercase().as_str() {
+        "en" | "eng" | "english" | "อังกฤษ" => Some(("en", "English")),
+        "th" | "tha" | "thai" | "ไทย" => Some(("th", "Thai")),
+        "ja" | "jp" | "jpn" | "japanese" | "ญี่ปุ่น" => Some(("jp", "Japanese")),
+        "ko" | "kr" | "kor" | "korean" | "เกาหลี" => Some(("ko", "Korean")),
+        "zh" | "cn" | "chi" | "chinese" | "จีน" => Some(("cn", "Chinese")),
+        "es" | "spa" | "spanish" | "สเปน" => Some(("es", "Spanish")),
+        "fr" | "fra" | "fre" | "french" | "ฝรั่งเศส" => Some(("fr", "French")),
+        "de" | "deu" | "ger" | "german" | "เยอรมัน" => Some(("de", "German")),
+        "vi" | "vie" | "vietnamese" | "เวียดนาม" => Some(("vi", "Vietnamese")),
+        "id" | "ind" | "indonesian" | "อินโด" | "อินโดนีเซีย" => Some(("id", "Indonesian")),
+        "ru" | "rus" | "russian" | "รัสเซีย" => Some(("ru", "Russian")),
+        "ar" | "ara" | "arabic" | "อาหรับ" => Some(("ar", "Arabic")),
+        "pt" | "por" | "portuguese" | "โปรตุเกส" => Some(("pt", "Portuguese")),
+        "it" | "ita" | "italian" | "อิตาลี" | "อิตาเลียน" => Some(("it", "Italian")),
+        "nl" | "nld" | "dut" | "dutch" | "ดัตช์" => Some(("nl", "Dutch")),
+        "hi" | "hin" | "hindi" | "ฮินดี" => Some(("hi", "Hindi")),
+        "tr" | "tur" | "turkish" | "ตุรกี" => Some(("tr", "Turkish")),
+        "ms" | "msa" | "may" | "malay" | "มาเลย์" | "มลายู" => Some(("ms", "Malay")),
+        "tl" | "fil" | "tagalog" | "filipino" | "ตากาล็อก" | "ฟิลิปปินส์" => {
+            Some(("tl", "Filipino"))
+        }
+        _ => None,
+    };
+    match known {
+        Some((code, name)) => (code.to_string(), name.to_string()),
+        None => (trimmed.to_lowercase(), trimmed.to_string()),
     }
 }
 
@@ -260,7 +293,7 @@ pub enum DictateEvent {
     Connecting { model: String, mode: DictateMode, style: DictateStyle, target_lang: String },
     Ready { model: String, mode: DictateMode, style: DictateStyle, target_lang: String },
     Interim { text: String, mode: DictateMode, style: DictateStyle, target_lang: String },
-    Confirmed { raw: String, text: String, typed: bool, mode: DictateMode, style: DictateStyle, target_lang: String },
+    Confirmed { raw: String, text: String, typed: bool, clipboard_fallback: bool, mode: DictateMode, style: DictateStyle, target_lang: String },
     Learned { spoken: String, canonical: String },
     Error { message: String },
     Stopped { full_text: String, model: String, mode: DictateMode },
@@ -298,12 +331,14 @@ impl DictateEvent {
                 "text": text,
                 "detail": format!("{} · {text}", mode.badge_with_style(target_lang, *style)),
             }),
-            Self::Confirmed { raw, text, typed, mode, style, target_lang } => {
+            Self::Confirmed { raw, text, typed, clipboard_fallback, mode, style, target_lang } => {
                 let badge = mode.badge_with_style(target_lang, *style);
                 let detail = if *typed {
                     format!("{badge} · {text}")
+                } else if *clipboard_fallback {
+                    format!("{badge} · คัดลอกลงคลิปบอร์ดแทน (หน้าต่างนี้พิมพ์ตรงไม่ได้): {text}")
                 } else {
-                    format!("{badge} · คัดลอกลงคลิปบอร์ดแล้ว: {text}")
+                    format!("{badge} · {text}")
                 };
                 json!({
                     "kind": "dictate_confirmed",
@@ -314,6 +349,7 @@ impl DictateEvent {
                     "raw": raw,
                     "text": text,
                     "typed": typed,
+                    "clipboard_fallback": clipboard_fallback,
                     "detail": detail,
                 })
             }
@@ -459,17 +495,14 @@ pub fn type_unicode_text(_text: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Delivers dictated text via `SendInput`, falling back to clipboard copy if UIPI blocks typing.
-fn deliver_dictated_text(text: &str, auto_type: bool) -> bool {
+/// Delivers dictated text via `SendInput`, returning `(typed, clipboard_fallback)`.
+fn deliver_dictated_text(text: &str, auto_type: bool) -> (bool, bool) {
     if !auto_type {
-        return false;
+        return (false, false);
     }
     match type_unicode_text(&format!("{text} ")) {
-        Ok(()) => true,
-        Err(_) => {
-            let _ = crate::tools::act::clipboard_set_raw(text);
-            false
-        }
+        Ok(()) => (true, false),
+        Err(_) => (false, crate::tools::act::clipboard_set_raw(text).is_ok()),
     }
 }
 
@@ -547,8 +580,7 @@ impl DictateLiveManager {
 
         let mode = cfg.mode;
         let style = cfg.style;
-        let (lang_code, _) = resolve_target_language(&cfg.target_lang);
-        let target_lang = lang_code.to_string();
+        let (target_lang, _) = resolve_target_language(&cfg.target_lang);
         let auto_type = cfg.auto_type;
         let uses_model_output = mode == DictateMode::Translate
             || (mode == DictateMode::Smart && style != DictateStyle::Smart);
@@ -628,7 +660,7 @@ impl DictateLiveManager {
                         if turn_done && !translate_buf.trim().is_empty() {
                             let final_seg = apply_dictionary_replacements(translate_buf.trim());
                             translate_buf.clear();
-                            let typed = deliver_dictated_text(&final_seg, auto_type);
+                            let (typed, clipboard_fallback) = deliver_dictated_text(&final_seg, auto_type);
                             final_parts.push(final_seg.clone());
                             if let Ok(mut lt) = last_text_c.lock() {
                                 *lt = final_parts.join(" ");
@@ -637,6 +669,7 @@ impl DictateLiveManager {
                                 raw: raw_parts.last().cloned().unwrap_or_default(),
                                 text: final_seg,
                                 typed,
+                                clipboard_fallback,
                                 mode,
                                 style,
                                 target_lang: target_lang_t.clone(),
@@ -660,7 +693,7 @@ impl DictateLiveManager {
                         }
                         let final_seg = apply_dictionary_replacements(&processed);
                         if !final_seg.trim().is_empty() {
-                            let typed = deliver_dictated_text(&final_seg, auto_type);
+                            let (typed, clipboard_fallback) = deliver_dictated_text(&final_seg, auto_type);
                             raw_parts.push(raw_seg.clone());
                             final_parts.push(final_seg.clone());
                             if let Ok(mut lt) = last_text_c.lock() {
@@ -670,6 +703,7 @@ impl DictateLiveManager {
                                 raw: raw_seg,
                                 text: final_seg,
                                 typed,
+                                clipboard_fallback,
                                 mode,
                                 style,
                                 target_lang: target_lang_t.clone(),
@@ -795,7 +829,7 @@ impl DictateLiveManager {
                 if uses_model_output && !translate_buf.trim().is_empty() {
                     let final_seg = apply_dictionary_replacements(translate_buf.trim());
                     translate_buf.clear();
-                    let typed = deliver_dictated_text(&final_seg, auto_type);
+                    let (typed, clipboard_fallback) = deliver_dictated_text(&final_seg, auto_type);
                     final_parts.push(final_seg.clone());
                     if let Ok(mut lt) = last_text_c.lock() {
                         *lt = final_parts.join(" ");
@@ -804,6 +838,7 @@ impl DictateLiveManager {
                         raw: raw_parts.last().cloned().unwrap_or_default(),
                         text: final_seg,
                         typed,
+                        clipboard_fallback,
                         mode,
                         style,
                         target_lang: target_lang_t.clone(),
@@ -963,10 +998,42 @@ mod tests {
         assert_eq!(DictateMode::from_str_loose("verbatim"), DictateMode::Verbatim);
         assert_eq!(DictateMode::from_str_loose("translate_en"), DictateMode::Translate);
         assert_eq!(DictateMode::from_str_loose("anything"), DictateMode::Smart);
-        assert_eq!(resolve_target_language("ญี่ปุ่น"), ("jp", "Japanese"));
-        assert_eq!(resolve_target_language("ko"), ("ko", "Korean"));
-        assert_eq!(resolve_target_language("cn"), ("cn", "Chinese"));
-        assert_eq!(resolve_target_language("en"), ("en", "English"));
+        assert_eq!(resolve_target_language("ญี่ปุ่น"), ("jp".to_string(), "Japanese".to_string()));
+        assert_eq!(resolve_target_language("ko"), ("ko".to_string(), "Korean".to_string()));
+        assert_eq!(resolve_target_language("cn"), ("cn".to_string(), "Chinese".to_string()));
+        assert_eq!(resolve_target_language("en"), ("en".to_string(), "English".to_string()));
+        assert_eq!(resolve_target_language("th"), ("th".to_string(), "Thai".to_string()));
+        assert_eq!(resolve_target_language("ฝรั่งเศส"), ("fr".to_string(), "French".to_string()));
+        assert_eq!(resolve_target_language("es"), ("es".to_string(), "Spanish".to_string()));
+        assert_eq!(resolve_target_language("vi"), ("vi".to_string(), "Vietnamese".to_string()));
+        assert_eq!(resolve_target_language("Polish"), ("polish".to_string(), "Polish".to_string()));
+        assert_eq!(resolve_target_language("  "), ("en".to_string(), "English".to_string()));
+
+        let fr_setup = build_dictate_setup_for_config(
+            "gemini-3.5-transcribe-live",
+            DictateMode::Translate,
+            "French",
+            DictateStyle::Smart,
+        );
+        assert!(fr_setup["setup"]["systemInstruction"]["parts"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("in French."));
+
+        let custom_setup = build_dictate_setup_for_config(
+            "gemini-3.5-transcribe-live",
+            DictateMode::Translate,
+            "Catalan",
+            DictateStyle::Smart,
+        );
+        assert!(custom_setup["setup"]["systemInstruction"]["parts"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("in Catalan."));
+        assert_eq!(
+            DictateMode::Translate.badge_with_style("Catalan", DictateStyle::Smart),
+            "● Translate → CATALAN"
+        );
     }
 
     #[test]
@@ -988,5 +1055,37 @@ mod tests {
 
         let formal = build_dictate_setup_for_config("gemini-3.5-transcribe-live", DictateMode::Smart, "en", DictateStyle::Formal);
         assert!(formal["setup"]["systemInstruction"]["parts"][0]["text"].as_str().unwrap().contains("professional"));
+    }
+
+    #[test]
+    fn confirmed_event_surfaces_clipboard_fallback_notice() {
+        let evt = DictateEvent::Confirmed {
+            raw: "hello".to_string(),
+            text: "hello".to_string(),
+            typed: false,
+            clipboard_fallback: true,
+            mode: DictateMode::Smart,
+            style: DictateStyle::Smart,
+            target_lang: "en".to_string(),
+        }
+        .to_orb_json();
+        assert_eq!(evt["clipboard_fallback"], true);
+        assert!(evt["detail"]
+            .as_str()
+            .unwrap_or("")
+            .contains("คัดลอกลงคลิปบอร์ดแทน (หน้าต่างนี้พิมพ์ตรงไม่ได้)"));
+
+        let no_type = DictateEvent::Confirmed {
+            raw: "hello".to_string(),
+            text: "hello".to_string(),
+            typed: false,
+            clipboard_fallback: false,
+            mode: DictateMode::Smart,
+            style: DictateStyle::Smart,
+            target_lang: "en".to_string(),
+        }
+        .to_orb_json();
+        assert_eq!(no_type["clipboard_fallback"], false);
+        assert!(!no_type["detail"].as_str().unwrap_or("").contains("คัดลอกลงคลิปบอร์ด"));
     }
 }
