@@ -1180,3 +1180,23 @@ fn act_type_normalizes_value_content_query_and_message_aliases() {
     assert!(normalize_act_args(&json!({"action": "type", "value": ""})).is_err());
 }
 
+#[test]
+fn match_window_target_survives_truncated_titles_and_suffix_changes() {
+    let wins = vec![
+        json!({"hwnd": 11, "title": "Compare AI Models: Pricing, Context & Benchmarks | OpenRouter - Google Chrome", "process": "chrome.exe", "pid": 1, "rect": [0,0,10,10]}),
+        json!({"hwnd": 22, "title": "Inbox - Outlook", "process": "olk.exe", "pid": 2, "rect": [0,0,10,10]}),
+    ];
+    let trunc = match_window_target("Compare AI Models: Pricing, Context & Benchmarks | Op", &wins)
+        .expect("truncated title matches");
+    assert_eq!(trunc["hwnd"], 11);
+
+    let seg = match_window_target("Compare AI Models: Pricing, Context & Benchmarks | Brave", &wins)
+        .expect("segment match ignores changed suffix");
+    assert_eq!(seg["hwnd"], 11);
+
+    let tok = match_window_target("Models Benchmarks OpenRouter", &wins)
+        .expect("token overlap matches");
+    assert_eq!(tok["hwnd"], 11);
+
+    assert!(match_window_target("Totally Unrelated Window Title", &wins).is_none());
+}

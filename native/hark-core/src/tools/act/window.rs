@@ -161,6 +161,82 @@ pub(super) fn expand_window_aliases(query: &str, env_aliases: Option<&str>) -> V
     queries
 }
 
+/// Splits a window title on common tab/app separators (`|`, `—`, `–`, `·`, ` - `).
+fn title_segments(s: &str) -> Vec<String> {
+    s.split(['|', '—', '–', '·'])
+        .flat_map(|seg| seg.split(" - "))
+        .map(|p| p.trim().to_lowercase())
+        .filter(|p| !p.is_empty())
+        .collect()
+}
+
+/// Extracts lowercased alphanumeric tokens (len >= 3) excluding generic stopwords.
+fn title_tokens(s: &str) -> Vec<String> {
+    const STOP: &[&str] = &["the", "and", "for", "with", "from", "www", "com", "new", "tab"];
+    s.split(|c: char| !c.is_alphanumeric())
+        .map(|t| t.trim().to_lowercase())
+        .filter(|t| t.chars().count() >= 3 && !STOP.contains(&t.as_str()))
+        .collect()
+}
+
+/// Matches a lowercased query against window titles via truncated prefix, segment, or token overlap.
+fn fuzzy_window_match(query: &str, windows: &[Value]) -> Option<Value> {
+    let q_segs = title_segments(query);
+    let mut best_seg: Option<(usize, Value)> = None;
+    for w in windows {
+        let title = window_title_lower(w);
+        if title.is_empty() {
+            continue;
+        }
+        // Truncated long tab titles (e.g. "... | Op" vs "... | OpenRouter - Google Chrome").
+        let common_prefix = query
+            .chars()
+            .zip(title.chars())
+            .take_while(|(a, b)| a == b)
+            .count();
+        let q_len = query.chars().count();
+        if q_len >= 12 && common_prefix >= 12 && common_prefix * 10 >= q_len * 7 {
+            let score = common_prefix * 10;
+            if best_seg.as_ref().map(|(s, _)| score > *s).unwrap_or(true) {
+                best_seg = Some((score, w.clone()));
+            }
+            continue;
+        }
+        // Segment-level match ignores changed suffixes like "- Google Chrome" or "| OpenRouter".
+        for seg in &q_segs {
+            if seg.chars().count() >= 4 && title.contains(seg.as_str()) {
+                let score = seg.chars().count() * 4;
+                if best_seg.as_ref().map(|(s, _)| score > *s).unwrap_or(true) {
+                    best_seg = Some((score, w.clone()));
+                }
+            }
+        }
+    }
+    if let Some((_, w)) = best_seg {
+        return Some(w);
+    }
+
+    let q_tokens = title_tokens(query);
+    if q_tokens.len() < 2 {
+        return None;
+    }
+    let mut best_tok: Option<(usize, Value)> = None;
+    for w in windows {
+        let w_tokens = title_tokens(&window_title_lower(w));
+        if w_tokens.is_empty() {
+            continue;
+        }
+        let hits = q_tokens.iter().filter(|t| w_tokens.contains(t)).count();
+        if hits >= 2 && hits * 10 >= q_tokens.len() * 6 {
+            let score = hits * 100 / q_tokens.len();
+            if best_tok.as_ref().map(|(s, _)| score > *s).unwrap_or(true) {
+                best_tok = Some((score, w.clone()));
+            }
+        }
+    }
+    best_tok.map(|(_, w)| w)
+}
+
 /// win_windows._resolve_target_window matching over windows that carry `process`.
 pub(super) fn match_window_target(target: &str, windows: &[Value]) -> Option<Value> {
     let env_aliases = std::env::var("HARK_WINDOW_ALIASES").ok();
@@ -185,6 +261,11 @@ pub(super) fn match_window_target(target: &str, windows: &[Value]) -> Option<Val
             window_title_lower(w).contains(&c) || window_process_lower(w).contains(&c)
         }) {
             return Some(w.clone());
+        }
+    }
+    for cand in &queries {
+        if let Some(w) = fuzzy_window_match(&cand.to_lowercase(), windows) {
+            return Some(w);
         }
     }
     None
