@@ -33,14 +33,10 @@ pub fn resolved_safety_reviewer_model() -> String {
 }
 
 fn post_json(url: &str, key: &str, payload: &Value, timeout_s: u64) -> Result<Value, (u16, String)> {
-    let tls = native_tls::TlsConnector::new()
-        .map_err(|e| (0, format!("TLS init error: {e}")))?;
-    let agent = ureq::AgentBuilder::new()
-        .tls_connector(std::sync::Arc::new(tls))
-        .timeout(Duration::from_secs(timeout_s.max(1)))
-        .build();
+    let agent = crate::tools::vision_grounding::shared_gemini_agent().map_err(|e| (0, e))?;
     match agent
         .post(url)
+        .timeout(Duration::from_secs(timeout_s.max(1)))
         .set("Content-Type", "application/json")
         .set("x-goog-api-key", key)
         .send_string(&payload.to_string())
@@ -312,5 +308,12 @@ mod tests {
             "prompt_feedback": { "block_reason": "safety" }
         });
         assert!(parse_noul_answer(&blocked, "is_readonly").is_err());
+    }
+
+    #[test]
+    fn decisions_reuses_shared_gemini_tls_pool() {
+        let a = crate::tools::vision_grounding::shared_gemini_agent().expect("pool a");
+        let b = crate::tools::vision_grounding::shared_gemini_agent().expect("pool b");
+        assert!(std::ptr::eq(a, b));
     }
 }

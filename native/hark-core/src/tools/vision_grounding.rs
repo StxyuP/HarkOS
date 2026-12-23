@@ -314,7 +314,7 @@ fn extract_text(resp: &Value) -> String {
 }
 
 /// Returns a process-wide pooled `ureq::Agent` with persistent TLS and HTTP keep-alive.
-fn shared_gemini_agent() -> Result<&'static ureq::Agent, String> {
+pub(crate) fn shared_gemini_agent() -> Result<&'static ureq::Agent, String> {
     static AGENT: OnceLock<Result<ureq::Agent, String>> = OnceLock::new();
     AGENT
         .get_or_init(|| {
