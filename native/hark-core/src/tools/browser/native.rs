@@ -240,6 +240,7 @@ pub(super) fn native_switch_tab(target: &str) -> Value {
                         "index": idx,
                         "title": sel_title,
                         "hwnd": hwnd,
+                        "verified": true,
                     });
                 }
                 if crate::win32_native::focus_window(hwnd).is_ok() {
@@ -249,6 +250,7 @@ pub(super) fn native_switch_tab(target: &str) -> Value {
                         "index": idx,
                         "title": title,
                         "hwnd": hwnd,
+                        "verified": true,
                     });
                 }
             }
@@ -262,6 +264,7 @@ pub(super) fn native_switch_tab(target: &str) -> Value {
                     "driver": "win32_uia",
                     "title": title,
                     "hwnd": hwnd,
+                    "verified": true,
                 });
             }
         }
@@ -272,7 +275,25 @@ pub(super) fn native_switch_tab(target: &str) -> Value {
     } else {
         "ctrl+tab"
     };
-    browser_os_action("switch_tab", json!({"action": "hotkey", "keys": keys}))
+    let before_title = crate::win32_native::active_window().map(|w| w.title).unwrap_or_default();
+    let mut out = browser_os_action("switch_tab", json!({"action": "hotkey", "keys": keys}));
+    if out.get("error").is_none() {
+        std::thread::sleep(Duration::from_millis(90));
+        let after_title = crate::win32_native::active_window().map(|w| w.title).unwrap_or_default();
+        let changed = !before_title.is_empty() && after_title != before_title;
+        if let Some(obj) = out.as_object_mut() {
+            obj.insert("verified".to_string(), json!(changed));
+            obj.insert("before_title".to_string(), json!(before_title));
+            obj.insert("after_title".to_string(), json!(after_title));
+            if !changed {
+                obj.insert(
+                    "warning".to_string(),
+                    json!("Active browser tab title did not change after hotkey."),
+                );
+            }
+        }
+    }
+    out
 }
 
 pub(super) fn native_snapshot(limit: i64) -> Value {
