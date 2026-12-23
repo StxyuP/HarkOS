@@ -470,6 +470,18 @@ pub fn filter_som_marks(
     filter_som_marks_for_target(nodes, crop_rect, max_marks, None)
 }
 
+/// Returns true when `outer` strictly encloses `inner` and is at least twice its area.
+fn rect_wraps_smaller(outer: [i32; 4], inner: [i32; 4]) -> bool {
+    let [ol, ot, or, ob] = outer;
+    let [il, it, ir, ib] = inner;
+    if ol > il || ot > it || or < ir || ob < ib {
+        return false;
+    }
+    let oa = ((or - ol).max(0) as i64) * ((ob - ot).max(0) as i64);
+    let ia = ((ir - il).max(1) as i64) * ((ib - it).max(1) as i64);
+    oa >= ia.saturating_mul(2)
+}
+
 /// Filters UIA nodes into `SoM` badges, boosting controls whose names match `target_hint` above the mark cap.
 pub fn filter_som_marks_for_target(
     nodes: &[crate::win_com::BrowserUiNode],
@@ -484,6 +496,13 @@ pub fn filter_som_marks_for_target(
         .filter_map(|n| {
             // Skip passive Group/region wrappers in SoM so badges go strictly to interactive controls.
             if n.role == "region" {
+                return None;
+            }
+            // Drop unlabeled decorative nodes (except editable inputs/sliders) so badges stay meaningful.
+            if n.name.trim().is_empty()
+                && n.value.trim().is_empty()
+                && !matches!(n.role.as_str(), "input" | "slider")
+            {
                 return None;
             }
             let [l, t, r, b] = [n.rect[0] as i64, n.rect[1] as i64, n.rect[2] as i64, n.rect[3] as i64];
@@ -506,6 +525,18 @@ pub fn filter_som_marks_for_target(
             Some((score, n))
         })
         .collect();
+    // Prune container wrappers (`listitem`/`treeitem`) that enclose direct interactive children.
+    let leaf_rects: Vec<[i32; 4]> = cands
+        .iter()
+        .filter(|(_, n)| matches!(n.role.as_str(), "button" | "link" | "menuitem" | "tab" | "input"))
+        .map(|(_, n)| n.rect)
+        .collect();
+    cands.retain(|(_, n)| {
+        if !matches!(n.role.as_str(), "listitem" | "treeitem") {
+            return true;
+        }
+        !leaf_rects.iter().any(|&child| rect_wraps_smaller(n.rect, child))
+    });
     cands.sort_by_key(|a| std::cmp::Reverse(a.0));
     let mut kept: Vec<SomMark> = Vec::with_capacity(max_marks.min(cands.len()));
     for (_, n) in cands {
@@ -517,7 +548,7 @@ pub fn filter_som_marks_for_target(
         if kept.iter().any(|k| {
             let kx = (k.rect[0] + k.rect[2]) / 2;
             let ky = (k.rect[1] + k.rect[3]) / 2;
-            (cx - kx).abs() <= 6 && (cy - ky).abs() <= 6
+            (cx - kx).abs() <= 10 && (cy - ky).abs() <= 10
         }) {
             continue;
         }
@@ -856,5 +887,26 @@ mod tests {
         assert_eq!(targeted.len(), 48);
         assert_eq!(targeted[0].name, "Export CSV");
         assert_eq!(targeted[0].id, 1);
+    }
+
+    #[test]
+    fn som_filter_prunes_wrapper_listitems_and_unlabeled_buttons() {
+        let nodes = vec![
+            // YouTube-like card wrapper listitem enclosing an Action menu button and video link.
+            crate::win_com::BrowserUiNode { role: "listitem".into(), name: "Video Card".into(), value: String::new(), rect: [100, 100, 460, 340] },
+            crate::win_com::BrowserUiNode { role: "link".into(), name: "Rust Tutorial".into(), value: String::new(), rect: [110, 260, 380, 300] },
+            crate::win_com::BrowserUiNode { role: "button".into(), name: "Action menu".into(), value: String::new(), rect: [410, 260, 446, 296] },
+            // Standalone listitem without interactive children is preserved.
+            crate::win_com::BrowserUiNode { role: "listitem".into(), name: "Plain Option".into(), value: String::new(), rect: [500, 100, 700, 140] },
+            // Unlabeled decorative button is dropped.
+            crate::win_com::BrowserUiNode { role: "button".into(), name: "   ".into(), value: String::new(), rect: [720, 100, 760, 140] },
+        ];
+        let marks = filter_som_marks(&nodes, [0, 0, 1200, 800], 20);
+        let names: Vec<&str> = marks.iter().map(|m| m.name.as_str()).collect();
+        assert!(names.contains(&"Rust Tutorial"), "{names:?}");
+        assert!(names.contains(&"Action menu"), "{names:?}");
+        assert!(names.contains(&"Plain Option"), "{names:?}");
+        assert!(!names.contains(&"Video Card"), "wrapper listitem should be pruned: {names:?}");
+        assert_eq!(marks.len(), 3);
     }
 }
