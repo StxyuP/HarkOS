@@ -489,3 +489,132 @@ fn synth_tool_earcon_is_40ms_soft_and_fades_out() {
     assert!(peak > 500 && peak <= 3_000, "unexpected earcon peak {peak}");
     assert!(samples.last().copied().unwrap_or(999).abs() < 50);
 }
+
+#[test]
+fn drive_transport_triggers_ping_and_exits_on_silent_socket() {
+    struct SilentStream {
+        tx: Arc<Mutex<Vec<u8>>>,
+    }
+    impl Read for SilentStream {
+        fn read(&mut self, _buf: &mut [u8]) -> std::io::Result<usize> {
+            thread::sleep(Duration::from_millis(5));
+            Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "silent"))
+        }
+    }
+    impl Write for SilentStream {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.tx.lock().unwrap().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    let tx_log = Arc::new(Mutex::new(Vec::<u8>::new()));
+    let mut ws = WsTransport::new(SilentStream {
+        tx: Arc::clone(&tx_log),
+    });
+    let speaker = Arc::new(MockSpeaker::new());
+    let (out_tx, out_rx) = mpsc::channel();
+    let proc = LiveEventProcessor::new(speaker, out_tx, None, true);
+    let stop = AtomicBool::new(false);
+
+    let err = drive_transport_with_keepalive(
+        &mut ws,
+        &LiveConfig::default(),
+        &proc,
+        &out_rx,
+        &stop,
+        KeepaliveConfig {
+            ping_interval: Duration::from_millis(20),
+            pong_timeout: Duration::from_millis(25),
+        },
+    )
+    .expect_err("silent socket must trigger keepalive timeout");
+    assert!(err.contains("keepalive pong timeout"), "unexpected err: {err}");
+
+    // Verify wire bytes include a client Ping frame header (0x89, 0x82).
+    let wire = tx_log.lock().unwrap();
+    assert!(
+        wire.windows(2).any(|w| w == [0x89, 0x82]),
+        "expected masked Ping frame (0x89, 0x82) on wire"
+    );
+}
+
+#[test]
+fn drive_transport_pong_resets_keepalive_watchdog() {
+    struct PongThenGoAwayStream {
+        step: usize,
+        pong_frame: Vec<u8>,
+        go_away_frame: Vec<u8>,
+        offset: usize,
+    }
+    impl Read for PongThenGoAwayStream {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            match self.step {
+                0..=2 => {
+                    self.step += 1;
+                    thread::sleep(Duration::from_millis(12));
+                    Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "idle"))
+                }
+                3 => {
+                    let rem = self.pong_frame.len() - self.offset;
+                    let n = rem.min(buf.len());
+                    buf[..n].copy_from_slice(&self.pong_frame[self.offset..self.offset + n]);
+                    self.offset += n;
+                    if self.offset >= self.pong_frame.len() {
+                        self.step = 4;
+                        self.offset = 0;
+                    }
+                    Ok(n)
+                }
+                4..=5 => {
+                    self.step += 1;
+                    thread::sleep(Duration::from_millis(10));
+                    Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "idle2"))
+                }
+                _ => {
+                    let rem = self.go_away_frame.len() - self.offset;
+                    let n = rem.min(buf.len());
+                    buf[..n].copy_from_slice(&self.go_away_frame[self.offset..self.offset + n]);
+                    self.offset += n;
+                    Ok(n)
+                }
+            }
+        }
+    }
+    impl Write for PongThenGoAwayStream {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    let mut ws = WsTransport::new(PongThenGoAwayStream {
+        step: 0,
+        pong_frame: vec![0x8A, 0x02, b'h', b'k'],
+        go_away_frame: server_text_frame(&json!({"goAway": {"timeLeft": "5s"}}).to_string()),
+        offset: 0,
+    });
+    let speaker = Arc::new(MockSpeaker::new());
+    let (out_tx, out_rx) = mpsc::channel();
+    let proc = LiveEventProcessor::new(speaker, out_tx, None, true);
+    let stop = AtomicBool::new(false);
+
+    let reconnect = drive_transport_with_keepalive(
+        &mut ws,
+        &LiveConfig::default(),
+        &proc,
+        &out_rx,
+        &stop,
+        KeepaliveConfig {
+            ping_interval: Duration::from_millis(25),
+            pong_timeout: Duration::from_millis(40),
+        },
+    )
+    .expect("pong must reset watchdog and reach GoAway cleanly");
+    assert!(reconnect);
+}

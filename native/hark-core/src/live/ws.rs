@@ -14,6 +14,7 @@ const MAX_MESSAGE_BYTES: usize = 8 * 1024 * 1024;
 pub enum WsMessage {
     Text(String),
     Binary(Vec<u8>),
+    Pong(Vec<u8>),
     Close,
     /// Non-fatal read timeout while idle between frames; caller should flush outbound queue and retry.
     WouldBlock,
@@ -161,6 +162,11 @@ impl<S: Read + Write> WsTransport<S> {
         self.send_frame(0x1, text.as_bytes())
     }
 
+    /// Sends a masked RFC6455 client Ping frame (opcode `0x9`) for silent-drop detection.
+    pub fn send_ping(&mut self, payload: &[u8]) -> Result<(), String> {
+        self.send_frame(0x9, payload)
+    }
+
     pub fn send_close(&mut self) -> Result<(), String> {
         self.send_frame(0x8, &1000u16.to_be_bytes())
     }
@@ -285,7 +291,7 @@ impl<S: Read + Write> WsTransport<S> {
                     let _ = self.send_frame(0xA, &payload);
                     continue;
                 }
-                0xA => continue, // Unsolicited Pong
+                0xA => return Ok(Some(WsMessage::Pong(payload))), // Server Pong (keepalive reply)
                 0x0 => {
                     assembled.extend_from_slice(&payload);
                 }
@@ -534,5 +540,23 @@ mod tests {
         let mut ws = WsTransport::new(TimeoutStream);
         let msg = ws.recv_message().expect("timeout should not error");
         assert_eq!(msg, Some(WsMessage::WouldBlock));
+    }
+
+    #[test]
+    fn ws_transport_send_ping_and_recv_pong() {
+        let wire = server_frame(true, 0xA, b"hk");
+        let mem = DuplexMem {
+            rx: Cursor::new(wire),
+            tx: Vec::new(),
+        };
+        let mut ws = WsTransport::new(mem);
+        ws.send_ping(b"hk").expect("send_ping");
+        // Masked Ping frame: FIN|0x9 = 0x89, MASK|len(2) = 0x82
+        assert_eq!(ws.stream.tx[0], 0x89);
+        assert_eq!(ws.stream.tx[1], 0x82);
+        assert_eq!(ws.stream.tx.len(), 2 + 4 + 2);
+
+        let pong = ws.recv_message().expect("recv pong");
+        assert_eq!(pong, Some(WsMessage::Pong(b"hk".to_vec())));
     }
 }

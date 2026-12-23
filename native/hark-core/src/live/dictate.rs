@@ -770,7 +770,7 @@ impl DictateLiveManager {
                                     ready = true;
                                     break;
                                 }
-                                Ok(Some(WsMessage::WouldBlock)) | Ok(None) => continue,
+                                Ok(Some(WsMessage::WouldBlock)) | Ok(Some(WsMessage::Pong(_))) | Ok(None) => continue,
                                 Ok(Some(WsMessage::Close)) => {
                                     last_err = "ws closed before setupComplete".to_string();
                                     break;
@@ -808,7 +808,7 @@ impl DictateLiveManager {
                                         process_payload(&txt);
                                     }
                                 }
-                                Ok(Some(WsMessage::WouldBlock)) | Ok(None) => {}
+                                Ok(Some(WsMessage::WouldBlock)) | Ok(Some(WsMessage::Pong(_))) | Ok(None) => {}
                                 Ok(Some(WsMessage::Close)) => break,
                                 Err(e) => {
                                     last_err = e;

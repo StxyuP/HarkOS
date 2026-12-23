@@ -995,6 +995,22 @@ fn send_pending_screen_frame<S: SpeakerSink + 'static, W: Read + Write>(
     Ok(())
 }
 
+/// WebSocket client keepalive intervals for detecting silent half-open network drops.
+#[derive(Debug, Clone, Copy)]
+pub struct KeepaliveConfig {
+    pub ping_interval: Duration,
+    pub pong_timeout: Duration,
+}
+
+impl Default for KeepaliveConfig {
+    fn default() -> Self {
+        Self {
+            ping_interval: Duration::from_secs(15),
+            pong_timeout: Duration::from_secs(10),
+        }
+    }
+}
+
 /// Drives one connected `WsTransport` until closed, stopped, or `GoAway` is received.
 pub fn drive_transport<S, W>(
     ws: &mut WsTransport<W>,
@@ -1007,11 +1023,30 @@ where
     S: SpeakerSink + 'static,
     W: Read + Write,
 {
+    drive_transport_with_keepalive(ws, cfg, processor, out_rx, stop, KeepaliveConfig::default())
+}
+
+/// Drives one connected `WsTransport` with explicit keepalive Ping/Pong watchdog thresholds.
+pub(crate) fn drive_transport_with_keepalive<S, W>(
+    ws: &mut WsTransport<W>,
+    cfg: &LiveConfig,
+    processor: &LiveEventProcessor<S>,
+    out_rx: &mpsc::Receiver<String>,
+    stop: &AtomicBool,
+    keepalive: KeepaliveConfig,
+) -> Result<bool, String>
+where
+    S: SpeakerSink + 'static,
+    W: Read + Write,
+{
     let setup = build_setup_message(cfg);
     ws.send_text(&setup.to_string())?;
 
     let mut setup_ready = false;
     let mut wants_reconnect = false;
+    let mut last_rx_at = Instant::now();
+    let mut pending_ping_at: Option<Instant> = None;
+
     while !stop.load(Ordering::Relaxed) {
         if setup_ready {
             let mut drained_control = false;
@@ -1027,12 +1062,34 @@ where
             while out_rx.try_recv().is_ok() {}
         }
         let incoming_json = match ws.recv_message()? {
-            Some(WsMessage::Text(text)) => Some(text),
+            Some(WsMessage::Text(text)) => {
+                last_rx_at = Instant::now();
+                pending_ping_at = None;
+                Some(text)
+            }
             // Gemini Live BidiGenerateContent sends JSON responses inside Binary UTF-8 frames!
             Some(WsMessage::Binary(bytes)) => {
+                last_rx_at = Instant::now();
+                pending_ping_at = None;
                 Some(String::from_utf8_lossy(&bytes).into_owned())
             }
-            Some(WsMessage::WouldBlock) => None,
+            Some(WsMessage::Pong(_)) => {
+                last_rx_at = Instant::now();
+                pending_ping_at = None;
+                None
+            }
+            Some(WsMessage::WouldBlock) => {
+                if let Some(sent_at) = pending_ping_at {
+                    if sent_at.elapsed() >= keepalive.pong_timeout {
+                        let _ = ws.send_close();
+                        return Err("ws keepalive pong timeout".to_string());
+                    }
+                } else if last_rx_at.elapsed() >= keepalive.ping_interval {
+                    ws.send_ping(b"hk")?;
+                    pending_ping_at = Some(Instant::now());
+                }
+                None
+            }
             Some(WsMessage::Close) | None => return Ok(false),
         };
         if let Some(text) = incoming_json {
