@@ -385,62 +385,242 @@ pub(super) fn near_misses(target: &Path, limit: usize) -> Vec<String> {
     Vec::new()
 }
 
-/// fnmatch: `*`, `?`, `[seq]`, `[!seq]` (case-insensitive on Windows, like os.path.normcase).
+/// Zero-regex glob matcher supporting `*`, `?`, `[seq]`, `[!seq]`, and `[a-z]` ranges
+/// (case-insensitive on Windows, matching Python `fnmatch` / `os.path.normcase`).
 pub(super) fn fnmatch(name: &str, pat: &str) -> bool {
-    let (name, pat) = if cfg!(windows) {
-        (name.to_lowercase(), pat.to_lowercase())
+    if pat == "*" {
+        return true;
+    }
+    if name.is_ascii() && pat.is_ascii() {
+        return fnmatch_ascii(name.as_bytes(), pat.as_bytes(), cfg!(windows));
+    }
+    let name_chars: Vec<char> = if cfg!(windows) {
+        name.to_lowercase().chars().collect()
     } else {
-        (name.to_string(), pat.to_string())
+        name.chars().collect()
     };
-    let src = format!("(?s)^{}$", fnmatch_to_regex(&pat));
-    match Regex::new(&src) {
-        Ok(rx) => rx.is_match(&name).unwrap_or(false),
-        Err(_) => false,
+    let pat_chars: Vec<char> = if cfg!(windows) {
+        pat.to_lowercase().chars().collect()
+    } else {
+        pat.chars().collect()
+    };
+    fnmatch_slice(&name_chars, &pat_chars)
+}
+
+/// Zero-allocation ASCII glob matcher with iterative `*` backtracking.
+fn fnmatch_ascii(name: &[u8], pat: &[u8], icase: bool) -> bool {
+    let norm = |b: u8| if icase { b.to_ascii_lowercase() } else { b };
+    let (mut ni, mut pi) = (0usize, 0usize);
+    let (mut star_pi, mut star_ni) = (None, 0usize);
+    while ni < name.len() {
+        if pi < pat.len() && pat[pi] == b'*' {
+            star_pi = Some(pi);
+            pi += 1;
+            star_ni = ni;
+        } else if pi < pat.len() && pat[pi] == b'?' {
+            ni += 1;
+            pi += 1;
+        } else if pi < pat.len() && pat[pi] == b'[' {
+            if let Some((matched, next_pi)) = match_ascii_class(pat, pi, norm(name[ni]), icase) {
+                if matched {
+                    ni += 1;
+                    pi = next_pi;
+                    continue;
+                }
+            } else if norm(name[ni]) == b'[' {
+                ni += 1;
+                pi += 1;
+                continue;
+            }
+            if let Some(sp) = star_pi {
+                pi = sp + 1;
+                star_ni += 1;
+                ni = star_ni;
+            } else {
+                return false;
+            }
+        } else if pi < pat.len() && norm(pat[pi]) == norm(name[ni]) {
+            ni += 1;
+            pi += 1;
+        } else if let Some(sp) = star_pi {
+            pi = sp + 1;
+            star_ni += 1;
+            ni = star_ni;
+        } else {
+            return false;
+        }
+    }
+    while pi < pat.len() && pat[pi] == b'*' {
+        pi += 1;
+    }
+    pi == pat.len()
+}
+
+/// Matches a `[...]` ASCII character class starting at `pat[pi] == b'['`; returns `None` if unclosed.
+fn match_ascii_class(pat: &[u8], pi: usize, ch: u8, icase: bool) -> Option<(bool, usize)> {
+    let norm = |b: u8| if icase { b.to_ascii_lowercase() } else { b };
+    let mut j = pi + 1;
+    let mut neg = false;
+    if j < pat.len() && (pat[j] == b'!' || pat[j] == b'^') {
+        neg = true;
+        j += 1;
+    }
+    let start = j;
+    if j < pat.len() && pat[j] == b']' {
+        j += 1;
+    }
+    while j < pat.len() && pat[j] != b']' {
+        j += 1;
+    }
+    if j >= pat.len() {
+        return None;
+    }
+    let mut hit = false;
+    let mut k = start;
+    while k < j {
+        if k + 2 < j && pat[k + 1] == b'-' {
+            let lo = norm(pat[k]);
+            let hi = norm(pat[k + 2]);
+            if lo <= ch && ch <= hi {
+                hit = true;
+            }
+            k += 3;
+        } else {
+            if norm(pat[k]) == ch {
+                hit = true;
+            }
+            k += 1;
+        }
+    }
+    Some((hit ^ neg, j + 1))
+}
+
+/// Unicode fallback glob matcher with identical `*`, `?`, `[seq]` semantics.
+fn fnmatch_slice(name: &[char], pat: &[char]) -> bool {
+    let (mut ni, mut pi) = (0usize, 0usize);
+    let (mut star_pi, mut star_ni) = (None, 0usize);
+    while ni < name.len() {
+        if pi < pat.len() && pat[pi] == '*' {
+            star_pi = Some(pi);
+            pi += 1;
+            star_ni = ni;
+        } else if pi < pat.len() && pat[pi] == '?' {
+            ni += 1;
+            pi += 1;
+        } else if pi < pat.len() && pat[pi] == '[' {
+            let mut j = pi + 1;
+            let mut neg = false;
+            if j < pat.len() && (pat[j] == '!' || pat[j] == '^') {
+                neg = true;
+                j += 1;
+            }
+            let start = j;
+            if j < pat.len() && pat[j] == ']' {
+                j += 1;
+            }
+            while j < pat.len() && pat[j] != ']' {
+                j += 1;
+            }
+            if j >= pat.len() {
+                if name[ni] == '[' {
+                    ni += 1;
+                    pi += 1;
+                    continue;
+                }
+            } else {
+                let mut hit = false;
+                let mut k = start;
+                while k < j {
+                    if k + 2 < j && pat[k + 1] == '-' {
+                        if pat[k] <= name[ni] && name[ni] <= pat[k + 2] {
+                            hit = true;
+                        }
+                        k += 3;
+                    } else {
+                        if pat[k] == name[ni] {
+                            hit = true;
+                        }
+                        k += 1;
+                    }
+                }
+                if hit ^ neg {
+                    ni += 1;
+                    pi = j + 1;
+                    continue;
+                }
+            }
+            if let Some(sp) = star_pi {
+                pi = sp + 1;
+                star_ni += 1;
+                ni = star_ni;
+            } else {
+                return false;
+            }
+        } else if pi < pat.len() && pat[pi] == name[ni] {
+            ni += 1;
+            pi += 1;
+        } else if let Some(sp) = star_pi {
+            pi = sp + 1;
+            star_ni += 1;
+            ni = star_ni;
+        } else {
+            return false;
+        }
+    }
+    while pi < pat.len() && pat[pi] == '*' {
+        pi += 1;
+    }
+    pi == pat.len()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fnmatch_covers_wildcards_char_classes_and_case_rules() {
+        assert!(fnmatch("main.rs", "*.rs"));
+        assert!(fnmatch("MAIN.RS", "*.rs"));
+        assert!(!fnmatch("main.ts", "*.rs"));
+        assert!(fnmatch("file_7a.txt", "file_[0-9]?.txt"));
+        assert!(!fnmatch("file_xa.txt", "file_[0-9]?.txt"));
+        assert!(fnmatch("9_notes.md", "[!a-z]*.md"));
+        assert!(!fnmatch("a_notes.md", "[!a-z]*.md"));
+        assert!(fnmatch("a[b", "a[b"));
+        assert!(fnmatch("foo.bar.baz", "foo.*.baz"));
+        assert!(fnmatch("anything", "*"));
+        assert!(fnmatch("รายงาน_2026.pdf", "รายงาน_*.pdf"));
+    }
+
+    #[test]
+    fn fnmatch_hot_path_benchmark() {
+        let cases: &[(&str, &str)] = &[
+            ("win32_native.rs", "*.rs"),
+            ("README.md", "*.rs"),
+            ("privacy_mask.rs", "*mask*"),
+            ("file_4z.txt", "file_[0-9]?.txt"),
+            ("9_report.md", "[!a-z]*.md"),
+            ("Cargo.toml", "cargo.toml"),
+            ("notes_2026_12.log", "notes_????_??.log"),
+            ("unmatched_very_long_filename_test.json", "*.yaml"),
+        ];
+        let start = std::time::Instant::now();
+        let mut matched = 0usize;
+        for _ in 0..500 {
+            for &(name, pat) in cases {
+                if fnmatch(name, pat) {
+                    matched += 1;
+                }
+            }
+        }
+        let elapsed = start.elapsed();
+        eprintln!(
+            "[bench] fnmatch 4000 calls: {:.2}ms (matched={})",
+            elapsed.as_secs_f64() * 1000.0,
+            matched
+        );
+        assert_eq!(matched, 3000);
     }
 }
 
-pub(super) fn fnmatch_to_regex(pat: &str) -> String {
-    let chars: Vec<char> = pat.chars().collect();
-    let mut out = String::new();
-    let mut i = 0;
-    while i < chars.len() {
-        let c = chars[i];
-        match c {
-            '*' => out.push_str(".*"),
-            '?' => out.push('.'),
-            '[' => {
-                let mut j = i + 1;
-                if j < chars.len() && (chars[j] == '!' || chars[j] == '^') {
-                    j += 1;
-                }
-                if j < chars.len() && chars[j] == ']' {
-                    j += 1;
-                }
-                while j < chars.len() && chars[j] != ']' {
-                    j += 1;
-                }
-                if j >= chars.len() {
-                    out.push_str("\\[");
-                } else {
-                    let mut stuff: String = chars[i + 1..j].iter().collect();
-                    if stuff.starts_with('!') {
-                        stuff = format!("^{}", &stuff[1..]);
-                    }
-                    out.push('[');
-                    out.push_str(&stuff.replace('\\', "\\\\"));
-                    out.push(']');
-                    i = j;
-                }
-            }
-            _ => {
-                if matches!(c, '.' | '+' | '(' | ')' | '|' | '^' | '$' | '{' | '}' | '\\') {
-                    out.push('\\');
-                }
-                out.push(c);
-            }
-        }
-        i += 1;
-    }
-    out
-}
 
