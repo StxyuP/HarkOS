@@ -229,56 +229,6 @@ struct Geometry {
     screen: [i64; 4],
 }
 
-#[cfg(any(not(windows), test))]
-fn json_i64(val: &Value, default: i64) -> i64 {
-    match val {
-        Value::Number(n) => n
-            .as_i64()
-            .or_else(|| n.as_f64().map(|f| f.trunc() as i64))
-            .unwrap_or(default),
-        Value::String(s) => s.trim().parse::<i64>().unwrap_or(default),
-        _ => default,
-    }
-}
-
-#[cfg(any(not(windows), test))]
-fn int_array4(val: Option<&Value>, default: [i64; 4]) -> [i64; 4] {
-    let mut out = default;
-    if let Some(Value::Array(items)) = val {
-        for (i, item) in items.iter().take(4).enumerate() {
-            out[i] = json_i64(item, default[i]);
-        }
-    }
-    out
-}
-
-/// Parse the geometry JSON printed by `GEOMETRY_PS` with Python-shaped fallbacks
-/// (no foreground window => title "", window rect = screen rect; no cursor => 0,0).
-#[cfg(any(not(windows), test))]
-fn geometry_from_json(v: &Value) -> Geometry {
-    let default_screen = [0, 0, 1920, 1080];
-    let screen = int_array4(v.get("screen"), default_screen);
-    let window_rect = int_array4(v.get("rect"), screen);
-    let title = v
-        .get("title")
-        .and_then(|t| t.as_str())
-        .unwrap_or("")
-        .trim()
-        .to_string();
-    let cursor = match v.get("cursor") {
-        Some(Value::Array(items)) if items.len() >= 2 => {
-            (json_i64(&items[0], 0), json_i64(&items[1], 0))
-        }
-        _ => (0, 0),
-    };
-    Geometry {
-        title,
-        window_rect,
-        cursor,
-        screen,
-    }
-}
-
 /// Read the PNG IHDR width/height without any image crate.
 fn png_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
     const SIG: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
@@ -817,40 +767,6 @@ mod tests {
         // look(mode='region') without rect fails cleanly.
         let err = Look.call(&json!({"mode": "region"})).unwrap();
         assert_eq!(err["code"], "missing_arg");
-    }
-
-    #[test]
-    fn geometry_json_parses_with_python_fallbacks() {
-        let full = json!({
-            "hwnd": 123,
-            "title": "  Notepad  ",
-            "rect": [10, 20, 810, 620],
-            "cursor": [400, 300],
-            "screen": [0, 0, 1920, 1080]
-        });
-        let g = geometry_from_json(&full);
-        assert_eq!(g.title, "Notepad");
-        assert_eq!(g.window_rect, [10, 20, 810, 620]);
-        assert_eq!(g.cursor, (400, 300));
-        assert_eq!(g.screen, [0, 0, 1920, 1080]);
-
-        // missing fields: screen defaults, window rect inherits screen, title empty
-        let empty = geometry_from_json(&json!({}));
-        assert_eq!(empty.title, "");
-        assert_eq!(empty.screen, [0, 0, 1920, 1080]);
-        assert_eq!(empty.window_rect, [0, 0, 1920, 1080]);
-        assert_eq!(empty.cursor, (0, 0));
-
-        // stringified numbers are tolerated, extra array entries ignored
-        let loose = geometry_from_json(&json!({
-            "title": 5,
-            "rect": ["1", 2, 3, 4, 99],
-            "cursor": ["7", 8],
-            "screen": [0, 0, 800, 600]
-        }));
-        assert_eq!(loose.title, "");
-        assert_eq!(loose.window_rect, [1, 2, 3, 4]);
-        assert_eq!(loose.cursor, (7, 8));
     }
 
     #[test]
