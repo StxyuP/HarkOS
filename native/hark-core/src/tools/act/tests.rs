@@ -151,34 +151,16 @@ fn compute_window_rect_matches_python_layout() {
 }
 
 #[test]
-fn monitor_sorting_and_current_index_match_python() {
-    let raw = json!([
-        {"primary": false, "bounds": [1920, 0, 3840, 1080], "work": [1920, 0, 3840, 1040]},
-        {"primary": true, "bounds": [0, 0, 1920, 1080], "work": [0, 0, 1920, 1040]}
-    ]);
-    let monitors = normalize_monitors(Some(&raw));
-    assert_eq!(monitors.len(), 2);
-    assert!(monitors[0].primary);
-    assert_eq!(monitors[0].index, 1);
-    assert_eq!(monitors[0].work, [0, 0, 1920, 1040]);
-    assert_eq!(monitors[1].index, 2);
-    assert_eq!(monitors[1].bounds, [1920, 0, 3840, 1080]);
-
-    // center point inside monitor 2
+fn current_monitor_index_selects_containing_or_nearest_monitor() {
+    let monitors = vec![
+        Monitor { index: 1, primary: true, bounds: [0, 0, 1920, 1080], work: [0, 0, 1920, 1040] },
+        Monitor { index: 2, primary: false, bounds: [1920, 0, 3840, 1080], work: [1920, 0, 3840, 1040] },
+    ];
     assert_eq!(current_monitor_index(Some([2000, 100, 3000, 800]), &monitors), 2);
-    // center point inside monitor 1
     assert_eq!(current_monitor_index(Some([0, 0, 1000, 800]), &monitors), 1);
-    // outside every monitor -> nearest by center distance
     assert_eq!(current_monitor_index(Some([5000, 0, 5200, 200]), &monitors), 2);
-    // missing rect -> first monitor
     assert_eq!(current_monitor_index(None, &monitors), 1);
     assert_eq!(current_monitor_index(None, &[]), 1);
-
-    // PS-shaped single object also normalizes
-    let one = normalize_monitors(Some(&json!({"primary": true, "bounds": [0,0,1280,720], "work": [0,0,1280,680]})));
-    assert_eq!(one.len(), 1);
-    assert_eq!(one[0].index, 1);
-    assert!(normalize_monitors(Some(&Value::Null)).is_empty());
 }
 
 #[test]
@@ -189,16 +171,16 @@ fn window_title_and_target_matching_follow_python_order() {
         json!({"hwnd": 3, "title": "main.rs - Visual Studio Code", "process": "Code.exe", "pid": 12, "rect": [0,0,10,10]}),
     ];
     // exact title wins over a prefix match even when listed later
-    let hit = find_window_by_title(&wins, "file explorer").expect("exact");
+    let hit = match_window_target("file explorer", &wins).expect("exact");
     assert_eq!(hit["hwnd"], 2);
     // prefix
-    let hit = find_window_by_title(&wins, "main.rs").expect("prefix");
+    let hit = match_window_target("main.rs", &wins).expect("prefix");
     assert_eq!(hit["hwnd"], 3);
     // substring
-    let hit = find_window_by_title(&wins, "visual studio").expect("substring");
+    let hit = match_window_target("visual studio", &wins).expect("substring");
     assert_eq!(hit["hwnd"], 3);
-    assert!(find_window_by_title(&wins, "notepad").is_none());
-    assert!(find_window_by_title(&wins, "   ").is_none());
+    assert!(match_window_target("notepad", &wins).is_none());
+    assert!(match_window_target("   ", &wins).is_none());
 
     // process stem matching + .exe-insensitive compare
     let hit = match_window_target("brave", &wins).expect("process");
@@ -1068,21 +1050,6 @@ fn press_action_aliases_to_hotkey_and_maps_key_to_keys() {
     let norm = normalize_act_args(&json!({"action": "press", "key": "Enter"})).expect("normalized");
     assert_eq!(norm["action"], "hotkey");
     assert_eq!(norm["keys"], "Enter");
-}
-
-#[test]
-#[ignore = "needs a live desktop session"]
-fn windows_live_lists_visible_windows_with_process() {
-    let out = Act.call(&json!({"action": "windows"})).expect("windows");
-    assert_eq!(out["status"], "ok");
-    let wins = out["windows"].as_array().expect("windows");
-    assert_eq!(out["count"].as_u64().unwrap() as usize, wins.len());
-    for w in wins {
-        assert!(w["hwnd"].is_i64(), "{w}");
-        assert!(w["title"].is_string(), "{w}");
-        assert!(w["process"].is_string(), "{w}");
-        assert_eq!(w["rect"].as_array().expect("rect").len(), 4, "{w}");
-    }
 }
 
 #[test]

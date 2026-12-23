@@ -80,7 +80,6 @@ const VALID_ACTIONS: &[&str] = &[
     "hotkey",
     "media",
     "window",
-    "windows",
     "system",
     "visual_click",
     "visual_point",
@@ -89,7 +88,7 @@ const VALID_ACTIONS: &[&str] = &[
 
 pub(super) const TYPE_TEXT_KEYS: &[&str] = &["text", "value", "content", "query", "message"];
 
-const VALID_ACTIONS_SORTED: &str = "apps, chain, click, double_click, drag, focus, hotkey, media, open, right_click, scroll, system, type, visual_click, visual_point, window, windows";
+const VALID_ACTIONS_SORTED: &str = "apps, chain, click, double_click, drag, focus, hotkey, media, open, right_click, scroll, system, type, visual_click, visual_point, window";
 
 fn op_as_action(op: &str) -> Option<&'static str> {
     Some(match op {
@@ -397,20 +396,12 @@ fn dispatch_action(action: &str, args: &Value) -> Result<Value, String> {
         "scroll" => scroll_action(args),
         "type" => type_action(args),
         "hotkey" => hotkey_action(args),
-        "windows" => {
-            let lw = list_windows_value(false);
-            if lw.get("windows").is_none() {
-                lw
-            } else {
-                json!({"status": "ok", "windows": lw["windows"], "count": lw["count"]})
-            }
-        }
         "window" => window_action(args)?,
         "system" => system_action(args)?,
         "visual_click" => visual_click_action(args)?,
         "visual_point" => visual_point_action(args)?,
         "chain" => chain_action(args)?,
-        _ => json!({"error": "act action must be open, apps, focus, click, double_click, right_click, drag, scroll, type, hotkey, media, windows, window, system, visual_click, visual_point, or chain."}),
+        _ => json!({"error": "act action must be open, apps, focus, click, double_click, right_click, drag, scroll, type, hotkey, media, window, system, visual_click, visual_point, or chain."}),
     };
     if verify_on && res.get("error").is_none() {
         std::thread::sleep(Duration::from_millis(35));

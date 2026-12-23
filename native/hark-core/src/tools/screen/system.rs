@@ -227,34 +227,6 @@ pub(super) fn memory_and_disk() -> Vec<(&'static str, f64)> {
     out
 }
 
-/// Parse `tasklist /FO CSV /NH` rows into `{name, pid, ram_mb}`, biggest RAM first
-/// (Python `_fast_top_ram_processes`). Pure so tests can feed sample output.
-#[cfg(test)]
-pub(super) fn parse_tasklist_csv(stdout: &str, limit: usize) -> Vec<Value> {
-    let mut rows: Vec<(f64, Value)> = Vec::new();
-    for line in stdout.lines() {
-        let cols: Vec<&str> = line
-            .split("\",\"")
-            .map(|c| c.trim_matches('"'))
-            .collect();
-        if cols.len() < 5 {
-            continue;
-        }
-        let first = cols[0];
-        let name = first.strip_suffix(".exe").unwrap_or(first);
-        let name = name.strip_suffix(".EXE").unwrap_or(name);
-        let pid: i64 = cols[1].trim().parse().unwrap_or(0);
-        let digits: String = cols[4].chars().filter(|c| c.is_ascii_digit()).collect();
-        let ram_mb = match digits.parse::<f64>() {
-            Ok(kb) => round_to(kb / 1024.0, 1),
-            Err(_) => 0.0,
-        };
-        rows.push((ram_mb, json!({"name": name, "pid": pid, "ram_mb": ram_mb})));
-    }
-    rows.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
-    rows.into_iter().take(limit).map(|r| r.1).collect()
-}
-
 #[cfg(windows)]
 pub(super) fn top_ram_processes(limit: usize) -> Result<Vec<Value>, String> {
     let rows = crate::win32_native::top_ram_processes(limit)?;

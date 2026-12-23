@@ -508,22 +508,6 @@ use super::*;
     }
 
     #[test]
-    fn process_running_in_matches_name_substring_or_pid() {
-        let sample = "\"chrome.exe\",\"1234\",\"Console\",\"1\",\"204,800 K\"\r\n\
-                      \"notepad.exe\",\"55\",\"Console\",\"1\",\"10,000 K\"\r\n\
-                      \"System\",\"4\",\"Services\",\"0\",\"144 K\"\r\n";
-        assert!(process_running_in(sample, "chrome"));
-        assert!(process_running_in(sample, "CHROME.EXE"));
-        assert!(process_running_in(sample, "notep"));
-        assert!(process_running_in(sample, "1234"));
-        assert!(process_running_in(sample, "4"));
-        assert!(!process_running_in(sample, "9999"));
-        assert!(!process_running_in(sample, "firefox"));
-        assert!(!process_running_in(sample, ""));
-        assert!(!process_running_in("", "chrome"));
-    }
-
-    #[test]
     fn scan_download_state_lists_partials_and_matching_files() {
         let path = scratch("watch-scan");
         let dir = path.parent().expect("parent").to_path_buf();

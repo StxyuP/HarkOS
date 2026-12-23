@@ -308,35 +308,6 @@ pub(super) fn scan_download_state(target: &str, root: &Path) -> DownloadScan {
     DownloadScan { partials, files }
 }
 
-/// Python `_process_running` line match: name (with or without `.exe`) is a
-/// case-insensitive substring of the image name, or the target is the PID.
-/// Pure helper used by unit tests to verify CSV process matching rules.
-#[cfg(test)]
-pub(super) fn process_running_in(stdout: &str, raw: &str) -> bool {
-    if raw.is_empty() {
-        return false;
-    }
-    let is_pid = raw.chars().all(|c| c.is_ascii_digit());
-    let lowered = raw.to_lowercase();
-    let needle = lowered.strip_suffix(".exe").unwrap_or(&lowered).to_string();
-    for line in stdout.lines() {
-        let cols: Vec<&str> = line
-            .split("\",\"")
-            .map(|c| c.trim_matches('"'))
-            .collect();
-        if cols.len() < 2 {
-            continue;
-        }
-        let pname = cols[0].to_lowercase();
-        let pname = pname.strip_suffix(".exe").unwrap_or(&pname).to_string();
-        let pid = cols[1].trim();
-        if (is_pid && pid == raw) || (!is_pid && pname.contains(&needle)) {
-            return true;
-        }
-    }
-    false
-}
-
 /// Checks whether `target` (PID or name substring) is running via native Win32 snapshot.
 pub(super) fn process_running(target: &str) -> bool {
     crate::win32_native::process_running(target)

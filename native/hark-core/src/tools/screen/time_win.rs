@@ -255,29 +255,6 @@ pub(super) fn normalize_rect(val: Option<&Value>) -> Vec<i64> {
     rect
 }
 
-#[cfg(test)]
-pub(super) fn normalize_window(row: &Value) -> Value {
-    let hwnd = row.get("hwnd").and_then(|v| v.as_i64()).unwrap_or(0);
-    let title = row
-        .get("title")
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .to_string();
-    let pid = row.get("pid").and_then(|v| v.as_i64()).unwrap_or(0);
-    let rect = normalize_rect(row.get("rect"));
-    json!({"hwnd": hwnd, "title": title, "pid": pid, "rect": rect})
-}
-
-/// Accept the array PowerShell emits, a lone object (single-element unwrap), or nothing.
-#[cfg(test)]
-pub(super) fn normalize_windows(val: Option<&Value>) -> Vec<Value> {
-    match val {
-        Some(Value::Array(items)) => items.iter().map(normalize_window).collect(),
-        Some(Value::Object(_)) => vec![normalize_window(val.expect("object"))],
-        _ => Vec::new(),
-    }
-}
-
 pub(super) fn active_window_info() -> Value {
     match crate::win32_native::active_window() {
         Ok(info) => json!({

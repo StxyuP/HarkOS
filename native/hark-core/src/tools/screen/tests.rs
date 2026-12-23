@@ -115,20 +115,7 @@ use std::time::{Duration, SystemTime};
     }
 
     #[test]
-    fn normalize_windows_accepts_array_single_object_and_garbage() {
-        let one = json!({"hwnd": 10, "title": "A", "pid": 2, "rect": [1, 2, 3, 4]});
-        assert_eq!(
-            normalize_windows(Some(&json!([one.clone()]))),
-            vec![one.clone()]
-        );
-        assert_eq!(normalize_windows(Some(&one)), vec![one]);
-        assert!(normalize_windows(Some(&Value::Null)).is_empty());
-        assert!(normalize_windows(None).is_empty());
-        let missing = normalize_windows(Some(&json!([{"title": "Only"}])));
-        assert_eq!(
-            missing,
-            vec![json!({"hwnd": 0, "title": "Only", "pid": 0, "rect": [0, 0, 0, 0]})]
-        );
+    fn normalize_rect_pads_and_truncates_to_four_ints() {
         assert_eq!(normalize_rect(Some(&json!([1, 2]))), vec![1, 2, 0, 0]);
         assert_eq!(normalize_rect(Some(&json!([1, 2, 3, 4, 5]))), vec![1, 2, 3, 4]);
         assert_eq!(normalize_rect(None), vec![0, 0, 0, 0]);
@@ -250,26 +237,6 @@ use std::time::{Duration, SystemTime};
         assert_eq!(mixed["items"][0]["text"], "ok");
 
         let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn parse_tasklist_csv_matches_python_row_shape() {
-        let sample = "\"chrome.exe\",\"1234\",\"Console\",\"1\",\"204,800 K\"\r\n\
-                      \"NOTEPAD.EXE\",\"55\",\"Console\",\"1\",\"1,024 K\"\r\n\
-                      \"zero.exe\",\"7\",\"Services\",\"0\",\"0 K\"\r\n\
-                      garbage line\r\n\
-                      \"pidless.exe\",\"nope\",\"Console\",\"1\",\"512 K\"\r\n";
-        let rows = parse_tasklist_csv(sample, 10);
-        assert_eq!(rows.len(), 4);
-        assert_eq!(rows[0], json!({"name": "chrome", "pid": 1234, "ram_mb": 200.0}));
-        assert_eq!(rows[1], json!({"name": "NOTEPAD", "pid": 55, "ram_mb": 1.0}));
-        assert_eq!(rows[2], json!({"name": "pidless", "pid": 0, "ram_mb": 0.5}));
-        assert_eq!(rows[3], json!({"name": "zero", "pid": 7, "ram_mb": 0.0}));
-        // limit truncates after the RAM sort
-        let two = parse_tasklist_csv(sample, 2);
-        assert_eq!(two.len(), 2);
-        assert_eq!(two[0]["name"], "chrome");
-        assert!(parse_tasklist_csv("", 8).is_empty());
     }
 
     #[test]

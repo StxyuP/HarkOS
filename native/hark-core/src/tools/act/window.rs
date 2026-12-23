@@ -10,29 +10,6 @@ pub(super) fn rect4(v: Option<&Value>) -> [i64; 4] {
     out
 }
 
-/// Normalize the PS window list into `{hwnd,title,pid,process,rect}` rows.
-#[cfg(test)]
-#[allow(dead_code)]
-pub(super) fn normalize_windows(val: Option<&Value>) -> Vec<Value> {
-    let rows: Vec<&Value> = match val {
-        Some(Value::Array(a)) => a.iter().collect(),
-        Some(v @ Value::Object(_)) => vec![v],
-        _ => Vec::new(),
-    };
-    rows.iter()
-        .map(|w| {
-            let rect = rect4(w.get("rect"));
-            json!({
-                "hwnd": w.get("hwnd").and_then(py_int).unwrap_or(0),
-                "title": py_or_empty(w.get("title")),
-                "pid": w.get("pid").and_then(py_int).unwrap_or(0),
-                "process": py_or_empty(w.get("process")),
-                "rect": rect.to_vec(),
-            })
-        })
-        .collect()
-}
-
 pub(super) fn list_windows_value(include_empty: bool) -> Value {
     match crate::win32_native::list_windows(include_empty) {
         Ok(native_wins) => {
@@ -90,28 +67,6 @@ pub(super) fn strip_exe(s: &str) -> String {
     } else {
         low
     }
-}
-
-/// desktop.focus_window matching: exact title, then prefix, then substring.
-#[cfg(test)]
-pub(super) fn find_window_by_title(windows: &[Value], query: &str) -> Option<Value> {
-    let ql = query.trim().to_lowercase();
-    if ql.is_empty() {
-        return None;
-    }
-    if let Some(w) = windows.iter().find(|w| window_title_lower(w) == ql) {
-        return Some(w.clone());
-    }
-    if let Some(w) = windows
-        .iter()
-        .find(|w| window_title_lower(w).starts_with(&ql))
-    {
-        return Some(w.clone());
-    }
-    windows
-        .iter()
-        .find(|w| window_title_lower(w).contains(&ql))
-        .cloned()
 }
 
 /// Splits a window title on common tab/app separators (`|`, `—`, `–`, `·`, ` - `).
@@ -301,34 +256,6 @@ pub(super) struct Monitor {
     pub(super) primary: bool,
     pub(super) bounds: [i64; 4],
     pub(super) work: [i64; 4],
-}
-
-/// Sort primary-first then left-to-right and number from 1 (win_windows.list_monitors).
-#[cfg(test)]
-pub(super) fn normalize_monitors(raw: Option<&Value>) -> Vec<Monitor> {
-    let rows: Vec<&Value> = match raw {
-        Some(Value::Array(a)) => a.iter().collect(),
-        Some(v @ Value::Object(_)) => vec![v],
-        _ => Vec::new(),
-    };
-    let mut out: Vec<Monitor> = rows
-        .iter()
-        .map(|r| Monitor {
-            index: 0,
-            primary: truthy(r.get("primary")),
-            bounds: rect4(r.get("bounds")),
-            work: rect4(r.get("work")),
-        })
-        .collect();
-    out.sort_by(|a, b| {
-        let pa = if a.primary { 0 } else { 1 };
-        let pb = if b.primary { 0 } else { 1 };
-        (pa, a.bounds[0], a.bounds[1]).cmp(&(pb, b.bounds[0], b.bounds[1]))
-    });
-    for (i, m) in out.iter_mut().enumerate() {
-        m.index = i as i64 + 1;
-    }
-    out
 }
 
 pub(super) fn list_monitors() -> Vec<Monitor> {
