@@ -29,8 +29,16 @@ const SKIP_DIRS: &[&str] = &[
     "venv",
     "dist",
     "build",
+    "target",
+    ".next",
+    ".cache",
+    ".cargo",
+    ".rustup",
+    ".gradle",
+    ".npm",
     ".mypy_cache",
     ".pytest_cache",
+    "AppData",
 ];
 
 pub struct Files;

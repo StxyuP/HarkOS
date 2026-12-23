@@ -160,6 +160,7 @@ pub(super) fn fs_list(path: &str, depth: i64, include_hidden: bool, offset: i64)
     Value::Object(out)
 }
 
+/// Recursively lists entries under `cur` up to `max_depth`, reusing `DirEntry::file_type`.
 pub(super) fn walk_list(
     root: &Path,
     cur: &Path,
@@ -172,27 +173,36 @@ pub(super) fn walk_list(
     if level > max_depth || entries.len() >= want {
         return;
     }
-    let mut kids: Vec<PathBuf> = match fs::read_dir(cur) {
-        Ok(rd) => rd.filter_map(|e| e.ok()).map(|e| e.path()).collect(),
+    let mut kids: Vec<(PathBuf, String, bool)> = match fs::read_dir(cur) {
+        Ok(rd) => rd
+            .filter_map(|e| e.ok())
+            .filter_map(|e| {
+                let ft = e.file_type().ok()?;
+                if ft.is_symlink() {
+                    return None;
+                }
+                let name = e.file_name().to_string_lossy().to_string();
+                if !include_hidden && name.starts_with('.') {
+                    return None;
+                }
+                let path = e.path();
+                if is_secret_path(&path) {
+                    return None;
+                }
+                let is_dir = ft.is_dir();
+                if is_dir && SKIP_DIRS.contains(&name.as_str()) {
+                    return None;
+                }
+                Some((path, name, is_dir))
+            })
+            .collect(),
         Err(_) => return,
     };
     // Directories first, then case-insensitive name (Python: (not is_dir, name.lower())).
-    kids.sort_by(|a, b| {
-        let ka = (!a.is_dir(), file_name_of(a).to_lowercase());
-        let kb = (!b.is_dir(), file_name_of(b).to_lowercase());
-        ka.cmp(&kb)
-    });
-    for ch in kids {
+    kids.sort_by(|a, b| (!a.2, a.1.to_lowercase()).cmp(&(!b.2, b.1.to_lowercase())));
+    for (ch, _name, is_dir) in kids {
         if entries.len() >= want {
             return;
-        }
-        let name = file_name_of(&ch);
-        if is_symlink(&ch) || (!include_hidden && name.starts_with('.')) || is_secret_path(&ch) {
-            continue;
-        }
-        let is_dir = ch.is_dir();
-        if is_dir && SKIP_DIRS.contains(&name.as_str()) {
-            continue;
         }
         let rel = rel_posix(&ch, root);
         if is_dir {
@@ -216,7 +226,11 @@ pub(super) fn stem_lower(name: &str) -> String {
         .unwrap_or_else(|| name.to_lowercase())
 }
 
+/// Finds files by name/glob (BFS, cached `DirEntry::file_type`, 1.5s budget) with optional content fallback.
 pub(super) fn fs_find(pattern: &str, root: &str, limit: i64, content: bool) -> Value {
+    use std::collections::VecDeque;
+    use std::time::{Duration, Instant};
+
     let pat = pattern.trim();
     if pat.is_empty() {
         return json!({"error": "A search pattern is required."});
@@ -244,37 +258,46 @@ pub(super) fn fs_find(pattern: &str, root: &str, limit: i64, content: bool) -> V
     let mut candidates: Vec<PathBuf> = Vec::new();
     let mut scanned: usize = 0;
     let mut capped = false;
+    let deadline = Instant::now() + Duration::from_millis(1500);
 
-    let mut stack: Vec<PathBuf> = vec![base.clone()];
-    while let Some(dir) = stack.pop() {
+    // BFS finds shallow user files before diving into huge nested repos (e.g. OneDrive/GitHub).
+    let mut queue: VecDeque<PathBuf> = VecDeque::new();
+    queue.push_back(base.clone());
+    while let Some(dir) = queue.pop_front() {
+        if Instant::now() >= deadline {
+            capped = true;
+            break;
+        }
         let rd = match fs::read_dir(&dir) {
             Ok(r) => r,
             Err(_) => continue,
         };
-        let mut dirs: Vec<PathBuf> = Vec::new();
-        let mut files: Vec<PathBuf> = Vec::new();
+        let mut dirs: Vec<(PathBuf, String)> = Vec::new();
+        let mut files: Vec<(PathBuf, String)> = Vec::new();
         for entry in rd.filter_map(|e| e.ok()) {
-            let p = entry.path();
-            if p.is_dir() {
-                dirs.push(p);
-            } else {
-                files.push(p);
-            }
-        }
-        dirs.sort_by(|a, b| file_name_of(a).cmp(&file_name_of(b)));
-        dirs.retain(|d| {
-            let name = file_name_of(d);
-            !SKIP_DIRS.contains(&name.as_str()) && !is_symlink(d) && !is_secret_path(d)
-        });
-        for d in dirs.iter().rev() {
-            stack.push(d.clone());
-        }
-        files.sort_by(|a, b| file_name_of(a).cmp(&file_name_of(b)));
-        for fp in files {
-            let name = file_name_of(&fp);
-            if is_symlink(&fp) || is_secret_path(&fp) {
+            let Ok(ft) = entry.file_type() else { continue };
+            if ft.is_symlink() {
                 continue;
             }
+            let name = entry.file_name().to_string_lossy().to_string();
+            let p = entry.path();
+            if is_secret_path(&p) {
+                continue;
+            }
+            if ft.is_dir() {
+                if !SKIP_DIRS.contains(&name.as_str()) {
+                    dirs.push((p, name));
+                }
+            } else {
+                files.push((p, name));
+            }
+        }
+        dirs.sort_by(|a, b| a.1.cmp(&b.1));
+        for (d, _) in dirs {
+            queue.push_back(d);
+        }
+        files.sort_by(|a, b| a.1.cmp(&b.1));
+        for (fp, name) in files {
             scanned += 1;
             if scanned > 20_000 {
                 capped = true;
@@ -286,7 +309,8 @@ pub(super) fn fs_find(pattern: &str, root: &str, limit: i64, content: bool) -> V
             let low = name.to_lowercase();
             let rel = rel_posix(&fp, &base);
             names.push(name.clone());
-            if content && candidates.len() < 400 {
+            // Skip extra stat() syscalls once a filename match already exists (content fallback won't run).
+            if content && scored.is_empty() && candidates.len() < 400 {
                 if let Ok(md) = fs::metadata(&fp) {
                     if md.len() > 0 && md.len() <= FILE_MAX_BYTES {
                         candidates.push(fp.clone());
