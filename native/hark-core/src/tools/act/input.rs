@@ -744,9 +744,14 @@ pub(super) fn click_action(action: &str, args: &Value) -> Value {
     let btn = if action == "right_click" { "right" } else { "left" };
     let clicks = if action == "double_click" { 2 } else { 1 };
 
+    let raw_name = first_truthy_str(args, &["name", "target"]);
+    let name = cap_chars(raw_name.trim(), 120);
+    let role = cap_chars(py_or_empty(args.get("role")).trim(), 30);
+    let element_id = cap_chars(py_or_empty(args.get("id")).trim(), 80);
+
     let x = args.get("x");
     let y = args.get("y");
-    if is_number(x) && is_number(y) {
+    if name.is_empty() && element_id.is_empty() && is_number(x) && is_number(y) {
         let xi = x.and_then(py_int).unwrap_or(0);
         let yi = y.and_then(py_int).unwrap_or(0);
         #[cfg(windows)]
@@ -758,10 +763,6 @@ pub(super) fn click_action(action: &str, args: &Value) -> Value {
         }
     }
 
-    let raw_name = first_truthy_str(args, &["name", "target"]);
-    let name = cap_chars(raw_name.trim(), 120);
-    let role = cap_chars(py_or_empty(args.get("role")).trim(), 30);
-    let element_id = cap_chars(py_or_empty(args.get("id")).trim(), 80);
     if name.is_empty() && element_id.is_empty() {
         return json!({"error": "Give the control's visible name or id, or x and y to click a point."});
     }

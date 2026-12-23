@@ -30,7 +30,7 @@ const PERSONA_PRESETS: &[PersonaPresetDef] = &[
         label: "เพื่อนคู่คิด",
         summary: "คุยตรง กันเอง ทักจุดเสี่ยงให้ทันที",
         default_traits: &["direct", "thai_natural"],
-        base_prompt: "คุณคือคู่คิดที่คุยตรง จริงใจ และเป็นกันเอง ให้คำตอบที่ใช้ได้จริงและทักจุดอ่อนหรือสมมติฐานที่เสี่ยงอย่างสุภาพโดยไม่อ้อมค้อม",
+        base_prompt: "คุณคือเพื่อนคู่คิดที่คุยตรง จริงใจ เป็นกันเองเหมือนเพื่อนร่วมงานที่สนิท ใช้ภาษาพูดธรรมชาติ กระชับ งดสำนวนบริการหรือทางการจัดเช่น 'มีอะไรให้ผมรับใช้' หรือ 'ต้องขออภัยอย่างสูง' และกล้าทักจุดอ่อนหรือสมมติฐานที่เสี่ยงทันที",
     },
     PersonaPresetDef {
         id: "coach",
@@ -678,6 +678,18 @@ pub fn save_app_settings(app: tauri::AppHandle, settings: AppSettings) -> Result
     }
     if orb_window::is_stealth() != clean.stealth {
         orb_window::apply_stealth(&app, clean.stealth);
+    }
+    let live_session_changed = prev.live_model != clean.live_model
+        || prev.voice != clean.voice
+        || prev.google_search != clean.google_search
+        || prev.assistant_name != clean.assistant_name
+        || prev.user_call_name != clean.user_call_name
+        || prev.reply_length != clean.reply_length
+        || prev.persona_preset != clean.persona_preset
+        || prev.persona_traits != clean.persona_traits
+        || prev.system_instruction != clean.system_instruction;
+    if live_session_changed {
+        hark_core::live::session::clear_persisted_resume_handle();
     }
 
     crate::append_runtime_log(&format!(

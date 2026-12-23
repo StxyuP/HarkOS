@@ -275,7 +275,7 @@ pub fn build_silent_context_message(text: &str) -> Value {
 pub fn app_quirk_hint(window_title: &str) -> Option<&'static str> {
     let lo = window_title.to_ascii_lowercase();
     if lo.contains("youtube") {
-        Some("Tip: YouTube uses browser(media_tab, media_action='search_in_tab') for search, 'm' mute, space/k play-pause.")
+        Some("Tip: On YouTube use browser(action='search_in_tab', query='...') to search, browser(action='snapshot') + ref to pick videos, 'm' mute, space/k play-pause.")
     } else if lo.contains("spotify") {
         Some("Tip: Spotify media uses act(media) or browser(media_tab).")
     } else if lo.contains("brave") || lo.contains("chrome") || lo.contains("edge") || lo.contains("firefox") {

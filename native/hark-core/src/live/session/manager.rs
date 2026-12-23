@@ -25,7 +25,7 @@ pub(super) fn save_persisted_resume_handle(handle: &str) {
 }
 
 /// Deletes any stale persisted Gemini Live resume handle from disk.
-pub(super) fn clear_persisted_resume_handle() {
+pub fn clear_persisted_resume_handle() {
     let _ = std::fs::remove_file(resume_handle_path());
 }
 

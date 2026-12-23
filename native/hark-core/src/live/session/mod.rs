@@ -24,7 +24,10 @@ mod manager;
 #[cfg(test)]
 mod tests;
 
-pub use manager::{global_manager, start_live_session, start_live_session_with_keys, LiveSessionHandle, LiveSessionManager};
+pub use manager::{
+    clear_persisted_resume_handle, global_manager, start_live_session,
+    start_live_session_with_keys, LiveSessionHandle, LiveSessionManager,
+};
 
 /// Structured UI/runtime event emitted by an active native Gemini Live session.
 #[derive(Debug, Clone, PartialEq)]
@@ -916,7 +919,7 @@ impl<S: SpeakerSink + 'static> LiveEventProcessor<S> {
                 } else {
                     None
                 };
-                let log_receipt = rec.or_else(|| {
+                let mut log_receipt = rec.or_else(|| {
                     if !ok {
                         let guard_reason = output.get("guard_reason").and_then(|v| v.as_str());
                         output.get("error").and_then(|v| v.as_str()).map(|e| {
@@ -930,6 +933,16 @@ impl<S: SpeakerSink + 'static> LiveEventProcessor<S> {
                         None
                     }
                 });
+                if !ok {
+                    if let Some(obj) = log_receipt.as_mut().and_then(|v| v.as_object_mut()) {
+                        if let Some(ve) = output.get("vision_error").and_then(|v| v.as_str()) {
+                            obj.insert("vision_error".to_string(), json!(crate::cap_chars(ve, 200)));
+                        }
+                        if let Some(tried) = output.get("tried").filter(|v| v.is_array()) {
+                            obj.insert("tried".to_string(), tried.clone());
+                        }
+                    }
+                }
                 let resp_msg = build_tool_response_message(&[ToolCallResult {
                     id: call.id.clone(),
                     name: call.name.clone(),

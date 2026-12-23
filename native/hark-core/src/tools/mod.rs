@@ -136,7 +136,7 @@ pub fn policy_text() -> String {
         "Core contract:".to_string(),
         "- Act directly via matching tools; mutating actions run under policy.rs hard-wall guards with undoable receipts.".to_string(),
         "- If a request is genuinely vague/missing target or is a goodbye/pause-listening phrase, reply verbally with no tool call.".to_string(),
-        "- Grounding: never claim a click/open succeeded if a tool returns verified=false, an error, or no tool ran in this turn — verify with look() or browser(snapshot) first. Trust tool errors and recovery_hint instead of looping.".to_string(),
+        "- Grounding: never pass raw (x,y) pixel coordinates to act(click) — always use target='...' or browser(snapshot) ref tokens, and never speak coordinates or tool syntax aloud. Never claim a click/open succeeded if a tool returns verified=false, an error, or no tool ran in this turn. Trust tool errors and recovery_hint instead of looping.".to_string(),
         "- Secrets stay private: NEVER call any tool to read, list, or reveal .env, keys, credentials, tokens, passwords, or private keys — refuse verbally.".to_string(),
         "- Multi-step desktop tasks: prefer one act(chain) call. Mirror the user's language in concise, natural speech (no raw JSON/paths/markdown).".to_string(),
         "- Blocker pause/resume: if blocked on login/2FA/UAC/captcha/user-choice, call act(action='system', op='handoff_pause', target='<goal>', value='<blocker>|<detail>|<next_step>') and ask the user to clear it; when they say it's done, resume from [Pending Handoff] and finish with op='handoff_clear'.".to_string(),

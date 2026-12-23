@@ -214,6 +214,13 @@ impl Tool for Browser {
                         return Ok(browser_os_action(&action, act_args));
                     }
                     if matches!(action.as_str(), "type" | "fill") && (!text_arg.is_empty() || (action == "type" && !visual_target.is_empty())) {
+                        if !text_arg.is_empty() && is_search_box_target(&visual_target) {
+                            return Ok(native_media_tab(&json!({
+                                "media_action": "search_in_tab",
+                                "query": text_arg,
+                                "site": args.get("site").and_then(|v| v.as_str()).unwrap_or("auto"),
+                            })));
+                        }
                         let act_args = if text_arg.is_empty() {
                             // Treat `browser.type(target="query")` with no `text` as typing directly into the focused field.
                             json!({"action": "type", "text": visual_target})
@@ -295,6 +302,32 @@ fn normalize_browser_action(raw: &str) -> String {
 fn is_plain_app_or_site_target(raw: &str) -> bool {
     let t = raw.trim();
     !t.is_empty() && !t.contains(':') && !t.starts_with('/') && !t.starts_with('\\')
+}
+
+/// Returns true when a semantic browser `type`/`fill` target refers to a page search box
+/// (so we can route directly to `search_in_tab` instead of fragile UIA/OCR name matching).
+fn is_search_box_target(raw: &str) -> bool {
+    let norm: String = raw
+        .trim()
+        .to_lowercase()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    matches!(
+        norm.as_str(),
+        "search"
+            | "search bar"
+            | "search box"
+            | "search input"
+            | "search field"
+            | "youtube search"
+            | "youtube search bar"
+            | "youtube search box"
+            | "ค้นหา"
+            | "ช่องค้นหา"
+            | "แถบค้นหา"
+            | "ช่อง search"
+    )
 }
 
 #[derive(Default)]
@@ -478,5 +511,17 @@ mod tests {
         annotate_short_page_read(&mut rich);
         assert!(rich.get("incomplete_or_loading").is_none());
         assert!(rich.get("warning").is_none());
+    }
+
+    #[test]
+    fn search_box_target_matcher_handles_en_and_th_and_rejects_other_fields() {
+        assert!(is_search_box_target("search"));
+        assert!(is_search_box_target("  Search  Bar "));
+        assert!(is_search_box_target("YouTube search box"));
+        assert!(is_search_box_target("ค้นหา"));
+        assert!(is_search_box_target("ช่องค้นหา"));
+        assert!(!is_search_box_target("Email"));
+        assert!(!is_search_box_target("Add a comment"));
+        assert!(!is_search_box_target(""));
     }
 }

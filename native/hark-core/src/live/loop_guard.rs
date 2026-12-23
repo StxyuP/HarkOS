@@ -396,6 +396,17 @@ pub fn build_recovery_hint(name: &str, args: &Value, output: &Value) -> &'static
             "Do not repeat the same act call. Switch to a shortcut, focus the target window first, or inform the user."
         }
         "browser" => {
+            if err.contains("no visible control matched") || err.contains("not found") {
+                let target_hint = ["target", "name", "query"]
+                    .iter()
+                    .filter_map(|k| args.get(*k).and_then(|v| v.as_str()))
+                    .map(|s| s.to_ascii_lowercase())
+                    .any(|s| s.contains("search") || s.contains("ค้นหา"));
+                if target_hint {
+                    return "Search control not matched. Use browser(action='search_in_tab', query='...') to search the page, or browser(action='snapshot') to get exact ref tokens.";
+                }
+                return "Browser control not matched. Call browser(action='snapshot') first to get exact ref tokens (sXXXXXXXX:N), or pass a more specific visible target label.";
+            }
             if err.contains("not supported in native")
                 || err.contains("not focused")
                 || err.contains("no open browser")
@@ -525,6 +536,20 @@ mod tests {
             &json!({"error": "not supported in native Win32 UIA mode"}),
         );
         assert!(hint.contains("act("), "got: {hint}");
+
+        let search_miss = build_recovery_hint(
+            "browser",
+            &json!({"action": "type", "target": "search", "text": "RimWorld"}),
+            &json!({"error": "no visible control matched name='search' role=''"}),
+        );
+        assert!(search_miss.contains("search_in_tab"), "got: {search_miss}");
+
+        let click_miss = build_recovery_hint(
+            "browser",
+            &json!({"action": "click", "target": "Subscribe"}),
+            &json!({"error": "no visible control matched name='Subscribe' role=''"}),
+        );
+        assert!(click_miss.contains("snapshot"), "got: {click_miss}");
     }
 
     #[test]

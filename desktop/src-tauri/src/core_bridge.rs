@@ -148,7 +148,11 @@ fn start_native_live_with_ui(
         if let Some(g) = p.get("google_search").and_then(|v| v.as_bool()) {
             cfg.google_search = g;
         }
-        if let Some(s) = p.get("system_instruction").and_then(|v| v.as_str()) {
+        if let Some(s) = p
+            .get("system_instruction")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.trim().is_empty())
+        {
             cfg.system_instruction = s.to_string();
         }
         if let Some(sm) = p.get("screen_stream_mode").and_then(|v| v.as_str()) {
@@ -198,8 +202,8 @@ fn start_native_live_with_ui(
                 if matches!(kind, "live" | "connected" | "disconnected" | "transcript_in" | "transcript_out" | "tool_start" | "tool_done" | "error") {
                     let detail = payload.get("detail").and_then(|v| v.as_str()).unwrap_or("");
                     if kind == "tool_done" && payload.get("status").and_then(|v| v.as_str()) == Some("error") {
-                        let rec_err = payload
-                            .get("receipt")
+                        let rec = payload.get("receipt");
+                        let rec_err = rec
                             .and_then(|r| {
                                 r.get("error")
                                     .or_else(|| r.get("summary"))
@@ -207,7 +211,15 @@ fn start_native_live_with_ui(
                             })
                             .map(|v| v.to_string())
                             .unwrap_or_default();
-                        crate::append_runtime_log(&format!("[live] event={kind} detail={detail} receipt={rec_err}"));
+                        let vis_err = rec
+                            .and_then(|r| r.get("vision_error"))
+                            .map(|v| format!(" vision_error={v}"))
+                            .unwrap_or_default();
+                        let tried = rec
+                            .and_then(|r| r.get("tried"))
+                            .map(|v| format!(" tried={v}"))
+                            .unwrap_or_default();
+                        crate::append_runtime_log(&format!("[live] event={kind} detail={detail} receipt={rec_err}{vis_err}{tried}"));
                     } else {
                         crate::append_runtime_log(&format!("[live] event={kind} detail={detail}"));
                     }
