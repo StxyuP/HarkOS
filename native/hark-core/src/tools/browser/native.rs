@@ -429,22 +429,67 @@ pub(super) fn native_switch_tab(target: &str) -> Value {
     out
 }
 
-pub(super) fn native_snapshot(limit: i64) -> Value {
+/// Normalizes snapshot role aliases (`edit` -> `input`, `hyperlink` -> `link`, etc.) for filtering.
+fn normalize_snapshot_role(role: &str) -> &str {
+    match role.trim() {
+        "hyperlink" | "a" => "link",
+        "edit" | "textbox" | "searchbox" => "input",
+        "combobox" | "dropdown" => "select",
+        "tabitem" => "tab",
+        "radiobutton" => "radio",
+        "btn" => "button",
+        other => other,
+    }
+}
+
+/// Filters snapshot nodes by optional multi-token `query` (name/value) and `role` up to `limit`.
+pub(super) fn filter_snapshot_nodes(
+    nodes: Vec<crate::win_com::BrowserUiNode>,
+    query: &str,
+    role: &str,
+    limit: usize,
+) -> Vec<crate::win_com::BrowserUiNode> {
+    let q_lo = query.trim().to_lowercase();
+    let q_tokens: Vec<&str> = q_lo.split_whitespace().collect();
+    let r_lo = role.trim().to_lowercase();
+    let want_role = normalize_snapshot_role(&r_lo);
+    nodes
+        .into_iter()
+        .filter(|n| {
+            if !want_role.is_empty() && n.role != want_role {
+                return false;
+            }
+            if !q_tokens.is_empty() {
+                let name_lo = n.name.to_lowercase();
+                let val_lo = n.value.to_lowercase();
+                if !q_tokens.iter().all(|tok| name_lo.contains(tok) || val_lo.contains(tok)) {
+                    return false;
+                }
+            }
+            true
+        })
+        .take(limit)
+        .collect()
+}
+
+pub(super) fn native_snapshot(limit: i64, query: &str, role: &str) -> Value {
     let lim = limit.clamp(5, 300) as usize;
+    let has_filter = !query.trim().is_empty() || !role.trim().is_empty();
+    let fetch_lim = if has_filter { (lim * 4).clamp(160, 300) } else { lim };
     let Some((hwnd, win_title)) = find_browser_hwnd() else {
         return json!({
             "error": "No open browser window found for native UIA snapshot.",
             "driver": "win32_uia",
         });
     };
-    let (mut url, mut nodes) = crate::win_com::browser_snapshot_hwnd(hwnd, lim).unwrap_or_default();
+    let (mut url, mut nodes) = crate::win_com::browser_snapshot_hwnd(hwnd, fetch_lim).unwrap_or_default();
     let mut used_ocr = false;
     // Only fall back to WinRT OCR when UIA returned zero controls so browser chrome OCR noise never pollutes DOM snapshots.
     #[cfg(windows)]
     if nodes.is_empty() {
         if let Ok(ocr_lines) = crate::win_com::ocr_window_hwnd(hwnd) {
             for line in ocr_lines {
-                if nodes.len() >= lim {
+                if nodes.len() >= fetch_lim {
                     break;
                 }
                 if nodes.iter().any(|n| n.name.eq_ignore_ascii_case(&line.text)) {
@@ -459,6 +504,9 @@ pub(super) fn native_snapshot(limit: i64) -> Value {
                 });
             }
         }
+    }
+    if has_filter {
+        nodes = filter_snapshot_nodes(nodes, query, role, lim);
     }
     if url.is_empty() {
         if let Ok((u, _)) = crate::win_com::browser_read_hwnd(hwnd, 64) {
@@ -488,6 +536,12 @@ pub(super) fn native_snapshot(limit: i64) -> Value {
             "count": count,
             "snapshot": snapshot_text,
         });
+        if !query.trim().is_empty() {
+            out["query"] = json!(query.trim());
+        }
+        if !role.trim().is_empty() {
+            out["role"] = json!(role.trim());
+        }
         if minimized {
             if let Some(obj) = out.as_object_mut() {
                 obj.insert(
@@ -504,7 +558,11 @@ pub(super) fn native_snapshot(limit: i64) -> Value {
         "window": win_title,
         "count": 0,
         "snapshot": "",
-        "note": "No visible UIA/MSAA/OCR controls found (window may be minimized). Restore/focus the browser or use look() + act(click, target='...')."
+        "note": if has_filter {
+            "No visible browser controls matched the requested query/role filter. Retry without query/role or scroll first."
+        } else {
+            "No visible UIA/MSAA/OCR controls found (window may be minimized). Restore/focus the browser or use look() + act(click, target='...')."
+        }
     })
 }
 

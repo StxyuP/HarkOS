@@ -171,7 +171,9 @@ impl Tool for Browser {
                     Ok(v) => v,
                     Err(e) => return Ok(e),
                 };
-                Ok(native_snapshot(lim))
+                let query = or_empty(args, "query");
+                let role = or_empty(args, "role");
+                Ok(native_snapshot(lim, &query, &role))
             }
             "back" => Ok(browser_os_action("back", json!({"action": "hotkey", "keys": "alt+left"}))),
             "forward" => Ok(browser_os_action("forward", json!({"action": "hotkey", "keys": "alt+right"}))),
@@ -603,5 +605,43 @@ mod tests {
         assert_eq!(check_target_drift(rect, (150, 310), 48), TargetDrift::Moved { dx: 0, dy: 90 });
         // Degenerate/off-screen cached rect -> InvalidBounds.
         assert_eq!(check_target_drift([0, 0, 0, 0], (10, 10), 48), TargetDrift::InvalidBounds);
+    }
+
+    #[test]
+    fn filter_snapshot_nodes_supports_multi_token_query_and_role_aliases() {
+        let nodes = vec![
+            crate::win_com::BrowserUiNode {
+                role: "button".into(),
+                name: "Subscribe to HarkOS".into(),
+                value: String::new(),
+                rect: [800, 400, 920, 440],
+            },
+            crate::win_com::BrowserUiNode {
+                role: "input".into(),
+                name: "Search".into(),
+                value: "rust youtube".into(),
+                rect: [300, 20, 800, 56],
+            },
+            crate::win_com::BrowserUiNode {
+                role: "link".into(),
+                name: "Rust 2026 Deep Dive".into(),
+                value: "https://youtube.com/watch?v=1".into(),
+                rect: [100, 200, 400, 240],
+            },
+        ];
+        // Multi-token query matches across name/value case-insensitively.
+        let sub = native::filter_snapshot_nodes(nodes.clone(), "subscribe harkos", "", 10);
+        assert_eq!(sub.len(), 1);
+        assert_eq!(sub[0].name, "Subscribe to HarkOS");
+
+        // Role alias (`edit` -> `input`) + value query match.
+        let inp = native::filter_snapshot_nodes(nodes.clone(), "youtube", "edit", 10);
+        assert_eq!(inp.len(), 1);
+        assert_eq!(inp[0].role, "input");
+
+        // Role alias (`hyperlink` -> `link`) + limit cap.
+        let lnk = native::filter_snapshot_nodes(nodes, "rust", "hyperlink", 1);
+        assert_eq!(lnk.len(), 1);
+        assert_eq!(lnk[0].name, "Rust 2026 Deep Dive");
     }
 }

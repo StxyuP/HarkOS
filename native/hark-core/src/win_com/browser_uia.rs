@@ -325,6 +325,33 @@ use super::*;
         }
     }
 
+    /// Rejects tiny `<6x6` ghost rects and controls whose center lies outside the visible `viewport`.
+    pub(crate) fn rect_in_viewport(rect: [i32; 4], viewport: Option<[i32; 4]>) -> bool {
+        let [l, t, r, b] = rect;
+        if r - l < 6 || b - t < 6 {
+            return false;
+        }
+        if let Some([vl, vt, vr, vb]) = viewport {
+            if vr > vl && vb > vt {
+                let cx = l + (r - l) / 2;
+                let cy = t + (b - t) / 2;
+                if cx < vl || cx > vr || cy < vt || cy > vb {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    /// Ranks interactive roles so spatial deduplication keeps the richest clickable control.
+    fn snap_role_priority(role: &str) -> u8 {
+        match role {
+            "button" | "link" | "input" | "select" | "tab" | "menuitem" => 3,
+            "checkbox" | "radio" | "slider" => 2,
+            _ => 1,
+        }
+    }
+
     pub fn browser_snapshot_hwnd(
         hwnd_raw: i64,
         limit: usize,
@@ -344,7 +371,6 @@ use super::*;
                 UIA_ListItemControlTypeId,
                 UIA_TreeItemControlTypeId,
                 UIA_SliderControlTypeId,
-                UIA_GroupControlTypeId,
             ];
             const SNAP_PROPS: &[UIA_PROPERTY_ID] = &[
                 UIA_NamePropertyId,
@@ -354,6 +380,14 @@ use super::*;
                 UIA_IsPasswordPropertyId,
                 UIA_ValueValuePropertyId,
             ];
+            let skip_offscreen = hwnd_raw == 0 || !crate::win32_native::is_window_minimized(hwnd_raw);
+            let viewport_rect: Option<[i32; 4]> = if skip_offscreen {
+                unsafe { scan_root.CurrentBoundingRectangle().ok() }
+                    .filter(|r| r.right > r.left && r.bottom > r.top)
+                    .map(|r| [r.left, r.top, r.right, r.bottom])
+            } else {
+                None
+            };
             let cached_res = uia_find_cached(&uia, &scan_root, SNAP_TYPES, SNAP_PROPS);
             let use_cached = cached_res.is_ok();
             let elems_res = cached_res.or_else(|_| uia_find_by_control_types(&uia, &scan_root, SNAP_TYPES));
@@ -401,10 +435,11 @@ use super::*;
                             }
                         }
                         if nodes.len() >= limit {
+                            if !url.is_empty() {
+                                break;
+                            }
                             continue;
                         }
-                        // Cull off-screen controls when the window is visible so scrolled pages show real viewport targets first.
-                        let skip_offscreen = hwnd_raw == 0 || !crate::win32_native::is_window_minimized(hwnd_raw);
                         let is_offscreen = if use_cached {
                             el.CachedIsOffscreen()
                         } else {
@@ -437,11 +472,6 @@ use super::*;
                             "tab"
                         } else if ct == UIA_SliderControlTypeId {
                             "slider"
-                        } else if ct == UIA_GroupControlTypeId {
-                            if name.is_empty() {
-                                continue;
-                            }
-                            "region"
                         } else {
                             continue;
                         };
@@ -455,19 +485,23 @@ use super::*;
                         }) else {
                             continue;
                         };
-                        if r.right <= r.left || r.bottom <= r.top {
+                        let rect = [r.left, r.top, r.right, r.bottom];
+                        if !rect_in_viewport(rect, viewport_rect) {
                             continue;
                         }
                         // Deduplicate nested identical controls (e.g. YouTube sidebar double-wrapped <a> tags),
-                        // keeping whichever node carries a non-empty value/URL.
+                        // keeping whichever node has higher interactive role priority or a non-empty value/URL.
+                        let cx = rect[0] + (rect[2] - rect[0]) / 2;
+                        let cy = rect[1] + (rect[3] - rect[1]) / 2;
                         if let Some(prev) = nodes.iter_mut().find(|prev: &&mut BrowserUiNode| {
-                            prev.role == role
-                                && prev.name == name
-                                && (prev.rect[0] - r.left).abs() <= 4
-                                && (prev.rect[1] - r.top).abs() <= 4
-                                && (prev.rect[2] - r.right).abs() <= 4
-                                && (prev.rect[3] - r.bottom).abs() <= 4
+                            let pcx = prev.rect[0] + (prev.rect[2] - prev.rect[0]) / 2;
+                            let pcy = prev.rect[1] + (prev.rect[3] - prev.rect[1]) / 2;
+                            prev.name == name && (pcx - cx).abs() <= 8 && (pcy - cy).abs() <= 8
                         }) {
+                            if snap_role_priority(role) > snap_role_priority(&prev.role) {
+                                prev.role = role.to_string();
+                                prev.rect = rect;
+                            }
                             if prev.value.is_empty() && !val.is_empty() {
                                 prev.value = val;
                             }
@@ -477,7 +511,7 @@ use super::*;
                             role: role.to_string(),
                             name,
                             value: val,
-                            rect: [r.left, r.top, r.right, r.bottom],
+                            rect,
                         });
                     }
                     if !nodes.is_empty() {
@@ -699,4 +733,33 @@ use super::*;
         let url = if !best_url.is_empty() { best_url } else { msaa_url };
         Ok((url, msaa_text))
     }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rect_in_viewport_culls_ghost_and_off_viewport_controls() {
+        let vp = Some([0, 80, 1920, 1040]);
+        // Visible button inside viewport passes.
+        assert!(rect_in_viewport([100, 120, 220, 156], vp));
+        // Tiny <6px ghost/spacer rect is rejected.
+        assert!(!rect_in_viewport([100, 120, 104, 140], vp));
+        assert!(!rect_in_viewport([100, 120, 140, 124], vp));
+        // Virtualized YouTube card scrolled below viewport (center y = 1350 > 1040) is culled.
+        assert!(!rect_in_viewport([200, 1200, 520, 1500], vp));
+        // Card scrolled above viewport (center y = 30 < 80) is culled.
+        assert!(!rect_in_viewport([200, 10, 520, 50], vp));
+        // Minimized window (viewport = None) still checks minimum dimensions.
+        assert!(rect_in_viewport([10, 10, 40, 30], None));
+        assert!(!rect_in_viewport([0, 0, 0, 0], None));
+    }
+
+    #[test]
+    fn snap_role_priority_prefers_direct_interactive_controls() {
+        assert!(snap_role_priority("button") > snap_role_priority("listitem"));
+        assert!(snap_role_priority("link") > snap_role_priority("treeitem"));
+        assert!(snap_role_priority("input") > snap_role_priority("checkbox"));
+    }
+}
 
