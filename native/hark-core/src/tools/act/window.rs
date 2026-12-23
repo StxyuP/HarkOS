@@ -720,7 +720,12 @@ pub(super) fn tile_pair_action(target: &str, monitor_arg: &Value) -> Result<Valu
         }
     }
     if parts.len() < 2 {
-        return Ok(json!({"error": "tile_pair requires two window targets separated by a comma, e.g. 'Brave, Code'."}));
+        return Ok(json!({
+            "error": "tile_pair requires two window targets separated by a comma, e.g. 'Brave, Code'.",
+            "code": "invalid_arg",
+            "do_not_claim_done": true,
+            "suggestion": "For a single window use op='snap_left' or op='snap_right'. For two windows separate them with a comma, e.g. 'Brave, Code'.",
+        }));
     }
     let w_left = match resolve_window_target(parts[0]) {
         Ok(w) => w,
