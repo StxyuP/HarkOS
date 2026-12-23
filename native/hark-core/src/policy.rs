@@ -21,12 +21,15 @@ const SECRET_PATH_RULES: &[&str] = &[
 
 const SECRET_COMMAND_PATTERN: &str = r"(?i)(?:\.env(?:\.[a-z0-9_-]+)?|[\\/]\.ssh(?:[\\/]|$|\s)|[\\/]\.gnupg(?:[\\/]|$|\s)|[\\/]\.aws(?:[\\/]|$|\s)|\bkeys\.json\b|\blogin\s+data\b|\.(?:pem|key|pfx|p12|kdbx)\b|\bid_(?:rsa|dsa|ecdsa|ed25519)\b|\.(?:netrc|npmrc|pypirc|git-credentials)\b)";
 
-const SECRET_VALUE_PATTERN: &str = r"(?i)(?:sk-[A-Za-z0-9]{16,}|AIza[0-9A-Za-z\-_]{25,}|gh[pousr]_[A-Za-z0-9]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|xox[baprs]-[A-Za-z0-9\-]{12,}|\b(?:api_key|password|secret_key)\s*[=:]\s*\S+)";
+const SECRET_VALUE_PATTERN: &str = r"(?i)(?:sk-[A-Za-z0-9]{16,}|AIza[0-9A-Za-z\-_]{25,}|gh[pousr]_[A-Za-z0-9]{20,}|\bA(?:KIA|SIA)[0-9A-Z]{16}\b|\beyJ[A-Za-z0-9_\-]{10,}\.eyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\b|https?://[^/\s:@]+:[^/\s@]+@|-----BEGIN [A-Z ]*PRIVATE KEY-----|xox[baprs]-[A-Za-z0-9\-]{12,}|\b(?:api_key|password|secret_key)\s*[=:]\s*\S+)";
 
 const REDACT_PATTERNS: &[&str] = &[
     r"AIza[0-9A-Za-z_\-]{10,}",
     r"sk-[A-Za-z0-9_\-]{10,}",
     r"gh[pousr]_[A-Za-z0-9]{10,}",
+    r"\bA(?:KIA|SIA)[0-9A-Z]{16}\b",
+    r"\beyJ[A-Za-z0-9_\-]{10,}\.eyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\b",
+    r"(?i)(?<=://)[^/\s:@]+:[^/\s@]+(?=@)",
     r"xox[baprs]-[A-Za-z0-9\-]{12,}",
     r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----",
     r"-----BEGIN [A-Z ]*PRIVATE KEY-----",
@@ -68,7 +71,7 @@ const CATASTROPHIC_SHELL_RULES: &[(&str, &str)] = &[
         "piping remote content directly into a shell interpreter is hard-denied",
     ),
     (
-        r"(?i)\b(?:powershell|pwsh)(?:\.exe)?\s+[^\n;&|]*-(?:enc|encodedcommand)\b",
+        r"(?i)\b(?:powershell|pwsh)(?:\.exe)?\s+[^\n;&|]*-(?:e|ec|en|enc|enco|encod|encode|encoded|encodedc|encodedco|encodedcom|encodedcomm|encodedcomma|encodedcomman|encodedcommand)\b",
         "encoded PowerShell command execution is hard-denied",
     ),
     (
@@ -142,7 +145,8 @@ fn expand_user(raw: &str) -> String {
     raw.to_string()
 }
 
-/// Normalize a path string for secret-blocklist matching (strip quotes, expand `~`, POSIX slashes).
+/// Normalize a path string for secret-blocklist matching (strip quotes, expand `~`, resolve `..`,
+/// strip Windows NTFS Alternate Data Streams and trailing dots/spaces, and use POSIX slashes).
 pub fn normalize_path_for_policy(raw: &str) -> String {
     let text = raw.trim().trim_matches(|c| c == '"' || c == '\'').trim();
     if text.is_empty() {
@@ -154,10 +158,45 @@ pub fn normalize_path_for_policy(raw: &str) -> String {
         posix = posix.replace("//", "/");
     }
     let is_abs = posix.starts_with('/');
-    let parts: Vec<&str> = posix
-        .split('/')
-        .filter(|s| !s.is_empty() && *s != ".")
-        .collect();
+    let mut parts: Vec<&str> = Vec::new();
+    for (idx, seg) in posix.split('/').enumerate() {
+        if seg.is_empty() || seg == "." {
+            continue;
+        }
+        if seg == ".." {
+            let can_pop = parts
+                .last()
+                .map(|last| {
+                    let is_drive = last.len() == 2
+                        && last.as_bytes()[0].is_ascii_alphabetic()
+                        && last.as_bytes()[1] == b':';
+                    !is_drive && *last != ".."
+                })
+                .unwrap_or(false);
+            if can_pop {
+                parts.pop();
+            } else if !is_abs {
+                parts.push("..");
+            }
+            continue;
+        }
+        // Preserve Windows drive root like `C:` at index 0; strip NTFS ADS (`file::$DATA`)
+        // and trailing dots/spaces on normal path segments.
+        let is_drive_prefix = idx == 0
+            && !is_abs
+            && seg.len() == 2
+            && seg.as_bytes()[0].is_ascii_alphabetic()
+            && seg.as_bytes()[1] == b':';
+        if is_drive_prefix {
+            parts.push(seg);
+        } else {
+            let no_ads = seg.split(':').next().unwrap_or(seg);
+            let clean = no_ads.trim_end_matches(['.', ' ']);
+            if !clean.is_empty() {
+                parts.push(clean);
+            }
+        }
+    }
     let mut out = if is_abs { "/".to_string() } else { String::new() };
     out.push_str(&parts.join("/"));
     out
@@ -312,5 +351,44 @@ mod tests {
         assert!(!redacted.contains("supersecret99"), "{redacted}");
         assert!(!redacted.contains("AIzaSy1234567890"), "{redacted}");
         assert!(redacted.contains("token=[redacted]"), "{redacted}");
+    }
+
+    #[test]
+    fn ntfs_ads_trailing_dots_and_traversal_cannot_bypass_secret_paths() {
+        for bypass in [
+            r"C:\app\keys.json::$DATA",
+            r"C:\app\keys.json.",
+            r"C:\app\.npmrc ",
+            r"C:\Users\me\foo\..\.ssh\id_rsa",
+            "src/sub/../../.env",
+            "certs/server.pem:stream",
+        ] {
+            assert!(is_secret_path(bypass), "bypass must be blocked: {bypass}");
+        }
+        assert_eq!(normalize_path_for_policy(r"C:\app\foo\..\bar.txt"), "C:/app/bar.txt");
+    }
+
+    #[test]
+    fn redacts_aws_jwt_url_creds_and_blocks_powershell_short_encoded_flags() {
+        let jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c";
+        let aws = "AKIAIOSFODNN7EXAMPLE";
+        let url = concat!("git clone https://", "alice:hunter2secret", "@example.test/repo.git");
+        assert!(contains_secret_value(jwt));
+        assert!(contains_secret_value(aws));
+        assert!(contains_secret_value(url));
+
+        let out = redact_secrets(&format!("{aws} {jwt} {url}"));
+        assert!(!out.contains(aws), "{out}");
+        assert!(!out.contains("SflKxwRJSMeKKF2"), "{out}");
+        assert!(!out.contains("hunter2secret"), "{out}");
+        assert!(out.contains("https://[redacted]@example.test/repo.git"), "{out}");
+
+        assert!(catastrophic_shell_reason("powershell -e SQBFAFgA").is_some());
+        assert!(catastrophic_shell_reason("pwsh -ec SQBFAFgA").is_some());
+        assert!(catastrophic_shell_reason("powershell.exe -en SQBFAFgA").is_some());
+        assert!(
+            catastrophic_shell_reason("powershell -ExecutionPolicy Bypass -File .\\build.ps1").is_none(),
+            "-ExecutionPolicy must never be falsely blocked"
+        );
     }
 }
