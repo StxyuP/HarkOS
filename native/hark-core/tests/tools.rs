@@ -57,3 +57,9 @@ fn dispatch_validates_visual_click_and_rejects_unknown_tools() {
     assert!(err2.contains("unknown tool: nope"), "{err2}");
     assert!(err2.contains("self_inspect"), "{err2}");
 }
+
+#[test]
+fn dispatch_aliases_dictation_to_dictate() {
+    let out = tools::dispatch("dictation", &json!({"action": "history", "limit": 3})).expect("dictation alias");
+    assert!(out.get("error").is_none(), "unexpected error: {out}");
+}

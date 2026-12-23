@@ -37,10 +37,19 @@ pub trait Tool: Send + Sync {
     }
 }
 
+/// Maps common model tool-name slips to their registered canonical name.
+fn normalize_tool_name(name: &str) -> &str {
+    match name {
+        "dictation" => "dictate",
+        other => other,
+    }
+}
+
 /// Dispatch one tool call by name. Unknown names list what exists.
 pub fn dispatch(name: &str, args: &Value) -> Result<Value, String> {
+    let canonical = normalize_tool_name(name);
     for tool in all() {
-        if tool.name() == name {
+        if tool.name() == canonical {
             return tool.call(args);
         }
     }

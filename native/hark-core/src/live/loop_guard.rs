@@ -30,6 +30,7 @@ pub enum GuardDecision {
 struct TurnState {
     turn_calls: usize,
     consecutive_errors: usize,
+    consecutive_errors_by_tool: HashMap<String, usize>,
     look_calls: usize,
     unverified_raw_clicks: usize,
     seen_calls: HashMap<String, Value>,
@@ -94,7 +95,9 @@ impl LoopGuard {
             };
         };
 
-        if st.consecutive_errors >= self.max_consecutive_errors {
+        let tool_errs = st.consecutive_errors_by_tool.get(name).copied().unwrap_or(0);
+        let global_cap = self.max_consecutive_errors.saturating_mul(2);
+        if tool_errs >= self.max_consecutive_errors || st.consecutive_errors >= global_cap {
             return GuardDecision::ShortCircuit {
                 reason: "circuit_open".to_string(),
                 output: json!({
@@ -243,12 +246,14 @@ impl LoopGuard {
         if let Ok(mut st) = self.state.lock() {
             if ok {
                 st.consecutive_errors = 0;
+                st.consecutive_errors_by_tool.remove(name);
                 // Only count a look capture once it actually succeeded so failed window lookups can fall back to desktop.
                 if name == "look" && output.get("skipped").and_then(|v| v.as_bool()) != Some(true) {
                     st.look_calls += 1;
                 }
             } else {
                 st.consecutive_errors += 1;
+                *st.consecutive_errors_by_tool.entry(name.to_string()).or_insert(0) += 1;
             }
             if is_grounding || raw_click_verified == Some(true) {
                 st.unverified_raw_clicks = 0;
@@ -576,6 +581,21 @@ mod tests {
         guard.record_outcome("look", &first, &mut json!({"error": "No visible window"}), false, 4);
         assert!(matches!(
             guard.check_before_call("look", &json!({"mode": "desktop"})),
+            GuardDecision::Allow { .. }
+        ));
+    }
+
+    #[test]
+    fn distinct_tool_failures_do_not_trip_unrelated_tool_circuit_breaker() {
+        let guard = LoopGuard::new(5, 2, 1);
+        let d_args = json!({"action": "history"});
+        let r_args = json!({"action": "start", "source": "page"});
+        assert!(matches!(guard.check_before_call("dictation", &d_args), GuardDecision::Allow { .. }));
+        guard.record_outcome("dictation", &d_args, &mut json!({"error": "unknown tool"}), false, 4);
+        assert!(matches!(guard.check_before_call("read_aloud", &r_args), GuardDecision::Allow { .. }));
+        guard.record_outcome("read_aloud", &r_args, &mut json!({"error": "No file"}), false, 3);
+        assert!(matches!(
+            guard.check_before_call("files", &json!({"action": "list"})),
             GuardDecision::Allow { .. }
         ));
     }
