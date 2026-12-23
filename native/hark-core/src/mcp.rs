@@ -12,22 +12,12 @@ use std::time::Instant;
 
 const MCP_PROTOCOL_VERSION: &str = "2024-11-05";
 
-/// Returns `true` when `HARK_MCP_SCHEMA` enables zero-overlap intent-scoped MCP tools
-/// instead of the legacy flat God-tools (`act`, `browser`).
-fn is_scoped_schema() -> bool {
-    std::env::var("HARK_MCP_SCHEMA")
-        .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "scoped" | "intent" | "1"))
-        .unwrap_or(false)
-}
-
-/// Curated default MCP tool allowlist (`shell` & `files` stay off unless `HARK_MCP_ALLOW_SHELL=1`
-/// so external CLI agents keep their own workspace sandboxes).
+/// Curated default MCP tool allowlist (`act`/`browser` are replaced by 15 intent-scoped tools;
+/// `shell` & `files` stay off unless `HARK_MCP_ALLOW_SHELL=1` so external agents keep their sandboxes).
 fn is_tool_exposed(name: &str) -> bool {
     if matches!(
         name,
-        "act"
-            | "browser"
-            | "look"
+        "look"
             | "screen"
             | "remember"
             | "recall_memory"
@@ -83,8 +73,7 @@ fn declaration_to_mcp_tool(decl: Value) -> Value {
     })
 }
 
-/// Returns the 15 intent-scoped MCP tool descriptors that replace the legacy
-/// God-tools (`act` and `browser`) when `HARK_MCP_SCHEMA=scoped`.
+/// Returns the 15 intent-scoped MCP tool descriptors replacing flat `act` and `browser`.
 fn scoped_tool_descriptors() -> Vec<Value> {
     vec![
         json!({
@@ -395,13 +384,8 @@ fn map_scoped_call(tool_name: &str, args: &Value) -> Result<Option<(&'static str
     Ok(Some(res))
 }
 
-/// Handles one parsed JSON-RPC 2.0 request. Returns `None` for notifications that require no reply.
+/// Handles one parsed JSON-RPC 2.0 request using the intent-scoped MCP tool schema.
 pub fn handle_rpc_request(req: &Value) -> Option<Value> {
-    handle_rpc_request_with_mode(req, is_scoped_schema())
-}
-
-/// Handles one parsed JSON-RPC 2.0 request with an explicit schema mode (`scoped` vs legacy).
-pub(crate) fn handle_rpc_request_with_mode(req: &Value, scoped: bool) -> Option<Value> {
     let method = req.get("method").and_then(|v| v.as_str()).unwrap_or("");
     let id = req.get("id").cloned();
 
@@ -427,12 +411,9 @@ pub(crate) fn handle_rpc_request_with_mode(req: &Value, scoped: bool) -> Option<
             let mut tools: Vec<Value> = crate::tools::all()
                 .into_iter()
                 .filter(|t| is_tool_exposed(t.name()))
-                .filter(|t| !(scoped && matches!(t.name(), "act" | "browser")))
                 .map(|t| declaration_to_mcp_tool(t.declaration()))
                 .collect();
-            if scoped {
-                tools.extend(scoped_tool_descriptors());
-            }
+            tools.extend(scoped_tool_descriptors());
             Ok(json!({ "tools": tools }))
         }
         "tools/call" => {
@@ -443,21 +424,15 @@ pub(crate) fn handle_rpc_request_with_mode(req: &Value, scoped: bool) -> Option<
                 .cloned()
                 .unwrap_or_else(|| json!({}));
 
-            let mapped_res: Result<(&str, Value), (i64, String)> = if scoped {
-                match map_scoped_call(tool_name, &args) {
-                    Ok(Some((target, mapped_args))) => Ok((target, mapped_args)),
-                    Ok(None) if matches!(tool_name, "act" | "browser") => Err((
-                        -32602,
-                        format!("Tool '{tool_name}' is replaced by intent-scoped tools when HARK_MCP_SCHEMA=scoped."),
-                    )),
-                    Ok(None) if is_tool_exposed(tool_name) => Ok((tool_name, args.clone())),
-                    Ok(None) => Err((-32602, format!("Tool '{tool_name}' is not exposed by harkos-mcp."))),
-                    Err(e) => Err(e),
-                }
-            } else if is_tool_exposed(tool_name) {
-                Ok((tool_name, args.clone()))
-            } else {
-                Err((-32602, format!("Tool '{tool_name}' is not exposed by harkos-mcp.")))
+            let mapped_res: Result<(&str, Value), (i64, String)> = match map_scoped_call(tool_name, &args) {
+                Ok(Some((target, mapped_args))) => Ok((target, mapped_args)),
+                Ok(None) if matches!(tool_name, "act" | "browser") => Err((
+                    -32602,
+                    format!("Tool '{tool_name}' was replaced by intent-scoped desktop_*/browser_* tools."),
+                )),
+                Ok(None) if is_tool_exposed(tool_name) => Ok((tool_name, args.clone())),
+                Ok(None) => Err((-32602, format!("Tool '{tool_name}' is not exposed by harkos-mcp."))),
+                Err(e) => Err(e),
             };
 
             match mapped_res {
@@ -599,7 +574,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn initialize_and_list_tools_expose_safe_desktop_subset() {
+    fn initialize_and_list_tools_expose_scoped_desktop_subset() {
         let init = handle_rpc_request(&json!({
             "jsonrpc": "2.0",
             "id": 1,
@@ -621,8 +596,10 @@ mod tests {
             .iter()
             .filter_map(|t| t.get("name").and_then(|v| v.as_str()))
             .collect();
-        assert!(names.contains(&"act"));
-        assert!(names.contains(&"browser"));
+        assert!(!names.contains(&"act"));
+        assert!(!names.contains(&"browser"));
+        assert!(names.contains(&"desktop_click"));
+        assert!(names.contains(&"browser_tabs"));
         assert!(names.contains(&"look"));
         assert!(names.contains(&"screen"));
         assert!(!names.contains(&"shell"));
@@ -657,11 +634,8 @@ mod tests {
 
     #[test]
     fn scoped_schema_replaces_god_tools_with_strict_intent_tools() {
-        let list = handle_rpc_request_with_mode(
-            &json!({ "jsonrpc": "2.0", "id": 10, "method": "tools/list" }),
-            true,
-        )
-        .expect("scoped list reply");
+        let list = handle_rpc_request(&json!({ "jsonrpc": "2.0", "id": 10, "method": "tools/list" }))
+            .expect("scoped list reply");
         let tools = list["result"]["tools"].as_array().expect("tools array");
         let names: Vec<&str> = tools
             .iter()
@@ -707,27 +681,21 @@ mod tests {
 
     #[test]
     fn scoped_call_maps_and_rejects_legacy_god_tools() {
-        let rejected = handle_rpc_request_with_mode(
-            &json!({
-                "jsonrpc": "2.0",
-                "id": 11,
-                "method": "tools/call",
-                "params": { "name": "act", "arguments": { "action": "click", "x": 1, "y": 1 } }
-            }),
-            true,
-        )
+        let rejected = handle_rpc_request(&json!({
+            "jsonrpc": "2.0",
+            "id": 11,
+            "method": "tools/call",
+            "params": { "name": "act", "arguments": { "action": "click", "x": 1, "y": 1 } }
+        }))
         .expect("rejected legacy act");
         assert_eq!(rejected["error"]["code"], -32602);
 
-        let bad_op = handle_rpc_request_with_mode(
-            &json!({
-                "jsonrpc": "2.0",
-                "id": 12,
-                "method": "tools/call",
-                "params": { "name": "desktop_click", "arguments": { "op": "bogus" } }
-            }),
-            true,
-        )
+        let bad_op = handle_rpc_request(&json!({
+            "jsonrpc": "2.0",
+            "id": 12,
+            "method": "tools/call",
+            "params": { "name": "desktop_click", "arguments": { "op": "bogus" } }
+        }))
         .expect("bad op");
         assert_eq!(bad_op["error"]["code"], -32602);
 
@@ -746,15 +714,12 @@ mod tests {
         assert_eq!(m2["op"], "minimize");
 
         // Zero-side-effect real dispatch check through scoped `browser_media(status)`.
-        let media = handle_rpc_request_with_mode(
-            &json!({
-                "jsonrpc": "2.0",
-                "id": 13,
-                "method": "tools/call",
-                "params": { "name": "browser_media", "arguments": { "media_action": "status" } }
-            }),
-            true,
-        )
+        let media = handle_rpc_request(&json!({
+            "jsonrpc": "2.0",
+            "id": 13,
+            "method": "tools/call",
+            "params": { "name": "browser_media", "arguments": { "media_action": "status" } }
+        }))
         .expect("scoped browser_media reply");
         assert!(media.get("result").is_some(), "{media}");
     }
