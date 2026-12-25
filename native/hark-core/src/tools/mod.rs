@@ -5,52 +5,35 @@
 
 pub mod act;
 pub(crate) mod args;
-pub mod ask_web;
 pub mod browser;
-pub mod dictate;
 pub mod files;
 pub mod look;
 pub mod quick_command;
-pub mod read_aloud;
-pub mod recall_memory;
 pub mod recipes;
-pub mod remember;
 pub mod screen;
-pub mod self_inspect;
-pub mod set_timer;
 pub mod shell;
 pub mod vision_grounding;
 
 use serde_json::Value;
 
-/// A tool the model can call: its declaration plus (later) its handler.
+/// A tool the model can call: its declaration plus its handler.
 pub trait Tool: Send + Sync {
     fn name(&self) -> &'static str;
-    /// The Gemini function declaration for this tool.
+    /// The function declaration for this tool.
     fn declaration(&self) -> Value;
     /// The one-line hint the policy prompt shows the model.
     fn routing_hint(&self) -> &'static str;
 
-    /// Run one call. A tool whose handler is not ported yet says so instead of
-    /// returning a silent default.
+    /// Run one call.
     fn call(&self, _args: &Value) -> Result<Value, String> {
         Err(format!("{}: handler not ported yet", self.name()))
     }
 }
 
-/// Maps common model tool-name slips to their registered canonical name.
-fn normalize_tool_name(name: &str) -> &str {
-    match name {
-        "dictation" => "dictate",
-        other => other,
-    }
-}
-
 /// Dispatch one tool call by name. Unknown names list what exists.
 pub fn dispatch(name: &str, args: &Value) -> Result<Value, String> {
-    let canonical = normalize_tool_name(name);
     for tool in all() {
-        if tool.name() == canonical {
+        if tool.name() == name {
             return tool.call(args);
         }
     }
@@ -58,21 +41,14 @@ pub fn dispatch(name: &str, args: &Value) -> Result<Value, String> {
     Err(format!("unknown tool: {name}. Known: {}", names.join(", ")))
 }
 
-/// Every registered tool, in catalog order (same order the Python catalog emits).
+/// Every registered tool, in catalog order.
 pub fn all() -> Vec<Box<dyn Tool>> {
     vec![
-        Box::new(ask_web::AskWeb),
-        Box::new(read_aloud::ReadAloud),
-        Box::new(set_timer::SetTimer),
         Box::new(files::Files),
         Box::new(shell::Shell),
         Box::new(act::Act),
         Box::new(browser::Browser),
         Box::new(screen::Screen),
-        Box::new(self_inspect::SelfInspect),
-        Box::new(recall_memory::RecallMemory),
-        Box::new(remember::Remember),
-        Box::new(dictate::Dictate),
         Box::new(look::Look),
     ]
 }

@@ -81,24 +81,6 @@ pub(crate) fn collapse_ws(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// Collapses runs of ASCII spaces and tabs within one line into single spaces and trims edges.
-pub(crate) fn collapse_spaces_tabs(line: &str) -> String {
-    let mut out = String::new();
-    let mut prev_space = false;
-    for ch in line.chars() {
-        if ch == ' ' || ch == '\t' {
-            if !prev_space {
-                out.push(' ');
-            }
-            prev_space = true;
-        } else {
-            out.push(ch);
-            prev_space = false;
-        }
-    }
-    out.trim().to_string()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -121,7 +103,6 @@ mod tests {
         assert_eq!(py_round(2.5), 2);
         assert_eq!(py_round(3.5), 4);
         assert_eq!(collapse_ws("  a\n\tb   c  "), "a b c");
-        assert_eq!(collapse_spaces_tabs("  a \t\t b  c "), "a b c");
 
         assert_eq!(py_or_empty(Some(&json!(true))), "True");
         assert_eq!(py_or_empty(Some(&json!(false))), "");

@@ -31,7 +31,6 @@ use input::*;
 pub(crate) use launcher::open_url_in_default_browser;
 use launcher::*;
 use system::*;
-pub(crate) use system_capture::clipboard_set_raw;
 use system_capture::*;
 use vision::*;
 pub(crate) use window::match_window_target;

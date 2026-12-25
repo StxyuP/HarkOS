@@ -1,4 +1,4 @@
-//! HarkOS core CLI (`--call`, `--emit-catalog`, `--emit-policy`, `--mcp`, `--bench-tools`, `--serve`).
+//! HarkOS core CLI (`--call`, `--emit-catalog`, `--emit-policy`, `--mcp`, `--bench-tools`).
 
 fn main() {
     hark_core::win32_native::ensure_per_monitor_dpi();
@@ -47,17 +47,6 @@ fn main() {
         return;
     }
 
-    #[cfg(all(windows, feature = "pipe"))]
-    if std::env::args().any(|a| a == "--serve") {
-        let rt = tokio::runtime::Builder::new_multi_thread()
-            .enable_all()
-            .build()
-            .expect("tokio runtime");
-        println!("serving on {}", hark_core::pipe::PIPE_NAME);
-        rt.block_on(hark_core::pipe::serve()).expect("pipe server");
-        return;
-    }
-
     println!(
         "hark-core OK tools={} catalog_chars={}",
         hark_core::tools::all().len(),
@@ -83,11 +72,6 @@ fn run_bench_tools(runs: usize) {
         ("look", serde_json::json!({"mode": "desktop"})),
         ("files", serde_json::json!({"action": "read", "path": "Cargo.toml", "limit": 20})),
         ("shell", serde_json::json!({"command": "echo hark-bench", "shell": "cmd"})),
-        ("remember", serde_json::json!({"text": "Bench preference: concise Thai replies", "type": "preference"})),
-        ("recall_memory", serde_json::json!({"query": "concise Thai replies", "limit": 5})),
-        ("dictate", serde_json::json!({"action": "dictionary_list"})),
-        ("set_timer", serde_json::json!({"action": "list"})),
-        ("self_inspect", serde_json::json!({"action": "status"})),
         ("act", serde_json::json!({"action": "apps"})),
     ];
 

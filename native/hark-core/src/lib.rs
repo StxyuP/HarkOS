@@ -1,8 +1,6 @@
-//! HarkOS native core (Rust): Windows/COM/UIA/WASAPI/SMTC/OCR, Gemini Live WS, and 13 desktop tools.
+//! HarkOS native MCP tool core (Rust): Windows/COM/UIA/SMTC/OCR desktop, browser, vision, and safety guards.
 
 pub mod audio;
-pub mod audio_io;
-pub mod audio_wasapi;
 #[cfg(feature = "json-support")]
 pub mod decisions;
 #[cfg(feature = "json-support")]
@@ -11,13 +9,9 @@ pub mod events;
 pub mod handoff;
 pub mod human_interrupt;
 #[cfg(feature = "json-support")]
-pub mod live;
-#[cfg(feature = "json-support")]
 pub mod mcp;
 #[cfg(feature = "json-support")]
 pub mod metrics;
-#[cfg(all(windows, feature = "pipe"))]
-pub mod pipe;
 pub mod policy;
 pub mod privacy_mask;
 #[cfg(feature = "json-support")]

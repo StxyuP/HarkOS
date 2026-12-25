@@ -931,18 +931,6 @@ pub(super) fn type_action(args: &Value) -> Value {
     type_text(&text)
 }
 
-pub(crate) fn type_text_native_direct(text: &str) -> Result<(), String> {
-    #[cfg(windows)]
-    {
-        win32_input::type_text(text)
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = text;
-        Err("Windows API unavailable".to_string())
-    }
-}
-
 pub(super) fn type_text(text: &str) -> Value {
     if text.is_empty() {
         return json!({"error": "Text is required."});

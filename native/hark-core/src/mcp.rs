@@ -26,7 +26,7 @@ fn negotiate_protocol_version(requested: Option<&str>) -> &'static str {
 
 /// Returns MCP tool behavior annotations (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`).
 fn tool_annotations(name: &str) -> Value {
-    let read_only = matches!(name, "look" | "screen" | "recall_memory" | "self_inspect" | "desktop_point");
+    let read_only = matches!(name, "look" | "screen" | "desktop_point");
     let destructive = matches!(name, "desktop_system" | "desktop_window" | "desktop_chain" | "shell" | "files");
     json!({
         "readOnlyHint": read_only,
@@ -39,17 +39,7 @@ fn tool_annotations(name: &str) -> Value {
 /// Curated default MCP tool allowlist (`act`/`browser` are replaced by 15 intent-scoped tools;
 /// `HARK_MCP_ALLOW_SHELL=1` unlocks both `shell` and `files`, which stay off by default so external agents keep their sandboxes).
 fn is_tool_exposed(name: &str) -> bool {
-    if matches!(
-        name,
-        "look"
-            | "screen"
-            | "remember"
-            | "recall_memory"
-            | "dictate"
-            | "set_timer"
-            | "read_aloud"
-            | "self_inspect"
-    ) {
+    if matches!(name, "look" | "screen") {
         return true;
     }
     if matches!(name, "shell" | "files") {
@@ -676,6 +666,18 @@ mod tests {
             .collect();
         assert!(!names.contains(&"act"));
         assert!(!names.contains(&"browser"));
+        for removed in [
+            "remember",
+            "recall_memory",
+            "set_timer",
+            "dictate",
+            "read_aloud",
+            "self_inspect",
+            "ask_web",
+        ] {
+            assert!(!names.contains(&removed), "redundant tool should not be exposed: {removed}");
+        }
+        assert_eq!(names.len(), 17, "expected 15 scoped + look + screen, got: {names:?}");
         assert!(names.contains(&"desktop_click"));
         assert!(names.contains(&"browser_tabs"));
         assert!(names.contains(&"look"));
@@ -721,6 +723,18 @@ mod tests {
             .collect();
         assert!(!names.contains(&"act"));
         assert!(!names.contains(&"browser"));
+        for removed in [
+            "remember",
+            "recall_memory",
+            "set_timer",
+            "dictate",
+            "read_aloud",
+            "self_inspect",
+            "ask_web",
+        ] {
+            assert!(!names.contains(&removed), "redundant tool should not be exposed: {removed}");
+        }
+        assert_eq!(names.len(), 17, "expected 15 scoped + look + screen, got: {names:?}");
         for expected in [
             "desktop_app",
             "desktop_click",

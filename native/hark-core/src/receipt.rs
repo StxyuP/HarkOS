@@ -369,52 +369,6 @@ fn browser_entry(args: &Value, result: &Value) -> Option<Value> {
     Some(Value::Object(m))
 }
 
-fn self_inspect_entry(args: &Value, result: &Value) -> Option<Value> {
-    let action = arg_str(args, "action").trim().to_lowercase();
-    if action != "configure" {
-        return None;
-    }
-    if result.get("status").and_then(|v| v.as_str()) != Some("ok") {
-        return None;
-    }
-    let key = arg_str(args, "key").trim();
-    if key.is_empty() {
-        return None;
-    }
-    let mut m = obj();
-    m.insert("action".into(), json!("configure"));
-    m.insert("target".into(), json!(key));
-    m.insert("status".into(), json!("ok"));
-    Some(Value::Object(m))
-}
-
-fn remember_entry(args: &Value, result: &Value) -> Option<Value> {
-    if result.get("error").is_some() {
-        return None;
-    }
-    let forget_id = arg_str(args, "forget_id").trim();
-    if !forget_id.is_empty() {
-        let mut m = obj();
-        m.insert("action".into(), json!("forget"));
-        m.insert("target".into(), json!(forget_id));
-        m.insert("status".into(), json!("forgotten"));
-        return Some(Value::Object(m));
-    }
-    let text = arg_str(args, "text");
-    if text.trim().is_empty() {
-        return None;
-    }
-    let mut m = obj();
-    m.insert("action".into(), json!("remember"));
-    m.insert(
-        "target".into(),
-        json!(args.get("project").and_then(|v| v.as_str()).unwrap_or("default")),
-    );
-    m.insert("status".into(), json!("saved"));
-    m.insert("chars".into(), json!(text.chars().count()));
-    Some(Value::Object(m))
-}
-
 /// Build one receipt from a successful mutating call. `None` means the call is
 /// read-only, failed, or not worth journaling.
 pub fn build_entry(tool: &str, args: &Value, result: &Value, ts: &str) -> Option<Value> {
@@ -426,8 +380,6 @@ pub fn build_entry(tool: &str, args: &Value, result: &Value, ts: &str) -> Option
         "shell" => shell_entry(args, result)?,
         "act" => act_entry(args, result)?,
         "browser" => browser_entry(args, result)?,
-        "self_inspect" => self_inspect_entry(args, result)?,
-        "remember" => remember_entry(args, result)?,
         _ => return None,
     };
     if let Value::Object(map) = &mut entry {
@@ -620,25 +572,20 @@ mod tests {
 
     #[test]
     fn build_entry_attaches_tool_and_ts_only_when_recorded() {
-        let e = build_entry("self_inspect", &json!({"action":"configure","key":"persona"}), &json!({"status":"ok"}), "2026-12-18T01:02:03Z").unwrap();
+        let e = build_entry(
+            "files",
+            &json!({"action": "mkdir", "path": "tmp/demo"}),
+            &json!({"status": "ok", "path": "tmp/demo"}),
+            "2026-12-18T01:02:03Z",
+        )
+        .unwrap();
         assert_eq!(e["ts"], "2026-12-18T01:02:03Z");
-        assert_eq!(e["target"], "persona");
-        assert!(build_entry("self_inspect", &json!({"action":"status"}), &json!({"status":"ok"}), "t").is_none());
+        assert_eq!(e["tool"], "files");
+        assert!(build_entry("screen", &json!({"action": "time"}), &json!({"status": "ok"}), "t").is_none());
     }
 
     #[test]
-    fn remember_forget_id_and_act_type_aliases_record_receipts_without_leaking_text() {
-        let f = build_entry(
-            "remember",
-            &json!({"forget_id": "mem-42"}),
-            &json!({"status": "forgotten", "id": "mem-42"}),
-            "t",
-        )
-        .expect("forget receipt");
-        assert_eq!(f["action"], "forget");
-        assert_eq!(f["target"], "mem-42");
-        assert_eq!(f["status"], "forgotten");
-
+    fn act_type_aliases_record_receipts_without_leaking_text() {
         let t = build_entry(
             "act",
             &json!({"action": "type", "content": "secret-alias-value"}),

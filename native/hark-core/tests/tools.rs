@@ -1,19 +1,12 @@
-//! Tool catalog parity: the Rust declaration must equal the Python one for every
-//! ported tool, so the routing eval measures the same thing the app will ship.
+//! Tool catalog tests for the 6 core tools kept in the MCP-only HarkOS build.
 
 use hark_core::tools;
 use serde_json::json;
 
 #[test]
-fn catalog_has_the_13_tools_in_catalog_order() {
+fn catalog_has_the_6_core_tools_in_order() {
     let names: Vec<String> = tools::catalog().iter().map(|d| d["name"].as_str().unwrap().to_string()).collect();
-    assert_eq!(
-        names,
-        vec![
-            "ask_web", "read_aloud", "set_timer", "files", "shell", "act", "browser", "screen",
-            "self_inspect", "recall_memory", "remember", "dictate", "look"
-        ]
-    );
+    assert_eq!(names, vec!["files", "shell", "act", "browser", "screen", "look"]);
 }
 
 #[test]
@@ -33,16 +26,7 @@ fn look_declaration_exposes_native_window_and_change_gate_params() {
 #[test]
 fn catalog_chars_is_reported_and_small() {
     let chars = tools::catalog_chars();
-    assert!(chars > 4_000 && chars < 5_500, "catalog chars {chars}");
-}
-
-#[test]
-fn dispatch_runs_the_ported_self_inspect_status() {
-    let out = tools::dispatch("self_inspect", &json!({"action": "status"})).expect("status");
-    assert_eq!(out["status"], "ok");
-    assert_eq!(out["core"], "hark-core");
-    assert_eq!(out["tools"], 13);
-    assert!(out["catalog_chars"].as_u64().unwrap() > 5_000);
+    assert!(chars > 1_500 && chars < 4_500, "catalog chars {chars}");
 }
 
 #[test]
@@ -54,11 +38,6 @@ fn dispatch_aliases_visual_click_to_click_and_rejects_unknown_tools() {
     );
     let err2 = tools::dispatch("nope", &json!({})).unwrap_err();
     assert!(err2.contains("unknown tool: nope"), "{err2}");
-    assert!(err2.contains("self_inspect"), "{err2}");
-}
-
-#[test]
-fn dispatch_aliases_dictation_to_dictate() {
-    let out = tools::dispatch("dictation", &json!({"action": "history", "limit": 3})).expect("dictation alias");
-    assert!(out.get("error").is_none(), "unexpected error: {out}");
+    assert!(err2.contains("look"), "{err2}");
+    assert!(!err2.contains("self_inspect"), "{err2}");
 }
